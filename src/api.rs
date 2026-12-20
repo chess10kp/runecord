@@ -196,6 +196,14 @@ impl Api {
         Ok(msgs)
     }
 
+    /// Messages older than `before`, oldest first.
+    pub async fn messages_before(&self, channel: &str, before: &str, limit: u32) -> Result<Vec<Message>, ApiError> {
+        let mut msgs: Vec<Message> =
+            self.get(&format!("/channels/{channel}/messages?limit={limit}&before={before}")).await?;
+        msgs.sort_by(|a, b| crate::model::snowflake_cmp(&a.id, &b.id));
+        Ok(msgs)
+    }
+
     pub async fn send_message(&self, channel: &str, content: &str, nonce: &str) -> Result<Message, ApiError> {
         let url = format!("{}/channels/{channel}/messages", self.base);
         let payload = serde_json::json!({ "content": content, "nonce": nonce, "tts": false });

@@ -8,7 +8,7 @@ use rune::{AppSpec, Color, Cx, El, ScrollSpec, SecretInput, TextEdit, Tx, col, e
 use std::collections::{HashMap, HashSet};
 
 pub const DMS: &str = "@dms";
-const KEEP: usize = 300;
+const KEEP: usize = 2000;
 
 #[derive(Default, PartialEq, Debug, Clone, Copy)]
 pub enum Screen {
@@ -55,6 +55,9 @@ pub struct State {
     pub draft: TextEdit,
     /// Channels that got a live message while not open.
     pub unread: HashSet<String>,
+    /// Channels whose full history is loaded.
+    pub exhausted: HashSet<String>,
+    pub loading_older: bool,
     pub online: bool,
     pub notice: Option<String>,
     pub persist_token: bool,
@@ -138,6 +141,16 @@ impl State {
         if !mine && self.channel.as_deref() != Some(m.channel_id.as_str()) {
             self.unread.insert(m.channel_id.clone());
         }
+    }
+
+    pub fn load_older(&mut self) {
+        let Some(channel) = self.channel.clone() else { return };
+        let Some(before) = self.messages.get(&channel).and_then(|l| l.first()).map(|m| m.id.clone()) else { return };
+        if self.loading_older || self.exhausted.contains(&channel) {
+            return;
+        }
+        self.loading_older = true;
+        self.cmd(Cmd::LoadOlder { channel, before });
     }
 
     pub fn dms_unread(&self) -> bool {
@@ -241,6 +254,15 @@ impl State {
                 }
                 if self.channel.as_deref() == Some(channel.as_str()) {
                     tx.scroll_to_bottom("messages");
+                }
+            }
+            Event::Older { channel, messages, done } => {
+                self.loading_older = false;
+                if done {
+                    self.exhausted.insert(channel.clone());
+                }
+                for m in messages {
+                    self.insert_message(m);
                 }
             }
             Event::Message(m) => {
@@ -627,6 +649,18 @@ fn messages_view(s: &State, p: &Pal) -> El {
     let list = s.channel.as_ref().and_then(|c| s.messages.get(c));
     if list.is_none_or(|l| l.is_empty()) {
         msgs = msgs.child(text("No messages yet. Say hi!").font(style(16.0, 400.0)).color(p.muted).padding(sc(16.0)));
+    }
+    if list.is_some_and(|l| !l.is_empty()) {
+        let done = s.channel.as_ref().is_some_and(|c| s.exhausted.contains(c));
+        msgs = msgs.child(if done {
+            row().w_full().center().py(sc(8.0)).child(text("This is the start of the conversation.").font(style(13.0, 500.0)).color(p.muted))
+        } else {
+            row().w_full().center().py(sc(8.0)).child(
+                el().key("load-older").role("button").disabled(s.loading_older).h(sc(32.0)).px(sc(14.0)).center().radius(sc(4.0)).fill(p.hover).hover(p.selected)
+                    .child(text(if s.loading_older { "Loading…" } else { "Load older messages" }).font(style(13.0, 600.0)).color(p.link))
+                    .on_press(|s: &mut State| s.load_older()),
+            )
+        });
     }
     let gutter = if cfg.compact { 0.0 } else { cfg.avatar_size };
     let mut prev: Option<&str> = None;

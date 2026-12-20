@@ -8,6 +8,8 @@ use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
 
+const OLDER_PAGE: u32 = 50;
+
 pub type Waker = Arc<dyn Fn() + Send + Sync>;
 
 pub enum Cmd {
@@ -18,6 +20,8 @@ pub enum Cmd {
     SendSms { ticket: String },
     OpenGuild(String),
     OpenChannel(String),
+    /// Fetch a page of messages older than `before`.
+    LoadOlder { channel: String, before: String },
     Send { channel: String, content: String, nonce: String },
 }
 
@@ -34,6 +38,8 @@ pub enum Event {
     Dms(Vec<Channel>),
     GuildChannels { guild: String, channels: Vec<Channel> },
     History { channel: String, messages: Vec<Message> },
+    /// An older page; `done` means there is nothing earlier.
+    Older { channel: String, messages: Vec<Message>, done: bool },
     Message(Message),
     SendFailed { nonce: String, error: String },
     Sent { nonce: String, message: Message },
@@ -192,6 +198,13 @@ async fn handle(api: Api, cmd: Cmd, out: Out) {
         },
         Cmd::OpenChannel(channel) => match api.messages(&channel, 50).await {
             Ok(messages) => out.send(Event::History { channel, messages }),
+            Err(e) => report(&out, e),
+        },
+        Cmd::LoadOlder { channel, before } => match api.messages_before(&channel, &before, OLDER_PAGE).await {
+            Ok(messages) => {
+                let done = (messages.len() as u32) < OLDER_PAGE;
+                out.send(Event::Older { channel, messages, done })
+            }
             Err(e) => report(&out, e),
         },
         Cmd::Send { channel, content, nonce } => match api.send_message(&channel, &content, &nonce).await {

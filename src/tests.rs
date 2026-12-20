@@ -62,6 +62,7 @@ async fn mock_http(log: Log) -> String {
                         {"id": "21", "type": 2, "name": "voice", "position": 0},
                         {"id": "22", "type": 0, "name": "random", "position": 2},
                         {"id": "20", "type": 0, "name": "general", "position": 1}])),
+                    ("GET", "/channels/20/messages") if path.contains("before=11") => (200, json!([msg("10", "20", "older")])),
                     // Newest first, like Discord.
                     ("GET", "/channels/20/messages") => (200, json!([msg("12", "20", "second"), msg("11", "20", "first")])),
                     ("POST", "/channels/20/messages") => (200, msg("13", "20", "sent")),
@@ -325,4 +326,24 @@ fn email_login_covers_plain_mfa_captcha_and_errors() {
     let http = log.lock().unwrap().clone();
     assert!(http.iter().filter(|l| l.contains("/auth/")).all(|l| l.ends_with(" -")), "login must be unauthenticated: {http:?}");
     assert!(!http.iter().any(|l| l.starts_with("BADHEADERS")), "{http:?}");
+}
+
+#[test]
+fn load_older_fetches_the_page_before_a_message() {
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let base = rt.block_on(mock_http(Arc::default()));
+    let h = worker::start(Arc::new(|| {}), base, "ws://127.0.0.1:1".into());
+    h.cmds.send(Cmd::Login("good-token".into())).unwrap();
+    h.cmds.send(Cmd::LoadOlder { channel: "20".into(), before: "11".into() }).unwrap();
+    let end = std::time::Instant::now() + Duration::from_secs(5);
+    while std::time::Instant::now() < end {
+        if let Ok(Event::Older { channel, messages, done }) = h.events.recv_timeout(Duration::from_millis(100)) {
+            assert_eq!(channel, "20");
+            assert_eq!(messages.len(), 1);
+            assert_eq!(messages[0].id, "10");
+            assert!(done, "a short page means the start of history");
+            return;
+        }
+    }
+    panic!("no Older event");
 }
