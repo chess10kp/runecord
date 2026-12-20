@@ -2,6 +2,9 @@
 name = "runecord"
 version = "0.1.0"
 edition = "2024"
+description = "Unofficial Discord client for Linux built on the Rune GPU UI"
+license = "GPL-3.0-or-later"
+repository = "https://github.com/chess10kp/runecord"
 
 [dependencies]
 rune = { git = "https://github.com/anomalyco/rune", rev = "d1815c8850dca80edc37e1c0d2d3c05a43718786" }
