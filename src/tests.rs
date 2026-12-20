@@ -2,6 +2,7 @@
 
 use crate::api::{Api, ApiError, UploadLimits, UploadPart};
 use crate::worker::{self, Cmd, Event, FileRequest, UploadFile};
+use crate::model::Emoji;
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{Value, json};
 use std::sync::{Arc, Mutex};
@@ -87,6 +88,9 @@ async fn mock_http(log: Log) -> String {
                         {"id": "21", "type": 2, "name": "voice", "position": 0},
                         {"id": "22", "type": 0, "name": "random", "position": 2},
                         {"id": "20", "type": 0, "name": "general", "position": 1}])),
+                    ("GET", "/guilds/100/emojis") => (200, json!([
+                        {"id": "501", "name": "wave", "animated": false},
+                        {"id": "502", "name": "party", "animated": true}])),
                     ("GET", "/channels/20/messages") if path.contains("before=11") => (200, json!([msg("10", "20", "older")])),
                     // Newest first, like Discord.
                     ("GET", "/channels/20/messages") => (200, json!([msg("12", "20", "second"), msg("11", "20", "first")])),
@@ -177,9 +181,11 @@ async fn mock_gateway(log: Log) -> String {
             } else {
                 zsend(&mut ws, &mut comp, json!({"op": 0, "t": "RESUMED", "s": 3, "d": {}})).await;
                 zsend(&mut ws, &mut comp, json!({"op": 0, "t": "MESSAGE_CREATE", "s": 4, "d": msg("15", "20", "after resume")})).await;
-                zsend(&mut ws, &mut comp, json!({"op": 0, "t": "MESSAGE_UPDATE", "s": 5, "d": {"id": "15", "channel_id": "20", "content": "after resume!", "edited_timestamp": "2026-12-20T06:01:00.000000+00:00"}})).await;
-                zsend(&mut ws, &mut comp, json!({"op": 0, "t": "TYPING_START", "s": 7, "d": {"channel_id": "20", "user_id": "2", "member": {"nick": "Bobby", "user": {"id": "2", "username": "bob"}}}})).await;
-                zsend(&mut ws, &mut comp, json!({"op": 0, "t": "MESSAGE_DELETE", "s": 6, "d": {"id": "15", "channel_id": "20"}})).await;
+                zsend(&mut ws, &mut comp, json!({"op": 0, "t": "MESSAGE_REACTION_ADD", "s": 5, "d": {"channel_id": "20", "message_id": "11", "user_id": "1", "emoji": {"id": null, "name": "👍"}}})).await;
+                zsend(&mut ws, &mut comp, json!({"op": 0, "t": "MESSAGE_REACTION_REMOVE", "s": 6, "d": {"channel_id": "20", "message_id": "11", "user_id": "1", "emoji": {"id": null, "name": "👍"}}})).await;
+                zsend(&mut ws, &mut comp, json!({"op": 0, "t": "MESSAGE_UPDATE", "s": 7, "d": {"id": "15", "channel_id": "20", "content": "after resume!", "edited_timestamp": "2026-12-20T06:01:00.000000+00:00"}})).await;
+                zsend(&mut ws, &mut comp, json!({"op": 0, "t": "TYPING_START", "s": 8, "d": {"channel_id": "20", "user_id": "2", "member": {"nick": "Bobby", "user": {"id": "2", "username": "bob"}}}})).await;
+                zsend(&mut ws, &mut comp, json!({"op": 0, "t": "MESSAGE_DELETE", "s": 9, "d": {"id": "15", "channel_id": "20"}})).await;
                 tokio::time::sleep(Duration::from_millis(500)).await;
             }
         }
@@ -693,6 +699,9 @@ fn edit_and_delete_over_rest_and_gateway() {
         std::thread::sleep(Duration::from_millis(50));
     }
     assert!(seen.iter().any(|e| matches!(e, Event::MessageUpdate { id, content: Some(c), edited: Some(_), .. } if id == "15" && c == "after resume!")), "{seen:#?}");
+    let unicode = Emoji { id: None, name: Some("👍".into()), animated: false };
+    assert!(seen.iter().any(|e| matches!(e, Event::Reaction { message, emoji, user, add: true, .. } if message == "11" && emoji == &unicode && user == "1")), "missing unicode reaction add");
+    assert!(seen.iter().any(|e| matches!(e, Event::Reaction { message, emoji, user, add: false, .. } if message == "11" && emoji == &unicode && user == "1")), "missing unicode reaction remove");
 
     h.cmds.send(Cmd::EditMessage { channel: "20".into(), id: "11".into(), content: "first (edited)".into() }).unwrap();
     let seen = recv_until(&h, |e| matches!(e, Event::MessageUpdate { id, .. } if id == "11"));
@@ -709,8 +718,10 @@ fn reactions_use_the_encoded_emoji_path() {
     let (h, http_log, _) = setup();
     h.cmds.send(Cmd::Login("good-token".into())).unwrap();
     recv_until(&h, |e| matches!(e, Event::Dms(_)));
-    h.cmds.send(Cmd::React { channel: "20".into(), message: "11".into(), emoji_key: "%F0%9F%91%8D".into(), add: true }).unwrap();
-    h.cmds.send(Cmd::React { channel: "20".into(), message: "11".into(), emoji_key: "wave:5".into(), add: false }).unwrap();
+    let unicode = Emoji { id: None, name: Some("👍".into()), animated: false };
+    let custom = Emoji { id: Some("5".into()), name: Some("wave".into()), animated: false };
+    h.cmds.send(Cmd::React { channel: "20".into(), message: "11".into(), emoji_key: unicode.api_key(), add: true }).unwrap();
+    h.cmds.send(Cmd::React { channel: "20".into(), message: "11".into(), emoji_key: custom.api_key(), add: false }).unwrap();
     let deadline = std::time::Instant::now() + Duration::from_secs(5);
     loop {
         let http = http_log.lock().unwrap().clone();
@@ -722,4 +733,21 @@ fn reactions_use_the_encoded_emoji_path() {
         assert!(std::time::Instant::now() < deadline, "{http:?}");
         std::thread::sleep(Duration::from_millis(50));
     }
+}
+
+#[test]
+fn guild_custom_emoji_inventory_is_mock_loaded() {
+    let (h, http_log, _) = setup();
+    h.cmds.send(Cmd::Login("good-token".into())).unwrap();
+    recv_until(&h, |e| matches!(e, Event::Dms(_)));
+    h.cmds.send(Cmd::FetchGuildEmojis { guild: "100".into() }).unwrap();
+    let seen = recv_until(&h, |e| matches!(e, Event::GuildEmojis { guild, .. } if guild == "100"));
+    assert!(matches!(seen.last(), Some(Event::GuildEmojis { result: Ok(emojis), .. }) if emojis == &[
+        Emoji { id: Some("501".into()), name: Some("wave".into()), animated: false },
+        Emoji { id: Some("502".into()), name: Some("party".into()), animated: true },
+    ]));
+    assert!(http_log.lock().unwrap().iter().any(|line| line.starts_with("GET /guilds/100/emojis ")));
+    h.cmds.send(Cmd::FetchGuildEmojis { guild: "404".into() }).unwrap();
+    let failed = recv_until(&h, |e| matches!(e, Event::GuildEmojis { guild, .. } if guild == "404"));
+    assert!(matches!(failed.last(), Some(Event::GuildEmojis { result: Err(_), .. })));
 }

@@ -1,6 +1,6 @@
 //! REST client. The base URL is injectable so tests can point it at a local mock.
 
-use crate::model::{Channel, Guild, Message, User};
+use crate::model::{Channel, Emoji, Guild, Message, User};
 use serde::de::DeserializeOwned;
 use std::sync::Arc;
 use std::time::Duration;
@@ -199,6 +199,11 @@ impl Api {
         chans.retain(|c| matches!(c.kind, 0 | 2 | 4 | 5 | 13));
         chans.sort_by_key(|c| c.position);
         Ok(chans)
+    }
+
+    /// Custom emoji available to the current guild. DMs intentionally use visible emoji instead.
+    pub async fn guild_emojis(&self, guild: &str) -> Result<Vec<Emoji>, ApiError> {
+        self.get(&format!("/guilds/{guild}/emojis")).await
     }
 
     pub async fn dm_channels(&self) -> Result<Vec<Channel>, ApiError> {
