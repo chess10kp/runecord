@@ -14,5 +14,6 @@ Status of the text-chat feature set. Each item ships as its own commit with test
 | 7 | Date separators and 7-minute message grouping | done |
 | 8 | Custom emoji images | partial: images in reactions; inline `<:name:id>` in text shows as `:name:` |
 | 9 | Channel topic in the header | done |
+| 10 | #8 Real unread state seeded from READY, advanced by messages and acknowledged after history loads | done |
 
 Later / out of scope for now: file upload, threads and forums, search, pins, friends and DM creation, profiles, notifications, voice and video (needs voice gateway, UDP, Opus, E2EE).
