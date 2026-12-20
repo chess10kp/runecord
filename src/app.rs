@@ -1015,7 +1015,9 @@ fn sidebar_view(s: &State, p: &Pal) -> El {
             .child(row().gap(sc(6.0)).center_y().child(status_dot(s.online, p))
                 .child(text(if s.online { "Online" } else { "Connecting…" }).font(style(12.0, 400.0)).color(p.muted))))
         .child(el().key("settings").role("button").label("Settings").h(sc(30.0)).px(sc(10.0)).center().radius(sc(4.0)).hover(p.hover)
-            .child(text("Settings").font(style(13.0, 500.0)).color(p.muted)).on_press(|s: &mut State| s.screen = Screen::Settings));
+            .child(text("Settings").font(style(13.0, 500.0)).color(p.muted)).on_press(|s: &mut State| s.screen = Screen::Settings))
+        .child(el().key("panel-logout").role("button").label("Log out").h(sc(30.0)).px(sc(10.0)).center().radius(sc(4.0)).hover(p.danger.alpha(0.3))
+            .child(text("Log out").font(style(13.0, 500.0)).color(p.danger)).on_press(|s: &mut State| s.logout()));
     col().w(sc(crate::config::get().sidebar_width)).h_full().fill(p.side)
         .child(row().w_full().h(sc(48.0)).px(sc(16.0)).center_y().child(text(heading).font(style(16.0, 700.0)).color(p.text)))
         .child(divider(p.edge))
