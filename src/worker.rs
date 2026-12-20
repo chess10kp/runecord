@@ -57,6 +57,14 @@ pub enum Cmd {
         guild: String,
     },
     OpenForum(String),
+    ArchivedThreads {
+        channel: String,
+    },
+    CreateForumPost {
+        forum: String,
+        title: String,
+        content: String,
+    },
     OpenChannel(String),
     /// Mark the newest visible message as read after channel history loaded.
     Ack {
@@ -188,6 +196,22 @@ pub enum Event {
         threads: Vec<Channel>,
     },
     ForumThreadsFailed {
+        forum: String,
+        error: String,
+    },
+    ArchivedThreads {
+        channel: String,
+        threads: Vec<Channel>,
+    },
+    ArchivedThreadsFailed {
+        channel: String,
+        error: String,
+    },
+    ForumPostCreated {
+        forum: String,
+        thread: Channel,
+    },
+    ForumPostFailed {
         forum: String,
         error: String,
     },
@@ -589,6 +613,24 @@ async fn handle(api: Api, cmd: Cmd, out: Out) {
         Cmd::OpenForum(forum) => match api.active_threads(&forum).await {
             Ok(threads) => out.send(Event::ForumThreads { forum, threads }),
             Err(e) => out.send(Event::ForumThreadsFailed {
+                forum,
+                error: e.to_string(),
+            }),
+        },
+        Cmd::ArchivedThreads { channel } => match api.archived_threads(&channel).await {
+            Ok(threads) => out.send(Event::ArchivedThreads { channel, threads }),
+            Err(e) => out.send(Event::ArchivedThreadsFailed {
+                channel,
+                error: e.to_string(),
+            }),
+        },
+        Cmd::CreateForumPost {
+            forum,
+            title,
+            content,
+        } => match api.create_forum_post(&forum, &title, &content).await {
+            Ok(thread) => out.send(Event::ForumPostCreated { forum, thread }),
+            Err(e) => out.send(Event::ForumPostFailed {
                 forum,
                 error: e.to_string(),
             }),

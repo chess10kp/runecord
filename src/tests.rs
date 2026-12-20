@@ -112,6 +112,9 @@ async fn mock_http(log: Log) -> String {
                 if method == "POST" && path == "/users/@me/channels" {
                     log.lock().unwrap().push(format!("BODY {req_body}"));
                 }
+                if method == "POST" && path == "/channels/30/threads" {
+                    log.lock().unwrap().push(format!("BODY {req_body}"));
+                }
                 let (status, body) = match (method, path.split('?').next().unwrap()) {
                     ("POST", "/auth/login") if req_body.contains("mfa@x") => (
                         200,
@@ -189,6 +192,19 @@ async fn mock_http(log: Log) -> String {
                         {"id":"99","type":0,"name":"not a thread"}
                     ],"members":[],"has_more":false}),
                     ),
+                    ("GET", "/channels/30/threads/archived/public") => (
+                        200,
+                        json!({"threads": [
+                            {"id":"33","type":11,"name":"Old shader question","parent_id":"30","owner_id":"8",
+                             "thread_metadata":{"archived":true,"locked":false}},
+                            {"id":"98","type":0,"name":"not a thread"}
+                        ],"members":[],"has_more":false}),
+                    ),
+                    ("POST", "/channels/30/threads") => (
+                        200,
+                        json!({"id":"40","type":11,"name":"New shader question","parent_id":"30","owner_id":"1",
+                               "thread_metadata":{"archived":false,"locked":false}}),
+                    ),
                     ("GET", "/channels/31/messages") => (
                         200,
                         json!([msg("31", "31", "starter"), msg("32", "31", "reply")]),
@@ -253,6 +269,7 @@ async fn mock_http(log: Log) -> String {
                         (200, json!({"token": "mock-ack-token"}))
                     }
                     ("POST", "/channels/20/messages") => (200, msg("13", "20", "sent")),
+                    ("POST", "/channels/31/messages") => (200, msg("34", "31", "thread reply")),
                     ("PATCH", "/channels/20/messages/11") => (200, {
                         let mut m = msg("11", "20", "first (edited)");
                         m["edited_timestamp"] = json!("2026-12-20T06:00:00.000000+00:00");
@@ -716,6 +733,33 @@ fn full_session_login_history_send_live_and_resume() {
         && threads[0].id == "31" && threads[0].thread_metadata.as_ref().is_some_and(|m| m.locked))
     );
 
+    h.cmds
+        .send(Cmd::ArchivedThreads {
+            channel: "30".into(),
+        })
+        .unwrap();
+    let seen = recv_until(&h, |e| matches!(e, Event::ArchivedThreads { .. }));
+    assert!(matches!(
+        seen.last(),
+        Some(Event::ArchivedThreads { channel, threads })
+            if channel == "30" && threads.len() == 1 && threads[0].id == "33"
+                && threads[0].thread_metadata.as_ref().is_some_and(|m| m.archived)
+    ));
+
+    h.cmds
+        .send(Cmd::CreateForumPost {
+            forum: "30".into(),
+            title: "New shader question".into(),
+            content: "Why does this shader fail?".into(),
+        })
+        .unwrap();
+    let seen = recv_until(&h, |e| matches!(e, Event::ForumPostCreated { .. }));
+    assert!(matches!(
+        seen.last(),
+        Some(Event::ForumPostCreated { forum, thread })
+            if forum == "30" && thread.id == "40" && thread.parent_id.as_deref() == Some("30")
+    ));
+
     // Thread IDs use the ordinary message-history endpoint.
     h.cmds.send(Cmd::OpenChannel("31".into())).unwrap();
     let seen = recv_until(
@@ -725,6 +769,21 @@ fn full_session_login_history_send_live_and_resume() {
     assert!(
         matches!(seen.last(), Some(Event::History { messages, .. }) if messages.iter().map(|m| m.channel_id.as_str()).all(|c| c == "31") && messages.len() == 2)
     );
+    h.cmds
+        .send(Cmd::Send {
+            channel: "31".into(),
+            content: "thread reply".into(),
+            nonce: "thread-reply".into(),
+            reply_to: Some("32".into()),
+            files: vec![],
+            max_file_bytes: 8 * 1024 * 1024,
+            max_total_bytes: 25 * 1024 * 1024,
+        })
+        .unwrap();
+    assert!(matches!(
+        recv_until(&h, |event| matches!(event, Event::Sent { nonce, .. } if nonce == "thread-reply")).last(),
+        Some(Event::Sent { message, .. }) if message.channel_id == "31"
+    ));
 
     // History arrives oldest first.
     h.cmds.send(Cmd::OpenChannel("20".into())).unwrap();
@@ -858,8 +917,35 @@ fn full_session_login_history_send_live_and_resume() {
     );
     assert!(
         http.iter()
+            .any(|l| l.starts_with("POST /channels/31/messages")),
+        "thread reply uses its thread channel: {http:?}"
+    );
+    assert!(
+        http.iter().any(|l| l.starts_with("BODY")
+            && l.contains("message_reference")
+            && l.contains("\"message_id\":\"32\"")),
+        "thread reply references the prior message: {http:?}"
+    );
+    assert!(
+        http.iter()
             .any(|l| l.starts_with("GET /channels/30/threads/active")),
         "active forum threads fetched: {http:?}"
+    );
+    assert!(
+        http.iter()
+            .any(|l| l.starts_with("GET /channels/30/threads/archived/public?limit=100")),
+        "public archived threads fetched: {http:?}"
+    );
+    assert!(
+        http.iter()
+            .any(|l| l.starts_with("POST /channels/30/threads")),
+        "forum post created: {http:?}"
+    );
+    assert!(
+        http.iter().any(|l| l.starts_with("BODY")
+            && l.contains("New shader question")
+            && l.contains("Why does this shader fail?")),
+        "forum create carries the title and starter message: {http:?}"
     );
     assert!(
         http.iter()

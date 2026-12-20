@@ -277,6 +277,72 @@ impl Api {
             .collect())
     }
 
+    /// Public archived threads under a forum or text channel. Discord caps this endpoint at 100
+    /// entries; archived posts remain readable but cannot accept replies.
+    pub async fn archived_threads(&self, channel: &str) -> Result<Vec<Channel>, ApiError> {
+        let response: ActiveThreadResponse = self
+            .get(&format!(
+                "/channels/{channel}/threads/archived/public?limit=100"
+            ))
+            .await?;
+        Ok(response
+            .threads
+            .into_iter()
+            .filter(Channel::is_thread)
+            .map(|mut thread| {
+                thread
+                    .thread_metadata
+                    .get_or_insert_with(Default::default)
+                    .archived = true;
+                thread
+            })
+            .collect())
+    }
+
+    /// Creates a text-only post in a forum. This request is deliberately not retried after a
+    /// 429: the non-idempotent create may already have succeeded, so retrying could duplicate it.
+    pub async fn create_forum_post(
+        &self,
+        forum: &str,
+        title: &str,
+        content: &str,
+    ) -> Result<Channel, ApiError> {
+        let url = format!("{}/channels/{forum}/threads", self.base);
+        let payload = serde_json::json!({
+            "name": title,
+            "message": { "content": content },
+        });
+        let response = self
+            .http
+            .post(url)
+            .header("Authorization", &self.token)
+            .json(&payload)
+            .send()
+            .await
+            .map_err(|e| ApiError::Net(e.to_string()))?;
+        let status = response.status().as_u16();
+        let body = response
+            .text()
+            .await
+            .map_err(|e| ApiError::Net(e.to_string()))?;
+        match status {
+            200..=299 => {
+                let mut thread: Channel = serde_json::from_str(&body)
+                    .map_err(|e| ApiError::Net(format!("decode created forum post: {e}")))?;
+                if thread.id.is_empty() || !thread.is_thread() {
+                    return Err(ApiError::Net(
+                        "forum post response did not contain a thread".into(),
+                    ));
+                }
+                thread.parent_id.get_or_insert_with(|| forum.to_owned());
+                thread.name.get_or_insert_with(|| title.to_owned());
+                Ok(thread)
+            }
+            401 => Err(ApiError::Unauthorized),
+            _ => Err(ApiError::Http(status, body.chars().take(200).collect())),
+        }
+    }
+
     pub async fn dm_channels(&self) -> Result<Vec<Channel>, ApiError> {
         let mut chans: Vec<Channel> = self.get("/users/@me/channels").await?;
         // Most recently active first; channels with no messages fall back to their creation time.

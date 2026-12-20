@@ -28,5 +28,6 @@ Status of the text-chat feature set. Each item ships as its own commit with test
 | 21 | Threads and forum channels | done (mock-verified): active forum posts, read-only thread history, and live thread lifecycle updates |
 | 22 | Animated GIF attachments and embed images | done: GIF-preserving media proxy URLs, Rune animation playback with a 300-frame/size budget, and first-frame fallback |
 | 23 | Live DM channel updates and activity sorting | done (mock-verified): DM/group-DM create/delete events update the sidebar; newer messages advance and sort the channel by activity |
+| 24 | Archived threads, replies, and forum-post creation | done (mock-verified): public archives from forum/text channels, replies in active unlocked threads, text-only forum posts, and starter-author precedence |
 
-Remaining follow-up: archived-thread browsing, thread replies, forum-post creation, DM search, and the #13 verification checklist. Moderation, voice and video remain out of scope (voice needs voice gateway, UDP, Opus, E2EE).
+Remaining follow-up: DM search and the #13 verification checklist. Private archived-thread browsing, moderation, voice and video remain out of scope (voice needs voice gateway, UDP, Opus, E2EE).
