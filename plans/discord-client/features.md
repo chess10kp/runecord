@@ -18,5 +18,8 @@ Status of the text-chat feature set. Each item ships as its own commit with test
 | 11 | File upload (composer attach, multipart send, previews, size limits) | done |
 | 12 | #8 Real unread state seeded from READY, advanced by messages and acknowledged after history loads | done |
 | 13 | Unicode emoji reaction verification and picker | done: mock-verified unicode add/remove and targeted searchable picker for unicode, guild custom emoji, and DM-visible custom emoji |
+| 14 | Hover-only message actions | done: reply/edit/delete reveal on hover or keyboard focus; reserved action space; delete confirmation retained |
+| 15 | Narrow message column / Rune layout | done: message width capped, code/prose wrap anywhere, navigation compacts and members hide below breakpoint |
+| 16 | Syntax highlighting in fenced code | done: Rust, Python, JavaScript/TypeScript and JSON token colors; unknown and oversized blocks stay plain |
 
 Later / out of scope for now: threads and forums, search, pins, friends and DM creation, profiles, voice and video (needs voice gateway, UDP, Opus, E2EE).

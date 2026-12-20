@@ -1485,7 +1485,7 @@ fn notification_banner(s: &State, p: &Pal) -> Option<El> {
     )
 }
 
-fn rail_view(s: &State, p: &Pal) -> El {
+fn rail_view(s: &State, p: &Pal, width: f32) -> El {
     let btn = |id: String, label: &str, selected: bool, unread: bool, mention: bool| {
         let key = format!("guild-{id}");
         let initial = if id == DMS { "DM".to_owned() } else { initials(label) };
@@ -1503,7 +1503,7 @@ fn rail_view(s: &State, p: &Pal) -> El {
                 .child(text(initial).font(style(if is_dm { 16.0 } else { 18.0 }, 600.0)).color(if selected { Color::WHITE } else { p.text }))
                 .on_press(move |s: &mut State| s.open_guild(&picked)))
     };
-    let mut rail = col().w(sc(crate::config::get().rail_width)).h_full().py(sc(12.0)).gap(sc(8.0)).fill(p.rail).scroll(ScrollSpec::default());
+    let mut rail = col().w(width).h_full().py(sc(12.0)).gap(sc(8.0)).fill(p.rail).scroll(ScrollSpec::default());
     let dm_mention = s.dms.iter().any(|c| s.mention_unread.contains(&c.id));
     rail = rail.child(btn(DMS.into(), "Direct Messages", s.guild.as_deref() == Some(DMS), s.dms_unread(), dm_mention));
     rail = rail.child(row().w_full().center().child(el().w(sc(32.0)).h(sc(2.0)).radius(sc(1.0)).fill(p.hover)));
@@ -1515,7 +1515,7 @@ fn rail_view(s: &State, p: &Pal) -> El {
     rail
 }
 
-fn sidebar_view(s: &State, p: &Pal) -> El {
+fn sidebar_view(s: &State, p: &Pal, width: f32) -> El {
     let (heading, chans): (String, &[Channel]) = match s.guild.as_deref() {
         Some(DMS) | None => ("Direct Messages".into(), &s.dms[..]),
         Some(id) => (
@@ -1571,7 +1571,7 @@ fn sidebar_view(s: &State, p: &Pal) -> El {
         .child(row().w_full().px(sc(8.0)).pb(sc(8.0))
             .child(el().key("panel-logout").role("button").label("Log out").grow(1.0).h(sc(28.0)).center().radius(sc(4.0)).fill(p.danger.alpha(0.18)).hover(p.danger.alpha(0.3))
                 .child(text("Log out").font(style(13.0, 600.0)).color(p.danger)).on_press(|s: &mut State| s.logout())));
-    col().w(sc(crate::config::get().sidebar_width)).h_full().fill(p.side)
+    col().w(width).h_full().fill(p.side)
         .child(row().w_full().h(sc(48.0)).px(sc(16.0)).center_y().child(text(heading).font(style(16.0, 700.0)).color(p.text)))
         .child(divider(p.edge))
         .child(col().w_full().grow(1.0).shrink().scroll(ScrollSpec::default()).child(list))
@@ -1581,6 +1581,18 @@ fn sidebar_view(s: &State, p: &Pal) -> El {
 fn cfg_code_size() -> f32 {
     let cfg = crate::config::get();
     (cfg.font_size - 1.0).max(10.0) * cfg.scale
+}
+
+fn code_color(kind: markdown::CodeKind, p: &Pal) -> Color {
+    match kind {
+        markdown::CodeKind::Keyword => p.blurple,
+        markdown::CodeKind::String => p.green,
+        markdown::CodeKind::Number => p.danger,
+        markdown::CodeKind::Comment => p.muted,
+        markdown::CodeKind::Function => p.link,
+        markdown::CodeKind::Type => p.blurple_hover,
+        markdown::CodeKind::Punctuation => p.muted,
+    }
 }
 
 /// Discord markdown as styled, link-aware text.
@@ -1621,7 +1633,7 @@ fn markdown_el(s: &State, src: &str, mentions: &[User], p: &Pal) -> El {
         }
         spans.push(sp);
     }
-    let mut t = rich(shown, spans).font(body_style()).color(p.body).w_full();
+    let mut t = rich(shown, spans).font(body_style()).color(p.body).w_full().wrap_anywhere();
     for r in runs.iter().filter(|r| r.emoji.is_some()) {
         let emoji = r.emoji.as_ref().expect("filtered emoji run");
         if let Some(img) = emoji.image_url().and_then(|url| s.images.get(&url)) {
@@ -1707,13 +1719,21 @@ fn message_body(s: &State, m: &Message, p: &Pal) -> El {
         let src = match block {
             markdown::Block::Code { lang, body: code } => {
                 let mut card = col().w_full().gap(sc(4.0)).padding(sc(10.0)).radius(sc(6.0)).fill(p.rail).border(1.0, p.hover);
-                if let Some(l) = lang {
-                    card = card.child(text(l).font(style(11.0, 600.0)).color(p.muted));
+                if let Some(l) = lang.as_ref() {
+                    card = card.child(text(l.clone()).font(style(11.0, 600.0)).color(p.muted));
                 }
                 let mut code_style = style(cfg_code_size(), 400.0);
                 code_style.line_height = code_style.size * 1.4;
-                let len = code.len();
-                body = body.child(card.child(rich(code, vec![Span::new(0, len).mono()]).font(code_style).color(p.body).w_full()));
+                let mut spans = Vec::new();
+                if !code.is_empty() {
+                    spans.push(Span::new(0, code.len()).mono());
+                }
+                spans.extend(markdown::highlight_code(lang.as_deref(), &code)
+                    .into_iter()
+                    .map(|run| Span::new(run.start, run.end).color(code_color(run.kind, p))));
+                body = body.child(card.child(
+                    rich(code, spans).font(code_style).color(p.body).w_full().wrap_anywhere(),
+                ));
                 continue;
             }
             markdown::Block::Text(t) if t.is_empty() => continue,
@@ -1834,8 +1854,9 @@ fn actions(s: &State, m: &Message, p: &Pal) -> Option<El> {
         return None;
     }
     let id_r = m.id.clone();
-    let mut r = row().gap(sc(4.0)).center_y().child(
-        el().key(format!("reply-{}", m.id)).role("button").label("Reply").h(sc(24.0)).px(sc(6.0)).center().radius(sc(4.0)).hover(p.selected)
+    let armed = s.confirm_delete.as_deref() == Some(m.id.as_str());
+    let mut r = row().gap(sc(4.0)).center_y().group_opacity(if armed { 1.0 } else { 0.0 }, 1.0).child(
+        el().key(format!("reply-{}", m.id)).role("button").label("Reply").focusable(true).h(sc(24.0)).px(sc(6.0)).center().radius(sc(4.0)).hover(p.selected)
             .child(text("↩").font(style(15.0, 500.0)).color(p.muted))
             .on_press(move |s: &mut State, tx: &mut Tx| s.start_reply(&id_r, tx)),
     );
@@ -1845,12 +1866,11 @@ fn actions(s: &State, m: &Message, p: &Pal) -> Option<El> {
         .on_press(move |s: &mut State, tx: &mut Tx| s.toggle_emoji_picker(&picker_id, tx)));
     if s.is_mine(m) {
         let (id_e, id_d) = (m.id.clone(), m.id.clone());
-        let armed = s.confirm_delete.as_deref() == Some(m.id.as_str());
         r = r
-            .child(el().key(format!("edit-{}", m.id)).role("button").label("Edit message").h(sc(24.0)).px(sc(6.0)).center().radius(sc(4.0)).hover(p.selected)
+            .child(el().key(format!("edit-{}", m.id)).role("button").label("Edit message").focusable(true).h(sc(24.0)).px(sc(6.0)).center().radius(sc(4.0)).hover(p.selected)
                 .child(text("✎").font(style(15.0, 500.0)).color(p.muted))
                 .on_press(move |s: &mut State, tx: &mut Tx| s.start_edit(&id_e, tx)))
-            .child(el().key(format!("del-{}", m.id)).role("button").label("Delete message").h(sc(24.0)).px(sc(6.0)).center().radius(sc(4.0))
+            .child(el().key(format!("del-{}", m.id)).role("button").label("Delete message").focusable(true).h(sc(24.0)).px(sc(6.0)).center().radius(sc(4.0))
                 .fill(if armed { p.danger.alpha(0.2) } else { Color::TRANSPARENT }).hover(p.danger.alpha(0.2))
                 .child(text(if armed { "Sure?" } else { "✕" }).font(style(if armed { 12.0 } else { 14.0 }, 600.0)).color(p.danger))
                 .on_press(move |s: &mut State| s.delete_message(&id_d)));
@@ -1910,13 +1930,13 @@ fn messages_view(s: &State, p: &Pal) -> El {
             .child(text(m.clock()).font(style(12.0, 400.0)).color(p.muted));
         let line = if first {
             msgs = msgs.child(el().h(sc(cfg.message_spacing)));
-            let mut r = row().key(format!("msg-{}", m.id)).w_full().gap(sc(16.0)).px(sc(16.0)).py(sc(2.0)).hover(p.hover.alpha(0.5));
+            let mut r = row().key(format!("msg-{}", m.id)).w_full().gap(sc(16.0)).px(sc(16.0)).py(sc(2.0)).hover(p.hover.alpha(0.5)).hover_group();
             if !cfg.compact {
                 r = r.child(avatar(m.author.display(), &m.author.id, cfg.avatar_size, s.avatar_image(&m.author), p));
             }
             r.child(col().grow(1.0).shrink().gap(sc(2.0)).children(reply_preview(m, p)).child(name_row).child(body)).children(actions(s, m, p))
         } else {
-            let mut r = row().key(format!("msg-{}", m.id)).w_full().gap(sc(16.0)).px(sc(16.0)).py(sc(1.0)).hover(p.hover.alpha(0.5));
+            let mut r = row().key(format!("msg-{}", m.id)).w_full().gap(sc(16.0)).px(sc(16.0)).py(sc(1.0)).hover(p.hover.alpha(0.5)).hover_group();
             if !cfg.compact {
                 r = r.child(el().w(sc(gutter)));
             }
@@ -1925,7 +1945,8 @@ fn messages_view(s: &State, p: &Pal) -> El {
         msgs = msgs.child(line);
     }
     col().key("messages").w_full().grow(1.0).shrink()
-        .scroll(ScrollSpec { stick_bottom: true }).scroll_edge_fade(16.0).child(msgs)
+        .scroll(ScrollSpec { stick_bottom: true }).scroll_edge_fade(16.0)
+        .child(row().w_full().justify_center().child(msgs.w_full().max_w(sc(960.0))))
 }
 
 /// First line of the channel topic, shortened.
@@ -1973,7 +1994,27 @@ fn composer_attachments(s: &State, p: &Pal) -> Option<El> {
     Some(list)
 }
 
-fn main_view(s: &State, dark: bool) -> El {
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct ResponsiveLayout {
+    rail_width: f32,
+    sidebar_width: f32,
+    members_available: bool,
+    members_visible: bool,
+}
+
+fn responsive_layout(width: f32, cfg: &Config) -> ResponsiveLayout {
+    let scale = cfg.scale;
+    let narrow = width < 900.0 * scale;
+    let compact = width < 680.0 * scale;
+    ResponsiveLayout {
+        rail_width: (if compact { 52.0 } else { cfg.rail_width }) * scale,
+        sidebar_width: (if compact { 160.0 } else if narrow { 200.0 } else { cfg.sidebar_width }) * scale,
+        members_available: !narrow,
+        members_visible: !narrow && cfg.show_members,
+    }
+}
+
+fn main_view(s: &State, dark: bool, layout: ResponsiveLayout) -> El {
     let p = pal(dark);
     let cur = s.current_channel();
     let title = cur.map(|c| c.title());
@@ -1984,12 +2025,14 @@ fn main_view(s: &State, dark: bool) -> El {
     }
     head = head
         .child(text(title.clone().unwrap_or_else(|| "runecord".into())).font(style(16.0, 700.0)).color(p.text))
-        .child(text(topic_line(cur)).font(style(13.0, 400.0)).color(p.muted).grow(1.0))
-        .child(el().key("members-toggle").role("button").label("Toggle members").h(sc(28.0)).px(sc(10.0)).center().radius(sc(4.0)).hover(p.hover)
+        .child(text(topic_line(cur)).font(style(13.0, 400.0)).color(p.muted).grow(1.0));
+    if layout.members_available {
+        head = head.child(el().key("members-toggle").role("button").label("Toggle members").h(sc(28.0)).px(sc(10.0)).center().radius(sc(4.0)).hover(p.hover)
             .child(text("Members").font(style(13.0, 600.0)).color(p.muted))
-            .on_press(|s: &mut State| tweak(s, |c| c.show_members = !c.show_members)))
-        .child(row().gap(sc(6.0)).center_y().child(status_dot(s.online, &p))
-            .child(text(if s.online { "Online" } else { "Offline" }).font(style(13.0, 500.0)).color(p.muted)));
+            .on_press(|s: &mut State| tweak(s, |c| c.show_members = !c.show_members)));
+    }
+    head = head.child(row().gap(sc(6.0)).center_y().child(status_dot(s.online, &p))
+        .child(text(if s.online { "Online" } else { "Offline" }).font(style(13.0, 500.0)).color(p.muted)));
 
     let mut main = col().grow(1.0).shrink().h_full().fill(p.chat).child(head).child(divider(p.edge));
     if title.is_none() {
@@ -2054,9 +2097,14 @@ fn main_view(s: &State, dark: bool) -> El {
     footer = footer.child(bar).child(el().h(sc(20.0)).px(sc(4.0)).center_y().child(text(s.typing_line()).font(style(12.0, 600.0)).color(p.muted)));
     main = main.child(footer);
 
-    row().w_full().h_full().fill(p.chat)
-        .child(rail_view(s, &p)).child(sidebar_view(s, &p)).child(divider_v(p.edge)).child(main)
-        .children(members_view(s, &p).map(|m| [divider_v(p.edge), m]).into_iter().flatten())
+    let mut root = row().key("app-root").w_full().h_full().fill(p.chat)
+        .child(rail_view(s, &p, layout.rail_width)).child(sidebar_view(s, &p, layout.sidebar_width)).child(divider_v(p.edge)).child(main);
+    if layout.members_visible
+        && let Some(members) = members_view(s, &p, sc(240.0))
+    {
+        root = root.child(divider_v(p.edge)).child(members);
+    }
+    root
 }
 
 fn switcher_view(s: &State, dark: bool) -> El {
@@ -2095,10 +2143,13 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         crate::config::Mode::Dark => true,
         crate::config::Mode::Light => false,
     };
+    let cfg = crate::config::get();
+    let width = cx.layout_size("app-root").map_or(1040.0, |[width, _]| width);
+    let layout = responsive_layout(width, &cfg);
     match s.screen {
         Screen::Login => login_view(s, dark),
-        Screen::Main if s.switcher.is_some() => el().w_full().h_full().child(main_view(s, dark)).child(switcher_view(s, dark)),
-        Screen::Main => main_view(s, dark),
+        Screen::Main if s.switcher.is_some() => el().w_full().h_full().child(main_view(s, dark, layout)).child(switcher_view(s, dark)),
+        Screen::Main => main_view(s, dark, layout),
         Screen::Settings => settings_view(s, dark),
     }
 }
@@ -2114,7 +2165,7 @@ fn status_color(status: &str, p: &Pal) -> Color {
 }
 
 /// The online-members panel: group headers and members, stopping at the offline group.
-fn members_view(s: &State, p: &Pal) -> Option<El> {
+fn members_view(s: &State, p: &Pal, width: f32) -> Option<El> {
     let guild = s.guild.as_deref().filter(|g| *g != DMS)?;
     if !crate::config::get().show_members {
         return None;
@@ -2142,7 +2193,7 @@ fn members_view(s: &State, p: &Pal) -> Option<El> {
             }
         }
     }
-    Some(col().w(sc(240.0)).h_full().fill(p.side)
+    Some(col().w(width).h_full().fill(p.side)
         .child(row().w_full().h(sc(48.0)).px(sc(16.0)).center_y().child(text("Members").font(style(16.0, 700.0)).color(p.text)))
         .child(divider(p.edge))
         .child(col().w_full().grow(1.0).shrink().scroll(ScrollSpec::default()).child(list)))
@@ -2436,6 +2487,35 @@ fn scene_emoji_target(s: &mut State) -> Message {
     target
 }
 
+fn scene_code(s: &mut State) {
+    scene_main(s);
+    let list = s.messages.get_mut("20").expect("scene messages");
+    list.retain(|m| m.id == "14");
+    let code = list.first_mut().expect("code scene message");
+    let long = "x".repeat(120);
+    code.content = format!("Syntax samples:\n```rust\nfn main() {{ let answer: i32 = 42; println!(\"answer={{answer}}\"); }}\nlet payload = \"{long}\";\n```\n```python\ndef greet(name): return f\"hello, {{name}}\"\n```\n```unknown\nplain fallback: no lexer is selected\n```\nA long unbroken token: {long}");
+    s.replying = None;
+}
+
+fn scene_narrow(s: &mut State) {
+    scene_code(s);
+    crate::config::set(Config { show_members: true, ..Config::default() });
+}
+
+fn scene_normal(s: &mut State) {
+    scene_main(s);
+    crate::config::set(Config::default());
+}
+
+fn scene_hover_actions(s: &mut State) {
+    scene_main(s);
+    s.replying = None;
+    if let Some(message) = s.messages.get_mut("20").and_then(|list| list.iter_mut().find(|m| m.id == "15")) {
+        message.attachments.clear();
+    }
+    rune::scene_hover("msg-15");
+}
+
 fn scene_switcher(s: &mut State) {
     scene_main(s);
     s.dms = vec![Channel { id: "7".into(), kind: 1, recipients: vec![demo_user("9", "Bob")], ..Default::default() }];
@@ -2537,6 +2617,10 @@ pub fn spec() -> AppSpec<State> {
             ("emoji", scene_emoji),
             ("emoji-empty", scene_emoji_empty),
             ("emoji-error", scene_emoji_error),
+            ("code", scene_code),
+            ("narrow", scene_narrow),
+            ("normal", scene_normal),
+            ("hover-actions", scene_hover_actions),
         ],
         setup: Some(|s: &mut State, waker| {
             // RUNECORD_API / RUNECORD_GATEWAY point the app at a test server (see examples/mock_discord.rs);
@@ -2576,6 +2660,23 @@ mod tests {
             id: "1".into(), channel_id: channel.into(), content: "x".into(), author: demo_user(author, "X"),
             timestamp: "2026-12-20T05:59:03.000000+00:00".into(), attachments: vec![], mentions: vec![], ..Default::default()
         }
+    }
+
+    #[test]
+    fn responsive_layout_compacts_navigation_before_chat_collapses() {
+        let cfg = Config::default();
+        assert_eq!(responsive_layout(1040.0, &cfg), ResponsiveLayout {
+            rail_width: 72.0, sidebar_width: 240.0, members_available: true, members_visible: true,
+        });
+        assert_eq!(responsive_layout(800.0, &cfg), ResponsiveLayout {
+            rail_width: 72.0, sidebar_width: 200.0, members_available: false, members_visible: false,
+        });
+        assert_eq!(responsive_layout(640.0, &cfg), ResponsiveLayout {
+            rail_width: 52.0, sidebar_width: 160.0, members_available: false, members_visible: false,
+        });
+        let no_members = Config { show_members: false, ..cfg };
+        let wide_without_members = responsive_layout(1040.0, &no_members);
+        assert!(wide_without_members.members_available && !wide_without_members.members_visible);
     }
 
     #[test]
