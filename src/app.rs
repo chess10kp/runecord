@@ -1229,19 +1229,19 @@ fn actions(s: &State, m: &Message, p: &Pal) -> Option<El> {
         return None;
     }
     let id_r = m.id.clone();
-    let mut r = row().gap(sc(4.0)).center_y().child(
-        el().key(format!("reply-{}", m.id)).role("button").label("Reply").h(sc(24.0)).px(sc(6.0)).center().radius(sc(4.0)).hover(p.selected)
+    let armed = s.confirm_delete.as_deref() == Some(m.id.as_str());
+    let mut r = row().gap(sc(4.0)).center_y().group_opacity(if armed { 1.0 } else { 0.0 }, 1.0).child(
+        el().key(format!("reply-{}", m.id)).role("button").label("Reply").focusable(true).h(sc(24.0)).px(sc(6.0)).center().radius(sc(4.0)).hover(p.selected)
             .child(text("↩").font(style(15.0, 500.0)).color(p.muted))
             .on_press(move |s: &mut State, tx: &mut Tx| s.start_reply(&id_r, tx)),
     );
     if s.is_mine(m) {
         let (id_e, id_d) = (m.id.clone(), m.id.clone());
-        let armed = s.confirm_delete.as_deref() == Some(m.id.as_str());
         r = r
-            .child(el().key(format!("edit-{}", m.id)).role("button").label("Edit message").h(sc(24.0)).px(sc(6.0)).center().radius(sc(4.0)).hover(p.selected)
+            .child(el().key(format!("edit-{}", m.id)).role("button").label("Edit message").focusable(true).h(sc(24.0)).px(sc(6.0)).center().radius(sc(4.0)).hover(p.selected)
                 .child(text("✎").font(style(15.0, 500.0)).color(p.muted))
                 .on_press(move |s: &mut State, tx: &mut Tx| s.start_edit(&id_e, tx)))
-            .child(el().key(format!("del-{}", m.id)).role("button").label("Delete message").h(sc(24.0)).px(sc(6.0)).center().radius(sc(4.0))
+            .child(el().key(format!("del-{}", m.id)).role("button").label("Delete message").focusable(true).h(sc(24.0)).px(sc(6.0)).center().radius(sc(4.0))
                 .fill(if armed { p.danger.alpha(0.2) } else { Color::TRANSPARENT }).hover(p.danger.alpha(0.2))
                 .child(text(if armed { "Sure?" } else { "✕" }).font(style(if armed { 12.0 } else { 14.0 }, 600.0)).color(p.danger))
                 .on_press(move |s: &mut State| s.delete_message(&id_d)));
@@ -1301,13 +1301,13 @@ fn messages_view(s: &State, p: &Pal) -> El {
             .child(text(m.clock().to_owned()).font(style(12.0, 400.0)).color(p.muted));
         let line = if first {
             msgs = msgs.child(el().h(sc(cfg.message_spacing)));
-            let mut r = row().key(format!("msg-{}", m.id)).w_full().gap(sc(16.0)).px(sc(16.0)).py(sc(2.0)).hover(p.hover.alpha(0.5));
+            let mut r = row().key(format!("msg-{}", m.id)).w_full().gap(sc(16.0)).px(sc(16.0)).py(sc(2.0)).hover(p.hover.alpha(0.5)).hover_group();
             if !cfg.compact {
                 r = r.child(avatar(m.author.display(), &m.author.id, cfg.avatar_size, s.avatar_image(&m.author), p));
             }
             r.child(col().grow(1.0).shrink().gap(sc(2.0)).children(reply_preview(m, p)).child(name_row).child(body)).children(actions(s, m, p))
         } else {
-            let mut r = row().key(format!("msg-{}", m.id)).w_full().gap(sc(16.0)).px(sc(16.0)).py(sc(1.0)).hover(p.hover.alpha(0.5));
+            let mut r = row().key(format!("msg-{}", m.id)).w_full().gap(sc(16.0)).px(sc(16.0)).py(sc(1.0)).hover(p.hover.alpha(0.5)).hover_group();
             if !cfg.compact {
                 r = r.child(el().w(sc(gutter)));
             }
@@ -1713,6 +1713,15 @@ fn scene_code(s: &mut State) {
     s.replying = None;
 }
 
+fn scene_hover_actions(s: &mut State) {
+    scene_main(s);
+    s.replying = None;
+    if let Some(message) = s.messages.get_mut("20").and_then(|list| list.iter_mut().find(|m| m.id == "15")) {
+        message.attachments.clear();
+    }
+    rune::scene_hover("msg-15");
+}
+
 fn scene_switcher(s: &mut State) {
     scene_main(s);
     s.dms = vec![Channel { id: "7".into(), kind: 1, recipients: vec![demo_user("9", "Bob")], ..Default::default() }];
@@ -1742,6 +1751,7 @@ pub fn spec() -> AppSpec<State> {
             ("switcher", scene_switcher),
             ("embed", scene_embed),
             ("code", scene_code),
+            ("hover-actions", scene_hover_actions),
         ],
         setup: Some(|s: &mut State, waker| {
             // RUNECORD_API / RUNECORD_GATEWAY point the app at a test server (see examples/mock_discord.rs);
