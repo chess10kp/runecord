@@ -82,7 +82,7 @@ async fn mock_http(log: Log) -> String {
                     ("GET", "/users/@me") if auth == "good-token" => (200, json!({"id": "1", "username": "ann", "global_name": "Ann"})),
                     ("GET", "/users/@me") => (401, json!({"message": "401: Unauthorized"})),
                     ("GET", "/users/@me/guilds") => (200, json!([{"id": "100", "name": "Rune Club"}])),
-                    ("GET", "/users/@me/channels") => (200, json!([{"id": "7", "type": 1, "recipients": [{"id": "2", "username": "bob"}]}])),
+                    ("GET", "/users/@me/channels") => (200, json!([{"id": "7", "type": 1, "last_message_id": "15", "recipients": [{"id": "2", "username": "bob"}]}])),
                     ("GET", "/guilds/100/channels") => (200, json!([
                         {"id": "21", "type": 2, "name": "voice", "position": 0},
                         {"id": "22", "type": 0, "name": "random", "position": 2},
@@ -97,6 +97,7 @@ async fn mock_http(log: Log) -> String {
                     uploaded["attachments"] = json!([{"id":"55","filename":"preview.png","url":"https://cdn.discordapp.com/attachments/20/55/preview.png","content_type":"image/png","width":8,"height":6}]);
                     (200, uploaded)
                 }
+                    ("POST", "/channels/20/messages/12/ack") => (200, json!({"token": "mock-ack-token"})),
                 ("POST", "/channels/20/messages") => (200, msg("13", "20", "sent")),
                 ("PATCH", "/channels/20/messages/11") => (200, {
                     let mut m = msg("11", "20", "first (edited)");
@@ -150,7 +151,14 @@ async fn mock_gateway(log: Log) -> String {
             log.lock().unwrap().push(format!("conn{conn} op{} {}", first["op"], first["d"]));
             log.lock().unwrap().push(format!("conn{conn} ua={}", ua.lock().unwrap().clone()));
             if conn == 0 {
-                let ready = json!({"op": 0, "t": "READY", "s": 1, "d": {"session_id": "sess", "resume_gateway_url": format!("ws://127.0.0.1:{port}")}});
+                let ready = json!({"op": 0, "t": "READY", "s": 1, "d": {
+                    "session_id": "sess", "resume_gateway_url": format!("ws://127.0.0.1:{port}"),
+                    "private_channels": [{"id": "7", "type": 1, "last_message_id": "15"}],
+                    "read_state": {"version": 5, "entries": [
+                        {"id": "7", "last_message_id": "14", "mention_count": 1},
+                        {"id": "20", "last_read_id": "11", "mention_count": 0}
+                    ]}
+                }});
                 zsend(&mut ws, &mut comp, ready).await;
                 let mut live = msg("14", "20", "live");
                 live["author"] = json!({"id": "2", "username": "bob", "global_name": "Bob"});
@@ -290,6 +298,9 @@ fn full_session_login_history_send_live_and_resume() {
     assert!(seen.iter().any(|e| matches!(e, Event::LoggedIn { user, token } if user.display() == "Ann" && token == "good-token")));
     assert!(seen.iter().any(|e| matches!(e, Event::Guilds(g) if g[0].name == "Rune Club")));
     assert!(seen.iter().any(|e| matches!(e, Event::Dms(d) if d[0].title() == "bob")));
+    let ready = seen.iter().find(|e| matches!(e, Event::Ready { .. })).cloned().unwrap_or_else(|| recv_until(&h, |e| matches!(e, Event::Ready { .. })).pop().unwrap());
+    assert!(matches!(ready, Event::Ready { private_channels, read_states }
+        if private_channels[0].last_message_id.as_deref() == Some("15") && read_states.iter().any(|r| r.channel_id == "7" && r.mention_count == Some(1))));
 
     // Channels: text and voice (voice is listed but not openable), ordered by position.
     h.cmds.send(Cmd::OpenGuild("100".into())).unwrap();
@@ -306,6 +317,9 @@ fn full_session_login_history_send_live_and_resume() {
     events_seen.extend(seen.iter().cloned());
     let Some(Event::History { messages, .. }) = seen.last() else { unreachable!() };
     assert_eq!(messages.iter().map(|m| m.content.as_str()).collect::<Vec<_>>(), ["first", "second"]);
+
+    h.cmds.send(Cmd::Ack { channel: "20".into(), message: "12".into() }).unwrap();
+    assert!(matches!(recv_until(&h, |e| matches!(e, Event::Acked { .. })).last(), Some(Event::Acked { channel, message }) if channel == "20" && message == "12"));
 
     // Send.
     h.cmds.send(Cmd::Send { channel: "20".into(), content: "hello".into(), nonce: "n1".into(), reply_to: Some("12".into()), files: vec![], max_file_bytes: 8 * 1024 * 1024, max_total_bytes: 25 * 1024 * 1024 }).unwrap();
@@ -336,6 +350,7 @@ fn full_session_login_history_send_live_and_resume() {
     assert!(!http.iter().any(|l| l.starts_with("BADHEADERS")), "{http:?}");
     assert!(http.iter().filter(|l| !l.starts_with("BADHEADERS") && !l.starts_with("BODY") && !l.starts_with("CONTENT_TYPE")).all(|l| l.ends_with("good-token")), "token sent raw as Authorization: {http:?}");
     assert!(http.iter().any(|l| l.starts_with("POST /channels/20/messages")));
+    assert!(http.iter().any(|l| l.starts_with("POST /channels/20/messages/12/ack")));
     assert!(http.iter().any(|l| l.starts_with("BODY") && l.contains("message_reference") && l.contains("\"message_id\":\"12\"")), "reply reference sent: {http:?}");
 }
 

@@ -3,7 +3,7 @@
 
 use crate::api::{Api, ApiError, LoginStep, UploadLimits};
 use crate::gateway::{self, GatewayEvent, GwCmd};
-use crate::model::{Channel, Guild, MemberItem, Message, User};
+use crate::model::{Channel, Guild, MemberItem, Message, ReadState, User};
 use std::sync::Arc;
 use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, Sender, channel};
@@ -45,6 +45,8 @@ pub enum Cmd {
     SendSms { ticket: String },
     OpenGuild(String),
     OpenChannel(String),
+    /// Mark the newest visible message as read after channel history loaded.
+    Ack { channel: String, message: String },
     /// Watch a guild's member list (via one of its channels).
     Members { guild: String, channel: String },
     /// Fetch a page of messages older than `before`.
@@ -81,7 +83,10 @@ pub enum Event {
     Guilds(Vec<Guild>),
     Dms(Vec<Channel>),
     GuildChannels { guild: String, channels: Vec<Channel> },
+    Ready { private_channels: Vec<Channel>, read_states: Vec<ReadState> },
     History { channel: String, messages: Vec<Message> },
+    Acked { channel: String, message: String },
+    AckFailed { channel: String, message: String, error: String },
     /// An older page; `done` means there is nothing earlier.
     Older { channel: String, messages: Vec<Message>, done: bool },
     Message(Message),
@@ -227,6 +232,7 @@ async fn login(api: Api, gateway_url: String, out: Out, gw_cmds: tokio::sync::mp
         while let Some(ev) = gw_rx.recv().await {
             match ev {
                 GatewayEvent::Connected => fwd.send(Event::Online(true)),
+                GatewayEvent::Ready { private_channels, read_states } => fwd.send(Event::Ready { private_channels, read_states }),
                 GatewayEvent::Disconnected(why) => {
                     if std::env::var_os("RUNECORD_DEBUG").is_some() {
                         eprintln!("gateway disconnected: {why}");
@@ -268,6 +274,10 @@ async fn handle(api: Api, cmd: Cmd, out: Out) {
         Cmd::OpenChannel(channel) => match api.messages(&channel, 50).await {
             Ok(messages) => out.send(Event::History { channel, messages }),
             Err(e) => report(&out, e),
+        },
+        Cmd::Ack { channel, message } => match api.ack_message(&channel, &message).await {
+            Ok(()) => out.send(Event::Acked { channel, message }),
+            Err(e) => out.send(Event::AckFailed { channel, message, error: e.to_string() }),
         },
         Cmd::LoadOlder { channel, before } => match api.messages_before(&channel, &before, OLDER_PAGE).await {
             Ok(messages) => {

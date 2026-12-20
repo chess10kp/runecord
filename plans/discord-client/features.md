@@ -16,5 +16,6 @@ Status of the text-chat feature set. Each item ships as its own commit with test
 | 9 | Channel topic in the header | done |
 | 10 | Notifications (issue #7): desktop/in-app alerts, mention/DM-priority unread badges, and local controls | done |
 | 11 | File upload (composer attach, multipart send, previews, size limits) | done |
+| 12 | #8 Real unread state seeded from READY, advanced by messages and acknowledged after history loads | done |
 
 Later / out of scope for now: threads and forums, search, pins, friends and DM creation, profiles, voice and video (needs voice gateway, UDP, Opus, E2EE).

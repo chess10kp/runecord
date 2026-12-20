@@ -3,7 +3,7 @@
 use crate::auth;
 use crate::config::{Config, Mode, NotificationMode};
 use crate::markdown;
-use crate::model::{sidebar_order, Embed, Emoji, Reaction, Channel, Guild, MemberItem, Message, User, snowflake_cmp};
+use crate::model::{sidebar_order, Embed, Emoji, Reaction, Channel, Guild, MemberItem, Message, ReadState, User, snowflake_cmp};
 use crate::worker::{self, Cmd, Event, FileRequest, Handle, UploadFile};
 use rune::TextStyle;
 use rune::{Link, Key, KeyEvent, AppSpec, Color, FileDialogOptions, Image, ImageCache, Span, SurfaceFit, rich, Cx, El, ScrollSpec, SecretInput, TextEdit, Tx, col, el, row, secret_input, text, text_input};
@@ -132,6 +132,16 @@ pub struct State {
     pub notification_mode: NotificationMode,
     /// OS notifications are disabled in reducer tests and headless scenes.
     pub system_notifications: bool,
+    /// Last acknowledged message IDs from READY and successful ack requests.
+    pub read_markers: HashMap<String, String>,
+    /// Newest message IDs known from READY, channel metadata and messages.
+    pub latest_message_ids: HashMap<String, String>,
+    /// READY mention counts, cleared only after acknowledging the newest message.
+    pub mention_counts: HashMap<String, u64>,
+    /// Channels whose initial history request completed (including an empty history).
+    pub history_loaded: HashSet<String>,
+    /// Latest message IDs currently being acknowledged.
+    pub ack_pending: HashMap<String, String>,
     pub members: HashMap<String, Vec<MemberItem>>,
     /// Channels whose full history is loaded.
     pub exhausted: HashSet<String>,
@@ -234,9 +244,14 @@ impl State {
 
     /// Notes a live message in a channel that isn't open, unless it is our own.
     pub fn mark_unread(&mut self, m: &Message) -> bool {
+        self.observe_latest(&m.channel_id, &m.id);
         let mine = self.me.as_ref().is_some_and(|u| u.id == m.author.id);
         let open = self.screen == Screen::Main && self.channel.as_deref() == Some(m.channel_id.as_str());
         if mine || open {
+            return false;
+        }
+        if self.read_markers.get(&m.channel_id).is_some_and(|read| !snowflake_cmp(&m.id, read).is_gt()) {
+            self.reconcile_unread(&m.channel_id);
             return false;
         }
         self.unread.insert(m.channel_id.clone());
@@ -260,6 +275,83 @@ impl State {
         m.guild_id.is_none()
     }
 
+    fn observe_latest(&mut self, channel: &str, message: &str) {
+        let latest = self.latest_message_ids.entry(channel.to_owned()).or_default();
+        if latest.is_empty() || snowflake_cmp(message, latest).is_gt() {
+            *latest = message.to_owned();
+        }
+    }
+
+    fn reconcile_unread(&mut self, channel: &str) {
+        let newer = self.latest_message_ids.get(channel).zip(self.read_markers.get(channel))
+            .is_some_and(|(latest, read)| snowflake_cmp(latest, read).is_gt());
+        let mentioned = self.mention_counts.get(channel).is_some_and(|count| *count > 0);
+        if mentioned || !newer {
+            if mentioned {
+                self.mention_unread.insert(channel.to_owned());
+            } else {
+                self.mention_unread.remove(channel);
+            }
+        }
+        if newer || mentioned {
+            self.unread.insert(channel.to_owned());
+        } else {
+            self.unread.remove(channel);
+        }
+    }
+
+    fn seed_ready(&mut self, private_channels: Vec<Channel>, read_states: Vec<ReadState>) {
+        let mut affected = HashSet::new();
+        for channel in private_channels {
+            if let Some(latest) = channel.last_message_id { self.observe_latest(&channel.id, &latest); }
+            affected.insert(channel.id);
+        }
+        for read in read_states {
+            if read.channel_id.is_empty() { continue; }
+            if let Some(marker) = read.marker() {
+                let current = self.read_markers.entry(read.channel_id.clone()).or_default();
+                if current.is_empty() || snowflake_cmp(marker, current).is_gt() { *current = marker.to_owned(); }
+            }
+            if let Some(count) = read.mention_count { self.mention_counts.insert(read.channel_id.clone(), count); }
+            affected.insert(read.channel_id);
+        }
+        let guild_latest: Vec<(String, String)> = self.channels.values().flatten()
+            .filter_map(|channel| channel.last_message_id.as_ref().map(|latest| (channel.id.clone(), latest.clone())))
+            .collect();
+        for (channel, latest) in guild_latest {
+            self.observe_latest(&channel, &latest);
+            affected.insert(channel);
+        }
+        for id in affected { self.reconcile_unread(&id); }
+    }
+
+    fn observe_channels(&mut self, channels: &[Channel]) {
+        for channel in channels {
+            if let Some(latest) = channel.last_message_id.as_deref() {
+                self.observe_latest(&channel.id, latest);
+                self.reconcile_unread(&channel.id);
+            }
+        }
+    }
+
+    fn channel_unread(&self, id: &str) -> bool {
+        self.unread.contains(id) && self.channel.as_deref() != Some(id)
+    }
+
+    fn request_ack(&mut self, channel: &str) {
+        if self.channel.as_deref() != Some(channel) || !self.history_loaded.contains(channel) { return; }
+        let Some(message) = self.messages.get(channel).and_then(|messages| messages.last()).map(|m| m.id.clone()) else { return; };
+        let mentioned = self.mention_counts.get(channel).is_some_and(|count| *count > 0);
+        if self.read_markers.get(channel).is_some_and(|read| match snowflake_cmp(&message, read) {
+            std::cmp::Ordering::Less => true,
+            std::cmp::Ordering::Equal => !mentioned,
+            std::cmp::Ordering::Greater => false,
+        }) { return; }
+        if self.ack_pending.get(channel).is_some_and(|pending| !snowflake_cmp(&message, pending).is_gt()) { return; }
+        self.ack_pending.insert(channel.to_owned(), message.clone());
+        self.cmd(Cmd::Ack { channel: channel.to_owned(), message });
+    }
+
     pub fn load_older(&mut self) {
         let Some(channel) = self.channel.clone() else { return };
         let Some(before) = self.messages.get(&channel).and_then(|l| l.first()).map(|m| m.id.clone()) else { return };
@@ -271,12 +363,10 @@ impl State {
     }
 
     pub fn dms_unread(&self) -> bool {
-        self.dms.iter().any(|c| self.unread.contains(&c.id))
+        self.dms.iter().any(|c| self.channel_unread(&c.id))
     }
 
     pub fn open_channel(&mut self, id: &str, tx: &mut Tx) {
-        self.unread.remove(id);
-        self.mention_unread.remove(id);
         if self.notification.as_ref().is_some_and(|n| n.channel_id == id) {
             self.notification = None;
         }
@@ -288,6 +378,7 @@ impl State {
             self.cmd(Cmd::Members { guild: g, channel: id.to_owned() });
         }
         self.cmd(Cmd::OpenChannel(id.to_owned()));
+        self.request_ack(id);
         tx.scroll_to_bottom("messages");
     }
 
@@ -649,6 +740,7 @@ impl State {
     }
 
     fn insert_message(&mut self, m: Message) -> bool {
+        self.observe_latest(&m.channel_id, &m.id);
         let list = self.messages.entry(m.channel_id.clone()).or_default();
         if list.iter().any(|x| x.id == m.id) {
             return false;
@@ -701,19 +793,39 @@ impl State {
                 }
             }
             Event::Guilds(g) => self.guilds = g,
-            Event::Dms(c) => self.dms = c,
+            Event::Dms(c) => { self.observe_channels(&c); self.dms = c; }
             Event::GuildChannels { guild, channels } => {
+                self.observe_channels(&channels);
                 self.channels.insert(guild, channels);
             }
+            Event::Ready { private_channels, read_states } => self.seed_ready(private_channels, read_states),
             Event::History { channel, messages } => {
                 let list = self.messages.entry(channel.clone()).or_default();
                 let known: Vec<Message> = std::mem::take(list);
                 for m in messages.into_iter().chain(known) {
                     self.insert_message(m);
                 }
+                self.history_loaded.insert(channel.clone());
                 if self.channel.as_deref() == Some(channel.as_str()) {
+                    self.request_ack(&channel);
                     tx.scroll_to_bottom("messages");
                 }
+            }
+            Event::Acked { channel, message } => {
+                if self.ack_pending.get(&channel).is_some_and(|pending| !snowflake_cmp(pending, &message).is_gt()) {
+                    self.ack_pending.remove(&channel);
+                }
+                let marker = self.read_markers.entry(channel.clone()).or_default();
+                if marker.is_empty() || snowflake_cmp(&message, marker).is_gt() { *marker = message.clone(); }
+                if self.latest_message_ids.get(&channel).is_none_or(|latest| !snowflake_cmp(latest, &message).is_gt()) {
+                    self.mention_counts.insert(channel.clone(), 0);
+                }
+                self.reconcile_unread(&channel);
+                self.request_ack(&channel);
+            }
+            Event::AckFailed { channel, message, error } => {
+                if self.ack_pending.get(&channel).is_some_and(|pending| pending == &message) { self.ack_pending.remove(&channel); }
+                self.notice = Some(format!("Could not mark channel as read: {error}"));
             }
             Event::Older { channel, messages, done } => {
                 self.loading_older = false;
@@ -760,7 +872,7 @@ impl State {
                 let inserted = self.insert_message(m);
                 if inserted && marked_unread && self.notification_mode.includes(is_dm, is_mention) {
                     let notification = IncomingNotification {
-                        channel_id,
+                        channel_id: channel_id.clone(),
                         guild_id,
                         message_id,
                         channel_name,
@@ -774,6 +886,7 @@ impl State {
                     self.notification = Some(notification);
                 }
                 if here {
+                    self.request_ack(&channel_id);
                     tx.scroll_to_bottom("messages");
                 }
             }
@@ -791,6 +904,7 @@ impl State {
                 let here = self.channel.as_deref() == Some(m.channel_id.as_str());
                 self.insert_message(m);
                 if here {
+                    if let Some(channel) = self.channel.clone() { self.request_ack(&channel); }
                     tx.scroll_to_bottom("messages");
                 }
             }
@@ -1282,7 +1396,7 @@ fn rail_view(s: &State, p: &Pal) -> El {
     rail = rail.child(btn(DMS.into(), "Direct Messages", s.guild.as_deref() == Some(DMS), s.dms_unread(), dm_mention));
     rail = rail.child(row().w_full().center().child(el().w(sc(32.0)).h(sc(2.0)).radius(sc(1.0)).fill(p.hover)));
     for g in &s.guilds {
-        let unread = s.channels.get(&g.id).is_some_and(|cs| cs.iter().any(|c| s.unread.contains(&c.id)));
+        let unread = s.channels.get(&g.id).is_some_and(|cs| cs.iter().any(|c| s.channel_unread(&c.id)));
         let mention = s.channels.get(&g.id).is_some_and(|cs| cs.iter().any(|c| s.mention_unread.contains(&c.id)));
         rail = rail.child(btn(g.id.clone(), &g.name, s.guild.as_deref() == Some(g.id.as_str()), unread, mention));
     }
@@ -1327,7 +1441,7 @@ fn sidebar_view(s: &State, p: &Pal) -> El {
             continue;
         }
         let lead = ch.is_dm().then(|| avatar(&ch.title(), &ch.id, 28.0, (ch.recipients.len() == 1).then(|| s.avatar_image(&ch.recipients[0])).flatten(), p));
-        let unread = s.unread.contains(&ch.id);
+        let unread = s.channel_unread(&ch.id);
         let mention = s.mention_unread.contains(&ch.id);
         list = list.child(nav_item(format!("chan-{}", ch.id), ch.title(), !ch.is_dm(), s.channel.as_deref() == Some(ch.id.as_str()), unread, mention, ch.is_dm() && unread, p, lead,
             move |s: &mut State, tx: &mut Tx| s.open_channel(&id, tx)));
@@ -2011,12 +2125,15 @@ fn scene_main(s: &mut State) {
     let mut general = chan("20", "general");
     general.parent_id = Some("10".into());
     general.topic = Some("Talk about anything. Be nice.".into());
+    general.last_message_id = Some("15".into());
     let mut random = chan("22", "random");
     random.parent_id = Some("10".into());
     random.position = 1;
+    random.last_message_id = Some("25".into());
     let mut tell = chan("23", "show-and-tell");
     tell.parent_id = Some("10".into());
     tell.position = 2;
+    tell.last_message_id = Some("27".into());
     s.channels.insert("100".into(), vec![cat, general, random, tell, cat2, voice]);
     s.unread.insert("22".into());
     s.members.insert("100".into(), vec![
@@ -2168,10 +2285,26 @@ fn scene_login_token(s: &mut State) {
     s.login_mode = LoginMode::Token;
 }
 
+/// READY-seeded unread state: one unread guild channel and one unread DM, plus read channels.
+fn scene_unread(s: &mut State) {
+    scene_main(s);
+    s.unread.clear();
+    s.dms = vec![Channel { id: "7".into(), kind: 1, recipients: vec![demo_user("9", "Bob")], last_message_id: Some("205".into()), ..Default::default() }];
+    let private_channels = s.dms.clone();
+    let mut tx = Tx::default();
+    s.apply(Event::Ready { private_channels, read_states: vec![
+        ReadState { channel_id: "20".into(), last_message_id: Some("15".into()), mention_count: Some(0), ..Default::default() },
+        ReadState { channel_id: "22".into(), last_message_id: Some("24".into()), mention_count: Some(0), ..Default::default() },
+        ReadState { channel_id: "23".into(), last_message_id: Some("27".into()), mention_count: Some(0), ..Default::default() },
+        ReadState { channel_id: "7".into(), last_message_id: Some("200".into()), mention_count: Some(0), ..Default::default() },
+    ] }, &mut tx);
+}
+
 pub fn spec() -> AppSpec<State> {
     AppSpec {
         scenes: &[
             ("main", scene_main),
+            ("unread", scene_unread),
             ("login-error", scene_login_error),
             ("login-mfa", scene_login_mfa),
             ("login-token", scene_login_token),
@@ -2471,9 +2604,12 @@ mod tests {
         assert_eq!(s.messages["22"].len(), 2, "the replayed id is not inserted twice");
         assert_eq!(s.notification, Some(first_alert), "the replay does not make a second alert");
 
+        s.history_loaded.insert("22".into());
         s.open_channel("22", &mut tx);
-        assert!(!s.unread.contains("22") && !s.mention_unread.contains("22"));
+        assert!(s.unread.contains("22") && s.mention_unread.contains("22"), "opening waits for read acknowledgement");
         assert!(s.notification.is_none());
+        s.apply(Event::Acked { channel: "22".into(), message: "3".into() }, &mut tx);
+        assert!(!s.unread.contains("22") && !s.mention_unread.contains("22"));
 
         let mut dm = msg("7", "9");
         dm.id = "4".into();
@@ -2504,7 +2640,7 @@ mod tests {
     }
 
     #[test]
-    fn notification_activation_opens_and_clears_the_target_channel() {
+    fn notification_activation_opens_the_target_channel() {
         let mut s = State {
             screen: Screen::Settings,
             guilds: vec![Guild { id: "100".into(), name: "Rune Club".into() }],
@@ -2519,10 +2655,84 @@ mod tests {
         assert_eq!(s.screen, Screen::Main);
         assert_eq!(s.guild.as_deref(), Some("100"));
         assert_eq!(s.channel.as_deref(), Some("22"));
-        assert!(!s.unread.contains("22") && !s.mention_unread.contains("22"));
+        assert!(s.unread.contains("22") && s.mention_unread.contains("22"), "read state waits for history and ack");
 
         s.open_notification("7", None, &mut tx);
         assert_eq!(s.guild.as_deref(), Some(DMS));
         assert_eq!(s.channel.as_deref(), Some("7"));
+    }
+
+    #[test]
+    fn ready_seeds_unread_from_latest_ids_and_mentions() {
+        let channel = |id: &str, latest: &str| Channel { id: id.into(), kind: 0, name: Some(id.into()), last_message_id: Some(latest.into()), ..Default::default() };
+        let dm = Channel { id: "7".into(), kind: 1, last_message_id: Some("205".into()), ..Default::default() };
+        let mut s = State {
+            channel: Some("20".into()), dms: vec![dm.clone()],
+            channels: HashMap::from([("100".into(), vec![channel("20", "15"), channel("22", "25"), channel("23", "27")])]),
+            ..State::default()
+        };
+        let mut tx = Tx::default();
+        s.apply(Event::Ready { private_channels: vec![dm], read_states: vec![
+            ReadState { channel_id: "20".into(), last_message_id: Some("15".into()), mention_count: Some(0), ..Default::default() },
+            ReadState { channel_id: "22".into(), last_message_id: Some("24".into()), mention_count: Some(0), ..Default::default() },
+            ReadState { channel_id: "23".into(), last_message_id: Some("27".into()), mention_count: Some(0), ..Default::default() },
+            ReadState { channel_id: "7".into(), last_message_id: Some("200".into()), mention_count: Some(0), ..Default::default() },
+            ReadState { channel_id: "24".into(), mention_count: Some(2), ..Default::default() },
+        ] }, &mut tx);
+        assert!(!s.channel_unread("20"));
+        assert!(s.channel_unread("22"));
+        assert!(!s.channel_unread("23"));
+        assert!(s.dms_unread());
+        assert!(s.channel_unread("24"));
+        assert_eq!(s.read_markers.get("22").map(String::as_str), Some("24"));
+    }
+
+    #[test]
+    fn opened_channel_waits_for_history_then_acks_only_that_channel() {
+        let (cmds, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let (_ev_tx, events) = std::sync::mpsc::channel();
+        let mut s = State { worker: Some(Handle { cmds, events }), guild: Some(DMS.into()),
+            read_markers: HashMap::from([("20".into(), "1".into())]), mention_counts: HashMap::from([("20".into(), 1)]),
+            unread: HashSet::from(["20".into(), "22".into()]), ..State::default() };
+        let mut tx = Tx::default();
+        s.open_channel("20", &mut tx);
+        assert!(matches!(rx.try_recv(), Ok(Cmd::OpenChannel(id)) if id == "20"));
+        assert!(rx.try_recv().is_err(), "channel selection alone must not ack");
+        assert!(s.unread.contains("20"), "unread remains until ack succeeds");
+        s.apply(Event::History { channel: "20".into(), messages: vec![msg("20", "9")] }, &mut tx);
+        assert!(matches!(rx.try_recv(), Ok(Cmd::Ack { channel, message }) if channel == "20" && message == "1"));
+        s.apply(Event::Acked { channel: "20".into(), message: "1".into() }, &mut tx);
+        assert!(!s.unread.contains("20"));
+        assert!(s.unread.contains("22"), "ack must not clear another channel");
+        assert_eq!(s.read_markers.get("20").map(String::as_str), Some("1"));
+        assert_eq!(s.mention_counts.get("20"), Some(&0));
+    }
+
+    #[test]
+    fn live_message_newer_than_marker_marks_unread_and_failed_ack_keeps_it() {
+        let (cmds, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let (_ev_tx, events) = std::sync::mpsc::channel();
+        let mut s = State { worker: Some(Handle { cmds, events }), me: Some(demo_user("1", "Ann")), channel: Some("20".into()),
+            read_markers: HashMap::from([("22".into(), "10".into())]), ..State::default() };
+        let mut tx = Tx::default();
+        s.apply(Event::Message(Message { id: "9".into(), channel_id: "22".into(), author: demo_user("9", "Bob"), ..Default::default() }), &mut tx);
+        assert!(!s.unread.contains("22"));
+        s.apply(Event::Message(Message { id: "11".into(), channel_id: "22".into(), author: demo_user("9", "Bob"), ..Default::default() }), &mut tx);
+        assert!(s.unread.contains("22"));
+        s.open_channel("22", &mut tx);
+        let _ = rx.try_recv();
+        s.apply(Event::History { channel: "22".into(), messages: vec![Message { id: "11".into(), channel_id: "22".into(), author: demo_user("9", "Bob"), ..Default::default() }] }, &mut tx);
+        let Ok(Cmd::Ack { message, .. }) = rx.try_recv() else { panic!("expected ack") };
+        s.apply(Event::AckFailed { channel: "22".into(), message, error: "mock failure".into() }, &mut tx);
+        assert!(s.unread.contains("22"));
+    }
+
+    #[test]
+    fn unread_headless_scene_is_ready_seeded() {
+        let mut s = State::default();
+        scene_unread(&mut s);
+        assert!(s.channel_unread("22") && s.channel_unread("7"));
+        assert!(!s.channel_unread("23"));
+        assert!(s.dms_unread());
     }
 }

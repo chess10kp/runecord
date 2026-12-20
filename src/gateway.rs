@@ -1,6 +1,6 @@
 //! Gateway connection: hello, heartbeat, identify/resume, dispatch, reconnect with backoff.
 
-use crate::model::{MemberItem, Message, apply_member_ops};
+use crate::model::{Channel, MemberItem, Message, ReadState, apply_member_ops};
 use std::collections::HashMap;
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{Value, json};
@@ -57,6 +57,7 @@ pub const DEFAULT_URL: &str = "wss://gateway.discord.gg/?v=9&encoding=json&compr
 pub enum GatewayEvent {
     Connected,
     Disconnected(String),
+    Ready { private_channels: Vec<Channel>, read_states: Vec<ReadState> },
     MessageCreate(Box<Message>),
     /// Partial update: only the fields Discord sent are Some.
     MessageUpdate { channel: String, id: String, content: Option<String>, edited: Option<String> },
@@ -87,6 +88,17 @@ fn subscribe_payload(guild: &str, channel: &str) -> Value {
             "channels": { channel: [[0, 99]] },
         }
     })
+}
+
+/// READY fields vary between client/API versions; keep valid entries and ignore partial ones.
+fn parse_ready(data: &Value) -> (Vec<Channel>, Vec<ReadState>) {
+    let private_channels = data["private_channels"].as_array().into_iter().flatten()
+        .filter_map(|v| serde_json::from_value::<Channel>(v.clone()).ok())
+        .filter(|c| !c.id.is_empty()).collect();
+    let read_states = data["read_state"]["entries"].as_array().into_iter().flatten()
+        .filter_map(|v| serde_json::from_value::<ReadState>(v.clone()).ok())
+        .filter(|r| !r.channel_id.is_empty()).collect();
+    (private_channels, read_states)
 }
 
 /// Resume state kept across reconnects.
@@ -280,6 +292,8 @@ async fn connect_once(
                                 .as_str()
                                 .map(|u| format!("{u}/?v=9&encoding=json&compress=zlib-stream"));
                             *backoff = Duration::from_secs(1);
+                            let (private_channels, read_states) = parse_ready(&v["d"]);
+                            let _ = events.send(GatewayEvent::Ready { private_channels, read_states });
                             let _ = events.send(GatewayEvent::Connected);
                             ready = true;
                             if let Some((guild, channel)) = wanted.clone()
@@ -400,5 +414,25 @@ mod tests {
         assert_eq!(v["d"]["properties"]["is_fast_connect"], true);
         assert_eq!(v["d"]["client_state"]["guild_versions"], json!({}));
         assert_eq!(v["d"]["compress"], false);
+    }
+
+    #[test]
+    fn ready_fixture_parses_private_channels_and_read_state_tolerantly() {
+        let ready = json!({"private_channels": [
+            {"id":"20","type":1,"last_message_id":"105","recipients":[]},
+            {"id":"partial"}, {"type":1}
+        ], "read_state": {"version":5,"entries": [
+            {"id":"20","last_message_id":"100","mention_count":0},
+            {"channel_id":"21","last_read_id":"99","mention_count":1},
+            {"id":""}, {"id":"22","ignored_partial_field":true}
+        ]}});
+        let (channels, reads) = parse_ready(&ready);
+        assert_eq!(channels.len(), 2);
+        assert_eq!(channels[0].last_message_id.as_deref(), Some("105"));
+        assert_eq!(reads.len(), 3);
+        assert_eq!((reads[0].channel_id.as_str(), reads[0].marker()), ("20", Some("100")));
+        assert_eq!((reads[1].channel_id.as_str(), reads[1].marker(), reads[1].mention_count), ("21", Some("99"), Some(1)));
+        let (channels, reads) = parse_ready(&json!({}));
+        assert!(channels.is_empty() && reads.is_empty());
     }
 }
