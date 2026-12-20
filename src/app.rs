@@ -238,6 +238,10 @@ impl State {
             Event::SendFailed { error, .. } => self.notice = Some(format!("Send failed: {error}")),
             Event::Online(on) => self.online = on,
             Event::Error(e) => self.notice = Some(e),
+            Event::ConfigChanged => match crate::config::reload() {
+                Ok(()) => self.notice = None,
+                Err(e) => self.notice = Some(e),
+            },
         }
     }
 
@@ -295,7 +299,33 @@ fn c(h: &str) -> Color {
 }
 
 fn pal(dark: bool) -> Pal {
-    let shared = |p: Pal| p;
+    let cfg = crate::config::get();
+    let shared = |mut p: Pal| {
+        let o = if dark { &cfg.dark } else { &cfg.light };
+        let set = |slot: &mut Color, v: &Option<String>| {
+            if let Some(col) = v.as_deref().and_then(rune::hex) {
+                *slot = col;
+            }
+        };
+        set(&mut p.rail, &o.rail);
+        set(&mut p.side, &o.sidebar);
+        set(&mut p.chat, &o.chat);
+        set(&mut p.panel, &o.panel);
+        set(&mut p.input, &o.input);
+        set(&mut p.composer, &o.composer);
+        set(&mut p.hover, &o.hover);
+        set(&mut p.selected, &o.selected);
+        set(&mut p.text, &o.text);
+        set(&mut p.body, &o.body);
+        set(&mut p.muted, &o.muted);
+        set(&mut p.edge, &o.edge);
+        set(&mut p.blurple, &o.accent);
+        set(&mut p.blurple_hover, &o.accent_hover);
+        set(&mut p.green, &o.online);
+        set(&mut p.danger, &o.danger);
+        set(&mut p.link, &o.link);
+        p
+    };
     let avatars = [c("#5865f2"), c("#747f8d"), c("#3ba55d"), c("#faa61a"), c("#ed4245"), c("#eb459e")];
     if dark {
         shared(Pal {
@@ -316,28 +346,36 @@ fn pal(dark: bool) -> Pal {
     }
 }
 
+/// Scales a pixel size by the configured `scale`.
+fn sc(x: f32) -> f32 {
+    x * crate::config::get().scale
+}
+
 fn style(size: f32, weight: f32) -> TextStyle {
-    TextStyle::new(size, weight)
+    TextStyle::new(sc(size), weight)
 }
 
 fn body_style() -> TextStyle {
-    let mut s = TextStyle::new(16.0, 400.0);
-    s.line_height = 22.0;
+    let cfg = crate::config::get();
+    let size = cfg.font_size * cfg.scale;
+    let mut s = TextStyle::new(size, 400.0);
+    s.line_height = size * 1.375;
     s
 }
 
 /// A round avatar with initials, coloured by the user's id.
 fn avatar(name: &str, id: &str, size: f32, p: &Pal) -> El {
+    let size = sc(size);
     el().size(size, size).center().radius(size / 2.0).fill(p.avatars[name_hash(id) % 6])
         .child(text(initials(name)).font(style(size * 0.4, 600.0)).color(Color::WHITE))
 }
 
 fn divider(c: Color) -> El {
-    el().w_full().h(1.0).fill(c)
+    el().w_full().h(sc(1.0)).fill(c)
 }
 
 fn divider_v(c: Color) -> El {
-    el().w(1.0).h_full().fill(c)
+    el().w(sc(1.0)).h_full().fill(c)
 }
 
 fn field_label(label: &str, p: &Pal) -> El {
@@ -345,23 +383,23 @@ fn field_label(label: &str, p: &Pal) -> El {
 }
 
 fn boxed(e: El, p: &Pal) -> El {
-    e.w_full().h(42.0).padding(12.0).radius(4.0).fill(p.input)
+    e.w_full().h(sc(42.0)).padding(sc(12.0)).radius(sc(crate::config::get().radius)).fill(p.input)
 }
 
 fn labelled(label: &str, p: &Pal, e: El) -> El {
-    col().w_full().gap(8.0).child(field_label(label, p)).child(e)
+    col().w_full().gap(sc(8.0)).child(field_label(label, p)).child(e)
 }
 
 fn primary_button(key: &str, label: &str, disabled: bool, p: &Pal, on: impl Fn(&mut State) + 'static) -> El {
     let fill = if disabled { p.blurple.alpha(0.5) } else { p.blurple };
-    el().key(key.to_owned()).role("button").disabled(disabled).w_full().h(44.0).center().radius(4.0).fill(fill)
+    el().key(key.to_owned()).role("button").disabled(disabled).w_full().h(sc(44.0)).center().radius(sc(crate::config::get().radius)).fill(fill)
         .hover(if disabled { fill } else { p.blurple_hover })
         .child(text(label.to_owned()).font(style(16.0, 600.0)).color(Color::WHITE))
         .on_press(on)
 }
 
 fn link_button(key: &str, label: &str, p: &Pal, on: impl Fn(&mut State) + 'static) -> El {
-    el().key(key.to_owned()).role("button").h(28.0).center().radius(4.0)
+    el().key(key.to_owned()).role("button").h(sc(28.0)).center().radius(sc(4.0))
         .child(text(label.to_owned()).font(style(14.0, 500.0)).color(p.link))
         .on_press(on)
 }
@@ -371,7 +409,7 @@ fn login_view(s: &State, dark: bool) -> El {
     let submit = |s: &mut State| s.submit_login();
     let can = s.can_submit_login();
     let busy = s.logging_in;
-    let mut form = col().w_full().gap(20.0);
+    let mut form = col().w_full().gap(sc(20.0));
     let (title, sub);
 
     if let Some(m) = &s.mfa {
@@ -389,7 +427,7 @@ fn login_view(s: &State, dark: bool) -> El {
                     .on_edit(|s: &mut State| &mut s.mfa_code).on_submit(move |s: &mut State, _: &mut Tx| submit(s)),
                 &p)))
             .child(primary_button("verify", if busy { "Verifying…" } else { "Verify" }, !can, &p, submit));
-        let mut links = col().w_full().gap(2.0);
+        let mut links = col().w_full().gap(sc(2.0));
         if m.sms && !m.use_sms {
             links = links.child(link_button("use-sms", "Use SMS instead", &p, |s: &mut State| {
                 if let Some(m) = &mut s.mfa {
@@ -463,13 +501,13 @@ fn login_view(s: &State, dark: bool) -> El {
     }
     if let Some(e) = &s.login_error {
         form = form.child(
-            el().w_full().padding(12.0).radius(4.0).fill(p.danger.alpha(0.14))
+            el().w_full().padding(sc(12.0)).radius(sc(4.0)).fill(p.danger.alpha(0.14))
                 .child(text(e.clone()).font(style(14.0, 500.0)).color(p.danger).w_full().wrap()),
         );
     }
 
-    let card = col().w(480.0).padding(32.0).gap(22.0).radius(8.0).fill(p.chat).shadow(8.0, 40.0, Color::BLACK.alpha(0.35))
-        .child(col().w_full().gap(8.0).items_center()
+    let card = col().w(sc(480.0)).padding(sc(32.0)).gap(sc(22.0)).radius(sc(8.0)).fill(p.chat).shadow(sc(8.0), sc(40.0), Color::BLACK.alpha(0.35))
+        .child(col().w_full().gap(sc(8.0)).items_center()
             .child(text(title).font(style(24.0, 700.0)).color(p.text))
             .child(text(sub).font(style(16.0, 400.0)).color(p.muted)))
         .child(form);
@@ -478,7 +516,7 @@ fn login_view(s: &State, dark: bool) -> El {
 
 fn nav_item(key: String, label: String, glyph: bool, selected: bool, p: &Pal, lead: Option<El>, on: impl Fn(&mut State, &mut Tx) + 'static) -> El {
     let hover = if selected { p.selected } else { p.hover };
-    let mut r = el().key(key).role("button").label(label.clone()).w_full().h(34.0).px(8.0).gap(8.0).center_y().radius(4.0)
+    let mut r = el().key(key).role("button").label(label.clone()).w_full().h(sc(34.0)).px(sc(8.0)).gap(sc(8.0)).center_y().radius(sc(4.0))
         .fill(if selected { p.selected } else { Color::TRANSPARENT })
         .hover(hover);
     if let Some(l) = lead {
@@ -490,7 +528,7 @@ fn nav_item(key: String, label: String, glyph: bool, selected: bool, p: &Pal, le
 }
 
 fn status_dot(online: bool, p: &Pal) -> El {
-    el().size(10.0, 10.0).radius(5.0).fill(if online { p.green } else { p.muted })
+    el().size(sc(10.0), sc(10.0)).radius(sc(5.0)).fill(if online { p.green } else { p.muted })
 }
 
 fn rail_view(s: &State, p: &Pal) -> El {
@@ -500,19 +538,19 @@ fn rail_view(s: &State, p: &Pal) -> El {
         let picked = id.clone();
         let is_dm = id == DMS;
         let idle = p.chat;
-        let mark = el().w(4.0).h(if selected { 40.0 } else { 0.0 }).radius(2.0).fill(p.text);
-        row().w_full().center_y().gap(8.0)
+        let mark = el().w(sc(4.0)).h(if selected { 40.0 } else { 0.0 }).radius(sc(2.0)).fill(p.text);
+        row().w_full().center_y().gap(sc(8.0))
             .child(mark)
-            .child(el().key(key).role("button").label(label.to_owned()).size(48.0, 48.0).center()
+            .child(el().key(key).role("button").label(label.to_owned()).size(sc(48.0), sc(48.0)).center()
                 .radius(if selected { 16.0 } else { 24.0 })
                 .fill(if selected || is_dm && selected { p.blurple } else { idle })
                 .hover(p.blurple)
                 .child(text(initial).font(style(if is_dm { 16.0 } else { 18.0 }, 600.0)).color(if selected { Color::WHITE } else { p.text }))
                 .on_press(move |s: &mut State| s.open_guild(&picked)))
     };
-    let mut rail = col().w(72.0).h_full().py(12.0).gap(8.0).fill(p.rail).scroll(ScrollSpec::default());
+    let mut rail = col().w(sc(crate::config::get().rail_width)).h_full().py(sc(12.0)).gap(sc(8.0)).fill(p.rail).scroll(ScrollSpec::default());
     rail = rail.child(btn(DMS.into(), "Direct Messages", s.guild.as_deref() == Some(DMS)));
-    rail = rail.child(row().w_full().center().child(el().w(32.0).h(2.0).radius(1.0).fill(p.hover)));
+    rail = rail.child(row().w_full().center().child(el().w(sc(32.0)).h(sc(2.0)).radius(sc(1.0)).fill(p.hover)));
     for g in &s.guilds {
         rail = rail.child(btn(g.id.clone(), &g.name, s.guild.as_deref() == Some(g.id.as_str())));
     }
@@ -527,9 +565,9 @@ fn sidebar_view(s: &State, p: &Pal) -> El {
             s.channels.get(id).map(Vec::as_slice).unwrap_or(&[]),
         ),
     };
-    let mut list = col().w_full().gap(2.0).padding(8.0);
+    let mut list = col().w_full().gap(sc(2.0)).padding(sc(8.0));
     if chans.is_empty() {
-        list = list.child(text("Nothing here yet.").font(style(14.0, 400.0)).color(p.muted).padding(8.0));
+        list = list.child(text("Nothing here yet.").font(style(14.0, 400.0)).color(p.muted).padding(sc(8.0)));
     }
     for ch in chans {
         let id = ch.id.clone();
@@ -538,45 +576,50 @@ fn sidebar_view(s: &State, p: &Pal) -> El {
             move |s: &mut State, tx: &mut Tx| s.open_channel(&id, tx)));
     }
     let (me, me_id) = s.me.as_ref().map(|u| (u.display().to_owned(), u.id.clone())).unwrap_or_default();
-    let panel = row().w_full().h(54.0).px(8.0).gap(8.0).center_y().fill(p.panel)
+    let panel = row().w_full().h(sc(54.0)).px(sc(8.0)).gap(sc(8.0)).center_y().fill(p.panel)
         .child(avatar(&me, &me_id, 34.0, p))
-        .child(col().grow(1.0).gap(1.0)
+        .child(col().grow(1.0).gap(sc(1.0))
             .child(text(me).font(style(14.0, 600.0)).color(p.text))
-            .child(row().gap(6.0).center_y().child(status_dot(s.online, p))
+            .child(row().gap(sc(6.0)).center_y().child(status_dot(s.online, p))
                 .child(text(if s.online { "Online" } else { "Connecting…" }).font(style(12.0, 400.0)).color(p.muted))))
-        .child(el().key("logout").role("button").label("Log out").h(30.0).px(10.0).center().radius(4.0).hover(p.hover)
+        .child(el().key("logout").role("button").label("Log out").h(sc(30.0)).px(sc(10.0)).center().radius(sc(4.0)).hover(p.hover)
             .child(text("Log out").font(style(13.0, 500.0)).color(p.muted)).on_press(|s: &mut State| s.logout()));
-    col().w(240.0).h_full().fill(p.side)
-        .child(row().w_full().h(48.0).px(16.0).center_y().child(text(heading).font(style(16.0, 700.0)).color(p.text)))
+    col().w(sc(crate::config::get().sidebar_width)).h_full().fill(p.side)
+        .child(row().w_full().h(sc(48.0)).px(sc(16.0)).center_y().child(text(heading).font(style(16.0, 700.0)).color(p.text)))
         .child(divider(p.edge))
         .child(col().w_full().grow(1.0).shrink().scroll(ScrollSpec::default()).child(list))
         .child(panel)
 }
 
 fn messages_view(s: &State, p: &Pal) -> El {
-    let mut msgs = col().w_full().py(16.0).gap(0.0);
+    let cfg = crate::config::get();
+    let mut msgs = col().w_full().py(sc(16.0)).gap(0.0);
     let list = s.channel.as_ref().and_then(|c| s.messages.get(c));
     if list.is_none_or(|l| l.is_empty()) {
-        msgs = msgs.child(text("No messages yet. Say hi!").font(style(16.0, 400.0)).color(p.muted).padding(16.0));
+        msgs = msgs.child(text("No messages yet. Say hi!").font(style(16.0, 400.0)).color(p.muted).padding(sc(16.0)));
     }
+    let gutter = if cfg.compact { 0.0 } else { cfg.avatar_size };
     let mut prev: Option<&str> = None;
     for m in list.into_iter().flatten() {
         let first = prev != Some(m.author.id.as_str());
         prev = Some(m.author.id.as_str());
         let body = text(m.body()).font(body_style()).color(p.body).w_full().wrap();
+        let name_row = row().gap(sc(8.0)).center_y()
+            .child(text(m.author.display().to_owned()).font(style(cfg.font_size, 600.0)).color(p.text))
+            .child(text(m.clock().to_owned()).font(style(12.0, 400.0)).color(p.muted));
         let line = if first {
-            msgs = msgs.child(el().h(16.0));
-            row().key(format!("msg-{}", m.id)).w_full().gap(16.0).px(16.0).py(2.0).hover(p.hover.alpha(0.5))
-                .child(avatar(m.author.display(), &m.author.id, 40.0, p))
-                .child(col().grow(1.0).gap(2.0)
-                    .child(row().gap(8.0).center_y()
-                        .child(text(m.author.display().to_owned()).font(style(16.0, 600.0)).color(p.text))
-                        .child(text(m.clock().to_owned()).font(style(12.0, 400.0)).color(p.muted)))
-                    .child(body))
+            msgs = msgs.child(el().h(sc(cfg.message_spacing)));
+            let mut r = row().key(format!("msg-{}", m.id)).w_full().gap(sc(16.0)).px(sc(16.0)).py(sc(2.0)).hover(p.hover.alpha(0.5));
+            if !cfg.compact {
+                r = r.child(avatar(m.author.display(), &m.author.id, cfg.avatar_size, p));
+            }
+            r.child(col().grow(1.0).gap(sc(2.0)).child(name_row).child(body))
         } else {
-            row().key(format!("msg-{}", m.id)).w_full().gap(16.0).px(16.0).py(1.0).hover(p.hover.alpha(0.5))
-                .child(el().w(40.0))
-                .child(col().grow(1.0).child(body))
+            let mut r = row().key(format!("msg-{}", m.id)).w_full().gap(sc(16.0)).px(sc(16.0)).py(sc(1.0)).hover(p.hover.alpha(0.5));
+            if !cfg.compact {
+                r = r.child(el().w(sc(gutter)));
+            }
+            r.child(col().grow(1.0).child(body))
         };
         msgs = msgs.child(line);
     }
@@ -589,27 +632,27 @@ fn main_view(s: &State, dark: bool) -> El {
     let cur = s.current_channel();
     let title = cur.map(|c| c.title());
     let is_dm = cur.is_some_and(|c| c.is_dm());
-    let mut head = row().w_full().h(48.0).px(16.0).gap(8.0).center_y();
+    let mut head = row().w_full().h(sc(48.0)).px(sc(16.0)).gap(sc(8.0)).center_y();
     if title.is_some() && !is_dm {
         head = head.child(text("#").font(style(24.0, 500.0)).color(p.muted));
     }
     head = head
         .child(text(title.clone().unwrap_or_else(|| "runecord".into())).font(style(16.0, 700.0)).color(p.text).grow(1.0))
-        .child(row().gap(6.0).center_y().child(status_dot(s.online, &p))
+        .child(row().gap(sc(6.0)).center_y().child(status_dot(s.online, &p))
             .child(text(if s.online { "Online" } else { "Offline" }).font(style(13.0, 500.0)).color(p.muted)));
 
     let mut main = col().grow(1.0).h_full().fill(p.chat).child(head).child(divider(p.edge));
     if title.is_none() {
-        main = main.child(col().w_full().grow(1.0).center().gap(8.0)
+        main = main.child(col().w_full().grow(1.0).center().gap(sc(8.0))
             .child(text("Pick a conversation").font(style(24.0, 700.0)).color(p.text))
             .child(text("Choose a server and channel, or open a direct message.").font(style(16.0, 400.0)).color(p.muted)));
     } else {
         main = main.child(messages_view(s, &p));
     }
-    let mut footer = col().w_full().px(16.0).gap(8.0);
+    let mut footer = col().w_full().px(sc(16.0)).gap(sc(8.0));
     if let Some(n) = &s.notice {
         footer = footer.child(
-            el().key("notice").role("button").label("Dismiss").w_full().padding(12.0).radius(4.0)
+            el().key("notice").role("button").label("Dismiss").w_full().padding(sc(12.0)).radius(sc(4.0))
                 .fill(p.danger.alpha(0.14)).hover(p.danger.alpha(0.22))
                 .child(text(format!("{n}  (click to dismiss)")).font(style(14.0, 500.0)).color(p.danger).w_full().wrap())
                 .on_press(|s: &mut State| s.notice = None),
@@ -622,23 +665,27 @@ fn main_view(s: &State, dark: bool) -> El {
         _ => "Select a channel to chat".into(),
     };
     let composer = text_input(&s.draft, body_style()).key("composer").label("Message")
-        .placeholder(placeholder, p.muted).color(p.text).grow(1.0).h(44.0).padding(12.0)
+        .placeholder(placeholder, p.muted).color(p.text).grow(1.0).h(sc(44.0)).padding(sc(12.0))
         .on_edit(|s: &mut State| &mut s.draft).on_submit(|s: &mut State, tx: &mut Tx| s.send_draft(tx));
-    let mut bar = row().w_full().h(44.0).gap(6.0).center_y().radius(8.0).fill(p.composer).child(composer);
+    let mut bar = row().w_full().h(sc(44.0)).gap(sc(6.0)).center_y().radius(sc(8.0)).fill(p.composer).child(composer);
     if can_send {
-        bar = bar.child(el().key("send").role("button").label("Send").h(32.0).px(14.0).mr(6.0).center().radius(4.0)
+        bar = bar.child(el().key("send").role("button").label("Send").h(sc(32.0)).px(sc(14.0)).mr(6.0).center().radius(sc(4.0))
             .fill(p.blurple).hover(p.blurple_hover)
             .child(text("Send").font(style(14.0, 600.0)).color(Color::WHITE))
             .on_press(|s: &mut State, tx: &mut Tx| s.send_draft(tx)));
     }
-    main = main.child(footer.child(bar)).child(el().h(20.0));
+    main = main.child(footer.child(bar)).child(el().h(sc(20.0)));
 
     row().w_full().h_full().fill(p.chat)
         .child(rail_view(s, &p)).child(sidebar_view(s, &p)).child(divider_v(p.edge)).child(main)
 }
 
 pub fn view(s: &State, cx: &mut Cx<State>) -> El {
-    let dark = cx.system_dark();
+    let dark = match crate::config::get().theme {
+        crate::config::Mode::Auto => cx.system_dark(),
+        crate::config::Mode::Dark => true,
+        crate::config::Mode::Light => false,
+    };
     match s.screen {
         Screen::Login => login_view(s, dark),
         Screen::Main => main_view(s, dark),

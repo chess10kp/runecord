@@ -39,6 +39,8 @@ pub enum Event {
     Sent { nonce: String, message: Message },
     Online(bool),
     Error(String),
+    /// config.toml changed on disk.
+    ConfigChanged,
 }
 
 #[derive(Clone)]
@@ -74,6 +76,18 @@ pub fn start(wake: Waker, api_base: String, gateway_url: String) -> Handle {
                 .build()
                 .expect("tokio runtime");
             rt.block_on(async move {
+                let watch = out.clone();
+                tokio::spawn(async move {
+                    let mut seen = crate::config::mtime();
+                    loop {
+                        tokio::time::sleep(std::time::Duration::from_millis(700)).await;
+                        let now = crate::config::mtime();
+                        if now != seen {
+                            seen = now;
+                            watch.send(Event::ConfigChanged);
+                        }
+                    }
+                });
                 let mut api: Option<Api> = None;
                 while let Some(cmd) = cmd_rx.recv().await {
                     match cmd {

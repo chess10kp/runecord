@@ -1,0 +1,210 @@
+//! User configuration: `~/.config/runecord/config.toml` (override with `RUNECORD_CONFIG`).
+//! It is created with documented defaults on first run and reloaded live when the file changes.
+
+use serde::Deserialize;
+use std::path::PathBuf;
+use std::sync::{Arc, OnceLock, RwLock};
+
+#[derive(Deserialize, Clone, Copy, Debug, PartialEq, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum Mode {
+    /// Follow the system light/dark setting.
+    #[default]
+    Auto,
+    Dark,
+    Light,
+}
+
+/// Optional `#rrggbb` overrides for one theme.
+#[derive(Deserialize, Clone, Debug, Default)]
+#[serde(default, deny_unknown_fields)]
+pub struct Colors {
+    pub rail: Option<String>,
+    pub sidebar: Option<String>,
+    pub chat: Option<String>,
+    pub panel: Option<String>,
+    pub input: Option<String>,
+    pub composer: Option<String>,
+    pub hover: Option<String>,
+    pub selected: Option<String>,
+    pub text: Option<String>,
+    pub body: Option<String>,
+    pub muted: Option<String>,
+    pub edge: Option<String>,
+    pub accent: Option<String>,
+    pub accent_hover: Option<String>,
+    pub online: Option<String>,
+    pub danger: Option<String>,
+    pub link: Option<String>,
+}
+
+#[derive(Deserialize, Clone, Debug)]
+#[serde(default, deny_unknown_fields)]
+pub struct Config {
+    pub theme: Mode,
+    /// Multiplies every size: text, spacing, avatars and panels.
+    pub scale: f32,
+    /// Message text size in points, before `scale`.
+    pub font_size: f32,
+    pub avatar_size: f32,
+    pub rail_width: f32,
+    pub sidebar_width: f32,
+    /// Corner radius of inputs, buttons and rows.
+    pub radius: f32,
+    /// Vertical gap between message groups.
+    pub message_spacing: f32,
+    /// Hide avatars and tighten messages.
+    pub compact: bool,
+    pub dark: Colors,
+    pub light: Colors,
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Self {
+            theme: Mode::Auto,
+            scale: 1.0,
+            font_size: 16.0,
+            avatar_size: 40.0,
+            rail_width: 72.0,
+            sidebar_width: 240.0,
+            radius: 4.0,
+            message_spacing: 16.0,
+            compact: false,
+            dark: Colors::default(),
+            light: Colors::default(),
+        }
+    }
+}
+
+impl Config {
+    fn clamped(mut self) -> Self {
+        self.scale = self.scale.clamp(0.5, 3.0);
+        self.font_size = self.font_size.clamp(8.0, 40.0);
+        self.avatar_size = self.avatar_size.clamp(16.0, 96.0);
+        self.rail_width = self.rail_width.clamp(40.0, 160.0);
+        self.sidebar_width = self.sidebar_width.clamp(120.0, 480.0);
+        self.radius = self.radius.clamp(0.0, 24.0);
+        self.message_spacing = self.message_spacing.clamp(0.0, 48.0);
+        self
+    }
+}
+
+pub const DEFAULT_FILE: &str = r##"# runecord configuration. Saved changes apply immediately, no restart needed.
+
+# "auto" follows the system, or force "dark" / "light".
+theme = "auto"
+
+# Multiplies every size (text, spacing, avatars). Try 1.25 on a high-density screen.
+scale = 1.0
+
+font_size = 16          # message text, before scale
+avatar_size = 40
+rail_width = 72         # server icon column
+sidebar_width = 240     # channel list
+radius = 4              # corners of inputs, buttons, rows
+message_spacing = 16    # gap between groups of messages
+compact = false         # true: no avatars, tighter messages
+
+# Colour overrides, as "#rrggbb". Uncomment any to change it.
+[dark]
+# rail = "#1e1f22"
+# sidebar = "#2b2d31"
+# chat = "#313338"
+# panel = "#232428"
+# input = "#1e1f22"
+# composer = "#383a40"
+# hover = "#35373c"
+# selected = "#404249"
+# text = "#f2f3f5"
+# body = "#dbdee1"
+# muted = "#949ba4"
+# edge = "#1f2023"
+# accent = "#5865f2"
+# accent_hover = "#4752c4"
+# online = "#23a55a"
+# danger = "#fa777c"
+# link = "#00a8fc"
+
+[light]
+# Same keys as [dark].
+"##;
+
+pub fn path() -> PathBuf {
+    if let Some(p) = std::env::var_os("RUNECORD_CONFIG") {
+        return PathBuf::from(p);
+    }
+    let base = std::env::var_os("XDG_CONFIG_HOME")
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))
+        .unwrap_or_default();
+    base.join("runecord").join("config.toml")
+}
+
+pub fn parse(src: &str) -> Result<Config, String> {
+    toml::from_str::<Config>(src).map(Config::clamped).map_err(|e| format!("config.toml: {}", e.message()))
+}
+
+fn cell() -> &'static RwLock<Arc<Config>> {
+    static C: OnceLock<RwLock<Arc<Config>>> = OnceLock::new();
+    C.get_or_init(|| RwLock::new(Arc::new(Config::default())))
+}
+
+pub fn get() -> Arc<Config> {
+    cell().read().map(|g| g.clone()).unwrap_or_default()
+}
+
+pub fn set(c: Config) {
+    if let Ok(mut g) = cell().write() {
+        *g = Arc::new(c);
+    }
+}
+
+/// Reads the file. A missing file means defaults. On a parse error the old config stays.
+pub fn reload() -> Result<(), String> {
+    match std::fs::read_to_string(path()) {
+        Ok(src) => parse(&src).map(set),
+        Err(_) => {
+            set(Config::default());
+            Ok(())
+        }
+    }
+}
+
+/// Creates the default file if there is none, then loads.
+pub fn init() -> Result<(), String> {
+    let p = path();
+    if !p.exists() {
+        if let Some(dir) = p.parent() {
+            let _ = std::fs::create_dir_all(dir);
+        }
+        let _ = std::fs::write(&p, DEFAULT_FILE);
+    }
+    reload()
+}
+
+pub fn mtime() -> Option<std::time::SystemTime> {
+    std::fs::metadata(path()).and_then(|m| m.modified()).ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn default_file_parses_to_defaults() {
+        let c = parse(DEFAULT_FILE).unwrap();
+        assert_eq!(c.theme, Mode::Auto);
+        assert_eq!(c.font_size, 16.0);
+        assert!(c.dark.rail.is_none());
+    }
+
+    #[test]
+    fn overrides_parse_clamp_and_unknown_keys_are_rejected() {
+        let c = parse("scale = 9.0\ncompact = true\n[dark]\naccent = \"#ff0000\"").unwrap();
+        assert_eq!(c.scale, 3.0);
+        assert!(c.compact);
+        assert_eq!(c.dark.accent.as_deref(), Some("#ff0000"));
+        assert!(parse("scal = 1").unwrap_err().contains("scal"));
+    }
+}
