@@ -1028,6 +1028,18 @@ fn cfg_code_size() -> f32 {
     (cfg.font_size - 1.0).max(10.0) * cfg.scale
 }
 
+fn code_color(kind: markdown::CodeKind, p: &Pal) -> Color {
+    match kind {
+        markdown::CodeKind::Keyword => p.blurple,
+        markdown::CodeKind::String => p.green,
+        markdown::CodeKind::Number => p.danger,
+        markdown::CodeKind::Comment => p.muted,
+        markdown::CodeKind::Function => p.link,
+        markdown::CodeKind::Type => p.blurple_hover,
+        markdown::CodeKind::Punctuation => p.muted,
+    }
+}
+
 /// Discord markdown as styled, link-aware text.
 fn markdown_el(src: &str, mentions: &[User], p: &Pal) -> El {
     let resolve = |kind: char, id: &str| match kind {
@@ -1145,13 +1157,21 @@ fn message_body(s: &State, m: &Message, p: &Pal) -> El {
         let src = match block {
             markdown::Block::Code { lang, body: code } => {
                 let mut card = col().w_full().gap(sc(4.0)).padding(sc(10.0)).radius(sc(6.0)).fill(p.rail).border(1.0, p.hover);
-                if let Some(l) = lang {
-                    card = card.child(text(l).font(style(11.0, 600.0)).color(p.muted));
+                if let Some(l) = lang.as_ref() {
+                    card = card.child(text(l.clone()).font(style(11.0, 600.0)).color(p.muted));
                 }
                 let mut code_style = style(cfg_code_size(), 400.0);
                 code_style.line_height = code_style.size * 1.4;
-                let len = code.len();
-                body = body.child(card.child(rich(code, vec![Span::new(0, len).mono()]).font(code_style).color(p.body).w_full()));
+                let mut spans = Vec::new();
+                if !code.is_empty() {
+                    spans.push(Span::new(0, code.len()).mono());
+                }
+                spans.extend(markdown::highlight_code(lang.as_deref(), &code)
+                    .into_iter()
+                    .map(|run| Span::new(run.start, run.end).color(code_color(run.kind, p))));
+                body = body.child(card.child(
+                    rich(code, spans).font(code_style).color(p.body).w_full().wrap_anywhere(),
+                ));
                 continue;
             }
             markdown::Block::Text(t) if t.is_empty() => continue,
@@ -1684,6 +1704,15 @@ fn scene_embed(s: &mut State) {
     list.drain(..2);
 }
 
+fn scene_code(s: &mut State) {
+    scene_main(s);
+    let list = s.messages.get_mut("20").expect("scene messages");
+    list.retain(|m| m.id == "14");
+    let code = list.first_mut().expect("code scene message");
+    code.content = "Syntax samples:\n```rust\nfn main() { let answer: i32 = 42; println!(\"answer={answer}\"); }\n// a very long line that should wrap safely in a narrow message column without widening the whole window\n```\n```python\ndef greet(name): return f\"hello, {name}\"\n```\n```unknown\nplain fallback: no lexer is selected\n```".into();
+    s.replying = None;
+}
+
 fn scene_switcher(s: &mut State) {
     scene_main(s);
     s.dms = vec![Channel { id: "7".into(), kind: 1, recipients: vec![demo_user("9", "Bob")], ..Default::default() }];
@@ -1712,6 +1741,7 @@ pub fn spec() -> AppSpec<State> {
             ("settings", scene_settings),
             ("switcher", scene_switcher),
             ("embed", scene_embed),
+            ("code", scene_code),
         ],
         setup: Some(|s: &mut State, waker| {
             // RUNECORD_API / RUNECORD_GATEWAY point the app at a test server (see examples/mock_discord.rs);

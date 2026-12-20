@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Runecord UI presentation improvements</title>
+<style>
+:root{color-scheme:light dark;--bg:#fff;--fg:#20242b;--muted:#596579;--line:#d8dee8;--panel:#f5f7fa;--accent:#5865f2}
+@media(prefers-color-scheme:dark){:root{--bg:#202127;--fg:#e7e9ee;--muted:#aab1be;--line:#3a3e49;--panel:#292c34}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.65 system-ui,-apple-system,"Segoe UI",sans-serif}
+main{max-width:920px;margin:0 auto;padding:48px 28px 72px}h1{font-size:2rem;line-height:1.2;margin:0 0 12px}h2{font-size:1.3rem;margin:34px 0 10px}p,li{max-width:78ch}a{color:var(--accent)}.lede{color:var(--muted);font-size:1.05rem}.brief{padding:18px 22px;background:var(--panel);border:1px solid var(--line);border-radius:12px}.brief ol{margin:8px 0 0;padding-left:24px}.brief li+li{margin-top:8px}table{width:100%;border-collapse:collapse;margin:12px 0 20px}th,td{text-align:left;vertical-align:top;border:1px solid var(--line);padding:10px 12px}th{background:var(--panel)}code{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:.92em}@media print{main{max-width:none;padding:0}body{color:#111;background:#fff}a{color:inherit}}
+</style>
+</head>
+<body><main>
+<h1>UI presentation improvements (#11, #12, #14)</h1>
+<p class="lede">Implementation brief and verification plan for hover actions, narrow layouts, and lightweight syntax highlighting.</p>
+<section class="brief"><h2>Five-question brief</h2><ol>
+<li><strong>What:</strong> Add hover/focus-revealed message actions, make the message pane behave at narrow widths, and add lightweight syntax coloring to fenced code.</li>
+<li><strong>Why:</strong> Keep message chrome quiet, make long code readable without a large dependency, and avoid clipped or pathological narrow layouts.</li>
+<li><strong>Before / after:</strong> Actions are always painted, code is monochrome, and sidebars crowd chat. Afterwards actions reveal without shifting rows, known code gets syntax colors, and narrow layouts reclaim space and wrap code.</li>
+<li><strong>Decisions:</strong> Rune hover groups plus focus-within; an in-tree lexer for Rust, Python, JavaScript/TypeScript and JSON; fixed action slots; compact navigation and no members panel at narrow widths; no zero-width constraints or wrapped rows.</li>
+<li><strong>Acceptance:</strong> Accessible actions and two-click delete; safe language-aware spans with plain fallback; usable normal/narrow scenes that do not hang.</li>
+</ol></section>
+<h2>Current state and evidence</h2><ul><li><code>actions</code> always paints controls beside the growing message body.</li><li>Fenced blocks already retain language tags, but there is no highlighter dependency.</li><li>A 640×480 headless capture completed but showed the fixed navigation/member panes crowding and clipping chat; no infinite hang was reproduced.</li><li>Rune has hover groups, group opacity, and focus-within support.</li></ul>
+<h2>Acceptance criteria</h2><ol><li><strong>#11 Actions:</strong> Reply for all messages, edit/delete for own messages; hidden at rest, shown on hover or keyboard focus; armed delete remains visible and requires its second click.</li><li><strong>#12 Layout:</strong> Cap the message column on wide windows; compact navigation and hide members when narrow; wrap long code without unsafe zero-width constraints or wrapped rows.</li><li><strong>#14 Highlighting:</strong> Known languages get UTF-8-safe palette spans; unknown languages and inputs above the safety cap remain plain monospace.</li><li>Mock-backed behavior and headless scenes remain clean, with no new network behavior or heavy dependency.</li></ol>
+<h2>Scope and decisions</h2><p>In scope: message presentation, responsive navigation/member layout, tokenizer, tests, and scenes. Out of scope: Discord API/gateway changes, new message features, third-party parsers, and configurable syntax palettes. No open decisions remain; the lexer intentionally covers common forms and falls back for unknown syntax.</p>
+<h2>Ordered steps</h2><ol><li>Build bounded lexer, syntax spans, tests, and long-code scene (#14).</li><li>Add hover-group action slot with keyboard focus and persistent armed delete; add hover scene (#11).</li><li>Add width-aware layout, capped message column, wrapping, and normal/narrow scenes (#12).</li><li>Run formatting, tests, clippy, snapshots, and update the feature table.</li></ol>
+<h2>Verification matrix</h2><table><thead><tr><th>Criterion</th><th>Check</th></tr></thead><tbody><tr><td>#11</td><td>State tests for ownership and two-step delete; headless hover/focus tree and snapshot.</td></tr><tr><td>#12</td><td>Run narrow and normal scenes under timeout; inspect snapshot and tree.</td></tr><tr><td>#14</td><td>Test language aliases, unknown and oversized input, and UTF-8 span boundaries.</td></tr><tr><td>All</td><td><code>cargo test</code>, <code>cargo clippy --all-targets</code>, no dependency additions or network endpoints.</td></tr></tbody></table>
+<h2>Risks and rollback</h2><ul><li>The lexer is intentionally not a full parser; keep coverage explicit and plain fallback intact.</li><li>Transparent controls must remain keyboard reachable and not intercept pointer input.</li><li>Check multiple window sizes/scales because Rune layout regressions can be viewport-specific.</li><li>Rollback is a revert of the individual feature commits; model, worker, gateway, and API state are unchanged.</li></ul>
+</main></body></html>

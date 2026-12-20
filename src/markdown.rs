@@ -39,6 +39,214 @@ pub enum Block {
     Code { lang: Option<String>, body: String },
 }
 
+/// A lexical kind understood by the lightweight fenced-code highlighter.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CodeKind {
+    Keyword,
+    String,
+    Number,
+    Comment,
+    Function,
+    Type,
+    Punctuation,
+}
+
+/// A UTF-8 byte range in a code block.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CodeRun {
+    pub start: usize,
+    pub end: usize,
+    pub kind: CodeKind,
+}
+
+const MAX_HIGHLIGHT_BYTES: usize = 64 * 1024;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Language {
+    Rust,
+    Python,
+    JavaScript,
+    Json,
+}
+
+fn language(tag: &str) -> Option<Language> {
+    match tag.trim().to_ascii_lowercase().as_str() {
+        "rust" | "rs" => Some(Language::Rust),
+        "python" | "py" => Some(Language::Python),
+        "javascript" | "js" | "typescript" | "ts" | "jsx" | "tsx" => Some(Language::JavaScript),
+        "json" | "jsonc" => Some(Language::Json),
+        _ => None,
+    }
+}
+
+fn keyword(lang: Language, word: &str) -> bool {
+    let words: &[&str] = match lang {
+        Language::Rust => &[
+            "as", "async", "await", "break", "const", "continue", "crate", "dyn", "else", "enum", "extern", "false", "fn", "for", "if", "impl", "in", "let", "loop", "match", "mod", "move", "mut", "pub", "ref", "return", "self", "Self", "static", "struct", "super", "trait", "true", "type", "unsafe", "use", "where", "while",
+        ],
+        Language::Python => &[
+            "and", "as", "assert", "async", "await", "break", "class", "continue", "def", "del", "elif", "else", "except", "False", "finally", "for", "from", "global", "if", "import", "in", "is", "lambda", "None", "nonlocal", "not", "or", "pass", "raise", "return", "True", "try", "while", "with", "yield",
+        ],
+        Language::JavaScript => &[
+            "as", "async", "await", "break", "case", "catch", "class", "const", "continue", "debugger", "default", "delete", "do", "else", "export", "extends", "false", "finally", "for", "from", "function", "if", "import", "in", "instanceof", "interface", "let", "new", "null", "of", "return", "static", "super", "switch", "this", "throw", "true", "try", "typeof", "undefined", "var", "void", "while", "with", "yield",
+        ],
+        Language::Json => &["false", "null", "true"],
+    };
+    words.contains(&word)
+}
+
+fn next_non_space(src: &str, mut i: usize) -> Option<char> {
+    while i < src.len() {
+        let ch = src[i..].chars().next()?;
+        if !ch.is_whitespace() {
+            return Some(ch);
+        }
+        i += ch.len_utf8();
+    }
+    None
+}
+
+/// Highlights common lexical forms without parsing code or allocating per character.
+/// Unknown languages and blocks above 64 KiB intentionally keep the plain-text fallback.
+pub fn highlight_code(lang: Option<&str>, src: &str) -> Vec<CodeRun> {
+    let Some(lang) = lang.and_then(language) else { return Vec::new() };
+    if src.len() > MAX_HIGHLIGHT_BYTES {
+        return Vec::new();
+    }
+    let mut runs: Vec<CodeRun> = Vec::new();
+    let mut i = 0;
+    let mut push = |start: usize, end: usize, kind: CodeKind| {
+        debug_assert!(src.is_char_boundary(start) && src.is_char_boundary(end));
+        if let Some(last) = runs.last_mut()
+            && last.end == start
+            && last.kind == kind
+        {
+            last.end = end;
+        } else {
+            runs.push(CodeRun { start, end, kind });
+        }
+    };
+    while i < src.len() {
+        let ch = src[i..].chars().next().expect("valid UTF-8 cursor");
+        let ch_len = ch.len_utf8();
+        if ch.is_whitespace() {
+            i += ch_len;
+            continue;
+        }
+
+        let line_comment = lang == Language::Python && src[i..].starts_with('#')
+            || matches!(lang, Language::Rust | Language::JavaScript) && src[i..].starts_with("//");
+        if line_comment {
+            let start = i;
+            i += if ch == '#' { 1 } else { 2 };
+            while i < src.len() && !src[i..].starts_with('\n') {
+                i += src[i..].chars().next().expect("valid UTF-8 cursor").len_utf8();
+            }
+            push(start, i, CodeKind::Comment);
+            continue;
+        }
+        if matches!(lang, Language::Rust | Language::JavaScript) && src[i..].starts_with("/*") {
+            let start = i;
+            i += 2;
+            if let Some(end) = src[i..].find("*/") {
+                i += end + 2;
+            } else {
+                i = src.len();
+            }
+            push(start, i, CodeKind::Comment);
+            continue;
+        }
+
+        let quote = matches!(ch, '\'' | '"' | '`')
+            && (lang != Language::Rust || ch != '\'' || {
+                // Rust's `'name` lifetimes are not strings. Accept a compact char literal only.
+                let tail = &src[i + 1..];
+                let end = tail.find('\'');
+                end.is_some_and(|end| !tail[..end].chars().any(char::is_whitespace) && end <= 16)
+            });
+        if quote {
+            let start = i;
+            let triple = lang == Language::Python && ch != '`' && src[i..].starts_with(&ch.to_string().repeat(3));
+            i += if triple { 3 } else { ch_len };
+            let mut escaped = false;
+            while i < src.len() {
+                if !escaped && triple && src[i..].starts_with(&ch.to_string().repeat(3)) {
+                    i += 3;
+                    break;
+                }
+                let current = src[i..].chars().next().expect("valid UTF-8 cursor");
+                if !escaped && !triple && current == ch {
+                    i += current.len_utf8();
+                    break;
+                }
+                if !triple && current == '\n' && ch != '`' {
+                    break;
+                }
+                escaped = !escaped && current == '\\';
+                if current != '\\' {
+                    escaped = false;
+                }
+                i += current.len_utf8();
+            }
+            push(start, i, CodeKind::String);
+            continue;
+        }
+
+        if ch.is_ascii_digit() {
+            let start = i;
+            if src[i..].starts_with("0x") || src[i..].starts_with("0X") {
+                i += 2;
+                while i < src.len() && (src.as_bytes()[i].is_ascii_hexdigit() || src.as_bytes()[i] == b'_') { i += 1; }
+            } else {
+                while i < src.len() && (src.as_bytes()[i].is_ascii_digit() || src.as_bytes()[i] == b'_') { i += 1; }
+                if i + 1 < src.len() && src.as_bytes()[i] == b'.' && src.as_bytes()[i + 1] != b'.' && src.as_bytes()[i + 1].is_ascii_digit() {
+                    i += 1;
+                    while i < src.len() && (src.as_bytes()[i].is_ascii_digit() || src.as_bytes()[i] == b'_') { i += 1; }
+                }
+                if i < src.len() && matches!(src.as_bytes()[i], b'e' | b'E') {
+                    let exponent = i;
+                    i += 1;
+                    if i < src.len() && matches!(src.as_bytes()[i], b'+' | b'-') { i += 1; }
+                    let digits = i;
+                    while i < src.len() && (src.as_bytes()[i].is_ascii_digit() || src.as_bytes()[i] == b'_') { i += 1; }
+                    if digits == i { i = exponent; }
+                }
+            }
+            while i < src.len() && (src.as_bytes()[i].is_ascii_alphabetic() || src.as_bytes()[i] == b'_') { i += 1; }
+            push(start, i, CodeKind::Number);
+            continue;
+        }
+
+        if ch.is_ascii_alphabetic() || ch == '_' || (lang == Language::JavaScript && ch == '$') {
+            let start = i;
+            i += ch_len;
+            while i < src.len() {
+                let next = src[i..].chars().next().expect("valid UTF-8 cursor");
+                if !(next.is_ascii_alphanumeric() || next == '_' || (lang == Language::JavaScript && next == '$')) { break; }
+                i += next.len_utf8();
+            }
+            let word = &src[start..i];
+            let kind = if keyword(lang, word) {
+                Some(CodeKind::Keyword)
+            } else if lang != Language::Json && next_non_space(src, i) == Some('(') {
+                Some(CodeKind::Function)
+            } else if lang != Language::Python && word.chars().next().is_some_and(char::is_uppercase) {
+                Some(CodeKind::Type)
+            } else {
+                None
+            };
+            if let Some(kind) = kind { push(start, i, kind); }
+            continue;
+        }
+
+        if matches!(ch, '{' | '}' | '[' | ']' | '(' | ')' | '.' | ',' | ':' | ';' | '=' | '+' | '-' | '*' | '/' | '!' | '<' | '>' | '&' | '|' | '?') {
+            push(i, i + ch_len, CodeKind::Punctuation);
+        }
+        i += ch_len;
+    }
+    runs
+}
+
 /// Splits out fenced code blocks (an unclosed fence stays text).
 pub fn blocks(src: &str) -> Vec<Block> {
     let mut out = Vec::new();
@@ -303,6 +511,46 @@ mod tests {
         assert_eq!(blocks("```\nplain code\n```"), vec![Block::Code { lang: None, body: "plain code".into() }]);
         assert_eq!(blocks("just text"), vec![Block::Text("just text".into())]);
         assert_eq!(blocks(""), vec![Block::Text(String::new())]);
+    }
+
+    #[test]
+    fn highlights_common_languages_and_aliases() {
+        let source = "fn main() { let count = 42; }";
+        let rust = highlight_code(Some("RS"), source);
+        assert!(rust.iter().any(|r| r.kind == CodeKind::Keyword && &source[r.start..r.end] == "fn"));
+        assert!(rust.iter().any(|r| r.kind == CodeKind::Function && &source[r.start..r.end] == "main"));
+        assert!(rust.iter().any(|r| r.kind == CodeKind::Number));
+
+        let python = highlight_code(Some("python"), "# note\ndef greet(name): return 'hi'");
+        assert!(python.iter().any(|r| r.kind == CodeKind::Comment));
+        assert!(python.iter().any(|r| r.kind == CodeKind::Keyword));
+        assert!(python.iter().any(|r| r.kind == CodeKind::String));
+
+        let js = highlight_code(Some("ts"), "const answer: Number = 7;");
+        assert!(js.iter().any(|r| r.kind == CodeKind::Keyword));
+        assert!(js.iter().any(|r| r.kind == CodeKind::Type));
+        assert!(js.iter().any(|r| r.kind == CodeKind::Punctuation));
+
+        let json = highlight_code(Some("json"), "{\"ok\": true, \"n\": 3}");
+        assert!(json.iter().any(|r| r.kind == CodeKind::String));
+        assert!(json.iter().any(|r| r.kind == CodeKind::Keyword));
+    }
+
+    #[test]
+    fn unknown_or_oversized_code_uses_plain_fallback() {
+        assert!(highlight_code(Some("brainfuck"), "+[--]").is_empty());
+        assert!(highlight_code(None, "fn main() {}").is_empty());
+        assert!(highlight_code(Some("rust"), &"x".repeat(MAX_HIGHLIGHT_BYTES + 1)).is_empty());
+    }
+
+    #[test]
+    fn code_runs_are_valid_utf8_byte_ranges() {
+        let source = "// 🦀 note\nfn café() { let n = 1.5; }";
+        let runs = highlight_code(Some("rust"), source);
+        assert!(!runs.is_empty());
+        assert!(runs.iter().all(|r| r.start < r.end && r.end <= source.len()
+            && source.is_char_boundary(r.start) && source.is_char_boundary(r.end)));
+        assert!(runs.windows(2).all(|pair| pair[0].end <= pair[1].start));
     }
 
     #[test]
