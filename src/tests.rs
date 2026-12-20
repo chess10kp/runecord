@@ -1,7 +1,7 @@
 //! End-to-end tests against a local mock of Discord's REST API and gateway.
 
-use crate::api::{Api, ApiError, UploadPart};
-use crate::worker::{self, Cmd, Event};
+use crate::api::{Api, ApiError, UploadLimits, UploadPart};
+use crate::worker::{self, Cmd, Event, FileRequest, UploadFile};
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{Value, json};
 use std::sync::{Arc, Mutex};
@@ -55,9 +55,10 @@ async fn mock_http(log: Log) -> String {
                 let lower = headers.to_lowercase();
                 let content_type = headers.lines().find_map(|l| l.strip_prefix("content-type: ").or_else(|| l.strip_prefix("Content-Type: "))).unwrap_or("-");
                 log.lock().unwrap().push(format!("CONTENT_TYPE {content_type}"));
-                let is_upload = method == "POST" && path.ends_with("/messages");
-                let valid_content_type = if is_upload {
-                    lower.contains("content-type: multipart/form-data; boundary=")
+                let is_message_post = method == "POST" && path.ends_with("/messages");
+                let is_upload = is_message_post && lower.contains("content-type: multipart/form-data; boundary=");
+                let valid_content_type = if is_message_post {
+                    lower.contains("content-type: application/json") || is_upload
                 } else {
                     lower.contains("content-type: application/json")
                 };
@@ -67,7 +68,7 @@ async fn mock_http(log: Log) -> String {
                 if !ok {
                     log.lock().unwrap().push(format!("BADHEADERS {method} {path}"));
                 }
-                if is_upload {
+                if is_message_post {
                     log.lock().unwrap().push(format!("BODY {req_body}"));
                 }
                 let (status, body) = match (method, path.split('?').next().unwrap()) {
@@ -90,6 +91,7 @@ async fn mock_http(log: Log) -> String {
                     // Newest first, like Discord.
                     ("GET", "/channels/20/messages") => (200, json!([msg("12", "20", "second"), msg("11", "20", "first")])),
                 ("POST", "/channels/20/messages") if req_body.contains("fail-upload") => (413, json!({"message": "mock upload too large"})),
+                ("POST", "/channels/20/messages") if req_body.contains("rate-limit-upload") => (429, json!({"retry_after": 0.0, "message": "try later"})),
                 ("POST", "/channels/20/messages") if content_type.to_lowercase().starts_with("multipart/form-data") => {
                     let mut uploaded = msg("13", "20", "sent");
                     uploaded["attachments"] = json!([{"id":"55","filename":"preview.png","url":"https://cdn.discordapp.com/attachments/20/55/preview.png","content_type":"image/png","width":8,"height":6}]);
@@ -210,15 +212,20 @@ fn multipart_upload_preserves_payload_and_rejects_oversize_without_sending() {
     let api = Api::new(base, "mock-upload-token");
     let file = || UploadPart { filename: "preview.png".into(), content_type: "image/png".into(), bytes: b"PNG-DATA".to_vec() };
 
-    let attachment_only = rt.block_on(api.upload_message("20", "", "nonce-a", None, vec![file()], 1024, 2048)).unwrap();
+    let limits = UploadLimits { per_file_bytes: 1024, total_bytes: 2048 };
+    let attachment_only = rt.block_on(api.upload_message("20", "", "nonce-a", None, vec![file()], limits)).unwrap();
     assert_eq!(attachment_only.attachments[0].filename, "preview.png");
-    rt.block_on(api.upload_message("20", "caption", "nonce-b", Some("12"), vec![file()], 1024, 2048)).unwrap();
-    let err = rt.block_on(api.upload_message("20", "fail-upload", "nonce-c", None, vec![file()], 1024, 2048)).unwrap_err();
+    rt.block_on(api.upload_message("20", "caption", "nonce-b", Some("12"), vec![file()], limits)).unwrap();
+    let err = rt.block_on(api.upload_message("20", "fail-upload", "nonce-c", None, vec![file()], limits)).unwrap_err();
     assert!(matches!(err, ApiError::Http(413, ref body) if body.contains("mock upload too large")));
+    let before_rate_limit = log.lock().unwrap().iter().filter(|l| l.starts_with("POST /channels/20/messages")).count();
+    let err = rt.block_on(api.upload_message("20", "rate-limit-upload", "nonce-e", None, vec![file()], limits)).unwrap_err();
+    assert!(matches!(err, ApiError::Http(429, _)));
+    assert_eq!(log.lock().unwrap().iter().filter(|l| l.starts_with("POST /channels/20/messages")).count(), before_rate_limit + 1, "upload is not retried");
 
     let before = log.lock().unwrap().iter().filter(|l| l.starts_with("POST /channels/20/messages")).count();
     let too_big = UploadPart { filename: "large.bin".into(), content_type: "application/octet-stream".into(), bytes: b"1234".to_vec() };
-    let err = rt.block_on(api.upload_message("20", "", "nonce-d", None, vec![too_big], 3, 8)).unwrap_err();
+    let err = rt.block_on(api.upload_message("20", "", "nonce-d", None, vec![too_big], UploadLimits { per_file_bytes: 3, total_bytes: 8 })).unwrap_err();
     assert!(matches!(err, ApiError::UploadLimit(_)));
     assert_eq!(log.lock().unwrap().iter().filter(|l| l.starts_with("POST /channels/20/messages")).count(), before);
 
@@ -226,11 +233,38 @@ fn multipart_upload_preserves_payload_and_rejects_oversize_without_sending() {
     assert!(!requests.iter().any(|l| l.starts_with("BADHEADERS")), "{requests:?}");
     assert!(requests.iter().filter(|l| l.starts_with("POST /channels/20/messages")).all(|l| l.ends_with("mock-upload-token")));
     let bodies: Vec<&str> = requests.iter().filter_map(|l| l.strip_prefix("BODY ")).collect();
-    assert_eq!(bodies.len(), 3, "{requests:?}");
+    assert_eq!(bodies.len(), 4, "{requests:?}");
     assert!(bodies[0].contains("name=\"payload_json\"") && bodies[0].contains("\"content\":\"\"") && bodies[0].contains("nonce-a"));
     assert!(bodies[0].contains("name=\"files[0]\"") && bodies[0].contains("filename=\"preview.png\"") && bodies[0].contains("Content-Type: image/png") && bodies[0].contains("PNG-DATA"));
     assert!(bodies[1].contains("\"content\":\"caption\"") && bodies[1].contains("nonce-b") && bodies[1].contains("message_reference") && bodies[1].contains("\"message_id\":\"12\""));
     assert!(requests.iter().any(|l| l.starts_with("CONTENT_TYPE multipart/form-data; boundary=")), "{requests:?}");
+}
+
+#[test]
+fn worker_reads_selected_files_off_thread_and_reports_upload_result() {
+    let (h, http_log, _) = setup();
+    h.cmds.send(Cmd::Login("good-token".into())).unwrap();
+    recv_until(&h, |e| matches!(e, Event::LoggedIn { .. }));
+    let path = std::env::temp_dir().join(format!("runecord-upload-{}.png", uuid::Uuid::new_v4()));
+    std::fs::write(&path, b"PNG-DATA").unwrap();
+    let upload_file = || UploadFile { path: path.clone(), filename: "preview.png".into(), content_type: "image/png".into() };
+    h.cmds.send(Cmd::InspectFiles { files: vec![FileRequest { id: 7, path: path.clone() }], max_file_bytes: 1024 }).unwrap();
+    let inspected = recv_until(&h, |e| matches!(e, Event::FilesInspected(_)));
+    assert!(inspected.iter().any(|e| matches!(e, Event::FilesInspected(files) if files[0].id == 7 && files[0].name.ends_with(".png") && files[0].size == Some(8) && files[0].preview.as_deref() == Some(&b"PNG-DATA"[..]))));
+    h.cmds.send(Cmd::Send {
+        channel: "20".into(), content: "".into(), nonce: "worker-upload".into(), reply_to: None,
+        files: vec![upload_file()], max_file_bytes: 1024, max_total_bytes: 2048,
+    }).unwrap();
+    let sent = recv_until(&h, |e| matches!(e, Event::Sent { nonce, .. } if nonce == "worker-upload"));
+    assert!(sent.iter().any(|e| matches!(e, Event::Sent { message, .. } if message.attachments[0].filename == "preview.png")));
+    h.cmds.send(Cmd::Send {
+        channel: "20".into(), content: "fail-upload".into(), nonce: "worker-fail".into(), reply_to: None,
+        files: vec![upload_file()], max_file_bytes: 1024, max_total_bytes: 2048,
+    }).unwrap();
+    let failed = recv_until(&h, |e| matches!(e, Event::SendFailed { nonce, .. } if nonce == "worker-fail"));
+    assert!(failed.iter().any(|e| matches!(e, Event::SendFailed { error, .. } if error.contains("413"))));
+    assert!(http_log.lock().unwrap().iter().filter(|l| l.starts_with("POST /channels/20/messages")).count() >= 2);
+    let _ = std::fs::remove_file(path);
 }
 
 #[test]
@@ -267,7 +301,7 @@ fn full_session_login_history_send_live_and_resume() {
     assert_eq!(messages.iter().map(|m| m.content.as_str()).collect::<Vec<_>>(), ["first", "second"]);
 
     // Send.
-    h.cmds.send(Cmd::Send { channel: "20".into(), content: "hello".into(), nonce: "n1".into(), reply_to: Some("12".into()) }).unwrap();
+    h.cmds.send(Cmd::Send { channel: "20".into(), content: "hello".into(), nonce: "n1".into(), reply_to: Some("12".into()), files: vec![], max_file_bytes: 8 * 1024 * 1024, max_total_bytes: 25 * 1024 * 1024 }).unwrap();
     recv_until(&h, |e| matches!(e, Event::Sent { nonce, .. } if nonce == "n1"));
 
     // Gateway: online, a live message, drop, resume, and a message after the resume.
@@ -290,7 +324,7 @@ fn full_session_login_history_send_live_and_resume() {
 
     let http = http_log.lock().unwrap().clone();
     assert!(!http.iter().any(|l| l.starts_with("BADHEADERS")), "{http:?}");
-    assert!(http.iter().filter(|l| !l.starts_with("BADHEADERS") && !l.starts_with("BODY")).all(|l| l.ends_with("good-token")), "token sent raw as Authorization: {http:?}");
+    assert!(http.iter().filter(|l| !l.starts_with("BADHEADERS") && !l.starts_with("BODY") && !l.starts_with("CONTENT_TYPE")).all(|l| l.ends_with("good-token")), "token sent raw as Authorization: {http:?}");
     assert!(http.iter().any(|l| l.starts_with("POST /channels/20/messages")));
     assert!(http.iter().any(|l| l.starts_with("BODY") && l.contains("message_reference") && l.contains("\"message_id\":\"12\"")), "reply reference sent: {http:?}");
 }

@@ -43,6 +43,12 @@ pub struct UploadPart {
     pub bytes: Vec<u8>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct UploadLimits {
+    pub per_file_bytes: u64,
+    pub total_bytes: u64,
+}
+
 /// What Discord answered to an email/password login.
 #[derive(Debug, PartialEq)]
 pub enum LoginStep {
@@ -233,8 +239,7 @@ impl Api {
         nonce: &str,
         reply_to: Option<&str>,
         files: Vec<UploadPart>,
-        max_file_bytes: u64,
-        max_total_bytes: u64,
+        limits: UploadLimits,
     ) -> Result<Message, ApiError> {
         if files.is_empty() {
             return Err(ApiError::UploadLimit("Choose at least one file to upload.".into()));
@@ -242,16 +247,16 @@ impl Api {
         let mut total = 0u64;
         for file in &files {
             let size = file.bytes.len() as u64;
-            if size > max_file_bytes {
+            if size > limits.per_file_bytes {
                 return Err(ApiError::UploadLimit(format!(
-                    "{} is larger than the {} MiB per-file limit.", file.filename, max_file_bytes.div_ceil(1024 * 1024)
+                    "{} is larger than the {} MiB per-file limit.", file.filename, limits.per_file_bytes.div_ceil(1024 * 1024)
                 )));
             }
             total = total.checked_add(size).ok_or_else(|| ApiError::UploadLimit("Combined attachment size overflowed.".into()))?;
         }
-        if total > max_total_bytes {
+        if total > limits.total_bytes {
             return Err(ApiError::UploadLimit(format!(
-                "Attachments exceed the {} MiB combined limit.", max_total_bytes.div_ceil(1024 * 1024)
+                "Attachments exceed the {} MiB combined limit.", limits.total_bytes.div_ceil(1024 * 1024)
             )));
         }
 

@@ -1,16 +1,41 @@
 //! Background side: a tokio runtime on its own thread. The UI sends `Cmd`s in and drains `Event`s
 //! out; every event wakes the UI so an idle window draws nothing.
 
-use crate::api::{Api, ApiError, LoginStep};
+use crate::api::{Api, ApiError, LoginStep, UploadLimits};
 use crate::gateway::{self, GatewayEvent, GwCmd};
 use crate::model::{Channel, Guild, MemberItem, Message, User};
 use std::sync::Arc;
+use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
 
 const OLDER_PAGE: u32 = 50;
 
 pub type Waker = Arc<dyn Fn() + Send + Sync>;
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct FileRequest {
+    pub id: u64,
+    pub path: PathBuf,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct InspectedFile {
+    pub id: u64,
+    pub path: PathBuf,
+    pub name: String,
+    pub size: Option<u64>,
+    pub content_type: String,
+    pub preview: Option<Arc<[u8]>>,
+    pub error: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct UploadFile {
+    pub path: PathBuf,
+    pub filename: String,
+    pub content_type: String,
+}
 
 pub enum Cmd {
     Login(String),
@@ -24,7 +49,16 @@ pub enum Cmd {
     Members { guild: String, channel: String },
     /// Fetch a page of messages older than `before`.
     LoadOlder { channel: String, before: String },
-    Send { channel: String, content: String, nonce: String, reply_to: Option<String> },
+    InspectFiles { files: Vec<FileRequest>, max_file_bytes: u64 },
+    Send {
+        channel: String,
+        content: String,
+        nonce: String,
+        reply_to: Option<String>,
+        files: Vec<UploadFile>,
+        max_file_bytes: u64,
+        max_total_bytes: u64,
+    },
     EditMessage { channel: String, id: String, content: String },
     DeleteMessage { channel: String, id: String },
     /// Add or remove our reaction; the gateway echoes the change back.
@@ -52,6 +86,7 @@ pub enum Event {
     Older { channel: String, messages: Vec<Message>, done: bool },
     Message(Message),
     Members { guild: String, items: Vec<MemberItem> },
+    FilesInspected(Vec<InspectedFile>),
     SendFailed { nonce: String, error: String },
     Sent { nonce: String, message: Message },
     MessageUpdate { channel: String, id: String, content: Option<String>, edited: Option<String> },
@@ -237,6 +272,15 @@ async fn handle(api: Api, cmd: Cmd, out: Out) {
             }
             Err(e) => report(&out, e),
         },
+        Cmd::InspectFiles { files, max_file_bytes } => {
+            let inspected = tokio::task::spawn_blocking(move || {
+                files.into_iter().map(|file| inspect_file(file, max_file_bytes)).collect()
+            }).await;
+            match inspected {
+                Ok(files) => out.send(Event::FilesInspected(files)),
+                Err(e) => out.send(Event::Error(format!("Could not inspect attachments: {e}"))),
+            }
+        }
         Cmd::EditMessage { channel, id, content } => match api.edit_message(&channel, &id, &content).await {
             Ok(m) => out.send(Event::MessageUpdate { channel, id, content: Some(m.content), edited: m.edited_timestamp }),
             Err(e) => out.send(Event::Error(format!("Edit failed: {e}"))),
@@ -257,11 +301,97 @@ async fn handle(api: Api, cmd: Cmd, out: Out) {
             let bytes = if is_cdn(&url) { fetch_bytes(&url).await } else { None };
             out.send(Event::Image { url, bytes })
         }
-        Cmd::Send { channel, content, nonce, reply_to } => match api.send_message(&channel, &content, &nonce, reply_to.as_deref()).await {
-            Ok(message) => out.send(Event::Sent { nonce, message }),
-            Err(e) => out.send(Event::SendFailed { nonce, error: e.to_string() }),
-        },
+        Cmd::Send { channel, content, nonce, reply_to, files, max_file_bytes, max_total_bytes } => {
+            let result = if files.is_empty() {
+                api.send_message(&channel, &content, &nonce, reply_to.as_deref()).await
+            } else {
+                match read_upload_files(files, max_file_bytes, max_total_bytes).await {
+                    Ok(parts) => api.upload_message(&channel, &content, &nonce, reply_to.as_deref(), parts, UploadLimits { per_file_bytes: max_file_bytes, total_bytes: max_total_bytes }).await,
+                    Err(e) => Err(e),
+                }
+            };
+            match result {
+                Ok(message) => out.send(Event::Sent { nonce, message }),
+                Err(e) => out.send(Event::SendFailed { nonce, error: e.to_string() }),
+            }
+        }
     }
+}
+
+fn content_type_for(path: &std::path::Path) -> &'static str {
+    match path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase().as_str() {
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "gif" => "image/gif",
+        "webp" => "image/webp",
+        "bmp" => "image/bmp",
+        "avif" => "image/avif",
+        "pdf" => "application/pdf",
+        "txt" | "md" | "log" => "text/plain",
+        "json" => "application/json",
+        "zip" => "application/zip",
+        "mp3" => "audio/mpeg",
+        "mp4" => "video/mp4",
+        _ => "application/octet-stream",
+    }
+}
+
+fn inspect_file(file: FileRequest, max_file_bytes: u64) -> InspectedFile {
+    use std::io::Read;
+    let name = file.path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "file".into());
+    let content_type = content_type_for(&file.path).to_owned();
+    let mut info = InspectedFile { id: file.id, path: file.path, name, size: None, content_type, preview: None, error: None };
+    let metadata = match std::fs::metadata(&info.path) {
+        Ok(meta) => meta,
+        Err(e) => {
+            info.error = Some(format!("Could not read file metadata: {e}"));
+            return info;
+        }
+    };
+    info.size = Some(metadata.len());
+    if metadata.len() > max_file_bytes {
+        info.error = Some(format!("File is larger than the {} MiB per-file client limit.", max_file_bytes.div_ceil(1024 * 1024)));
+        return info;
+    }
+    if info.content_type.starts_with("image/") {
+        match std::fs::File::open(&info.path).and_then(|file| {
+            let mut bytes = Vec::new();
+            file.take(max_file_bytes.saturating_add(1)).read_to_end(&mut bytes)?;
+            Ok(bytes)
+        }) {
+            Ok(bytes) if bytes.len() as u64 <= max_file_bytes => info.preview = Some(bytes.into()),
+            Ok(_) => info.error = Some(format!("File is larger than the {} MiB per-file client limit.", max_file_bytes.div_ceil(1024 * 1024))),
+            Err(e) => info.error = Some(format!("Could not read image preview: {e}")),
+        }
+    }
+    info
+}
+
+async fn read_upload_files(files: Vec<UploadFile>, max_file_bytes: u64, max_total_bytes: u64) -> Result<Vec<crate::api::UploadPart>, ApiError> {
+    tokio::task::spawn_blocking(move || {
+        use std::io::Read;
+        let mut total = 0u64;
+        let mut parts = Vec::with_capacity(files.len());
+        for file in files {
+            let metadata = std::fs::metadata(&file.path).map_err(|e| ApiError::UploadLimit(format!("{} could not be read: {e}", file.filename)))?;
+            if metadata.len() > max_file_bytes {
+                return Err(ApiError::UploadLimit(format!("{} is larger than the {} MiB per-file limit.", file.filename, max_file_bytes.div_ceil(1024 * 1024))));
+            }
+            total = total.checked_add(metadata.len()).ok_or_else(|| ApiError::UploadLimit("Combined attachment size overflowed.".into()))?;
+            if total > max_total_bytes {
+                return Err(ApiError::UploadLimit(format!("Attachments exceed the {} MiB combined limit.", max_total_bytes.div_ceil(1024 * 1024))));
+            }
+            let mut bytes = Vec::new();
+            std::fs::File::open(&file.path).map_err(|e| ApiError::UploadLimit(format!("{} could not be opened: {e}", file.filename)))?
+                .take(max_file_bytes.saturating_add(1)).read_to_end(&mut bytes)
+                .map_err(|e| ApiError::UploadLimit(format!("{} could not be read: {e}", file.filename)))?;
+            if bytes.len() as u64 > max_file_bytes {
+                return Err(ApiError::UploadLimit(format!("{} grew beyond the {} MiB per-file limit.", file.filename, max_file_bytes.div_ceil(1024 * 1024))));
+            }
+            parts.push(crate::api::UploadPart { filename: file.filename, content_type: file.content_type, bytes });
+        }
+        Ok(parts)
+    }).await.map_err(|e| ApiError::Net(format!("file reader failed: {e}")))?
 }
 
 /// Only Discord's own CDN hosts are fetched, over https.
