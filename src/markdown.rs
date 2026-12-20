@@ -23,6 +23,8 @@ pub struct Run {
     pub start: usize,
     pub end: usize,
     pub flags: Flags,
+    /// Target of a `[label](url)` link; bare URLs use their own text.
+    pub href: Option<String>,
 }
 
 type Setter = fn(&mut Flags);
@@ -83,7 +85,7 @@ fn emit(text: &str, flags: Flags, out: &mut String, runs: &mut Vec<Run>) {
     if flags.any() {
         match runs.last_mut() {
             Some(l) if l.end == start && l.flags == flags => l.end = out.len(),
-            _ => runs.push(Run { start, end: out.len(), flags }),
+            _ => runs.push(Run { start, end: out.len(), flags, href: None }),
         }
     }
 }
@@ -196,6 +198,23 @@ fn go(src: &str, flags: Flags, resolve: Resolve, out: &mut String, runs: &mut Ve
             i += 2 + end;
             continue;
         }
+        if ch == '['
+            && !flags.link
+            && let Some(mid) = rest.find("](").filter(|&e| e > 1 && !rest[1..e].contains('['))
+            && let Some(end) = rest[mid + 2..].find(')')
+        {
+            let url = rest[mid + 2..mid + 2 + end].trim();
+            if url.starts_with("https://") || url.starts_with("http://") {
+                flush!();
+                let start = out.len();
+                go(&rest[1..mid], Flags { link: true, ..flags }, resolve, out, runs);
+                for r in runs.iter_mut().filter(|r| r.start >= start && r.flags.link) {
+                    r.href = Some(url.to_owned());
+                }
+                i += mid + 3 + end;
+                continue;
+            }
+        }
         if (rest.starts_with("https://") || rest.starts_with("http://")) && word_edge {
             let end = rest.find(|c: char| c.is_whitespace() || c == '<' || c == '>').unwrap_or(rest.len());
             let url = rest[..end].trim_end_matches(['.', ',', ')', '!', '?', ';', ':']);
@@ -284,6 +303,15 @@ mod tests {
         assert_eq!(blocks("```\nplain code\n```"), vec![Block::Code { lang: None, body: "plain code".into() }]);
         assert_eq!(blocks("just text"), vec![Block::Text("just text".into())]);
         assert_eq!(blocks(""), vec![Block::Text(String::new())]);
+    }
+
+    #[test]
+    fn labelled_links_keep_their_target() {
+        let (t, r) = parse("see [the docs](https://example.com/d) now [x](javascript:alert(1))", &none);
+        assert_eq!(t, "see the docs now [x](javascript:alert(1))");
+        assert_eq!(r.len(), 1);
+        assert_eq!(&t[r[0].start..r[0].end], "the docs");
+        assert_eq!(r[0].href.as_deref(), Some("https://example.com/d"));
     }
 
     #[test]

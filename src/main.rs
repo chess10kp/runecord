@@ -14,5 +14,7 @@ fn main() {
     if let Err(e) = config::init() {
         eprintln!("{e}");
     }
-    rune::run(app::spec());
+    rune::App::new(app::spec())
+        .on_key_capture(|s: &mut app::State, ev: &rune::KeyEvent, tx: &mut rune::Tx| s.on_key(ev, tx))
+        .run();
 }

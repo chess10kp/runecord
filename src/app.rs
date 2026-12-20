@@ -6,7 +6,7 @@ use crate::markdown;
 use crate::model::{Channel, Guild, MemberItem, Message, User, snowflake_cmp};
 use crate::worker::{self, Cmd, Event, Handle};
 use rune::TextStyle;
-use rune::{AppSpec, Color, Image, ImageCache, Span, SurfaceFit, rich, Cx, El, ScrollSpec, SecretInput, TextEdit, Tx, col, el, row, secret_input, text, text_input};
+use rune::{Link, Key, KeyEvent, AppSpec, Color, Image, ImageCache, Span, SurfaceFit, rich, Cx, El, ScrollSpec, SecretInput, TextEdit, Tx, col, el, row, secret_input, text, text_input};
 use std::collections::{HashMap, HashSet};
 
 pub const DMS: &str = "@dms";
@@ -25,6 +25,27 @@ pub enum LoginMode {
     #[default]
     Email,
     Token,
+}
+
+/// Ctrl+K quick switcher.
+#[derive(Default)]
+pub struct Switcher {
+    pub query: TextEdit,
+    pub sel: usize,
+}
+
+/// Where a switcher entry leads.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Target {
+    Guild(String),
+    Channel { guild: String, id: String },
+}
+
+pub struct Entry {
+    pub label: String,
+    pub hint: String,
+    pub glyph: &'static str,
+    pub target: Target,
 }
 
 /// The second-factor step after a correct email and password.
@@ -67,6 +88,7 @@ pub struct State {
     pub persist_token: bool,
     pub next_nonce: u64,
     pub worker: Option<Handle>,
+    pub switcher: Option<Switcher>,
     pub cache: Option<ImageCache>,
     /// Decoded avatars and attachment thumbnails by URL.
     pub images: HashMap<String, Image>,
@@ -189,6 +211,85 @@ impl State {
         self.cmd(Cmd::Send { channel, content, nonce });
         self.draft.clear();
         tx.scroll_to_bottom("messages");
+    }
+
+    /// Switcher results for the current query: DMs, servers and every loaded channel.
+    pub fn switcher_entries(&self) -> Vec<Entry> {
+        let Some(sw) = &self.switcher else { return vec![] };
+        let q = sw.query.text.trim().trim_start_matches(['#', '@']).to_lowercase();
+        let mut all: Vec<Entry> = Vec::new();
+        for c in &self.dms {
+            all.push(Entry { label: c.title(), hint: "Direct Message".into(), glyph: "@", target: Target::Channel { guild: DMS.into(), id: c.id.clone() } });
+        }
+        for g in &self.guilds {
+            all.push(Entry { label: g.name.clone(), hint: "Server".into(), glyph: "▣", target: Target::Guild(g.id.clone()) });
+            for c in self.channels.get(&g.id).into_iter().flatten().filter(|c| c.is_textual()) {
+                all.push(Entry { label: c.title(), hint: g.name.clone(), glyph: "#", target: Target::Channel { guild: g.id.clone(), id: c.id.clone() } });
+            }
+        }
+        let mut scored: Vec<(u8, Entry)> = all
+            .into_iter()
+            .filter_map(|e| {
+                let l = e.label.to_lowercase();
+                let rank = if q.is_empty() || l.starts_with(&q) { 0 } else if l.contains(&q) { 1 } else if e.hint.to_lowercase().contains(&q) { 2 } else { return None };
+                Some((rank, e))
+            })
+            .collect();
+        scored.sort_by_key(|(r, _)| *r);
+        scored.into_iter().map(|(_, e)| e).take(8).collect()
+    }
+
+    pub fn open_switcher(&mut self, tx: &mut Tx) {
+        if self.screen == Screen::Main {
+            self.switcher = Some(Switcher::default());
+            tx.focus_when_shown("switcher-input", false);
+        }
+    }
+
+    pub fn pick(&mut self, target: Target, tx: &mut Tx) {
+        self.switcher = None;
+        match target {
+            Target::Guild(id) => self.open_guild(&id),
+            Target::Channel { guild, id } => {
+                if self.guild.as_deref() != Some(guild.as_str()) {
+                    self.open_guild(&guild);
+                }
+                self.open_channel(&id, tx);
+            }
+        }
+        tx.focus("composer", false);
+    }
+
+    /// Window-wide keys: Ctrl+K toggles the switcher; while open, arrows, Return and Escape drive it.
+    pub fn on_key(&mut self, ev: &KeyEvent, tx: &mut Tx) -> bool {
+        if ev.is_command('k') {
+            if self.switcher.is_some() {
+                self.switcher = None;
+            } else {
+                self.open_switcher(tx);
+            }
+            return true;
+        }
+        if self.switcher.is_none() {
+            return false;
+        }
+        let entries = self.switcher_entries();
+        let sel = self.switcher.as_ref().map_or(0, |s| s.sel).min(entries.len().saturating_sub(1));
+        match &ev.key {
+            Key::Escape => self.switcher = None,
+            Key::Down | Key::Up => {
+                if let Some(sw) = &mut self.switcher {
+                    let n = entries.len().max(1);
+                    sw.sel = if ev.key == Key::Down { (sel + 1) % n } else { (sel + n - 1) % n };
+                }
+            }
+            Key::Enter => match entries.into_iter().nth(sel) {
+                Some(e) => self.pick(e.target, tx),
+                None => self.switcher = None,
+            },
+            _ => return false,
+        }
+        true
     }
 
     pub fn logout(&mut self) {
@@ -736,6 +837,7 @@ fn message_body(s: &State, m: &Message, p: &Pal) -> El {
         let (shown, runs) = markdown::parse(&src, &resolve);
         let mut spans = Vec::new();
         let mut strikes = Vec::new();
+        let mut links = Vec::new();
         for r in &runs {
             let f = r.flags;
             let mut sp = Span::new(r.start, r.end);
@@ -753,6 +855,8 @@ fn message_body(s: &State, m: &Message, p: &Pal) -> El {
             }
             if f.link {
                 sp = sp.color(p.link).underline(p.link);
+                let url = r.href.clone().unwrap_or_else(|| shown[r.start..r.end].to_owned());
+                links.push(Link::new(r.start..r.end, url.clone()).href(url));
             }
             if f.mention {
                 sp = sp.color(p.link).bg(p.link.alpha(0.18), 1.0).weight(500.0);
@@ -763,6 +867,12 @@ fn message_body(s: &State, m: &Message, p: &Pal) -> El {
             spans.push(sp);
         }
         let mut t = rich(shown, spans).font(body_style()).color(p.body).w_full();
+        for l in links {
+            t = t.link(l);
+        }
+        t = t.on_link(|_: &mut State, url: &str, tx: &mut Tx| {
+            let _ = tx.open_url(url);
+        });
         if !strikes.is_empty() {
             t = t.strikes(strikes);
         }
@@ -891,6 +1001,36 @@ fn main_view(s: &State, dark: bool) -> El {
         .children(members_view(s, &p).map(|m| [divider_v(p.edge), m]).into_iter().flatten())
 }
 
+fn switcher_view(s: &State, dark: bool) -> El {
+    let p = pal(dark);
+    let Some(sw) = &s.switcher else { return el() };
+    let entries = s.switcher_entries();
+    let sel = sw.sel.min(entries.len().saturating_sub(1));
+    let mut list = col().w_full().gap(sc(2.0)).padding(sc(8.0));
+    if entries.is_empty() {
+        list = list.child(text("No matches").font(style(14.0, 400.0)).color(p.muted).padding(sc(8.0)));
+    }
+    for (i, e) in entries.into_iter().enumerate() {
+        let target = e.target.clone();
+        list = list.child(
+            row().key(format!("sw-{i}")).role("button").label(e.label.clone()).w_full().h(sc(36.0)).px(sc(10.0)).gap(sc(10.0)).center_y().radius(sc(4.0))
+                .fill(if i == sel { p.selected } else { Color::TRANSPARENT }).hover(p.hover)
+                .child(text(e.glyph).font(style(16.0, 500.0)).color(p.muted).w(sc(18.0)))
+                .child(text(e.label).font(style(15.0, 600.0)).color(p.text).grow(1.0))
+                .child(text(e.hint).font(style(12.0, 500.0)).color(p.muted))
+                .on_press(move |s: &mut State, tx: &mut Tx| s.pick(target.clone(), tx)),
+        );
+    }
+    let input = text_input(&sw.query, body_style()).key("switcher-input").label("Jump to")
+        .placeholder("Where would you like to go?", p.muted).color(p.text).w_full().h(sc(48.0)).padding(sc(14.0))
+        .on_edit(|s: &mut State| &mut s.switcher.get_or_insert_with(Switcher::default).query);
+    let panel = col().w(sc(540.0)).radius(sc(8.0)).fill(p.side).border(1.0, p.hover)
+        .child(input).child(divider(p.edge)).child(list);
+    col().key("switcher").pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).fill(Color::BLACK.alpha(0.55))
+        .items_center().pt(sc(110.0)).child(panel)
+        .on_press(|s: &mut State| s.switcher = None)
+}
+
 pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     let dark = match crate::config::get().theme {
         crate::config::Mode::Auto => cx.system_dark(),
@@ -899,6 +1039,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     };
     match s.screen {
         Screen::Login => login_view(s, dark),
+        Screen::Main if s.switcher.is_some() => el().w_full().h_full().child(main_view(s, dark)).child(switcher_view(s, dark)),
         Screen::Main => main_view(s, dark),
         Screen::Settings => settings_view(s, dark),
     }
@@ -1129,6 +1270,15 @@ fn scene_login_mfa(s: &mut State) {
     s.mfa_code = TextEdit::new("123");
 }
 
+fn scene_switcher(s: &mut State) {
+    scene_main(s);
+    s.dms = vec![Channel { id: "7".into(), kind: 1, name: None, position: 0, recipients: vec![demo_user("9", "Bob")] }];
+    s.guilds.truncate(2);
+    let mut sw = Switcher::default();
+    sw.query.text = "r".into();
+    s.switcher = Some(sw);
+}
+
 fn scene_settings(s: &mut State) {
     scene_main(s);
     s.screen = Screen::Settings;
@@ -1146,13 +1296,16 @@ pub fn spec() -> AppSpec<State> {
             ("login-mfa", scene_login_mfa),
             ("login-token", scene_login_token),
             ("settings", scene_settings),
+            ("switcher", scene_switcher),
         ],
         setup: Some(|s: &mut State, waker| {
             // RUNECORD_API / RUNECORD_GATEWAY point the app at a test server (see examples/mock_discord.rs);
             // the keyring is left alone then.
             let api = std::env::var("RUNECORD_API").ok();
             let gateway = std::env::var("RUNECORD_GATEWAY").ok();
-            s.persist_token = api.is_none() && gateway.is_none();
+            // Headless scene snapshots (--scene/--snap) must never log in to a real account.
+            let headless = std::env::args().any(|a| a == "--scene" || a == "--snap");
+            s.persist_token = api.is_none() && gateway.is_none() && !headless;
             s.cache = Some(ImageCache::new(waker.clone()));
             s.worker = Some(worker::start(
                 waker,
@@ -1179,6 +1332,23 @@ mod tests {
             id: "1".into(), channel_id: channel.into(), content: "x".into(), author: demo_user(author, "X"),
             timestamp: "2026-12-20T05:59:03.000000+00:00".into(), attachments: vec![], mentions: vec![],
         }
+    }
+
+    #[test]
+    fn switcher_filters_ranks_and_picks() {
+        let mut s = State::default();
+        scene_switcher(&mut s);
+        let labels = |s: &State| s.switcher_entries().into_iter().map(|e| e.label).collect::<Vec<_>>();
+        let all = labels(&s);
+        assert!(all.contains(&"random".to_owned()) && all.contains(&"Rune Club".to_owned()));
+        // Prefix matches rank first.
+        assert!(all[0].to_lowercase().starts_with('r'));
+        s.switcher.as_mut().unwrap().query.text = "#gen".into();
+        assert_eq!(labels(&s), ["general"]);
+        s.switcher.as_mut().unwrap().query.text = "bob".into();
+        assert_eq!(labels(&s), ["Bob"]);
+        s.switcher.as_mut().unwrap().query.text = "zzz".into();
+        assert!(labels(&s).is_empty());
     }
 
     #[test]
