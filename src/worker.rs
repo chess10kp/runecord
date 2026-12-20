@@ -3,7 +3,7 @@
 
 use crate::api::{Api, ApiError, LoginStep};
 use crate::gateway::{self, GatewayEvent, GwCmd};
-use crate::model::{Channel, Guild, MemberItem, Message, User};
+use crate::model::{Channel, Guild, MemberItem, Message, Relationship, User};
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
@@ -20,6 +20,9 @@ pub enum Cmd {
     SendSms { ticket: String },
     OpenGuild(String),
     OpenChannel(String),
+    LoadFriends,
+    Profile { user_id: String },
+    CreateDm { user_id: String },
     /// Watch a guild's member list (via one of its channels).
     Members { guild: String, channel: String },
     /// Fetch a page of messages older than `before`.
@@ -46,6 +49,12 @@ pub enum Event {
     LoggedOut,
     Guilds(Vec<Guild>),
     Dms(Vec<Channel>),
+    Friends(Vec<Relationship>),
+    FriendsFailed(String),
+    Profile { user_id: String, user: User },
+    ProfileFailed { user_id: String, error: String },
+    DmCreated { user_id: String, channel: Channel },
+    DmFailed { user_id: String, error: String },
     GuildChannels { guild: String, channels: Vec<Channel> },
     History { channel: String, messages: Vec<Message> },
     /// An older page; `done` means there is nothing earlier.
@@ -58,6 +67,9 @@ pub enum Event {
     MessageDelete { channel: String, id: String },
     Reaction { channel: String, message: String, emoji: crate::model::Emoji, user: String, add: bool },
     Typing { channel: String, user: String, name: Option<String> },
+    RelationshipAdd(Relationship),
+    RelationshipUpdate(Relationship),
+    RelationshipRemove(String),
     Online(bool),
     /// Raw bytes of an image, or None when it could not be fetched.
     Image { url: String, bytes: Option<Arc<[u8]>> },
@@ -204,6 +216,9 @@ async fn login(api: Api, gateway_url: String, out: Out, gw_cmds: tokio::sync::mp
                 GatewayEvent::Typing { channel, user, name } => fwd.send(Event::Typing { channel, user, name }),
                 GatewayEvent::Reaction { channel, message, emoji, user, add } => fwd.send(Event::Reaction { channel, message, emoji, user, add }),
                 GatewayEvent::Members { guild, items } => fwd.send(Event::Members { guild, items }),
+                GatewayEvent::RelationshipAdd(r) => fwd.send(Event::RelationshipAdd(r)),
+                GatewayEvent::RelationshipUpdate(r) => fwd.send(Event::RelationshipUpdate(r)),
+                GatewayEvent::RelationshipRemove(id) => fwd.send(Event::RelationshipRemove(id)),
                 GatewayEvent::AuthFailed => fwd.send(Event::LoggedOut),
             }
         }
@@ -217,11 +232,27 @@ async fn login(api: Api, gateway_url: String, out: Out, gw_cmds: tokio::sync::mp
         Ok(c) => out.send(Event::Dms(c)),
         Err(e) => report(&out, e),
     }
+    match api.relationships().await {
+        Ok(r) => out.send(Event::Friends(r)),
+        Err(e) => out.send(Event::FriendsFailed(e.to_string())),
+    }
 }
 
 async fn handle(api: Api, cmd: Cmd, out: Out) {
     match cmd {
         Cmd::Login(_) | Cmd::Members { .. } | Cmd::PasswordLogin { .. } | Cmd::Mfa { .. } | Cmd::SendSms { .. } => {}
+        Cmd::LoadFriends => match api.relationships().await {
+            Ok(r) => out.send(Event::Friends(r)),
+            Err(e) => out.send(Event::FriendsFailed(e.to_string())),
+        },
+        Cmd::Profile { user_id } => match api.profile(&user_id).await {
+            Ok(user) => out.send(Event::Profile { user_id, user }),
+            Err(e) => out.send(Event::ProfileFailed { user_id, error: e.to_string() }),
+        },
+        Cmd::CreateDm { user_id } => match api.create_dm(&user_id).await {
+            Ok(channel) => out.send(Event::DmCreated { user_id, channel }),
+            Err(e) => out.send(Event::DmFailed { user_id, error: e.to_string() }),
+        },
         Cmd::OpenGuild(guild) => match api.guild_channels(&guild).await {
             Ok(channels) => out.send(Event::GuildChannels { guild, channels }),
             Err(e) => report(&out, e),

@@ -1,6 +1,6 @@
 //! REST client. The base URL is injectable so tests can point it at a local mock.
 
-use crate::model::{Channel, Guild, Message, User};
+use crate::model::{Channel, Guild, Message, Relationship, User, percent_encode};
 use serde::de::DeserializeOwned;
 use std::time::Duration;
 
@@ -111,6 +111,12 @@ impl Api {
         serde_json::from_str(&body).map_err(|e| ApiError::Net(format!("decode {path}: {e}")))
     }
 
+    async fn post<T: DeserializeOwned>(&self, path: &str, payload: &serde_json::Value) -> Result<T, ApiError> {
+        let url = format!("{}{}", self.base, path);
+        let body = self.send(|| self.http.post(&url).json(payload)).await?;
+        serde_json::from_str(&body).map_err(|e| ApiError::Net(format!("decode {path}: {e}")))
+    }
+
     /// POST without credentials (the login endpoints). Returns the status and body.
     async fn post_anon(&self, path: &str, payload: &serde_json::Value) -> Result<(u16, String), ApiError> {
         let url = format!("{}{}", self.base, path);
@@ -187,6 +193,30 @@ impl Api {
         // Most recently active first: last_message_id isn't modelled, so order by channel id.
         chans.sort_by(|a, b| crate::model::snowflake_cmp(&b.id, &a.id));
         Ok(chans)
+    }
+
+    pub async fn relationships(&self) -> Result<Vec<Relationship>, ApiError> {
+        self.get("/users/@me/relationships").await
+    }
+
+    /// Profile responses wrap user details in `user` and optional fields in `user_profile`.
+    /// Accept the flat variant too, as the private endpoint has changed shape before.
+    pub async fn profile(&self, user_id: &str) -> Result<User, ApiError> {
+        let id = percent_encode(user_id);
+        let value: serde_json::Value = self.get(&format!("/users/{id}/profile")).await?;
+        let user_value = value.get("user").cloned().unwrap_or_else(|| value.clone());
+        let mut user: User = serde_json::from_value(user_value.clone())
+            .map_err(|e| ApiError::Net(format!("decode profile user: {e}")))?;
+        let details = value.get("user_profile").or_else(|| value.get("profile")).unwrap_or(&value);
+        user.bio = details.get("bio").and_then(serde_json::Value::as_str).map(str::to_owned).or(user.bio);
+        user.banner = details.get("banner").and_then(serde_json::Value::as_str).map(str::to_owned).or(user.banner);
+        user.accent_color = details.get("accent_color").and_then(serde_json::Value::as_u64).map(|c| c as u32).or(user.accent_color);
+        Ok(user)
+    }
+
+    /// Creates (or reopens) a one-to-one DM with the given user.
+    pub async fn create_dm(&self, user_id: &str) -> Result<Channel, ApiError> {
+        self.post("/users/@me/channels", &serde_json::json!({ "recipient_id": user_id })).await
     }
 
     /// Oldest first.

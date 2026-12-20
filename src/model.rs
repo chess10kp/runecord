@@ -11,6 +11,14 @@ pub struct User {
     pub global_name: Option<String>,
     #[serde(default)]
     pub avatar: Option<String>,
+    #[serde(default)]
+    pub discriminator: Option<String>,
+    #[serde(default)]
+    pub banner: Option<String>,
+    #[serde(default)]
+    pub bio: Option<String>,
+    #[serde(default)]
+    pub accent_color: Option<u32>,
 }
 
 impl User {
@@ -20,8 +28,34 @@ impl User {
         Some(format!("https://cdn.discordapp.com/avatars/{}/{hash}.png?size=64", self.id))
     }
 
+    /// CDN URL for a profile banner, if one is set.
+    pub fn banner_url(&self) -> Option<String> {
+        let hash = self.banner.as_deref().filter(|h| !h.is_empty())?;
+        let ext = if hash.starts_with("a_") { "gif" } else { "png" };
+        Some(format!("https://cdn.discordapp.com/banners/{}/{hash}.{ext}?size=512", self.id))
+    }
+
     pub fn display(&self) -> &str {
         self.global_name.as_deref().filter(|n| !n.is_empty()).unwrap_or(&self.username)
+    }
+}
+
+/// A Discord relationship. Type 1 is a friend; other types can remove a user from the friends UI.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+pub struct Relationship {
+    #[serde(default)]
+    pub id: String,
+    #[serde(rename = "type", default)]
+    pub kind: u8,
+    #[serde(default)]
+    pub user: Option<User>,
+}
+
+impl Relationship {
+    pub fn friend_id(&self) -> &str {
+        self.user.as_ref().map_or(self.id.as_str(), |u| {
+            if u.id.is_empty() { self.id.as_str() } else { u.id.as_str() }
+        })
     }
 }
 
@@ -477,6 +511,12 @@ mod tests {
         assert!(a.thumb_url().starts_with("https://media.discordapp.net/attachments/1/2/c.png?"));
         let u: User = serde_json::from_str(r#"{"id":"7","username":"u","avatar":"abc"}"#).unwrap();
         assert_eq!(u.avatar_url().unwrap(), "https://cdn.discordapp.com/avatars/7/abc.png?size=64");
+        let profile: User = serde_json::from_str(r#"{"id":"8","username":"b","banner":"a_banner","bio":"hello","accent_color":5814783}"#).unwrap();
+        assert_eq!(profile.banner_url().unwrap(), "https://cdn.discordapp.com/banners/8/a_banner.gif?size=512");
+        assert_eq!(profile.bio.as_deref(), Some("hello"));
+        assert_eq!(profile.accent_color, Some(5814783));
+        let rel: Relationship = serde_json::from_str(r#"{"id":"8","type":1,"user":{"id":"8","username":"b"}}"#).unwrap();
+        assert_eq!(rel.friend_id(), "8");
         assert_eq!(snowflake_cmp("9", "10"), std::cmp::Ordering::Less);
     }
 
