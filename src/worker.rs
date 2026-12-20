@@ -214,7 +214,11 @@ async fn login(api: Api, gateway_url: String, out: Out, gw_cmds: tokio::sync::mp
         Err(e) => report(&out, e),
     }
     match api.dm_channels().await {
-        Ok(c) => out.send(Event::Dms(c)),
+        Ok(c) => {
+            let by_kind = |k: u8| c.iter().filter(|x| x.kind == k).count();
+            eprintln!("dm channels: {} total, {} one-to-one, {} group, {} without recipients", c.len(), by_kind(1), by_kind(3), c.iter().filter(|x| x.recipients.is_empty()).count());
+            out.send(Event::Dms(c))
+        }
         Err(e) => report(&out, e),
     }
 }
@@ -279,7 +283,19 @@ pub async fn fetch_bytes(url: &str) -> Option<Arc<[u8]>> {
     let http = HTTP.get_or_init(|| {
         reqwest::Client::builder().timeout(std::time::Duration::from_secs(20)).redirect(reqwest::redirect::Policy::none()).build().expect("http client")
     });
-    let mut resp = http.get(url).send().await.ok()?.error_for_status().ok()?;
+    let host_path = url.split('?').next().unwrap_or("");
+    let resp = match http.get(url).send().await {
+        Ok(r) => r,
+        Err(e) => {
+            eprintln!("image fetch failed: {host_path}: {e}");
+            return None;
+        }
+    };
+    if !resp.status().is_success() {
+        eprintln!("image fetch {}: {host_path}", resp.status());
+        return None;
+    }
+    let mut resp = resp;
     if resp.content_length().is_some_and(|n| n as usize > MAX_IMAGE_BYTES) {
         return None;
     }

@@ -184,8 +184,9 @@ impl Api {
 
     pub async fn dm_channels(&self) -> Result<Vec<Channel>, ApiError> {
         let mut chans: Vec<Channel> = self.get("/users/@me/channels").await?;
-        // Most recently active first: last_message_id isn't modelled, so order by channel id.
-        chans.sort_by(|a, b| crate::model::snowflake_cmp(&b.id, &a.id));
+        // Most recently active first; channels with no messages fall back to their creation time.
+        let last = |c: &Channel| c.last_message_id.clone().unwrap_or_else(|| c.id.clone());
+        chans.sort_by(|a, b| crate::model::snowflake_cmp(&last(b), &last(a)));
         Ok(chans)
     }
 

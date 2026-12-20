@@ -47,6 +47,9 @@ pub struct Channel {
     pub parent_id: Option<String>,
     #[serde(default)]
     pub topic: Option<String>,
+    /// Newest message in the channel; DMs are sorted by it.
+    #[serde(default)]
+    pub last_message_id: Option<String>,
 }
 
 /// A guild channel list in Discord's order: loose channels first, then each category with its
