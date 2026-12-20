@@ -294,6 +294,21 @@ impl State {
             }
             return true;
         }
+        // Zoom: Ctrl+= / Ctrl++ in, Ctrl+- out, Ctrl+0 resets. Saved to the config file.
+        let zoom: Option<f32> = if ev.is_command('=') || ev.is_command('+') {
+            Some(1.1)
+        } else if ev.is_command('-') {
+            Some(1.0 / 1.1)
+        } else if ev.is_command('0') {
+            Some(0.0)
+        } else {
+            None
+        };
+        if let Some(f) = zoom {
+            let res = crate::config::update(|c| c.scale = if f == 0.0 { 1.0 } else { (c.scale * f * 100.0).round() / 100.0 });
+            self.notice = res.err();
+            return true;
+        }
         if ev.key == Key::Escape && self.switcher.is_none() && self.editing.is_none() && self.replying.is_some() {
             self.replying = None;
             return true;
@@ -552,6 +567,7 @@ impl State {
             }
             Event::Online(on) => self.online = on,
             Event::Image { url, bytes } => {
+                eprintln!("image event: {} bytes={:?} cache={}", url.split('?').next().unwrap_or(""), bytes.as_ref().map(|b| b.len()), self.cache.is_some());
                 if let (Some(bytes), Some(cache)) = (bytes, &self.cache) {
                     let img = if url.contains("/avatars/") { cache.load_scaled(bytes, 64.0, 2.0) } else if url.contains("/emojis/") { cache.load_scaled(bytes, 32.0, 2.0) } else { cache.load_scaled(bytes, 400.0, 2.0) };
                     self.images.insert(url, img);
@@ -1282,7 +1298,7 @@ fn messages_view(s: &State, p: &Pal) -> El {
         let body = message_body(s, m, p);
         let name_row = row().gap(sc(8.0)).center_y()
             .child(text(m.author.display().to_owned()).font(style(cfg.font_size, 600.0)).color(p.text))
-            .child(text(m.clock().to_owned()).font(style(12.0, 400.0)).color(p.muted));
+            .child(text(m.clock()).font(style(12.0, 400.0)).color(p.muted));
         let line = if first {
             msgs = msgs.child(el().h(sc(cfg.message_spacing)));
             let mut r = row().key(format!("msg-{}", m.id)).w_full().gap(sc(16.0)).px(sc(16.0)).py(sc(2.0)).hover(p.hover.alpha(0.5));

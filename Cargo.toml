@@ -16,3 +16,4 @@ flate2 = "1"
 uuid = { version = "1", features = ["v4"] }
 keyring = { version = "3", features = ["sync-secret-service", "crypto-rust"] }
 toml = "0.8"
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }

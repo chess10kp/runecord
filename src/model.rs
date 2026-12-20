@@ -308,24 +308,26 @@ impl Message {
         })
     }
 
-    /// "December 20, 2026" for the date separator.
+    /// The send time in the viewer's local timezone.
+    fn local(&self) -> Option<chrono::DateTime<chrono::FixedOffset>> {
+        let utc = chrono::DateTime::parse_from_rfc3339(&self.timestamp).ok()?;
+        let off = *utc.with_timezone(&chrono::Local).offset();
+        Some(utc.with_timezone(&off))
+    }
+
+    /// "December 20, 2026" for the date separator, in local time.
     pub fn date_label(&self) -> String {
-        const MONTHS: [&str; 12] = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
-        let t = &self.timestamp;
-        match (t.get(0..4), t.get(5..7).and_then(|m| m.parse::<usize>().ok()), t.get(8..10).and_then(|d| d.parse::<u32>().ok())) {
-            (Some(y), Some(mo @ 1..=12), Some(d)) => format!("{} {d}, {y}", MONTHS[mo - 1]),
-            _ => String::new(),
-        }
+        self.local().map(|t| t.format("%B %-d, %Y").to_string()).unwrap_or_default()
     }
 
-    /// `YYYY-MM-DD`, to spot day changes.
-    pub fn date_key(&self) -> &str {
-        self.timestamp.get(0..10).unwrap_or("")
+    /// `YYYY-MM-DD` in local time, to spot day changes.
+    pub fn date_key(&self) -> String {
+        self.local().map(|t| t.format("%Y-%m-%d").to_string()).unwrap_or_default()
     }
 
-    /// `HH:MM` (UTC) from the ISO timestamp.
-    pub fn clock(&self) -> &str {
-        self.timestamp.get(11..16).unwrap_or("")
+    /// `HH:MM` in local time.
+    pub fn clock(&self) -> String {
+        self.local().map(|t| t.format("%H:%M").to_string()).unwrap_or_default()
     }
 }
 
@@ -449,13 +451,14 @@ mod tests {
         )
         .unwrap();
         assert_eq!(m.author.display(), "Ann");
-        assert_eq!(m.clock(), "05:59");
+        let local = chrono::DateTime::parse_from_rfc3339(&m.timestamp).unwrap().with_timezone(&chrono::Local);
+        assert_eq!(m.clock(), local.format("%H:%M").to_string());
         assert_eq!(m.attachments[0].filename, "x.png");
         assert!(m.starts_group_after(None, 7));
         assert!(!later_same(&m, 3).starts_group_after(Some(&m), 7));
         assert!(later_same(&m, 8).starts_group_after(Some(&m), 7));
-        assert_eq!(m.date_label(), "December 20, 2026");
-        assert_eq!(m.date_key(), "2026-12-20");
+        assert_eq!(m.date_key(), local.format("%Y-%m-%d").to_string());
+        assert_eq!(m.date_label(), local.format("%B %-d, %Y").to_string());
         let later = Message { timestamp: "2026-12-20T06:01:03.000000+00:00".into(), ..m.clone() };
         assert_eq!(later.epoch_minutes().unwrap() - m.epoch_minutes().unwrap(), 2);
         let next_day = Message { timestamp: "2026-12-21T05:59:03.000000+00:00".into(), ..m.clone() };
