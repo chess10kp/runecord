@@ -233,7 +233,7 @@ async fn login(api: Api, gateway_url: String, out: Out, gw_cmds: tokio::sync::mp
                     }
                     fwd.send(Event::Online(false))
                 }
-                GatewayEvent::MessageCreate(m) => fwd.send(Event::Message(m)),
+                GatewayEvent::MessageCreate(m) => fwd.send(Event::Message(*m)),
                 GatewayEvent::MessageUpdate { channel, id, content, edited } => fwd.send(Event::MessageUpdate { channel, id, content, edited }),
                 GatewayEvent::MessageDelete { channel, id } => fwd.send(Event::MessageDelete { channel, id }),
                 GatewayEvent::Typing { channel, user, name } => fwd.send(Event::Typing { channel, user, name }),

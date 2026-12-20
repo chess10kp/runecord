@@ -14,7 +14,26 @@ fn main() {
     if let Err(e) = config::init() {
         eprintln!("{e}");
     }
-    rune::App::new(app::spec())
-        .on_key_capture(|s: &mut app::State, ev: &rune::KeyEvent, tx: &mut rune::Tx| s.on_key(ev, tx))
-        .run();
+    let headless = std::env::args().any(|a| a == "--scene" || a == "--snap");
+    if !headless {
+        let identity = rune_notify::Identity::new("com.runecord.app", "runecord");
+        if let Err(e) = rune_notify::register(&identity) {
+            eprintln!("notification registration skipped: {e}");
+        }
+        rune_notify::prepare();
+    }
+    let app = rune::App::new(app::spec())
+        .on_key_capture(|s: &mut app::State, ev: &rune::KeyEvent, tx: &mut rune::Tx| s.on_key(ev, tx));
+    if !headless {
+        let handle = app.handle();
+        rune_notify::on_click(move |click| {
+            let Some(channel) = click.get("channel").map(str::to_owned) else { return };
+            let guild = click.get("guild").map(str::to_owned);
+            handle.activate(click.activation_token().unwrap_or_default());
+            handle.update(move |s: &mut app::State, tx: &mut rune::Tx| {
+                s.open_notification(&channel, guild.as_deref(), tx);
+            });
+        });
+    }
+    app.run();
 }

@@ -15,6 +15,30 @@ pub enum Mode {
     Light,
 }
 
+/// In-app incoming-message alert policy. Unread badges are always tracked; this only controls
+/// whether a temporary alert is shown for messages outside the open channel.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum NotificationMode {
+    /// Alert for every incoming message in another channel.
+    #[default]
+    All,
+    /// Alert for direct messages and mentions only.
+    Priority,
+    /// Keep unread/mention badges, but do not show temporary alerts.
+    Off,
+}
+
+impl NotificationMode {
+    pub fn includes(self, is_dm: bool, is_mention: bool) -> bool {
+        match self {
+            Self::All => true,
+            Self::Priority => is_dm || is_mention,
+            Self::Off => false,
+        }
+    }
+}
+
 /// Optional `#rrggbb` overrides for one theme.
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]
 #[serde(default, deny_unknown_fields)]
@@ -59,6 +83,8 @@ pub struct Colors {
 #[serde(default, deny_unknown_fields)]
 pub struct Config {
     pub theme: Mode,
+    /// Temporary in-app alerts for messages outside the open channel.
+    pub notification_mode: NotificationMode,
     /// Multiplies every size: text, spacing, avatars and panels.
     pub scale: f32,
     /// Message text size in points, before `scale`.
@@ -86,6 +112,7 @@ impl Default for Config {
     fn default() -> Self {
         Self {
             theme: Mode::Auto,
+            notification_mode: NotificationMode::All,
             scale: 1.0,
             font_size: 16.0,
             avatar_size: 40.0,
@@ -122,6 +149,7 @@ pub const DEFAULT_FILE: &str = r##"# runecord configuration. Saved changes apply
 
 # "auto" follows the system, or force "dark" / "light".
 theme = "auto"
+notification_mode = "all" # "all", "priority" (DMs and mentions), or "off"
 
 # Multiplies every size (text, spacing, avatars). Try 1.25 on a high-density screen.
 scale = 1.0
@@ -252,6 +280,7 @@ mod tests {
     fn default_file_parses_to_defaults() {
         let c = parse(DEFAULT_FILE).unwrap();
         assert_eq!(c.theme, Mode::Auto);
+        assert_eq!(c.notification_mode, NotificationMode::All);
         assert_eq!(c.font_size, 16.0);
         assert_eq!((c.upload_file_limit_mb, c.upload_total_limit_mb), (8, 25));
         assert!(c.dark.rail.is_none());
@@ -259,11 +288,21 @@ mod tests {
 
     #[test]
     fn overrides_parse_clamp_and_unknown_keys_are_rejected() {
-        let c = parse("scale = 9.0\ncompact = true\nupload_file_limit_mb = 300\nupload_total_limit_mb = 0\n[dark]\naccent = \"#ff0000\"").unwrap();
+        let c = parse("scale = 9.0\ncompact = true\nnotification_mode = \"priority\"\nupload_file_limit_mb = 300\nupload_total_limit_mb = 0\n[dark]\naccent = \"#ff0000\"").unwrap();
         assert_eq!(c.scale, 3.0);
         assert!(c.compact);
         assert_eq!((c.upload_file_limit_mb, c.upload_total_limit_mb), (256, 256));
+        assert_eq!(c.notification_mode, NotificationMode::Priority);
         assert_eq!(c.dark.accent.as_deref(), Some("#ff0000"));
         assert!(parse("scal = 1").unwrap_err().contains("scal"));
+    }
+
+    #[test]
+    fn notification_modes_keep_priority_and_off_semantics_explicit() {
+        assert!(NotificationMode::All.includes(false, false));
+        assert!(NotificationMode::Priority.includes(true, false));
+        assert!(NotificationMode::Priority.includes(false, true));
+        assert!(!NotificationMode::Priority.includes(false, false));
+        assert!(!NotificationMode::Off.includes(true, true));
     }
 }

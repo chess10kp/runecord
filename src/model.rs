@@ -235,6 +235,9 @@ impl Embed {
 pub struct Message {
     pub id: String,
     pub channel_id: String,
+    /// Present on guild messages; absent on DMs.
+    #[serde(default)]
+    pub guild_id: Option<String>,
     #[serde(default)]
     pub content: String,
     pub author: User,
@@ -244,6 +247,12 @@ pub struct Message {
     pub attachments: Vec<Attachment>,
     #[serde(default)]
     pub mentions: Vec<User>,
+    /// Discord sets this for @everyone and @here mentions.
+    #[serde(default)]
+    pub mention_everyone: bool,
+    /// Role ids mentioned by the message; role membership is not currently modelled.
+    #[serde(default)]
+    pub mention_roles: Vec<String>,
     #[serde(default)]
     pub edited_timestamp: Option<String>,
     #[serde(default)]
