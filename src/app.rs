@@ -2,10 +2,11 @@
 
 use crate::auth;
 use crate::config::{Config, Mode};
+use crate::markdown;
 use crate::model::{Channel, Guild, MemberItem, Message, User, snowflake_cmp};
 use crate::worker::{self, Cmd, Event, Handle};
 use rune::TextStyle;
-use rune::{AppSpec, Color, Cx, El, ScrollSpec, SecretInput, TextEdit, Tx, col, el, row, secret_input, text, text_input};
+use rune::{AppSpec, Color, Image, ImageCache, Span, SurfaceFit, rich, Cx, El, ScrollSpec, SecretInput, TextEdit, Tx, col, el, row, secret_input, text, text_input};
 use std::collections::{HashMap, HashSet};
 
 pub const DMS: &str = "@dms";
@@ -66,6 +67,11 @@ pub struct State {
     pub persist_token: bool,
     pub next_nonce: u64,
     pub worker: Option<Handle>,
+    pub cache: Option<ImageCache>,
+    /// Decoded avatars and attachment thumbnails by URL.
+    pub images: HashMap<String, Image>,
+    /// URLs already asked for (also covers failures, so they are not retried every frame).
+    pub requested: HashSet<String>,
 }
 
 impl State {
@@ -293,6 +299,12 @@ impl State {
             }
             Event::SendFailed { error, .. } => self.notice = Some(format!("Send failed: {error}")),
             Event::Online(on) => self.online = on,
+            Event::Image { url, bytes } => {
+                if let (Some(bytes), Some(cache)) = (bytes, &self.cache) {
+                    let img = if url.contains("/avatars/") { cache.load_scaled(bytes, 64.0, 2.0) } else { cache.load_scaled(bytes, 400.0, 2.0) };
+                    self.images.insert(url, img);
+                }
+            }
             Event::Error(e) => self.notice = Some(e),
             Event::ConfigChanged => match crate::config::reload() {
                 Ok(()) => self.notice = None,
@@ -312,7 +324,43 @@ impl State {
         for ev in events {
             self.apply(ev, tx);
         }
+        if any {
+            self.request_images();
+        }
         any
+    }
+
+    /// Asks the worker for every avatar and attachment image on screen that is not yet known.
+    pub fn request_images(&mut self) {
+        let mut urls: Vec<String> = Vec::new();
+        urls.extend(self.me.iter().filter_map(User::avatar_url));
+        for c in &self.dms {
+            if c.recipients.len() == 1 {
+                urls.extend(c.recipients[0].avatar_url());
+            }
+        }
+        if let Some(list) = self.channel.as_ref().and_then(|c| self.messages.get(c)) {
+            for m in list {
+                urls.extend(m.author.avatar_url());
+                urls.extend(m.attachments.iter().filter(|a| a.is_image()).map(|a| a.thumb_url()));
+            }
+        }
+        if let Some(items) = self.guild.as_ref().and_then(|g| self.members.get(g)) {
+            for it in items {
+                if let MemberItem::Member { user, .. } = it {
+                    urls.extend(user.avatar_url());
+                }
+            }
+        }
+        for url in urls {
+            if self.requested.insert(url.clone()) {
+                self.cmd(Cmd::FetchImage { url });
+            }
+        }
+    }
+
+    fn avatar_image(&self, u: &User) -> Option<&Image> {
+        u.avatar_url().and_then(|url| self.images.get(&url))
     }
 }
 
@@ -420,8 +468,11 @@ fn body_style() -> TextStyle {
 }
 
 /// A round avatar with initials, coloured by the user's id.
-fn avatar(name: &str, id: &str, size: f32, p: &Pal) -> El {
+fn avatar(name: &str, id: &str, size: f32, img: Option<&Image>, p: &Pal) -> El {
     let size = sc(size);
+    if let Some(img) = img {
+        return el().size(size, size).radius(size / 2.0).fill(p.hover).pixels_fit(img.pixels(), SurfaceFit::Fill);
+    }
     el().size(size, size).center().radius(size / 2.0).fill(p.avatars[name_hash(id) % 6])
         .child(text(initials(name)).font(style(size * 0.4, 600.0)).color(Color::WHITE))
 }
@@ -634,13 +685,13 @@ fn sidebar_view(s: &State, p: &Pal) -> El {
     }
     for ch in chans {
         let id = ch.id.clone();
-        let lead = ch.is_dm().then(|| avatar(&ch.title(), &ch.id, 28.0, p));
+        let lead = ch.is_dm().then(|| avatar(&ch.title(), &ch.id, 28.0, (ch.recipients.len() == 1).then(|| s.avatar_image(&ch.recipients[0])).flatten(), p));
         list = list.child(nav_item(format!("chan-{}", ch.id), ch.title(), !ch.is_dm(), s.channel.as_deref() == Some(ch.id.as_str()), s.unread.contains(&ch.id), p, lead,
             move |s: &mut State, tx: &mut Tx| s.open_channel(&id, tx)));
     }
     let (me, me_id) = s.me.as_ref().map(|u| (u.display().to_owned(), u.id.clone())).unwrap_or_default();
     let panel = row().w_full().h(sc(54.0)).px(sc(8.0)).gap(sc(8.0)).center_y().fill(p.panel)
-        .child(avatar(&me, &me_id, 34.0, p))
+        .child(avatar(&me, &me_id, 34.0, s.me.as_ref().and_then(|u| s.avatar_image(u)), p))
         .child(col().grow(1.0).gap(sc(1.0))
             .child(text(me).font(style(14.0, 600.0)).color(p.text))
             .child(row().gap(sc(6.0)).center_y().child(status_dot(s.online, p))
@@ -652,6 +703,67 @@ fn sidebar_view(s: &State, p: &Pal) -> El {
         .child(divider(p.edge))
         .child(col().w_full().grow(1.0).shrink().scroll(ScrollSpec::default()).child(list))
         .child(panel)
+}
+
+/// Message text (Discord markdown) followed by its attachments.
+fn message_body(s: &State, m: &Message, p: &Pal) -> El {
+    let mut body = col().w_full().gap(sc(4.0));
+    if !m.content.is_empty() {
+        let resolve = |kind: char, id: &str| match kind {
+            '@' => m.mentions.iter().find(|u| u.id == id).map(|u| u.display().to_owned()),
+            _ => None,
+        };
+        let (shown, runs) = markdown::parse(&m.content, &resolve);
+        let mut spans = Vec::new();
+        let mut strikes = Vec::new();
+        for r in &runs {
+            let f = r.flags;
+            let mut sp = Span::new(r.start, r.end);
+            if f.bold {
+                sp = sp.bold();
+            }
+            if f.italic {
+                sp = sp.italic();
+            }
+            if f.underline {
+                sp = sp.underline(p.body);
+            }
+            if f.code {
+                sp = sp.mono().bg(p.hover, 2.0);
+            }
+            if f.link {
+                sp = sp.color(p.link).underline(p.link);
+            }
+            if f.mention {
+                sp = sp.color(p.link).bg(p.link.alpha(0.18), 1.0).weight(500.0);
+            }
+            if f.strike {
+                strikes.push((r.start, r.end, None));
+            }
+            spans.push(sp);
+        }
+        let mut t = rich(shown, spans).font(body_style()).color(p.body).w_full();
+        if !strikes.is_empty() {
+            t = t.strikes(strikes);
+        }
+        body = body.child(t);
+    }
+    for a in &m.attachments {
+        if a.is_image() {
+            let [w, h] = a.fit(400.0, 300.0);
+            let frame = el().w(sc(w)).h(sc(h)).radius(sc(8.0)).fill(p.hover);
+            body = body.child(match s.images.get(&a.thumb_url()) {
+                Some(img) => frame.pixels_fit(img.pixels(), SurfaceFit::Fit),
+                None => frame,
+            });
+        } else {
+            body = body.child(
+                row().px(sc(10.0)).py(sc(6.0)).radius(sc(4.0)).fill(p.hover)
+                    .child(text(a.filename.clone()).font(style(14.0, 500.0)).color(p.link)),
+            );
+        }
+    }
+    body
 }
 
 fn messages_view(s: &State, p: &Pal) -> El {
@@ -678,7 +790,7 @@ fn messages_view(s: &State, p: &Pal) -> El {
     for m in list.into_iter().flatten() {
         let first = prev != Some(m.author.id.as_str());
         prev = Some(m.author.id.as_str());
-        let body = text(m.body()).font(body_style()).color(p.body).w_full().wrap();
+        let body = message_body(s, m, p);
         let name_row = row().gap(sc(8.0)).center_y()
             .child(text(m.author.display().to_owned()).font(style(cfg.font_size, 600.0)).color(p.text))
             .child(text(m.clock().to_owned()).font(style(12.0, 400.0)).color(p.muted));
@@ -686,7 +798,7 @@ fn messages_view(s: &State, p: &Pal) -> El {
             msgs = msgs.child(el().h(sc(cfg.message_spacing)));
             let mut r = row().key(format!("msg-{}", m.id)).w_full().gap(sc(16.0)).px(sc(16.0)).py(sc(2.0)).hover(p.hover.alpha(0.5));
             if !cfg.compact {
-                r = r.child(avatar(m.author.display(), &m.author.id, cfg.avatar_size, p));
+                r = r.child(avatar(m.author.display(), &m.author.id, cfg.avatar_size, s.avatar_image(&m.author), p));
             }
             r.child(col().grow(1.0).gap(sc(2.0)).child(name_row).child(body))
         } else {
@@ -802,7 +914,7 @@ fn members_view(s: &State, p: &Pal) -> Option<El> {
                     MemberItem::Member { user, status } => {
                         list = list.child(
                             row().key(format!("member-{}", user.id)).w_full().h(sc(42.0)).px(sc(8.0)).gap(sc(10.0)).center_y().radius(sc(4.0)).hover(p.hover)
-                                .child(avatar(user.display(), &user.id, 32.0, p))
+                                .child(avatar(user.display(), &user.id, 32.0, s.avatar_image(user), p))
                                 .child(text(user.display().to_owned()).font(style(15.0, 500.0)).color(p.muted).grow(1.0))
                                 .child(el().size(sc(8.0), sc(8.0)).radius(sc(4.0)).fill(status_color(status, p))),
                         );
@@ -917,14 +1029,26 @@ fn settings_view(s: &State, dark: bool) -> El {
 }
 
 fn demo_user(id: &str, n: &str) -> User {
-    User { id: id.into(), username: n.to_lowercase(), global_name: Some(n.into()) }
+    User { id: id.into(), username: n.to_lowercase(), global_name: Some(n.into()), avatar: None }
+}
+
+/// A solid-colour PNG for scenes.
+fn demo_png(w: u32, h: u32, rgb: [u8; 3]) -> Vec<u8> {
+    let mut px = Vec::with_capacity((w * h * 4) as usize);
+    for y in 0..h {
+        for x in 0..w {
+            let k = (x * 255 / w) as u8 / 2;
+            px.extend_from_slice(&[rgb[0].saturating_add(k), rgb[1].saturating_add((y * 120 / h) as u8), rgb[2], 255]);
+        }
+    }
+    rune::encode_png_rgba8(w, h, &px).expect("png")
 }
 
 fn scene_main(s: &mut State) {
     let chan = |id: &str, name: &str| Channel { id: id.into(), kind: 0, name: Some(name.into()), position: 0, recipients: vec![] };
     let msg = |id: &str, uid: &str, who: &str, at: &str, body: &str| Message {
         id: id.into(), channel_id: "20".into(), content: body.into(), author: demo_user(uid, who),
-        timestamp: format!("2026-12-20T{at}:03.000000+00:00"), attachments: vec![],
+        timestamp: format!("2026-12-20T{at}:03.000000+00:00"), attachments: vec![], mentions: vec![],
     };
     s.screen = Screen::Main;
     s.online = true;
@@ -952,6 +1076,26 @@ fn scene_main(s: &mut State) {
         msg("14", "1", "Ann", "06:01", "Nice. I am building a Discord client with it."),
         msg("15", "1", "Ann", "06:01", "Login, servers, history and live messages already work."),
     ]);
+    // Markdown, a mention, an avatar and an image attachment.
+    let cache = ImageCache::new(std::sync::Arc::new(|| {}));
+    let mut bob = demo_user("9", "Bob");
+    bob.avatar = Some("bobhash".into());
+    let list = s.messages.get_mut("20").expect("scene messages");
+    list[0].author = bob.clone();
+    list[1].author = bob.clone();
+    list[2].content = "**Yes**, it is *smooth*, __underlined__ and ~~slow~~. Try `cargo run` or see https://example.com/docs. Hi <@1>!".into();
+    list[2].mentions = vec![demo_user("1", "Ann")];
+    list[4].attachments = vec![crate::model::Attachment {
+        filename: "shot.png".into(),
+        url: "https://cdn.discordapp.com/attachments/1/2/shot.png".into(),
+        content_type: Some("image/png".into()),
+        width: Some(1200),
+        height: Some(700),
+    }];
+    let thumb = list[4].attachments[0].thumb_url();
+    s.images.insert(thumb, cache.load(demo_png(480, 280, [40, 60, 200])));
+    s.images.insert(bob.avatar_url().expect("avatar"), cache.load(demo_png(64, 64, [200, 80, 60])));
+    s.cache = Some(cache);
 }
 
 fn scene_login_error(s: &mut State) {
@@ -984,6 +1128,7 @@ pub fn spec() -> AppSpec<State> {
         ],
         setup: Some(|s: &mut State, waker| {
             s.persist_token = true;
+            s.cache = Some(ImageCache::new(waker.clone()));
             s.worker = Some(worker::start(
                 waker,
                 crate::api::DEFAULT_BASE.into(),
@@ -1005,7 +1150,7 @@ mod tests {
     fn msg(channel: &str, author: &str) -> Message {
         Message {
             id: "1".into(), channel_id: channel.into(), content: "x".into(), author: demo_user(author, "X"),
-            timestamp: "2026-12-20T05:59:03.000000+00:00".into(), attachments: vec![],
+            timestamp: "2026-12-20T05:59:03.000000+00:00".into(), attachments: vec![], mentions: vec![],
         }
     }
 

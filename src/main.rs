@@ -4,6 +4,7 @@ mod auth;
 mod client;
 mod config;
 mod gateway;
+mod markdown;
 mod model;
 #[cfg(test)]
 mod tests;

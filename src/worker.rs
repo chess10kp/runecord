@@ -25,6 +25,8 @@ pub enum Cmd {
     /// Fetch a page of messages older than `before`.
     LoadOlder { channel: String, before: String },
     Send { channel: String, content: String, nonce: String },
+    /// Download an avatar or attachment image from Discord's CDN.
+    FetchImage { url: String },
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -47,6 +49,8 @@ pub enum Event {
     SendFailed { nonce: String, error: String },
     Sent { nonce: String, message: Message },
     Online(bool),
+    /// Raw bytes of an image, or None when it could not be fetched.
+    Image { url: String, bytes: Option<Arc<[u8]>> },
     Error(String),
     /// config.toml changed on disk.
     ConfigChanged,
@@ -219,9 +223,42 @@ async fn handle(api: Api, cmd: Cmd, out: Out) {
             }
             Err(e) => report(&out, e),
         },
+        Cmd::FetchImage { url } => {
+            let bytes = if is_cdn(&url) { fetch_bytes(&url).await } else { None };
+            out.send(Event::Image { url, bytes })
+        }
         Cmd::Send { channel, content, nonce } => match api.send_message(&channel, &content, &nonce).await {
             Ok(message) => out.send(Event::Sent { nonce, message }),
             Err(e) => out.send(Event::SendFailed { nonce, error: e.to_string() }),
         },
     }
+}
+
+/// Only Discord's own CDN hosts are fetched, over https.
+pub fn is_cdn(url: &str) -> bool {
+    let Some(rest) = url.strip_prefix("https://") else { return false };
+    let host = rest.split(['/', '?', '#']).next().unwrap_or("");
+    !host.contains(['@', ':']) && matches!(host, "cdn.discordapp.com" | "media.discordapp.net" | "images-ext-1.discordapp.net" | "images-ext-2.discordapp.net")
+}
+
+const MAX_IMAGE_BYTES: usize = 12 * 1024 * 1024;
+
+/// Plain GET (no credentials) with a size cap. None on any failure.
+pub async fn fetch_bytes(url: &str) -> Option<Arc<[u8]>> {
+    static HTTP: std::sync::OnceLock<reqwest::Client> = std::sync::OnceLock::new();
+    let http = HTTP.get_or_init(|| {
+        reqwest::Client::builder().timeout(std::time::Duration::from_secs(20)).redirect(reqwest::redirect::Policy::none()).build().expect("http client")
+    });
+    let mut resp = http.get(url).send().await.ok()?.error_for_status().ok()?;
+    if resp.content_length().is_some_and(|n| n as usize > MAX_IMAGE_BYTES) {
+        return None;
+    }
+    let mut buf = Vec::new();
+    while let Some(chunk) = resp.chunk().await.ok()? {
+        buf.extend_from_slice(&chunk);
+        if buf.len() > MAX_IMAGE_BYTES {
+            return None;
+        }
+    }
+    Some(buf.into())
 }

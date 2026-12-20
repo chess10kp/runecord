@@ -511,3 +511,38 @@ fn soak_survives_reconnect_chaos() {
     assert!(msgs > 0 && online >= 2 && resumes >= 1 && identifies >= 2, "{log:?}");
     assert!(last_msg.elapsed() < Duration::from_secs(20), "stalled at the end");
 }
+
+#[test]
+fn image_fetch_is_restricted_to_the_cdn_and_capped() {
+    assert!(worker::is_cdn("https://cdn.discordapp.com/avatars/1/a.png?size=64"));
+    assert!(worker::is_cdn("https://media.discordapp.net/attachments/1/2/a.png?width=8"));
+    for bad in ["http://cdn.discordapp.com/a.png", "https://evil.example/a.png", "https://cdn.discordapp.com.evil.example/a.png", "https://cdn.discordapp.com@evil.example/a.png", "file:///etc/passwd"] {
+        assert!(!worker::is_cdn(bad), "{bad}");
+    }
+
+    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+    rt.block_on(async {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            loop {
+                let (mut s, _) = listener.accept().await.unwrap();
+                let mut buf = [0u8; 1024];
+                let n = s.read(&mut buf).await.unwrap();
+                let req = String::from_utf8_lossy(&buf[..n]).to_string();
+                let resp: Vec<u8> = if req.starts_with("GET /ok") {
+                    b"HTTP/1.1 200 OK\r\ncontent-length: 4\r\nconnection: close\r\n\r\nPNG!".to_vec()
+                } else if req.starts_with("GET /big") {
+                    b"HTTP/1.1 200 OK\r\ncontent-length: 99999999\r\nconnection: close\r\n\r\n".to_vec()
+                } else {
+                    b"HTTP/1.1 404 Not Found\r\ncontent-length: 0\r\nconnection: close\r\n\r\n".to_vec()
+                };
+                s.write_all(&resp).await.unwrap();
+            }
+        });
+        let base = format!("http://127.0.0.1:{port}");
+        assert_eq!(worker::fetch_bytes(&format!("{base}/ok")).await.as_deref(), Some(&b"PNG!"[..]));
+        assert!(worker::fetch_bytes(&format!("{base}/big")).await.is_none());
+        assert!(worker::fetch_bytes(&format!("{base}/missing")).await.is_none());
+    });
+}
