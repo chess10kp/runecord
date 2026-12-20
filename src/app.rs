@@ -95,6 +95,8 @@ pub enum Target {
     Channel { guild: String, id: String },
     MuteAllServers,
     UnmuteAllServers,
+    /// Flip the muted state of one channel, DM or server id.
+    ToggleMute(String),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1489,6 +1491,27 @@ impl State {
                 }
             }
         }
+        {
+            let cfg = crate::config::get();
+            let verb = |id: &str| if cfg.muted.iter().any(|m| m == id) { "Unmute" } else { "Mute" };
+            if let Some(ch) = self.current_channel() {
+                let (what, name) = if ch.is_dm() { ("conversation", format!("@{}", ch.title())) } else { ("channel", format!("#{}", ch.title())) };
+                all.push(Entry {
+                    label: format!("{} {what} {name}", verb(&ch.id)),
+                    hint: "Toggle notifications for the open conversation".into(),
+                    glyph: "⌀",
+                    target: Target::ToggleMute(ch.id.clone()),
+                });
+            }
+            if let Some(g) = self.guild.as_deref().and_then(|id| self.guilds.iter().find(|g| g.id == id)) {
+                all.push(Entry {
+                    label: format!("{} server {}", verb(&g.id), g.name),
+                    hint: "Toggle notifications for this server".into(),
+                    glyph: "⌀",
+                    target: Target::ToggleMute(g.id.clone()),
+                });
+            }
+        }
         all.push(Entry {
             label: "Mute all servers".into(),
             hint: "Block notifications from every server".into(),
@@ -1544,6 +1567,23 @@ impl State {
         match target {
             Target::MuteAllServers => return self.set_all_servers_muted(true),
             Target::UnmuteAllServers => return self.set_all_servers_muted(false),
+            Target::ToggleMute(id) => {
+                let mut now_muted = false;
+                let res = crate::config::update(|c| match c.muted.iter().position(|m| *m == id) {
+                    Some(i) => {
+                        c.muted.remove(i);
+                    }
+                    None => {
+                        c.muted.push(id.clone());
+                        now_muted = true;
+                    }
+                });
+                self.notice = Some(match res {
+                    Ok(()) => (if now_muted { "Notifications blocked" } else { "Notifications allowed" }).into(),
+                    Err(e) => e,
+                });
+                return;
+            }
             Target::Guild(id) => self.open_guild(&id),
             Target::Channel { guild, id } => {
                 if self.guild.as_deref() != Some(guild.as_str()) {
@@ -7421,7 +7461,8 @@ mod tests {
         // Prefix matches rank first.
         assert!(all[0].to_lowercase().starts_with('r'));
         s.switcher.as_mut().unwrap().query.text = "#gen".into();
-        assert_eq!(labels(&s), ["general"]);
+        // The mute toggle for the open channel also matches by name; the channel itself ranks first.
+        assert_eq!(labels(&s), ["general", "Mute channel #general"]);
         s.switcher.as_mut().unwrap().query.text = "bob".into();
         assert_eq!(labels(&s), ["Bob"]);
         s.switcher.as_mut().unwrap().query.text = "zzz".into();
