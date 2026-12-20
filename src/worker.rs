@@ -3,7 +3,7 @@
 
 use crate::api::{Api, ApiError, LoginStep};
 use crate::gateway::{self, GatewayEvent, GwCmd};
-use crate::model::{Channel, Guild, MemberItem, Message, User};
+use crate::model::{Channel, Emoji, Guild, MemberItem, Message, User};
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
@@ -19,6 +19,7 @@ pub enum Cmd {
     Mfa { kind: String, ticket: String, code: String },
     SendSms { ticket: String },
     OpenGuild(String),
+    FetchGuildEmojis { guild: String },
     OpenChannel(String),
     /// Watch a guild's member list (via one of its channels).
     Members { guild: String, channel: String },
@@ -47,6 +48,7 @@ pub enum Event {
     Guilds(Vec<Guild>),
     Dms(Vec<Channel>),
     GuildChannels { guild: String, channels: Vec<Channel> },
+    GuildEmojis { guild: String, result: Result<Vec<Emoji>, String> },
     History { channel: String, messages: Vec<Message> },
     /// An older page; `done` means there is nothing earlier.
     Older { channel: String, messages: Vec<Message>, done: bool },
@@ -222,6 +224,10 @@ async fn login(api: Api, gateway_url: String, out: Out, gw_cmds: tokio::sync::mp
 async fn handle(api: Api, cmd: Cmd, out: Out) {
     match cmd {
         Cmd::Login(_) | Cmd::Members { .. } | Cmd::PasswordLogin { .. } | Cmd::Mfa { .. } | Cmd::SendSms { .. } => {}
+        Cmd::FetchGuildEmojis { guild } => {
+            let result = api.guild_emojis(&guild).await.map_err(|e| e.to_string());
+            out.send(Event::GuildEmojis { guild, result });
+        }
         Cmd::OpenGuild(guild) => match api.guild_channels(&guild).await {
             Ok(channels) => out.send(Event::GuildChannels { guild, channels }),
             Err(e) => report(&out, e),

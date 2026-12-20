@@ -242,9 +242,10 @@ fn go(src: &str, flags: Flags, resolve: Resolve, out: &mut String, runs: &mut Ve
                 Some(resolve('&', id).unwrap_or_else(|| "@role".into())).map(|n| format!("@{n}"))
             } else if let Some(id) = tok.strip_prefix("@!").or_else(|| tok.strip_prefix('@')).filter(|x| x.bytes().all(|b| b.is_ascii_digit())) {
                 Some(format!("@{}", resolve('@', id).unwrap_or_else(|| "user".into())))
-            } else if let Some(id) = tok.strip_prefix('#').filter(|x| x.bytes().all(|b| b.is_ascii_digit())) {
-                Some(format!("#{}", resolve('#', id).unwrap_or_else(|| "channel".into())))
-            } else { None };
+            } else {
+                tok.strip_prefix('#').filter(|x| x.bytes().all(|b| b.is_ascii_digit()))
+                    .map(|id| format!("#{}", resolve('#', id).unwrap_or_else(|| "channel".into())))
+            };
             if let Some(shown) = shown {
                 flush!();
                 let is_emoji = shown.starts_with(':');
@@ -262,10 +263,8 @@ fn go(src: &str, flags: Flags, resolve: Resolve, out: &mut String, runs: &mut Ve
 fn custom_emoji(tok: &str) -> Option<Emoji> {
     let (animated, rest) = if let Some(rest) = tok.strip_prefix("a:") {
         (true, rest)
-    } else if let Some(rest) = tok.strip_prefix(':') {
-        (false, rest)
     } else {
-        return None;
+        (false, tok.strip_prefix(':')?)
     };
     let (name, id) = rest.split_once(':')?;
     if name.is_empty()

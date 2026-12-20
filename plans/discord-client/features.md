@@ -12,7 +12,8 @@ Status of the text-chat feature set. Each item ships as its own commit with test
 | 5 | Embeds (provider/author, title link, markdown description, fields, footer, proxied image/thumbnail) | done |
 | 6 | Channel categories in the sidebar, collapsible, voice channels shown disabled | done |
 | 7 | Date separators and 7-minute message grouping | done |
-| 8 | Custom emoji images | partial: images in reactions; inline `<:name:id>` in text shows as `:name:` |
+| 8 | Custom emoji images | done: static/animated inline tokens render cached CDN images with text fallback; reactions use the correct image format |
 | 9 | Channel topic in the header | done |
+| 10 | Unicode emoji reaction verification and picker | done: mock-verified unicode add/remove and targeted searchable picker for unicode, guild custom emoji, and DM-visible custom emoji |
 
 Later / out of scope for now: file upload, threads and forums, search, pins, friends and DM creation, profiles, notifications, voice and video (needs voice gateway, UDP, Opus, E2EE).
