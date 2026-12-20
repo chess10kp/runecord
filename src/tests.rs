@@ -13,7 +13,7 @@ use flate2::{Compress, Compression, FlushCompress};
 type Log = Arc<Mutex<Vec<String>>>;
 
 fn msg(id: &str, channel: &str, content: &str) -> Value {
-    json!({"id": id, "channel_id": channel, "content": content,
+    json!({"id": id, "channel_id": channel, "guild_id": "100", "content": content,
            "author": {"id": "1", "username": "ann", "global_name": "Ann"},
            "timestamp": "2026-12-20T05:59:03.000000+00:00"})
 }
@@ -123,7 +123,10 @@ async fn mock_gateway(log: Log) -> String {
             if conn == 0 {
                 let ready = json!({"op": 0, "t": "READY", "s": 1, "d": {"session_id": "sess", "resume_gateway_url": format!("ws://127.0.0.1:{port}")}});
                 zsend(&mut ws, &mut comp, ready).await;
-                zsend(&mut ws, &mut comp, json!({"op": 0, "t": "MESSAGE_CREATE", "s": 2, "d": msg("14", "20", "live")})).await;
+                let mut live = msg("14", "20", "live");
+                live["author"] = json!({"id": "2", "username": "bob", "global_name": "Bob"});
+                live["mentions"] = json!([{"id": "1", "username": "ann", "global_name": "Ann"}]);
+                zsend(&mut ws, &mut comp, json!({"op": 0, "t": "MESSAGE_CREATE", "s": 2, "d": live})).await;
                 // Ack a few heartbeats, then drop the connection without a close frame.
                 let mut beats = 0;
                 while beats < 2 {
@@ -186,10 +189,12 @@ fn bad_token_fails_login() {
 #[test]
 fn full_session_login_history_send_live_and_resume() {
     let (h, http_log, gw_log) = setup();
+    let mut events_seen = Vec::new();
     h.cmds.send(Cmd::Login("  good-token ".into())).unwrap();
 
     // Login succeeds (token is trimmed), then guilds and DMs load.
     let seen = recv_until(&h, |e| matches!(e, Event::Dms(_)));
+    events_seen.extend(seen.iter().cloned());
     assert!(seen.iter().any(|e| matches!(e, Event::LoggedIn { user, token } if user.display() == "Ann" && token == "good-token")));
     assert!(seen.iter().any(|e| matches!(e, Event::Guilds(g) if g[0].name == "Rune Club")));
     assert!(seen.iter().any(|e| matches!(e, Event::Dms(d) if d[0].title() == "bob")));
@@ -197,6 +202,7 @@ fn full_session_login_history_send_live_and_resume() {
     // Channels: text and voice (voice is listed but not openable), ordered by position.
     h.cmds.send(Cmd::OpenGuild("100".into())).unwrap();
     let seen = recv_until(&h, |e| matches!(e, Event::GuildChannels { .. }));
+    events_seen.extend(seen.iter().cloned());
     let Some(Event::GuildChannels { channels, .. }) = seen.last() else { unreachable!() };
     assert_eq!(channels.iter().map(|c| c.title()).collect::<Vec<_>>(), ["voice", "general", "random"]);
     let Some(Event::GuildChannels { channels, .. }) = seen.last() else { unreachable!() };
@@ -205,17 +211,21 @@ fn full_session_login_history_send_live_and_resume() {
     // History arrives oldest first.
     h.cmds.send(Cmd::OpenChannel("20".into())).unwrap();
     let seen = recv_until(&h, |e| matches!(e, Event::History { .. }));
+    events_seen.extend(seen.iter().cloned());
     let Some(Event::History { messages, .. }) = seen.last() else { unreachable!() };
     assert_eq!(messages.iter().map(|m| m.content.as_str()).collect::<Vec<_>>(), ["first", "second"]);
 
     // Send.
     h.cmds.send(Cmd::Send { channel: "20".into(), content: "hello".into(), nonce: "n1".into(), reply_to: Some("12".into()) }).unwrap();
-    recv_until(&h, |e| matches!(e, Event::Sent { nonce, .. } if nonce == "n1"));
+    let seen = recv_until(&h, |e| matches!(e, Event::Sent { nonce, .. } if nonce == "n1"));
+    events_seen.extend(seen.iter().cloned());
 
     // Gateway: online, a live message, drop, resume, and a message after the resume.
     let seen = recv_until(&h, |e| matches!(e, Event::Message(m) if m.content == "after resume"));
-    assert!(seen.iter().any(|e| matches!(e, Event::Message(m) if m.content == "live")));
-    assert!(seen.contains(&Event::Online(false)), "drop is reported: {seen:#?}");
+    events_seen.extend(seen.iter().cloned());
+    assert!(events_seen.iter().any(|e| matches!(e, Event::Message(m) if m.content == "live")));
+    assert!(events_seen.iter().any(|e| matches!(e, Event::Message(m) if m.id == "14" && m.guild_id.as_deref() == Some("100") && m.mentions.iter().any(|u| u.id == "1"))), "MESSAGE_CREATE keeps guild and mention fields: {events_seen:#?}");
+    assert!(events_seen.contains(&Event::Online(false)), "drop is reported: {events_seen:#?}");
 
     let gw = gw_log.lock().unwrap().clone();
     let find = |p: &str| gw.iter().find(|l| l.starts_with(p)).cloned().unwrap_or_else(|| panic!("no {p} in {gw:?}"));

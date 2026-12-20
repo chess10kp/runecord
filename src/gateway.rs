@@ -57,7 +57,7 @@ pub const DEFAULT_URL: &str = "wss://gateway.discord.gg/?v=9&encoding=json&compr
 pub enum GatewayEvent {
     Connected,
     Disconnected(String),
-    MessageCreate(Message),
+    MessageCreate(Box<Message>),
     /// Partial update: only the fields Discord sent are Some.
     MessageUpdate { channel: String, id: String, content: Option<String>, edited: Option<String> },
     MessageDelete { channel: String, id: String },
@@ -346,7 +346,7 @@ async fn connect_once(
                         }
                         Some("MESSAGE_CREATE") => {
                             if let Ok(m) = serde_json::from_value::<Message>(v["d"].clone()) {
-                                let _ = events.send(GatewayEvent::MessageCreate(m));
+                                let _ = events.send(GatewayEvent::MessageCreate(Box::new(m)));
                             }
                         }
                         _ => {}

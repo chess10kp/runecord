@@ -1,7 +1,7 @@
 //! UI state, event reduction and the Rune view.
 
 use crate::auth;
-use crate::config::{Config, Mode};
+use crate::config::{Config, Mode, NotificationMode};
 use crate::markdown;
 use crate::model::{sidebar_order, Embed, Emoji, Reaction, Channel, Guild, MemberItem, Message, User, snowflake_cmp};
 use crate::worker::{self, Cmd, Event, Handle};
@@ -57,6 +57,20 @@ pub struct Entry {
     pub target: Target,
 }
 
+/// A short-lived in-app alert mirrored to the OS notification center when enabled.
+#[derive(Clone, Debug, PartialEq)]
+pub struct IncomingNotification {
+    pub channel_id: String,
+    pub guild_id: Option<String>,
+    pub message_id: String,
+    pub channel_name: String,
+    pub author: String,
+    pub preview: String,
+    pub is_dm: bool,
+    pub is_mention: bool,
+    pub expires_at: f64,
+}
+
 /// The second-factor step after a correct email and password.
 #[derive(Debug, Clone, PartialEq)]
 pub struct MfaPrompt {
@@ -88,6 +102,14 @@ pub struct State {
     pub draft: TextEdit,
     /// Channels that got a live message while not open.
     pub unread: HashSet<String>,
+    /// Unread channels where at least one pending message mentions this account.
+    pub mention_unread: HashSet<String>,
+    /// Latest eligible in-app alert, cleared after a few seconds or when opened.
+    pub notification: Option<IncomingNotification>,
+    /// Mirrors the persisted local preference, and makes reducer behavior deterministic in tests.
+    pub notification_mode: NotificationMode,
+    /// OS notifications are disabled in reducer tests and headless scenes.
+    pub system_notifications: bool,
     pub members: HashMap<String, Vec<MemberItem>>,
     /// Channels whose full history is loaded.
     pub exhausted: HashSet<String>,
@@ -189,11 +211,31 @@ impl State {
     }
 
     /// Notes a live message in a channel that isn't open, unless it is our own.
-    pub fn mark_unread(&mut self, m: &Message) {
+    pub fn mark_unread(&mut self, m: &Message) -> bool {
         let mine = self.me.as_ref().is_some_and(|u| u.id == m.author.id);
-        if !mine && self.channel.as_deref() != Some(m.channel_id.as_str()) {
-            self.unread.insert(m.channel_id.clone());
+        let open = self.screen == Screen::Main && self.channel.as_deref() == Some(m.channel_id.as_str());
+        if mine || open {
+            return false;
         }
+        self.unread.insert(m.channel_id.clone());
+        if self.mentions_me(m) {
+            self.mention_unread.insert(m.channel_id.clone());
+        }
+        true
+    }
+
+    fn mentions_me(&self, m: &Message) -> bool {
+        m.mention_everyone || self.me.as_ref().is_some_and(|me| m.mentions.iter().any(|u| u.id == me.id))
+    }
+
+    fn is_dm_message(&self, m: &Message) -> bool {
+        if self.dms.iter().any(|c| c.id == m.channel_id) {
+            return true;
+        }
+        if self.channels.values().flatten().any(|c| c.id == m.channel_id) {
+            return false;
+        }
+        m.guild_id.is_none()
     }
 
     pub fn load_older(&mut self) {
@@ -212,6 +254,10 @@ impl State {
 
     pub fn open_channel(&mut self, id: &str, tx: &mut Tx) {
         self.unread.remove(id);
+        self.mention_unread.remove(id);
+        if self.notification.as_ref().is_some_and(|n| n.channel_id == id) {
+            self.notification = None;
+        }
         self.replying = None;
         self.channel = Some(id.to_owned());
         if let Some(g) = self.guild.clone()
@@ -221,6 +267,49 @@ impl State {
         }
         self.cmd(Cmd::OpenChannel(id.to_owned()));
         tx.scroll_to_bottom("messages");
+    }
+
+    pub fn open_notification(&mut self, id: &str, guild_id: Option<&str>, tx: &mut Tx) {
+        let guild = if self.dms.iter().any(|c| c.id == id) {
+            Some(DMS.to_owned())
+        } else if let Some(guild) = self.channels.iter().find_map(|(guild, channels)| {
+            channels.iter().any(|c| c.id == id).then(|| guild.clone())
+        }) {
+            Some(guild)
+        } else {
+            guild_id.map(str::to_owned)
+        };
+        if let Some(guild) = guild {
+            self.open_guild(&guild);
+        }
+        self.screen = Screen::Main;
+        self.open_channel(id, tx);
+    }
+
+    fn post_system_notification(&self, notification: &IncomingNotification) {
+        if !self.system_notifications {
+            return;
+        }
+        let place = if notification.is_dm {
+            format!("@{}", notification.channel_name)
+        } else {
+            format!("#{}", notification.channel_name)
+        };
+        let title = if notification.is_mention {
+            format!("Mention in {place}")
+        } else if notification.is_dm {
+            format!("Direct message from {}", notification.author)
+        } else {
+            format!("New message in {place}")
+        };
+        let body = format!("{}: {}", notification.author, notification.preview);
+        let mut note = rune_notify::Notification::new(format!("runecord-{}", notification.message_id), title)
+            .body(body)
+            .info("channel", notification.channel_id.clone());
+        if let Some(guild) = &notification.guild_id {
+            note = note.info("guild", guild.clone());
+        }
+        let _ = rune_notify::post(&note);
     }
 
     pub fn send_draft(&mut self, tx: &mut Tx) {
@@ -418,7 +507,10 @@ impl State {
 
     pub fn logout(&mut self) {
         auth::clear();
-        *self = State { worker: self.worker.take(), ..State::default() };
+        let worker = self.worker.take();
+        let notification_mode = crate::config::get().notification_mode;
+        let system_notifications = self.system_notifications;
+        *self = State { worker, notification_mode, system_notifications, ..State::default() };
     }
 
     pub fn current_channel(&self) -> Option<&Channel> {
@@ -429,16 +521,17 @@ impl State {
             .find(|c| c.id == id)
     }
 
-    fn insert_message(&mut self, m: Message) {
+    fn insert_message(&mut self, m: Message) -> bool {
         let list = self.messages.entry(m.channel_id.clone()).or_default();
         if list.iter().any(|x| x.id == m.id) {
-            return;
+            return false;
         }
         let at = list.partition_point(|x| snowflake_cmp(&x.id, &m.id).is_lt());
         list.insert(at, m);
         if list.len() > KEEP {
             list.drain(..list.len() - KEEP);
         }
+        true
     }
 
     /// Reduces one worker event into state. Returns true when the screen needs a redraw.
@@ -511,9 +604,34 @@ impl State {
                 if let Some(l) = self.typing.get_mut(&m.channel_id) {
                     l.retain(|t| t.0 != m.author.id);
                 }
-                self.mark_unread(&m);
+                let channel_id = m.channel_id.clone();
+                let guild_id = m.guild_id.clone();
+                let message_id = m.id.clone();
+                let author = m.author.display().to_owned();
+                let channel_name = self.dms.iter().chain(self.channels.values().flatten())
+                    .find(|c| c.id == channel_id).map(Channel::title).unwrap_or_else(|| channel_id.clone());
+                let is_mention = self.mentions_me(&m);
+                let is_dm = self.is_dm_message(&m);
+                let preview = notification_preview(&m);
                 let here = self.channel.as_deref() == Some(m.channel_id.as_str());
-                self.insert_message(m);
+                let is_new = !self.messages.get(&channel_id).is_some_and(|list| list.iter().any(|existing| existing.id == message_id));
+                let marked_unread = is_new && self.mark_unread(&m);
+                let inserted = self.insert_message(m);
+                if inserted && marked_unread && self.notification_mode.includes(is_dm, is_mention) {
+                    let notification = IncomingNotification {
+                        channel_id,
+                        guild_id,
+                        message_id,
+                        channel_name,
+                        author,
+                        preview,
+                        is_dm,
+                        is_mention,
+                        expires_at: self.now + 5.0,
+                    };
+                    self.post_system_notification(&notification);
+                    self.notification = Some(notification);
+                }
                 if here {
                     tx.scroll_to_bottom("messages");
                 }
@@ -559,7 +677,10 @@ impl State {
             }
             Event::Error(e) => self.notice = Some(e),
             Event::ConfigChanged => match crate::config::reload() {
-                Ok(()) => self.notice = None,
+                Ok(()) => {
+                    self.notification_mode = crate::config::get().notification_mode;
+                    self.notice = None;
+                }
                 Err(e) => self.notice = Some(e),
             },
         }
@@ -574,8 +695,15 @@ impl State {
             list.retain(|t| t.2 > now);
             changed |= list.len() != before;
         }
+        if self.notification.as_ref().is_some_and(|n| n.expires_at <= now) {
+            self.notification = None;
+            changed = true;
+        }
         if self.typing.values().any(|l| !l.is_empty()) {
             tx.wake_after(std::time::Duration::from_secs(1));
+        }
+        if let Some(n) = &self.notification {
+            tx.wake_after(std::time::Duration::from_secs_f64((n.expires_at - now).max(0.05)));
         }
         // Tell Discord we're typing (at most every 8 s) while the draft is growing.
         let len = self.draft.text.len();
@@ -656,6 +784,17 @@ impl State {
 
     fn avatar_image(&self, u: &User) -> Option<&Image> {
         u.avatar_url().and_then(|url| self.images.get(&url))
+    }
+}
+
+fn notification_preview(m: &Message) -> String {
+    let clean = m.content.split_whitespace().collect::<Vec<_>>().join(" ");
+    if clean.is_empty() {
+        if m.attachments.is_empty() { "New message".into() } else { "Sent an attachment".into() }
+    } else if clean.chars().count() > 100 {
+        format!("{}…", clean.chars().take(99).collect::<String>())
+    } else {
+        clean
     }
 }
 
@@ -917,7 +1056,7 @@ fn login_view(s: &State, dark: bool) -> El {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn nav_item(key: String, label: String, glyph: bool, selected: bool, unread: bool, p: &Pal, lead: Option<El>, on: impl Fn(&mut State, &mut Tx) + 'static) -> El {
+fn nav_item(key: String, label: String, glyph: bool, selected: bool, unread: bool, mention: bool, dm_unread: bool, p: &Pal, lead: Option<El>, on: impl Fn(&mut State, &mut Tx) + 'static) -> El {
     let hover = if selected { p.selected } else { p.hover };
     let mut r = el().key(key).role("button").label(label.clone()).w_full().h(sc(34.0)).px(sc(8.0)).gap(sc(8.0)).center_y().radius(sc(4.0))
         .fill(if selected { p.selected } else { Color::TRANSPARENT })
@@ -929,7 +1068,13 @@ fn nav_item(key: String, label: String, glyph: bool, selected: bool, unread: boo
     }
     let strong = selected || unread;
     r = r.child(text(label).font(style(16.0, if unread { 700.0 } else { 500.0 })).color(if strong { p.text } else { p.muted }).grow(1.0));
-    if unread && !selected {
+    if mention {
+        r = r.child(el().h(sc(18.0)).px(sc(5.0)).center().radius(sc(4.0)).fill(p.blurple)
+            .child(text("@").font(style(12.0, 700.0)).color(Color::WHITE)));
+    } else if dm_unread {
+        r = r.child(el().h(sc(18.0)).px(sc(5.0)).center().radius(sc(4.0)).fill(p.blurple.alpha(0.24))
+            .child(text("DM").font(style(10.0, 700.0)).color(p.blurple)));
+    } else if unread && !selected {
         r = r.child(el().size(sc(8.0), sc(8.0)).radius(sc(4.0)).fill(p.text));
     }
     r.on_press(on)
@@ -939,14 +1084,33 @@ fn status_dot(online: bool, p: &Pal) -> El {
     el().size(sc(10.0), sc(10.0)).radius(sc(5.0)).fill(if online { p.green } else { p.muted })
 }
 
+fn notification_banner(s: &State, p: &Pal) -> Option<El> {
+    let n = s.notification.as_ref()?;
+    let channel = s.dms.iter().chain(s.channels.values().flatten()).find(|c| c.id == n.channel_id);
+    let title = channel.map(Channel::title).unwrap_or_else(|| n.channel_name.clone());
+    let place = if n.is_dm { format!("@{title}") } else { format!("#{title}") };
+    let kind = if n.is_mention { "Mention" } else if n.is_dm { "Direct message" } else { "New message" };
+    let channel_id = n.channel_id.clone();
+    let guild_id = n.guild_id.clone();
+    Some(
+        el().key("incoming-notification").role("button").label(format!("Open {place}")).w_full().padding(sc(10.0))
+            .radius(sc(6.0)).fill(p.blurple.alpha(0.14)).hover(p.blurple.alpha(0.24))
+            .child(col().w_full().gap(sc(2.0))
+                .child(text(format!("{kind} · {} in {place}", n.author)).font(style(13.0, 700.0)).color(if n.is_mention { p.blurple } else { p.text }))
+                .child(text(n.preview.clone()).font(style(13.0, 400.0)).color(p.muted).w_full().wrap()))
+            .on_press(move |s: &mut State, tx: &mut Tx| s.open_notification(&channel_id, guild_id.as_deref(), tx)),
+    )
+}
+
 fn rail_view(s: &State, p: &Pal) -> El {
-    let btn = |id: String, label: &str, selected: bool, _unread: bool| {
+    let btn = |id: String, label: &str, selected: bool, unread: bool, mention: bool| {
         let key = format!("guild-{id}");
         let initial = if id == DMS { "DM".to_owned() } else { initials(label) };
         let picked = id.clone();
         let is_dm = id == DMS;
         let idle = p.chat;
-        let mark = el().w(sc(4.0)).h(if selected { 40.0 } else { 0.0 }).radius(sc(2.0)).fill(p.text);
+        let mark = el().w(sc(4.0)).h(if selected { 40.0 } else if unread { 14.0 } else { 0.0 }).radius(sc(2.0))
+            .fill(if mention { p.blurple } else { p.text });
         row().w_full().center_y().gap(sc(8.0))
             .child(mark)
             .child(el().key(key).role("button").label(label.to_owned()).size(sc(48.0), sc(48.0)).center()
@@ -957,11 +1121,13 @@ fn rail_view(s: &State, p: &Pal) -> El {
                 .on_press(move |s: &mut State| s.open_guild(&picked)))
     };
     let mut rail = col().w(sc(crate::config::get().rail_width)).h_full().py(sc(12.0)).gap(sc(8.0)).fill(p.rail).scroll(ScrollSpec::default());
-    rail = rail.child(btn(DMS.into(), "Direct Messages", s.guild.as_deref() == Some(DMS), s.dms_unread()));
+    let dm_mention = s.dms.iter().any(|c| s.mention_unread.contains(&c.id));
+    rail = rail.child(btn(DMS.into(), "Direct Messages", s.guild.as_deref() == Some(DMS), s.dms_unread(), dm_mention));
     rail = rail.child(row().w_full().center().child(el().w(sc(32.0)).h(sc(2.0)).radius(sc(1.0)).fill(p.hover)));
     for g in &s.guilds {
         let unread = s.channels.get(&g.id).is_some_and(|cs| cs.iter().any(|c| s.unread.contains(&c.id)));
-        rail = rail.child(btn(g.id.clone(), &g.name, s.guild.as_deref() == Some(g.id.as_str()), unread));
+        let mention = s.channels.get(&g.id).is_some_and(|cs| cs.iter().any(|c| s.mention_unread.contains(&c.id)));
+        rail = rail.child(btn(g.id.clone(), &g.name, s.guild.as_deref() == Some(g.id.as_str()), unread, mention));
     }
     rail
 }
@@ -1004,7 +1170,9 @@ fn sidebar_view(s: &State, p: &Pal) -> El {
             continue;
         }
         let lead = ch.is_dm().then(|| avatar(&ch.title(), &ch.id, 28.0, (ch.recipients.len() == 1).then(|| s.avatar_image(&ch.recipients[0])).flatten(), p));
-        list = list.child(nav_item(format!("chan-{}", ch.id), ch.title(), !ch.is_dm(), s.channel.as_deref() == Some(ch.id.as_str()), s.unread.contains(&ch.id), p, lead,
+        let unread = s.unread.contains(&ch.id);
+        let mention = s.mention_unread.contains(&ch.id);
+        list = list.child(nav_item(format!("chan-{}", ch.id), ch.title(), !ch.is_dm(), s.channel.as_deref() == Some(ch.id.as_str()), unread, mention, ch.is_dm() && unread, p, lead,
             move |s: &mut State, tx: &mut Tx| s.open_channel(&id, tx)));
     }
     let (me, me_id) = s.me.as_ref().map(|u| (u.display().to_owned(), u.id.clone())).unwrap_or_default();
@@ -1332,6 +1500,9 @@ fn main_view(s: &State, dark: bool) -> El {
         main = main.child(messages_view(s, &p));
     }
     let mut footer = col().w_full().px(sc(16.0)).gap(sc(8.0));
+    if let Some(banner) = notification_banner(s, &p) {
+        footer = footer.child(banner);
+    }
     if let Some(n) = &s.notice {
         footer = footer.child(
             el().key("notice").role("button").label("Dismiss").w_full().padding(sc(12.0)).radius(sc(4.0))
@@ -1468,6 +1639,13 @@ fn tweak(s: &mut State, f: impl FnOnce(&mut Config)) {
     }
 }
 
+fn set_notification_mode(s: &mut State, mode: NotificationMode) {
+    match crate::config::update(|c| c.notification_mode = mode) {
+        Ok(()) => s.notification_mode = mode,
+        Err(e) => s.notice = Some(e),
+    }
+}
+
 fn darken(hex: &str) -> String {
     let n = u32::from_str_radix(hex.trim_start_matches('#'), 16).unwrap_or(0x5865f2);
     let f = |v: u32| (v as f32 * 0.8) as u32;
@@ -1524,6 +1702,10 @@ fn settings_view(s: &State, dark: bool) -> El {
     let toggle = |key: &str, on: bool, f: fn(&mut Config)| {
         segment(key, if on { "On" } else { "Off" }, on, &p, move |s: &mut State| tweak(s, f))
     };
+    let notification_mode = |key: &str, label: &str, mode: NotificationMode| {
+        segment(key, label, s.notification_mode == mode, &p, move |s: &mut State| set_notification_mode(s, mode))
+            .px(sc(8.0))
+    };
     let me = s.me.as_ref().map(|u| u.display().to_owned()).unwrap_or_default();
     let body = col().w_full().gap(sc(4.0))
         .child(text("Appearance").font(style(12.0, 700.0)).color(p.muted).padding(sc(4.0)))
@@ -1545,6 +1727,12 @@ fn settings_view(s: &State, dark: bool) -> El {
         .child(setting_row("Compact messages", "Hide avatars and tighten spacing.", &p, toggle("compact", cfg.compact, |c| c.compact = !c.compact)))
         .child(divider(p.edge))
         .child(setting_row("Members panel", "Show online members of the current server.", &p, toggle("members", cfg.show_members, |c| c.show_members = !c.show_members)))
+        .child(divider(p.edge))
+        .child(setting_row("Incoming alerts", "DMs and mentions only; unread badges stay on.", &p,
+            row().gap(sc(6.0))
+                .child(notification_mode("notify-all", "All", NotificationMode::All))
+                .child(notification_mode("notify-priority", "Priority", NotificationMode::Priority))
+                .child(notification_mode("notify-off", "Off", NotificationMode::Off))))
         .child(el().h(sc(16.0)))
         .child(text("Account").font(style(12.0, 700.0)).color(p.muted).padding(sc(4.0)))
         .child(setting_row(&format!("Logged in as {me}"), "Removes the saved login from the OS keyring.", &p,
@@ -1552,8 +1740,11 @@ fn settings_view(s: &State, dark: bool) -> El {
                 .child(text("Log out").font(style(14.0, 600.0)).color(p.danger)).on_press(|s: &mut State| s.logout())))
         .child(el().h(sc(8.0)))
         .child(text(format!("Config file: {}", crate::config::path().display())).font(style(12.0, 400.0)).color(p.muted).w_full().wrap());
-    let page = col().w(sc(620.0)).gap(sc(16.0)).padding(sc(32.0))
-        .child(row().w_full().center_y()
+    let mut page = col().w(sc(620.0)).gap(sc(16.0)).padding(sc(32.0));
+    if let Some(banner) = notification_banner(s, &p) {
+        page = page.child(banner);
+    }
+    page = page.child(row().w_full().center_y()
             .child(text("Settings").font(style(24.0, 700.0)).color(p.text).grow(1.0))
             .child(el().key("settings-done").role("button").h(sc(36.0)).px(sc(18.0)).center().radius(sc(4.0)).fill(p.blurple).hover(p.blurple_hover)
                 .child(text("Done").font(style(14.0, 600.0)).color(Color::WHITE)).on_press(|s: &mut State| s.screen = Screen::Main)))
@@ -1696,6 +1887,28 @@ fn scene_switcher(s: &mut State) {
 fn scene_settings(s: &mut State) {
     scene_main(s);
     s.screen = Screen::Settings;
+    s.notification_mode = NotificationMode::Priority;
+}
+
+fn scene_notifications(s: &mut State) {
+    scene_main(s);
+    s.dms = vec![Channel { id: "7".into(), kind: 1, recipients: vec![demo_user("9", "Bob")], ..Default::default() }];
+    s.guild = Some(DMS.into());
+    s.channel = None;
+    s.unread.extend(["7".into(), "22".into()]);
+    s.mention_unread.insert("22".into());
+    s.notification_mode = NotificationMode::Priority;
+    s.notification = Some(IncomingNotification {
+        channel_id: "22".into(),
+        guild_id: Some("100".into()),
+        message_id: "90".into(),
+        channel_name: "random".into(),
+        author: "Cleo".into(),
+        preview: "@Ann, could you review the new notification flow?".into(),
+        is_dm: false,
+        is_mention: true,
+        expires_at: 5.0,
+    });
 }
 
 fn scene_login_token(s: &mut State) {
@@ -1710,6 +1923,7 @@ pub fn spec() -> AppSpec<State> {
             ("login-mfa", scene_login_mfa),
             ("login-token", scene_login_token),
             ("settings", scene_settings),
+            ("notifications", scene_notifications),
             ("switcher", scene_switcher),
             ("embed", scene_embed),
         ],
@@ -1721,6 +1935,10 @@ pub fn spec() -> AppSpec<State> {
             // Headless scene snapshots (--scene/--snap) must never log in to a real account.
             let headless = std::env::args().any(|a| a == "--scene" || a == "--snap");
             s.persist_token = api.is_none() && gateway.is_none() && !headless;
+            if !headless {
+                s.notification_mode = crate::config::get().notification_mode;
+            }
+            s.system_notifications = !headless;
             s.cache = Some(ImageCache::new(waker.clone()));
             s.worker = Some(worker::start(
                 waker,
@@ -1876,11 +2094,104 @@ mod tests {
 
     #[test]
     fn unread_tracks_other_channels_but_not_open_or_own_messages() {
-        let mut s = State { me: Some(demo_user("1", "Ann")), channel: Some("20".into()), ..State::default() };
+        let mut s = State { screen: Screen::Main, me: Some(demo_user("1", "Ann")), channel: Some("20".into()), ..State::default() };
         s.mark_unread(&msg("20", "9"));
         s.mark_unread(&msg("22", "1"));
         assert!(s.unread.is_empty());
         s.mark_unread(&msg("22", "9"));
         assert!(s.unread.contains("22"));
+    }
+
+    #[test]
+    fn incoming_messages_mark_unread_and_prioritize_mentions_and_dms_once() {
+        let mut s = State {
+            screen: Screen::Main,
+            me: Some(demo_user("1", "Ann")),
+            channel: Some("20".into()),
+            dms: vec![Channel { id: "7".into(), kind: 1, recipients: vec![demo_user("9", "Bob")], ..Default::default() }],
+            notification_mode: NotificationMode::Priority,
+            now: 10.0,
+            ..State::default()
+        };
+        let mut tx = Tx::default();
+
+        let mut ordinary = msg("22", "9");
+        ordinary.id = "2".into();
+        ordinary.guild_id = Some("100".into());
+        s.apply(Event::Message(ordinary), &mut tx);
+        assert!(s.unread.contains("22"));
+        assert!(!s.mention_unread.contains("22"));
+        assert!(s.notification.is_none(), "priority mode filters ordinary guild messages");
+
+        let mut mention = msg("22", "9");
+        mention.id = "3".into();
+        mention.guild_id = Some("100".into());
+        mention.content = "Ann, can you take a look?".into();
+        mention.mentions = vec![demo_user("1", "Ann")];
+        s.apply(Event::Message(mention.clone()), &mut tx);
+        assert!(s.mention_unread.contains("22"));
+        let first_alert = s.notification.clone().expect("mention alert");
+        assert!(first_alert.is_mention && !first_alert.is_dm);
+        assert_eq!(first_alert.author, "X");
+        assert_eq!(first_alert.expires_at, 15.0);
+
+        mention.content = "replayed with changed payload".into();
+        s.apply(Event::Message(mention), &mut tx);
+        assert_eq!(s.messages["22"].len(), 2, "the replayed id is not inserted twice");
+        assert_eq!(s.notification, Some(first_alert), "the replay does not make a second alert");
+
+        s.open_channel("22", &mut tx);
+        assert!(!s.unread.contains("22") && !s.mention_unread.contains("22"));
+        assert!(s.notification.is_none());
+
+        let mut dm = msg("7", "9");
+        dm.id = "4".into();
+        dm.guild_id = None;
+        s.apply(Event::Message(dm), &mut tx);
+        assert!(s.unread.contains("7"));
+        let dm_alert = s.notification.as_ref().expect("priority DM alert");
+        assert!(dm_alert.is_dm && !dm_alert.is_mention);
+    }
+
+    #[test]
+    fn open_and_own_messages_do_not_alert_and_notification_expires() {
+        let mut s = State { screen: Screen::Main, me: Some(demo_user("1", "Ann")), channel: Some("20".into()), now: 20.0, ..State::default() };
+        let mut tx = Tx::default();
+        s.apply(Event::Message(msg("20", "9")), &mut tx);
+        s.apply(Event::Message(msg("22", "1")), &mut tx);
+        assert!(s.unread.is_empty());
+        assert!(s.notification.is_none());
+
+        let mut other = msg("22", "9");
+        other.id = "2".into();
+        s.apply(Event::Message(other), &mut tx);
+        assert!(s.notification.is_some());
+        s.tick(24.9, &mut tx);
+        assert!(s.notification.is_some());
+        assert!(s.tick(25.0, &mut tx));
+        assert!(s.notification.is_none());
+    }
+
+    #[test]
+    fn notification_activation_opens_and_clears_the_target_channel() {
+        let mut s = State {
+            screen: Screen::Settings,
+            guilds: vec![Guild { id: "100".into(), name: "Rune Club".into() }],
+            channels: HashMap::from([("100".into(), vec![Channel { id: "22".into(), kind: 0, name: Some("random".into()), ..Default::default() }])]),
+            dms: vec![Channel { id: "7".into(), kind: 1, recipients: vec![demo_user("9", "Bob")], ..Default::default() }],
+            unread: HashSet::from(["22".into()]),
+            mention_unread: HashSet::from(["22".into()]),
+            ..State::default()
+        };
+        let mut tx = Tx::default();
+        s.open_notification("22", Some("100"), &mut tx);
+        assert_eq!(s.screen, Screen::Main);
+        assert_eq!(s.guild.as_deref(), Some("100"));
+        assert_eq!(s.channel.as_deref(), Some("22"));
+        assert!(!s.unread.contains("22") && !s.mention_unread.contains("22"));
+
+        s.open_notification("7", None, &mut tx);
+        assert_eq!(s.guild.as_deref(), Some(DMS));
+        assert_eq!(s.channel.as_deref(), Some("7"));
     }
 }
