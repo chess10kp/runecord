@@ -124,7 +124,10 @@ impl Emoji {
     }
 
     pub fn image_url(&self) -> Option<String> {
-        self.id.as_ref().map(|id| format!("https://cdn.discordapp.com/emojis/{id}.png?size=32"))
+        self.id.as_ref().map(|id| {
+            let ext = if self.animated { "gif" } else { "png" };
+            format!("https://cdn.discordapp.com/emojis/{id}.{ext}?size=64")
+        })
     }
 
     pub fn label(&self) -> String {
@@ -468,6 +471,8 @@ mod tests {
         assert_eq!(c.api_key(), "wave:5");
         assert_eq!(c.label(), ":wave:");
         assert!(c.image_url().unwrap().contains("/emojis/5.png"));
+        let animated = Emoji { id: Some("6".into()), name: Some("party".into()), animated: true };
+        assert!(animated.image_url().unwrap().contains("/emojis/6.gif"));
         let r: Message = serde_json::from_str(r#"{"id":"11","channel_id":"5","content":"re","author":{"id":"2","username":"b"},"referenced_message":{"id":"10","channel_id":"5","content":"orig","author":{"id":"1","username":"a"}}}"#).unwrap();
         assert_eq!(r.referenced_message.unwrap().content, "orig");
         assert!(!m.attachments[0].is_image());

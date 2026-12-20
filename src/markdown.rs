@@ -1,6 +1,8 @@
 //! A small Discord-flavoured markdown parser: bold, italic, underline, strikethrough, inline code,
 //! code blocks, bare links and mention/emoji tokens. Output is plain text plus styled byte ranges.
 
+use crate::model::Emoji;
+
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Flags {
     pub bold: bool,
@@ -25,6 +27,8 @@ pub struct Run {
     pub flags: Flags,
     /// Target of a `[label](url)` link; bare URLs use their own text.
     pub href: Option<String>,
+    /// Discord custom emoji replaced inline by the renderer when its CDN image is cached.
+    pub emoji: Option<Emoji>,
 }
 
 type Setter = fn(&mut Flags);
@@ -76,16 +80,16 @@ pub fn parse(src: &str, resolve: Resolve) -> (String, Vec<Run>) {
     (out, runs)
 }
 
-fn emit(text: &str, flags: Flags, out: &mut String, runs: &mut Vec<Run>) {
+fn emit(text: &str, flags: Flags, out: &mut String, runs: &mut Vec<Run>, emoji: Option<Emoji>) {
     if text.is_empty() {
         return;
     }
     let start = out.len();
     out.push_str(text);
-    if flags.any() {
+    if flags.any() || emoji.is_some() {
         match runs.last_mut() {
-            Some(l) if l.end == start && l.flags == flags => l.end = out.len(),
-            _ => runs.push(Run { start, end: out.len(), flags, href: None }),
+            Some(l) if emoji.is_none() && l.emoji.is_none() && l.end == start && l.flags == flags => l.end = out.len(),
+            _ => runs.push(Run { start, end: out.len(), flags, href: None, emoji }),
         }
     }
 }
@@ -120,7 +124,7 @@ fn go(src: &str, flags: Flags, resolve: Resolve, out: &mut String, runs: &mut Ve
     macro_rules! flush {
         () => {
             if !plain.is_empty() {
-                emit(&std::mem::take(&mut plain), flags, out, runs);
+                emit(&std::mem::take(&mut plain), flags, out, runs, None);
             }
         };
     }
@@ -148,7 +152,7 @@ fn go(src: &str, flags: Flags, resolve: Resolve, out: &mut String, runs: &mut Ve
                 inner = body;
             }
             flush!();
-            emit(inner.trim_matches('\n'), Flags { code: true, ..flags }, out, runs);
+            emit(inner.trim_matches('\n'), Flags { code: true, ..flags }, out, runs, None);
             i += 6 + end;
             continue;
         }
@@ -156,7 +160,7 @@ fn go(src: &str, flags: Flags, resolve: Resolve, out: &mut String, runs: &mut Ve
             && let Some(end) = close(&rest[1..], "`")
         {
             flush!();
-            emit(&rest[1..1 + end], Flags { code: true, ..flags }, out, runs);
+            emit(&rest[1..1 + end], Flags { code: true, ..flags }, out, runs, None);
             i += 2 + end;
             continue;
         }
@@ -219,7 +223,7 @@ fn go(src: &str, flags: Flags, resolve: Resolve, out: &mut String, runs: &mut Ve
             let end = rest.find(|c: char| c.is_whitespace() || c == '<' || c == '>').unwrap_or(rest.len());
             let url = rest[..end].trim_end_matches(['.', ',', ')', '!', '?', ';', ':']);
             flush!();
-            emit(url, Flags { link: true, ..flags }, out, runs);
+            emit(url, Flags { link: true, ..flags }, out, runs, None);
             i += url.len();
             continue;
         }
@@ -227,21 +231,24 @@ fn go(src: &str, flags: Flags, resolve: Resolve, out: &mut String, runs: &mut Ve
             && let Some(end) = rest.find('>').filter(|&e| e < 64)
         {
             let tok = &rest[1..end];
+            if let Some(emoji) = custom_emoji(tok) {
+                flush!();
+                let shown = emoji.label();
+                emit(&shown, flags, out, runs, Some(emoji));
+                i += end + 1;
+                continue;
+            }
             let shown = if let Some(id) = tok.strip_prefix("@&") {
                 Some(resolve('&', id).unwrap_or_else(|| "@role".into())).map(|n| format!("@{n}"))
             } else if let Some(id) = tok.strip_prefix("@!").or_else(|| tok.strip_prefix('@')).filter(|x| x.bytes().all(|b| b.is_ascii_digit())) {
                 Some(format!("@{}", resolve('@', id).unwrap_or_else(|| "user".into())))
             } else if let Some(id) = tok.strip_prefix('#').filter(|x| x.bytes().all(|b| b.is_ascii_digit())) {
                 Some(format!("#{}", resolve('#', id).unwrap_or_else(|| "channel".into())))
-            } else {
-                // <:name:id> and <a:name:id> custom emoji.
-                let t = tok.strip_prefix("a:").or_else(|| tok.strip_prefix(':'));
-                t.and_then(|t| t.split_once(':')).filter(|(n, id)| !n.is_empty() && id.bytes().all(|b| b.is_ascii_digit())).map(|(n, _)| format!(":{n}:"))
-            };
+            } else { None };
             if let Some(shown) = shown {
                 flush!();
                 let is_emoji = shown.starts_with(':');
-                emit(&shown, Flags { mention: !is_emoji, ..flags }, out, runs);
+                emit(&shown, Flags { mention: !is_emoji, ..flags }, out, runs, None);
                 i += end + 1;
                 continue;
             }
@@ -250,6 +257,32 @@ fn go(src: &str, flags: Flags, resolve: Resolve, out: &mut String, runs: &mut Ve
         i += ch.len_utf8();
     }
     flush!();
+}
+
+fn custom_emoji(tok: &str) -> Option<Emoji> {
+    let (animated, rest) = if let Some(rest) = tok.strip_prefix("a:") {
+        (true, rest)
+    } else if let Some(rest) = tok.strip_prefix(':') {
+        (false, rest)
+    } else {
+        return None;
+    };
+    let (name, id) = rest.split_once(':')?;
+    if name.is_empty()
+        || name.len() > 32
+        || !name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+        || id.is_empty()
+        || !id.bytes().all(|b| b.is_ascii_digit())
+    {
+        return None;
+    }
+    Some(Emoji { id: Some(id.to_owned()), name: Some(name.to_owned()), animated })
+}
+
+/// Custom emoji tokens in prose, excluding tokens inside markdown code spans.
+pub fn inline_emojis(src: &str) -> Vec<Emoji> {
+    let (_, runs) = parse(src, &|_, _| None);
+    runs.into_iter().filter_map(|r| r.emoji).collect()
 }
 
 #[cfg(test)]
@@ -262,7 +295,7 @@ mod tests {
 
     fn p(s: &str) -> (String, Vec<(String, Flags)>) {
         let (t, runs) = parse(s, &none);
-        let runs = runs.into_iter().map(|r| (t[r.start..r.end].to_owned(), r.flags)).collect();
+        let runs = runs.into_iter().filter(|r| r.emoji.is_none()).map(|r| (t[r.start..r.end].to_owned(), r.flags)).collect();
         (t, runs)
     }
 
@@ -326,7 +359,28 @@ mod tests {
         let named = |k: char, id: &str| (k == '@' && id == "9").then(|| "Bob".to_owned());
         let (t, r) = parse("hi <@9> <@!8> <#5> <:wave:123> <a:party:1>", &named);
         assert_eq!(t, "hi @Bob @user #channel :wave: :party:");
-        assert!(r.iter().all(|r| r.flags.mention));
-        assert_eq!(r.len(), 3);
+        assert_eq!(r.iter().filter(|r| r.flags.mention).count(), 3);
+        assert_eq!(r.iter().filter(|r| r.emoji.is_some()).count(), 2);
+    }
+
+    #[test]
+    fn custom_emoji_tokens_preserve_metadata_and_markdown_ranges() {
+        let (shown, runs) = parse("**<:wave:123>** and <a:party:456>", &none);
+        assert_eq!(shown, ":wave: and :party:");
+        let emojis: Vec<_> = runs.iter().filter_map(|r| r.emoji.as_ref()).collect();
+        assert_eq!(emojis.len(), 2);
+        assert_eq!(emojis[0], &Emoji { id: Some("123".into()), name: Some("wave".into()), animated: false });
+        assert!(runs[0].flags.bold);
+        assert_eq!(emojis[1], &Emoji { id: Some("456".into()), name: Some("party".into()), animated: true });
+        assert_eq!(inline_emojis("`<:code:1>` <:ok:2>"), vec![Emoji { id: Some("2".into()), name: Some("ok".into()), animated: false }]);
+    }
+
+    #[test]
+    fn malformed_custom_emoji_and_ordinary_colons_stay_plain() {
+        let src = ":wave: <:bad:name:1> <:bad-name:2> <a:party:> <::3>";
+        let (shown, runs) = parse(src, &none);
+        assert_eq!(shown, src);
+        assert!(runs.iter().all(|r| r.emoji.is_none()));
+        assert!(inline_emojis(src).is_empty());
     }
 }
