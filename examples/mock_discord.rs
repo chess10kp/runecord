@@ -120,6 +120,24 @@ async fn main() {
                 ("GET", "/users/@me") => (200, json!({"id": "1", "username": "ann", "global_name": "Ann"})),
                 ("GET", "/users/@me/guilds") => (200, json!([{"id": "100", "name": "Rune Club"}, {"id": "101", "name": "Rust Lang"}])),
                 ("GET", "/users/@me/channels") => (200, json!([{"id": "7", "type": 1, "recipients": [{"id": "9", "username": "bob", "global_name": "Bob"}]}])),
+                ("GET", "/users/@me/relationships") => (200, json!([
+                    {"id": "9", "type": 1, "user": {"id": "9", "username": "bob", "global_name": "Bob", "avatar": "bobhash"}},
+                    {"id": "8", "type": 1, "user": {"id": "8", "username": "cleo", "global_name": "Cleo"}}
+                ])),
+                ("GET", "/users/9/profile") => (200, json!({
+                    "user": {"id": "9", "username": "bob", "global_name": "Bob", "avatar": "bobhash"},
+                    "user_profile": {"bio": "Testing the mock Discord client.", "banner": "mock-banner", "accent_color": 5793266}
+                })),
+                ("GET", "/users/8/profile") => (200, json!({
+                    "user": {"id": "8", "username": "cleo", "global_name": "Cleo"},
+                    "user_profile": {"bio": "I build things with Rust."}
+                })),
+                ("POST", "/users/@me/channels") => {
+                    let recipient = serde_json::from_str::<Value>(&body_in).ok()
+                        .and_then(|v| v["recipient_id"].as_str().map(str::to_owned)).unwrap_or_default();
+                    let (id, username, name) = if recipient == "9" { ("7", "bob", "Bob") } else { ("900", "cleo", "Cleo") };
+                    (200, json!({"id": id, "type": 1, "recipients": [{"id": recipient, "username": username, "global_name": name}]}))
+                }
                 ("GET", "/guilds/100/channels") => (200, json!([
                     {"id": "20", "type": 0, "name": "general", "position": 0},
                     {"id": "22", "type": 0, "name": "random", "position": 1}])),

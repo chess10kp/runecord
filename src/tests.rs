@@ -49,6 +49,9 @@ async fn mock_http(log: Log) -> String {
                 if method == "POST" && path.ends_with("/messages") {
                     log.lock().unwrap().push(format!("BODY {req_body}"));
                 }
+                if method == "POST" && path == "/users/@me/channels" {
+                    log.lock().unwrap().push(format!("BODY {req_body}"));
+                }
                 let (status, body) = match (method, path.split('?').next().unwrap()) {
                     ("POST", "/auth/login") if req_body.contains("mfa@x") => (200, json!({"mfa": true, "ticket": "tk", "totp": true, "sms": true, "token": null})),
                     ("POST", "/auth/login") if req_body.contains("captcha@x") => (400, json!({"captcha_key": ["captcha-required"]})),
@@ -61,6 +64,17 @@ async fn mock_http(log: Log) -> String {
                     ("GET", "/users/@me") => (401, json!({"message": "401: Unauthorized"})),
                     ("GET", "/users/@me/guilds") => (200, json!([{"id": "100", "name": "Rune Club"}])),
                     ("GET", "/users/@me/channels") => (200, json!([{"id": "7", "type": 1, "recipients": [{"id": "2", "username": "bob"}]}])),
+                    ("GET", "/users/@me/relationships") => (200, json!([
+                        {"id": "2", "type": 1, "user": {"id": "2", "username": "bob", "global_name": "Bob"}},
+                        {"id": "3", "type": 2, "user": {"id": "3", "username": "cleo"}}
+                    ])),
+                    ("GET", "/users/2/profile") => (200, json!({
+                        "user": {"id": "2", "username": "bob", "global_name": "Bob", "avatar": "bhash"},
+                        "user_profile": {"bio": "Uses Rune.", "banner": "a_banner", "accent_color": 5814783}
+                    })),
+                    ("GET", "/users/403/profile") => (403, json!({"message": "profile unavailable"})),
+                    ("POST", "/users/@me/channels") if req_body.contains("403") => (403, json!({"message": "cannot DM this user"})),
+                    ("POST", "/users/@me/channels") => (200, json!({"id": "70", "type": 1, "recipients": [{"id": "2", "username": "bob", "global_name": "Bob"}]})),
                     ("GET", "/guilds/100/channels") => (200, json!([
                         {"id": "21", "type": 2, "name": "voice", "position": 0},
                         {"id": "22", "type": 0, "name": "random", "position": 2},
@@ -340,6 +354,34 @@ fn email_login_covers_plain_mfa_captcha_and_errors() {
     next(&|e| matches!(e, Event::LoggedIn { .. }));
     let http = log.lock().unwrap().clone();
     assert!(http.iter().filter(|l| l.contains("/auth/")).all(|l| l.ends_with(" -")), "login must be unauthenticated: {http:?}");
+    assert!(!http.iter().any(|l| l.starts_with("BADHEADERS")), "{http:?}");
+}
+
+#[test]
+fn friends_profile_and_dm_endpoints_are_mocked_and_report_errors() {
+    let (h, http_log, _) = setup();
+    h.cmds.send(Cmd::Login("good-token".into())).unwrap();
+    let seen = recv_until(&h, |e| matches!(e, Event::Friends(_)));
+    assert!(seen.iter().any(|e| matches!(e, Event::Friends(r) if r.len() == 2 && r[0].friend_id() == "2")));
+
+    h.cmds.send(Cmd::Profile { user_id: "2".into() }).unwrap();
+    let seen = recv_until(&h, |e| matches!(e, Event::Profile { user_id, .. } if user_id == "2"));
+    assert!(matches!(seen.last(), Some(Event::Profile { user_id, user }) if user_id == "2" && user.bio.as_deref() == Some("Uses Rune.") && user.banner.as_deref() == Some("a_banner") && user.accent_color == Some(5814783)));
+
+    h.cmds.send(Cmd::CreateDm { user_id: "2".into() }).unwrap();
+    let seen = recv_until(&h, |e| matches!(e, Event::DmCreated { user_id, .. } if user_id == "2"));
+    assert!(matches!(seen.last(), Some(Event::DmCreated { channel, .. }) if channel.id == "70" && channel.recipients[0].id == "2"));
+
+    h.cmds.send(Cmd::Profile { user_id: "403".into() }).unwrap();
+    assert!(matches!(recv_until(&h, |e| matches!(e, Event::ProfileFailed { .. })).last(), Some(Event::ProfileFailed { error, .. }) if error.contains("403")));
+    h.cmds.send(Cmd::CreateDm { user_id: "403".into() }).unwrap();
+    assert!(matches!(recv_until(&h, |e| matches!(e, Event::DmFailed { .. })).last(), Some(Event::DmFailed { error, .. }) if error.contains("403")));
+
+    let http = http_log.lock().unwrap().clone();
+    assert!(http.iter().any(|l| l.starts_with("GET /users/@me/relationships") && l.ends_with("good-token")), "{http:?}");
+    assert!(http.iter().any(|l| l.starts_with("GET /users/2/profile") && l.ends_with("good-token")), "{http:?}");
+    assert!(http.iter().any(|l| l.starts_with("POST /users/@me/channels") && l.ends_with("good-token")), "{http:?}");
+    assert!(http.iter().any(|l| l.starts_with("BODY") && l.contains("recipient_id") && l.contains("\"2\"")), "{http:?}");
     assert!(!http.iter().any(|l| l.starts_with("BADHEADERS")), "{http:?}");
 }
 

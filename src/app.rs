@@ -3,13 +3,14 @@
 use crate::auth;
 use crate::config::{Config, Mode};
 use crate::markdown;
-use crate::model::{sidebar_order, Embed, Emoji, Reaction, Channel, Guild, MemberItem, Message, User, snowflake_cmp};
+use crate::model::{sidebar_order, Embed, Emoji, Reaction, Channel, Guild, MemberItem, Message, Relationship, User, snowflake_cmp};
 use crate::worker::{self, Cmd, Event, Handle};
 use rune::TextStyle;
 use rune::{Link, Key, KeyEvent, AppSpec, Color, Image, ImageCache, Span, SurfaceFit, rich, Cx, El, ScrollSpec, SecretInput, TextEdit, Tx, col, el, row, secret_input, text, text_input};
 use std::collections::{HashMap, HashSet};
 
 pub const DMS: &str = "@dms";
+pub const FRIENDS: &str = "@friends";
 const KEEP: usize = 2000;
 /// Messages from one author this close together share a header.
 const GROUP_MINUTES: i64 = 7;
@@ -81,6 +82,14 @@ pub struct State {
     pub me: Option<User>,
     pub guilds: Vec<Guild>,
     pub dms: Vec<Channel>,
+    pub friends: Vec<Relationship>,
+    pub friends_loaded: bool,
+    pub friends_loading: bool,
+    pub friends_error: Option<String>,
+    pub pending_dms: HashSet<String>,
+    pub profile_user: Option<User>,
+    pub profile_loading: bool,
+    pub profile_error: Option<String>,
     pub channels: HashMap<String, Vec<Channel>>,
     pub guild: Option<String>,
     pub channel: Option<String>,
@@ -183,9 +192,61 @@ impl State {
     pub fn open_guild(&mut self, id: &str) {
         self.guild = Some(id.to_owned());
         self.channel = None;
-        if id != DMS && !self.channels.contains_key(id) {
+        if id != DMS && id != FRIENDS && !self.channels.contains_key(id) {
             self.cmd(Cmd::OpenGuild(id.to_owned()));
         }
+    }
+
+    pub fn load_friends(&mut self) {
+        if self.friends_loading {
+            return;
+        }
+        self.friends_loading = true;
+        self.friends_error = None;
+        self.cmd(Cmd::LoadFriends);
+    }
+
+    pub fn open_dm_for(&mut self, user: &User, tx: &mut Tx) {
+        if let Some(channel) = self.dms.iter().find(|c| c.recipients.iter().any(|u| u.id == user.id)).map(|c| c.id.clone()) {
+            self.guild = Some(DMS.into());
+            self.open_channel(&channel, tx);
+        } else if self.pending_dms.insert(user.id.clone()) {
+            self.cmd(Cmd::CreateDm { user_id: user.id.clone() });
+        }
+    }
+
+    pub fn show_profile(&mut self, user: User) {
+        self.profile_user = Some(user.clone());
+        self.profile_loading = true;
+        self.profile_error = None;
+        self.cmd(Cmd::Profile { user_id: user.id });
+    }
+
+    pub fn close_profile(&mut self) {
+        self.profile_user = None;
+        self.profile_loading = false;
+        self.profile_error = None;
+    }
+
+    fn apply_relationship(&mut self, relationship: Relationship) {
+        let id = relationship.friend_id().to_owned();
+        if id.is_empty() {
+            return;
+        }
+        if relationship.kind == 1 {
+            if let Some(user) = relationship.user {
+                let relationship = Relationship { user: Some(user), ..relationship };
+                if let Some(existing) = self.friends.iter_mut().find(|r| r.friend_id() == id) {
+                    *existing = relationship;
+                } else {
+                    self.friends.push(relationship);
+                }
+            }
+        } else {
+            self.friends.retain(|r| r.friend_id() != id);
+        }
+        self.friends.sort_by_key(|r| r.user.as_ref().map(|u| u.display().to_lowercase()).unwrap_or_default());
+        self.friends_loaded = true;
     }
 
     /// Notes a live message in a channel that isn't open, unless it is our own.
@@ -215,7 +276,7 @@ impl State {
         self.replying = None;
         self.channel = Some(id.to_owned());
         if let Some(g) = self.guild.clone()
-            && g != DMS
+            && g != DMS && g != FRIENDS
         {
             self.cmd(Cmd::Members { guild: g, channel: id.to_owned() });
         }
@@ -286,6 +347,10 @@ impl State {
 
     /// Window-wide keys: Ctrl+K toggles the switcher; while open, arrows, Return and Escape drive it.
     pub fn on_key(&mut self, ev: &KeyEvent, tx: &mut Tx) -> bool {
+        if ev.key == Key::Escape && self.profile_user.is_some() && self.switcher.is_none() {
+            self.close_profile();
+            return true;
+        }
         if ev.is_command('k') {
             if self.switcher.is_some() {
                 self.switcher = None;
@@ -458,6 +523,7 @@ impl State {
                 self.mfa = None;
                 self.mfa_code.clear();
                 self.guild = Some(DMS.into());
+                self.friends_loading = true;
             }
             Event::LoginFailed(msg) => {
                 self.logging_in = false;
@@ -482,6 +548,55 @@ impl State {
             }
             Event::Guilds(g) => self.guilds = g,
             Event::Dms(c) => self.dms = c,
+            Event::Friends(relationships) => {
+                self.friends.clear();
+                for relationship in relationships {
+                    self.apply_relationship(relationship);
+                }
+                self.friends_loading = false;
+                self.friends_loaded = true;
+                self.friends_error = None;
+            }
+            Event::FriendsFailed(error) => {
+                self.friends_loading = false;
+                self.friends_error = Some(error);
+            }
+            Event::RelationshipAdd(relationship) | Event::RelationshipUpdate(relationship) => {
+                self.apply_relationship(relationship);
+            }
+            Event::RelationshipRemove(id) => {
+                self.friends.retain(|r| r.friend_id() != id);
+                self.friends_loaded = true;
+            }
+            Event::Profile { user_id, user } => {
+                if self.profile_user.as_ref().is_some_and(|u| u.id == user_id) {
+                    self.profile_user = Some(user);
+                    self.profile_loading = false;
+                    self.profile_error = None;
+                }
+            }
+            Event::ProfileFailed { user_id, error } => {
+                if self.profile_user.as_ref().is_some_and(|u| u.id == user_id) {
+                    self.profile_loading = false;
+                    self.profile_error = Some(error);
+                }
+            }
+            Event::DmCreated { user_id, channel } => {
+                self.pending_dms.remove(&user_id);
+                let existing_user = self.dms.iter().find(|c| c.recipients.iter().any(|u| u.id == user_id)).map(|c| c.id.clone());
+                let selected = existing_user.clone().unwrap_or_else(|| channel.id.clone());
+                if let Some(existing) = self.dms.iter_mut().find(|c| c.id == channel.id) {
+                    *existing = channel;
+                } else if existing_user.is_none() {
+                    self.dms.insert(0, channel);
+                }
+                self.guild = Some(DMS.into());
+                self.open_channel(&selected, tx);
+            }
+            Event::DmFailed { user_id, error } => {
+                self.pending_dms.remove(&user_id);
+                self.notice = Some(format!("Could not open DM: {error}"));
+            }
             Event::GuildChannels { guild, channels } => {
                 self.channels.insert(guild, channels);
             }
@@ -624,6 +739,7 @@ impl State {
     pub fn request_images(&mut self) {
         let mut urls: Vec<String> = Vec::new();
         urls.extend(self.me.iter().filter_map(User::avatar_url));
+        urls.extend(self.friends.iter().filter_map(|r| r.user.as_ref().and_then(User::avatar_url)));
         for c in &self.dms {
             if c.recipients.len() == 1 {
                 urls.extend(c.recipients[0].avatar_url());
@@ -646,6 +762,10 @@ impl State {
                     urls.extend(user.avatar_url());
                 }
             }
+        }
+        if let Some(user) = &self.profile_user {
+            urls.extend(user.avatar_url());
+            urls.extend(user.banner_url());
         }
         for url in urls {
             if self.requested.insert(url.clone()) {
@@ -942,7 +1062,7 @@ fn status_dot(online: bool, p: &Pal) -> El {
 fn rail_view(s: &State, p: &Pal) -> El {
     let btn = |id: String, label: &str, selected: bool, _unread: bool| {
         let key = format!("guild-{id}");
-        let initial = if id == DMS { "DM".to_owned() } else { initials(label) };
+        let initial = if id == DMS { "DM".to_owned() } else if id == FRIENDS { "♥".to_owned() } else { initials(label) };
         let picked = id.clone();
         let is_dm = id == DMS;
         let idle = p.chat;
@@ -957,6 +1077,7 @@ fn rail_view(s: &State, p: &Pal) -> El {
                 .on_press(move |s: &mut State| s.open_guild(&picked)))
     };
     let mut rail = col().w(sc(crate::config::get().rail_width)).h_full().py(sc(12.0)).gap(sc(8.0)).fill(p.rail).scroll(ScrollSpec::default());
+    rail = rail.child(btn(FRIENDS.into(), "Friends", s.guild.as_deref() == Some(FRIENDS), false));
     rail = rail.child(btn(DMS.into(), "Direct Messages", s.guild.as_deref() == Some(DMS), s.dms_unread()));
     rail = rail.child(row().w_full().center().child(el().w(sc(32.0)).h(sc(2.0)).radius(sc(1.0)).fill(p.hover)));
     for g in &s.guilds {
@@ -967,7 +1088,9 @@ fn rail_view(s: &State, p: &Pal) -> El {
 }
 
 fn sidebar_view(s: &State, p: &Pal) -> El {
+    let friends_page = s.guild.as_deref() == Some(FRIENDS);
     let (heading, chans): (String, &[Channel]) = match s.guild.as_deref() {
+        Some(FRIENDS) => ("Friends".into(), &[]),
         Some(DMS) | None => ("Direct Messages".into(), &s.dms[..]),
         Some(id) => (
             s.guilds.iter().find(|g| g.id == id).map(|g| g.name.clone()).unwrap_or_default(),
@@ -975,10 +1098,37 @@ fn sidebar_view(s: &State, p: &Pal) -> El {
         ),
     };
     let mut list = col().w_full().gap(sc(2.0)).padding(sc(8.0));
-    if chans.is_empty() {
+    if friends_page {
+        if s.friends_loading && !s.friends_loaded {
+            list = list.child(text("Loading friends…").font(style(14.0, 400.0)).color(p.muted).padding(sc(8.0)));
+        } else if let Some(error) = &s.friends_error {
+            let retry = el().key("friends-retry").role("button").label("Retry loading friends").h(sc(32.0)).px(sc(10.0)).center().radius(sc(4.0)).fill(p.hover).hover(p.selected)
+                .child(text("Retry").font(style(13.0, 600.0)).color(p.link))
+                .on_press(|s: &mut State| s.load_friends());
+            list = list.child(col().w_full().gap(sc(8.0)).padding(sc(8.0))
+                .child(text(format!("Could not load friends: {error}")).font(style(13.0, 400.0)).color(p.danger).w_full().wrap())
+                .child(retry));
+        } else if s.friends.is_empty() {
+            list = list.child(text(if s.friends_loaded { "No friends yet." } else { "Loading friends…" }).font(style(14.0, 400.0)).color(p.muted).padding(sc(8.0)));
+        } else {
+            for relationship in &s.friends {
+                let Some(user) = relationship.user.as_ref() else { continue };
+                let (user, profile) = (user.clone(), user.clone());
+                let name = user.display().to_owned();
+                list = list.child(row().key(format!("friend-{}", user.id)).w_full().h(sc(44.0)).gap(sc(4.0)).center_y()
+                    .child(row().role("button").label(format!("Open DM with {name}")).grow(1.0).shrink().h_full().px(sc(8.0)).gap(sc(8.0)).center_y().radius(sc(4.0)).hover(p.hover)
+                        .child(avatar(&name, &user.id, 30.0, s.avatar_image(&user), p))
+                        .child(text(name.clone()).font(style(15.0, 500.0)).color(p.text).grow(1.0))
+                        .on_press(move |s: &mut State, tx: &mut Tx| s.open_dm_for(&user, tx)))
+                    .child(el().key(format!("friend-profile-{}", profile.id)).role("button").label(format!("View {name}'s profile")).h(sc(30.0)).px(sc(8.0)).center().radius(sc(4.0)).hover(p.hover)
+                        .child(text("Profile").font(style(12.0, 600.0)).color(p.link))
+                        .on_press(move |s: &mut State| s.show_profile(profile.clone()))));
+            }
+        }
+    } else if chans.is_empty() {
         list = list.child(text("Nothing here yet.").font(style(14.0, 400.0)).color(p.muted).padding(sc(8.0)));
     }
-    let ordered: Vec<&Channel> = if s.guild.as_deref().is_some_and(|g| g != DMS) { sidebar_order(chans, &s.collapsed) } else { chans.iter().collect() };
+    let ordered: Vec<&Channel> = if !friends_page && s.guild.as_deref().is_some_and(|g| g != DMS) { sidebar_order(chans, &s.collapsed) } else { chans.iter().collect() };
     for ch in ordered {
         let id = ch.id.clone();
         if ch.is_category() {
@@ -1276,8 +1426,11 @@ fn messages_view(s: &State, p: &Pal) -> El {
         let first = new_day || m.starts_group_after(prev, GROUP_MINUTES);
         prev = Some(m);
         let body = message_body(s, m, p);
+        let author = m.author.clone();
         let name_row = row().gap(sc(8.0)).center_y()
-            .child(text(m.author.display().to_owned()).font(style(cfg.font_size, 600.0)).color(p.text))
+            .child(el().role("button").label(format!("View {}'s profile", author.display())).hover(p.hover).radius(sc(3.0))
+                .child(text(author.display().to_owned()).font(style(cfg.font_size, 600.0)).color(p.text))
+                .on_press(move |s: &mut State| s.show_profile(author.clone())))
             .child(text(m.clock().to_owned()).font(style(12.0, 400.0)).color(p.muted));
         let line = if first {
             msgs = msgs.child(el().h(sc(cfg.message_spacing)));
@@ -1316,12 +1469,14 @@ fn main_view(s: &State, dark: bool) -> El {
     }
     head = head
         .child(text(title.clone().unwrap_or_else(|| "runecord".into())).font(style(16.0, 700.0)).color(p.text))
-        .child(text(topic_line(cur)).font(style(13.0, 400.0)).color(p.muted).grow(1.0))
-        .child(el().key("members-toggle").role("button").label("Toggle members").h(sc(28.0)).px(sc(10.0)).center().radius(sc(4.0)).hover(p.hover)
+        .child(text(topic_line(cur)).font(style(13.0, 400.0)).color(p.muted).grow(1.0));
+    if s.guild.as_deref() != Some(FRIENDS) {
+        head = head.child(el().key("members-toggle").role("button").label("Toggle members").h(sc(28.0)).px(sc(10.0)).center().radius(sc(4.0)).hover(p.hover)
             .child(text("Members").font(style(13.0, 600.0)).color(p.muted))
-            .on_press(|s: &mut State| tweak(s, |c| c.show_members = !c.show_members)))
-        .child(row().gap(sc(6.0)).center_y().child(status_dot(s.online, &p))
-            .child(text(if s.online { "Online" } else { "Offline" }).font(style(13.0, 500.0)).color(p.muted)));
+            .on_press(|s: &mut State| tweak(s, |c| c.show_members = !c.show_members)));
+    }
+    head = head.child(row().gap(sc(6.0)).center_y().child(status_dot(s.online, &p))
+        .child(text(if s.online { "Online" } else { "Offline" }).font(style(13.0, 500.0)).color(p.muted)));
 
     let mut main = col().grow(1.0).shrink().h_full().fill(p.chat).child(head).child(divider(p.edge));
     if title.is_none() {
@@ -1403,6 +1558,52 @@ fn switcher_view(s: &State, dark: bool) -> El {
         .on_press(|s: &mut State| s.switcher = None)
 }
 
+fn profile_view(s: &State, dark: bool) -> El {
+    let p = pal(dark);
+    let Some(user) = s.profile_user.as_ref() else { return el() };
+    let accent = user.accent_color.map(|c| Color::srgb_u8(((c >> 16) & 0xff) as u8, ((c >> 8) & 0xff) as u8, (c & 0xff) as u8)).unwrap_or(p.blurple);
+    let banner = user.banner_url().and_then(|url| s.images.get(&url));
+    let banner_el = match banner {
+        Some(img) => el().w_full().h(sc(112.0)).pixels_fit(img.pixels(), SurfaceFit::Fill),
+        None => el().w_full().h(sc(112.0)).fill(accent),
+    };
+    let can_message = s.me.as_ref().is_none_or(|me| me.id != user.id);
+    let mut card = col().w(sc(420.0)).radius(sc(10.0)).fill(p.side).border(1.0, p.hover)
+        .child(banner_el)
+        .child(row().w_full().px(sc(20.0)).pt(sc(12.0)).gap(sc(14.0)).center_y()
+            .child(avatar(user.display(), &user.id, 68.0, s.avatar_image(user), &p))
+            .child(col().grow(1.0).gap(sc(2.0))
+                .child(text(user.display().to_owned()).font(style(20.0, 700.0)).color(p.text).w_full().wrap())
+                .child(text(format!("@{}{}", user.username, user.discriminator.as_deref().filter(|d| !d.is_empty() && *d != "0").map(|d| format!("#{d}")).unwrap_or_default()))
+                    .font(style(14.0, 400.0)).color(p.muted).w_full().wrap())));
+    let mut details = col().w_full().gap(sc(10.0)).padding(sc(20.0));
+    if let Some(bio) = user.bio.as_deref().filter(|b| !b.trim().is_empty()) {
+        details = details.child(text(bio.to_owned()).font(style(15.0, 400.0)).color(p.body).w_full().wrap());
+    } else if s.profile_loading {
+        details = details.child(text("Loading profile details…").font(style(14.0, 400.0)).color(p.muted));
+    } else if let Some(error) = &s.profile_error {
+        details = details.child(text(format!("Profile details unavailable: {error}")).font(style(13.0, 400.0)).color(p.danger).w_full().wrap());
+    } else {
+        details = details.child(text("No bio provided.").font(style(14.0, 400.0)).color(p.muted));
+    }
+    let close = el().key("profile-close").role("button").label("Close profile").h(sc(34.0)).px(sc(12.0)).center().radius(sc(4.0)).hover(p.hover)
+        .child(text("Close").font(style(13.0, 600.0)).color(p.muted)).on_press(|s: &mut State| s.close_profile());
+    let mut actions = row().w_full().gap(sc(8.0)).justify_end().child(close);
+    if can_message {
+        let target = user.clone();
+        actions = actions.child(el().key("profile-message").role("button").label("Message").h(sc(34.0)).px(sc(14.0)).center().radius(sc(4.0)).fill(p.blurple).hover(p.blurple_hover)
+            .child(text("Message").font(style(13.0, 600.0)).color(Color::WHITE))
+            .on_press(move |s: &mut State, tx: &mut Tx| {
+                s.close_profile();
+                s.open_dm_for(&target, tx);
+            }));
+    }
+    card = card.child(details).child(row().w_full().justify_end().padding(sc(18.0)).child(actions));
+    col().key("profile-overlay").pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).fill(Color::BLACK.alpha(0.58))
+        .items_center().pt(sc(96.0)).child(card.on_press(|_: &mut State| {}))
+        .on_press(|s: &mut State| s.close_profile())
+}
+
 pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     let dark = match crate::config::get().theme {
         crate::config::Mode::Auto => cx.system_dark(),
@@ -1412,6 +1613,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     match s.screen {
         Screen::Login => login_view(s, dark),
         Screen::Main if s.switcher.is_some() => el().w_full().h_full().child(main_view(s, dark)).child(switcher_view(s, dark)),
+        Screen::Main if s.profile_user.is_some() => el().w_full().h_full().child(main_view(s, dark)).child(profile_view(s, dark)),
         Screen::Main => main_view(s, dark),
         Screen::Settings => settings_view(s, dark),
     }
@@ -1429,7 +1631,7 @@ fn status_color(status: &str, p: &Pal) -> Color {
 
 /// The online-members panel: group headers and members, stopping at the offline group.
 fn members_view(s: &State, p: &Pal) -> Option<El> {
-    let guild = s.guild.as_deref().filter(|g| *g != DMS)?;
+    let guild = s.guild.as_deref().filter(|g| *g != DMS && *g != FRIENDS)?;
     if !crate::config::get().show_members {
         return None;
     }
@@ -1445,11 +1647,13 @@ fn members_view(s: &State, p: &Pal) -> Option<El> {
                         list = list.child(text(format!("{name} — {count}")).font(style(12.0, 700.0)).color(p.muted).padding(sc(8.0)));
                     }
                     MemberItem::Member { user, status } => {
+                        let profile = user.clone();
                         list = list.child(
-                            row().key(format!("member-{}", user.id)).w_full().h(sc(42.0)).px(sc(8.0)).gap(sc(10.0)).center_y().radius(sc(4.0)).hover(p.hover)
+                            row().key(format!("member-{}", user.id)).role("button").label(format!("View {}'s profile", user.display())).w_full().h(sc(42.0)).px(sc(8.0)).gap(sc(10.0)).center_y().radius(sc(4.0)).hover(p.hover)
                                 .child(avatar(user.display(), &user.id, 32.0, s.avatar_image(user), p))
                                 .child(text(user.display().to_owned()).font(style(15.0, 500.0)).color(p.muted).grow(1.0))
-                                .child(el().size(sc(8.0), sc(8.0)).radius(sc(4.0)).fill(status_color(status, p))),
+                                .child(el().size(sc(8.0), sc(8.0)).radius(sc(4.0)).fill(status_color(status, p)))
+                                .on_press(move |s: &mut State| s.show_profile(profile.clone())),
                         );
                     }
                 }
@@ -1562,7 +1766,7 @@ fn settings_view(s: &State, dark: bool) -> El {
 }
 
 fn demo_user(id: &str, n: &str) -> User {
-    User { id: id.into(), username: n.to_lowercase(), global_name: Some(n.into()), avatar: None }
+    User { id: id.into(), username: n.to_lowercase(), global_name: Some(n.into()), avatar: None, ..Default::default() }
 }
 
 /// A solid-colour PNG for scenes.
@@ -1702,6 +1906,58 @@ fn scene_login_token(s: &mut State) {
     s.login_mode = LoginMode::Token;
 }
 
+fn scene_friends(s: &mut State) {
+    scene_main(s);
+    s.guild = Some(FRIENDS.into());
+    s.channel = None;
+    s.friends_loaded = true;
+    let mut bob = demo_user("9", "Bob");
+    bob.avatar = Some("bobhash".into());
+    let mut cleo = demo_user("8", "Cleo");
+    cleo.bio = Some("Building little things with Rust and GPUs.".into());
+    s.friends = vec![
+        Relationship { id: bob.id.clone(), kind: 1, user: Some(bob) },
+        Relationship { id: cleo.id.clone(), kind: 1, user: Some(cleo) },
+    ];
+}
+
+fn scene_friends_empty(s: &mut State) {
+    scene_friends(s);
+    s.friends.clear();
+}
+
+fn scene_friends_loading(s: &mut State) {
+    scene_main(s);
+    s.guild = Some(FRIENDS.into());
+    s.channel = None;
+    s.friends_loaded = false;
+    s.friends_loading = true;
+}
+
+fn scene_profile(s: &mut State) {
+    scene_main(s);
+    let mut user = demo_user("9", "Bob");
+    user.username = "bob_builds".into();
+    user.avatar = Some("bobhash".into());
+    user.banner = Some("bannerhash".into());
+    user.bio = Some("I like graphics, tiny tools, and making the terminal look nice.".into());
+    user.accent_color = Some(0x5865f2);
+    let img = s.cache.as_ref().expect("scene image cache").load(demo_png(64, 64, [200, 80, 60]));
+    s.images.insert(user.avatar_url().unwrap(), img);
+    s.profile_user = Some(user);
+    s.profile_loading = false;
+}
+
+fn scene_profile_minimal(s: &mut State) {
+    scene_profile(s);
+    if let Some(user) = &mut s.profile_user {
+        user.avatar = None;
+        user.banner = None;
+        user.bio = None;
+        user.accent_color = None;
+    }
+}
+
 pub fn spec() -> AppSpec<State> {
     AppSpec {
         scenes: &[
@@ -1712,6 +1968,11 @@ pub fn spec() -> AppSpec<State> {
             ("settings", scene_settings),
             ("switcher", scene_switcher),
             ("embed", scene_embed),
+            ("friends", scene_friends),
+            ("friends-empty", scene_friends_empty),
+            ("friends-loading", scene_friends_loading),
+            ("profile", scene_profile),
+            ("profile-minimal", scene_profile_minimal),
         ],
         setup: Some(|s: &mut State, waker| {
             // RUNECORD_API / RUNECORD_GATEWAY point the app at a test server (see examples/mock_discord.rs);
@@ -1764,6 +2025,64 @@ mod tests {
         assert_eq!(labels(&s), ["Bob"]);
         s.switcher.as_mut().unwrap().query.text = "zzz".into();
         assert!(labels(&s).is_empty());
+    }
+
+    #[test]
+    fn relationship_state_tracks_friend_add_update_remove() {
+        let mut s = State::default();
+        let mut tx = Tx::default();
+        let friend = |id: &str, name: &str, kind| Relationship { id: id.into(), kind, user: Some(demo_user(id, name)) };
+        s.apply(Event::Friends(vec![friend("2", "Bob", 1), friend("3", "Cleo", 2)]), &mut tx);
+        assert!(s.friends_loaded && !s.friends_loading);
+        assert_eq!(s.friends.iter().map(Relationship::friend_id).collect::<Vec<_>>(), ["2"]);
+        s.apply(Event::RelationshipAdd(friend("3", "Cleo", 1)), &mut tx);
+        s.apply(Event::RelationshipAdd(friend("3", "Cleo", 1)), &mut tx);
+        assert_eq!(s.friends.len(), 2, "duplicate adds are idempotent");
+        s.apply(Event::RelationshipUpdate(friend("2", "Bob", 2)), &mut tx);
+        assert_eq!(s.friends.iter().map(Relationship::friend_id).collect::<Vec<_>>(), ["3"]);
+        s.apply(Event::RelationshipRemove("3".into()), &mut tx);
+        assert!(s.friends.is_empty());
+    }
+
+    #[test]
+    fn profile_request_success_and_failure_update_only_the_open_profile() {
+        let (cmds, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let (_ev_tx, events) = std::sync::mpsc::channel();
+        let mut s = State { worker: Some(Handle { cmds, events }), ..State::default() };
+        let mut tx = Tx::default();
+        let bob = demo_user("2", "Bob");
+        s.show_profile(bob.clone());
+        assert!(matches!(rx.try_recv(), Ok(Cmd::Profile { user_id }) if user_id == "2"));
+        let mut full = bob.clone();
+        full.bio = Some("hello".into());
+        s.apply(Event::Profile { user_id: "2".into(), user: full }, &mut tx);
+        assert_eq!(s.profile_user.as_ref().and_then(|u| u.bio.as_deref()), Some("hello"));
+        assert!(!s.profile_loading && s.profile_error.is_none());
+        s.show_profile(bob);
+        s.apply(Event::ProfileFailed { user_id: "2".into(), error: "forbidden".into() }, &mut tx);
+        assert_eq!(s.profile_error.as_deref(), Some("forbidden"));
+        s.show_profile(demo_user("3", "Cleo"));
+        s.apply(Event::ProfileFailed { user_id: "2".into(), error: "stale".into() }, &mut tx);
+        assert!(s.profile_loading && s.profile_error.is_none());
+    }
+
+    #[test]
+    fn friend_dm_opens_existing_or_creates_and_selects_a_channel() {
+        let (cmds, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let (_ev_tx, events) = std::sync::mpsc::channel();
+        let bob = demo_user("2", "Bob");
+        let mut s = State { worker: Some(Handle { cmds, events }), ..State::default() };
+        let mut tx = Tx::default();
+        s.open_dm_for(&bob, &mut tx);
+        assert!(matches!(rx.try_recv(), Ok(Cmd::CreateDm { user_id }) if user_id == "2"));
+        s.apply(Event::DmCreated { user_id: "2".into(), channel: Channel { id: "70".into(), kind: 1, recipients: vec![bob.clone()], ..Default::default() } }, &mut tx);
+        assert_eq!(s.guild.as_deref(), Some(DMS));
+        assert_eq!(s.channel.as_deref(), Some("70"));
+        assert_eq!(s.dms[0].title(), "Bob");
+        assert!(matches!(rx.try_recv(), Ok(Cmd::OpenChannel(id)) if id == "70"));
+        s.open_dm_for(&bob, &mut tx);
+        assert!(matches!(rx.try_recv(), Ok(Cmd::OpenChannel(id)) if id == "70"));
+        assert!(s.pending_dms.is_empty());
     }
 
     #[test]
