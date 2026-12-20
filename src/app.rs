@@ -473,8 +473,7 @@ fn login_view(s: &State, dark: bool) -> El {
             .child(text(title).font(style(24.0, 700.0)).color(p.text))
             .child(text(sub).font(style(16.0, 400.0)).color(p.muted)))
         .child(form);
-    let backdrop = if dark { p.blurple } else { p.blurple };
-    col().w_full().h_full().center().fill(backdrop).child(card)
+    col().w_full().h_full().center().fill(p.blurple).child(card)
 }
 
 fn nav_item(key: String, label: String, glyph: bool, selected: bool, p: &Pal, lead: Option<El>, on: impl Fn(&mut State, &mut Tx) + 'static) -> El {
