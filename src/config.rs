@@ -85,6 +85,8 @@ pub struct Config {
     pub theme: Mode,
     /// Temporary in-app alerts for messages outside the open channel.
     pub notification_mode: NotificationMode,
+    /// Channel, DM and server ids whose notifications are blocked.
+    pub muted: Vec<String>,
     /// Multiplies every size: text, spacing, avatars and panels.
     pub scale: f32,
     /// Message text size in points, before `scale`.
@@ -113,6 +115,7 @@ impl Default for Config {
         Self {
             theme: Mode::Auto,
             notification_mode: NotificationMode::All,
+            muted: Vec::new(),
             scale: 1.0,
             font_size: 16.0,
             avatar_size: 40.0,
@@ -150,6 +153,7 @@ pub const DEFAULT_FILE: &str = r##"# runecord configuration. Saved changes apply
 # "auto" follows the system, or force "dark" / "light".
 theme = "auto"
 notification_mode = "all" # "all", "priority" (DMs and mentions), or "off"
+muted = []                # channel, DM or server ids with notifications blocked (use the Mute buttons)
 
 # Multiplies every size (text, spacing, avatars). Try 1.25 on a high-density screen.
 scale = 1.0
@@ -264,6 +268,14 @@ pub fn mtime() -> Option<std::time::SystemTime> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn muted_ids_round_trip() {
+        let c = parse("muted = [\"1\", \"2\"]").unwrap();
+        assert_eq!(c.muted, ["1", "2"]);
+        let back = parse(&toml::to_string_pretty(&c).unwrap()).unwrap();
+        assert_eq!(back.muted, c.muted);
+    }
 
     #[test]
     fn config_round_trips_through_toml() {

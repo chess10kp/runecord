@@ -1938,7 +1938,11 @@ impl State {
                 let marked_unread = is_new && self.mark_unread(&m);
                 self.note_thread_message(&m, is_new);
                 let inserted = self.insert_message(m);
-                if inserted && marked_unread && self.notification_mode.includes(is_dm, is_mention) {
+                let blocked = {
+                    let cfg = crate::config::get();
+                    cfg.muted.contains(&channel_id) || guild_id.as_ref().is_some_and(|g| cfg.muted.contains(g))
+                };
+                if inserted && marked_unread && !blocked && self.notification_mode.includes(is_dm, is_mention) {
                     let notification = IncomingNotification {
                         channel_id: channel_id.clone(),
                         guild_id,
@@ -4607,6 +4611,45 @@ fn main_view(s: &State, dark: bool, layout: ResponsiveLayout) -> El {
                 .color(p.muted)
                 .grow(1.0),
         );
+    {
+        let cfg = crate::config::get();
+        let mut targets: Vec<(&'static str, &'static str, String)> = Vec::new();
+        if let Some(ch) = s.channel.clone().filter(|_| title.is_some()) {
+            targets.push(("mute-channel", if s.guild.as_deref() == Some(DMS) { "conversation" } else { "channel" }, ch));
+        }
+        if let Some(g) = s.guild.clone().filter(|g| g != DMS && g != FRIENDS) {
+            targets.push(("mute-server", "server", g));
+        }
+        for (key, what, id) in targets {
+            let muted = cfg.muted.contains(&id);
+            head = head.child(
+                el().key(key)
+                    .role("button")
+                    .label(format!("{} notifications for this {what}", if muted { "Unblock" } else { "Block" }))
+                    .h(sc(28.0))
+                    .px(sc(10.0))
+                    .center()
+                    .radius(sc(4.0))
+                    .fill(if muted { p.danger.alpha(0.18) } else { Color::TRANSPARENT })
+                    .hover(p.hover)
+                    .child(
+                        text(if muted { format!("Muted {what}") } else { format!("Mute {what}") })
+                            .font(style(13.0, 600.0))
+                            .color(if muted { p.danger } else { p.muted }),
+                    )
+                    .on_press(move |s: &mut State| {
+                        let id = id.clone();
+                        tweak(s, move |c| {
+                            if let Some(i) = c.muted.iter().position(|m| *m == id) {
+                                c.muted.remove(i);
+                            } else {
+                                c.muted.push(id);
+                            }
+                        })
+                    }),
+            );
+        }
+    }
     if layout.members_available && s.guild.as_deref() != Some(FRIENDS) {
         head = head.child(
             el().key("members-toggle")
