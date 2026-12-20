@@ -78,6 +78,10 @@ pub enum GatewayEvent {
         channel: String,
         id: String,
     },
+    DmChannelCreate(Channel),
+    DmChannelDelete {
+        id: String,
+    },
     Reaction {
         channel: String,
         message: String,
@@ -215,6 +219,27 @@ fn parse_thread_dispatch(kind: &str, data: &Value) -> Option<GatewayEvent> {
                 channel_ids,
                 threads,
             })
+        }
+        _ => None,
+    }
+}
+
+/// Private channel lifecycle dispatches include complete channel objects. Reject guild channels
+/// even if an unusual payload uses a DM-like type, and ignore partial/malformed channel records.
+fn parse_dm_channel_dispatch(kind: &str, data: &Value) -> Option<GatewayEvent> {
+    if data.get("guild_id").and_then(Value::as_str).is_some() {
+        return None;
+    }
+    match kind {
+        "CHANNEL_CREATE" => {
+            let channel = serde_json::from_value::<Channel>(data.clone()).ok()?;
+            (!channel.id.is_empty() && channel.is_dm())
+                .then_some(GatewayEvent::DmChannelCreate(channel))
+        }
+        "CHANNEL_DELETE" => {
+            let id = data["id"].as_str().filter(|id| !id.is_empty())?;
+            let kind = data["type"].as_u64()?;
+            matches!(kind, 1 | 3).then(|| GatewayEvent::DmChannelDelete { id: id.to_owned() })
         }
         _ => None,
     }
@@ -456,6 +481,11 @@ async fn connect_once(
                                 let _ = events.send(event);
                             }
                         }
+                        Some(kind @ ("CHANNEL_CREATE" | "CHANNEL_DELETE")) => {
+                            if let Some(event) = parse_dm_channel_dispatch(kind, &v["d"]) {
+                                let _ = events.send(event);
+                            }
+                        }
                         Some("MESSAGE_UPDATE") => {
                             let d = &v["d"];
                             if let (Some(channel), Some(id)) = (d["channel_id"].as_str(), d["id"].as_str()) {
@@ -650,5 +680,40 @@ mod tests {
         );
         assert!(parse_thread_dispatch("THREAD_CREATE", &json!({"id":"31","type":0})).is_none());
         assert!(parse_thread_dispatch("THREAD_DELETE", &json!({})).is_none());
+    }
+
+    #[test]
+    fn parses_only_private_channel_lifecycle_dispatches() {
+        let dm = json!({
+            "id": "7", "type": 1, "last_message_id": "15",
+            "recipients": [{"id": "2", "username": "bob"}]
+        });
+        assert!(matches!(
+            parse_dm_channel_dispatch("CHANNEL_CREATE", &dm),
+            Some(GatewayEvent::DmChannelCreate(channel))
+                if channel.id == "7" && channel.last_message_id.as_deref() == Some("15")
+        ));
+        assert_eq!(
+            parse_dm_channel_dispatch("CHANNEL_DELETE", &json!({"id":"8","type":3})),
+            Some(GatewayEvent::DmChannelDelete { id: "8".into() })
+        );
+        assert!(parse_dm_channel_dispatch("CHANNEL_CREATE", &json!({"id":"9","type":0})).is_none());
+        assert!(
+            parse_dm_channel_dispatch(
+                "CHANNEL_CREATE",
+                &json!({"id":"9","type":1,"guild_id":"100"})
+            )
+            .is_none()
+        );
+        assert!(parse_dm_channel_dispatch("CHANNEL_DELETE", &json!({"id":"9","type":0})).is_none());
+        assert!(parse_dm_channel_dispatch("CHANNEL_DELETE", &json!({"id":"","type":1})).is_none());
+        assert!(
+            parse_dm_channel_dispatch(
+                "CHANNEL_DELETE",
+                &json!({"id":"9","type":1,"guild_id":"100"})
+            )
+            .is_none()
+        );
+        assert!(parse_dm_channel_dispatch("CHANNEL_CREATE", &json!({"id":"","type":1})).is_none());
     }
 }

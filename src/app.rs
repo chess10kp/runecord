@@ -637,6 +637,84 @@ impl State {
         }
     }
 
+    fn order_dms(&mut self) {
+        self.dms.sort_by(|a, b| {
+            match (a.last_message_id.as_deref(), b.last_message_id.as_deref()) {
+                (Some(a_last), Some(b_last)) => snowflake_cmp(b_last, a_last),
+                (Some(_), None) => std::cmp::Ordering::Less,
+                (None, Some(_)) => std::cmp::Ordering::Greater,
+                (None, None) => snowflake_cmp(&b.id, &a.id),
+            }
+        });
+    }
+
+    fn upsert_dm_channel(&mut self, mut channel: Channel) {
+        if channel.id.is_empty() || !channel.is_dm() {
+            return;
+        }
+        let id = channel.id.clone();
+        if let Some(existing) = self.dms.iter_mut().find(|c| c.id == channel.id) {
+            if channel.recipients.is_empty() {
+                channel.recipients = existing.recipients.clone();
+            }
+            if channel.name.is_none() {
+                channel.name = existing.name.clone();
+            }
+            if existing.last_message_id.as_deref().is_some_and(|old| {
+                channel
+                    .last_message_id
+                    .as_deref()
+                    .is_none_or(|new| snowflake_cmp(new, old).is_lt())
+            }) {
+                channel.last_message_id = existing.last_message_id.clone();
+            }
+            *existing = channel;
+        } else {
+            self.dms.push(channel);
+        }
+        if let Some(latest) = self
+            .dms
+            .iter()
+            .find(|c| c.id == id)
+            .and_then(|c| c.last_message_id.as_deref())
+        {
+            let latest = latest.to_owned();
+            self.observe_latest(&id, &latest);
+            self.reconcile_unread(&id);
+        }
+        self.order_dms();
+    }
+
+    fn remove_dm_channel(&mut self, id: &str) {
+        self.dms.retain(|channel| channel.id != id);
+        self.unread.remove(id);
+        self.mention_unread.remove(id);
+        self.read_markers.remove(id);
+        self.latest_message_ids.remove(id);
+        self.mention_counts.remove(id);
+        self.typing.remove(id);
+        if self.channel.as_deref() == Some(id) {
+            self.channel = None;
+            self.replying = None;
+            self.editing = None;
+            self.pins.clear();
+            self.pins_loaded = false;
+            self.pins_error = None;
+        }
+    }
+
+    fn note_dm_message(&mut self, channel: &str, message: &str) {
+        if let Some(dm) = self.dms.iter_mut().find(|dm| dm.id == channel)
+            && dm
+                .last_message_id
+                .as_deref()
+                .is_none_or(|old| snowflake_cmp(message, old).is_gt())
+        {
+            dm.last_message_id = Some(message.to_owned());
+        }
+        self.order_dms();
+    }
+
     fn channel_unread(&self, id: &str) -> bool {
         self.unread.contains(id) && self.channel.as_deref() != Some(id)
     }
@@ -1645,7 +1723,10 @@ impl State {
             Event::Dms(c) => {
                 self.observe_channels(&c);
                 self.dms = c;
+                self.order_dms();
             }
+            Event::DmChannelUpsert(channel) => self.upsert_dm_channel(channel),
+            Event::DmChannelDelete { id } => self.remove_dm_channel(&id),
             Event::Friends(relationships) => {
                 self.friends.clear();
                 for relationship in relationships {
@@ -1687,10 +1768,8 @@ impl State {
                     .find(|c| c.recipients.iter().any(|u| u.id == user_id))
                     .map(|c| c.id.clone());
                 let selected = existing_user.clone().unwrap_or_else(|| channel.id.clone());
-                if let Some(existing) = self.dms.iter_mut().find(|c| c.id == channel.id) {
-                    *existing = channel;
-                } else if existing_user.is_none() {
-                    self.dms.insert(0, channel);
+                if existing_user.is_none() || self.dms.iter().any(|c| c.id == channel.id) {
+                    self.upsert_dm_channel(channel);
                 }
                 self.guild = Some(DMS.into());
                 self.open_channel(&selected, tx);
@@ -1949,6 +2028,9 @@ impl State {
                 let marked_unread = is_new && self.mark_unread(&m);
                 self.note_thread_message(&m, is_new);
                 let inserted = self.insert_message(m);
+                if is_dm {
+                    self.note_dm_message(&channel_id, &message_id);
+                }
                 let blocked = {
                     let cfg = crate::config::get();
                     cfg.muted.contains(&channel_id)
@@ -1994,7 +2076,13 @@ impl State {
                     }
                 }
                 let here = self.channel.as_deref() == Some(m.channel_id.as_str());
+                let is_dm = self.is_dm_message(&m);
+                let channel_id = m.channel_id.clone();
+                let message_id = m.id.clone();
                 self.insert_message(m);
+                if is_dm {
+                    self.note_dm_message(&channel_id, &message_id);
+                }
                 if here {
                     if let Some(channel) = self.channel.clone() {
                         self.request_ack(&channel);
@@ -6776,6 +6864,93 @@ mod tests {
         s.open_dm_for(&bob, &mut tx);
         assert!(matches!(rx.try_recv(), Ok(Cmd::OpenChannel(id)) if id == "70"));
         assert!(s.pending_dms.is_empty());
+    }
+
+    #[test]
+    fn live_dm_channels_are_sorted_updated_and_removed() {
+        let mut s = State {
+            guild: Some(DMS.into()),
+            channel: Some("7".into()),
+            replying: Some("15".into()),
+            ..State::default()
+        };
+        let mut tx = Tx::default();
+        s.apply(
+            Event::Dms(vec![
+                Channel {
+                    id: "7".into(),
+                    kind: 1,
+                    last_message_id: Some("15".into()),
+                    recipients: vec![demo_user("2", "Bob")],
+                    ..Default::default()
+                },
+                Channel {
+                    id: "8".into(),
+                    kind: 3,
+                    last_message_id: Some("20".into()),
+                    recipients: vec![demo_user("3", "Cleo"), demo_user("4", "Dan")],
+                    ..Default::default()
+                },
+            ]),
+            &mut tx,
+        );
+        assert_eq!(
+            s.dms.iter().map(|c| c.id.as_str()).collect::<Vec<_>>(),
+            ["8", "7"]
+        );
+
+        let mut direct = msg("7", "9");
+        direct.id = "22".into();
+        direct.guild_id = None;
+        s.apply(Event::Message(direct), &mut tx);
+        assert_eq!(s.dms[0].id, "7");
+        assert_eq!(s.dms[0].last_message_id.as_deref(), Some("22"));
+
+        let mut old = msg("7", "9");
+        old.id = "16".into();
+        old.guild_id = None;
+        s.apply(Event::Message(old), &mut tx);
+        assert_eq!(s.dms[0].last_message_id.as_deref(), Some("22"));
+
+        s.apply(
+            Event::DmChannelUpsert(Channel {
+                id: "9".into(),
+                kind: 3,
+                last_message_id: Some("21".into()),
+                recipients: vec![demo_user("5", "Eve"), demo_user("6", "Finn")],
+                ..Default::default()
+            }),
+            &mut tx,
+        );
+        assert_eq!(s.dms[0].id, "7");
+        s.apply(
+            Event::DmChannelUpsert(Channel {
+                id: "9".into(),
+                kind: 3,
+                last_message_id: Some("19".into()),
+                ..Default::default()
+            }),
+            &mut tx,
+        );
+        assert_eq!(s.dms.iter().filter(|c| c.id == "9").count(), 1);
+        assert_eq!(
+            s.dms
+                .iter()
+                .find(|c| c.id == "9")
+                .unwrap()
+                .last_message_id
+                .as_deref(),
+            Some("21")
+        );
+        assert_eq!(
+            s.dms.iter().find(|c| c.id == "9").unwrap().recipients.len(),
+            2
+        );
+
+        s.apply(Event::DmChannelDelete { id: "7".into() }, &mut tx);
+        assert!(!s.dms.iter().any(|c| c.id == "7"));
+        assert_eq!(s.channel, None);
+        assert_eq!(s.replying, None);
     }
 
     #[test]

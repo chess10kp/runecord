@@ -366,19 +366,42 @@ async fn mock_gateway(log: Log) -> String {
                 zsend(
                     &mut ws,
                     &mut comp,
-                    json!({"op": 0, "t": "MESSAGE_CREATE", "s": 4, "d": msg("16", "20", "live")}),
+                    json!({"op": 0, "t": "CHANNEL_CREATE", "s": 4, "d": {
+                        "id":"8","type":3,"last_message_id":"20",
+                        "recipients":[{"id":"3","username":"cleo"},{"id":"4","username":"dan"}]
+                    }}),
                 )
                 .await;
-                zsend(&mut ws, &mut comp, json!({"op": 0, "t": "THREAD_CREATE", "s": 5, "d": {"id":"31","type":11,"name":"Why is my shader black?","parent_id":"30","owner_id":"9"}})).await;
-                zsend(&mut ws, &mut comp, json!({"op": 0, "t": "THREAD_UPDATE", "s": 6, "d": {"id":"31","type":11,"name":"Why is my shader black?","parent_id":"30","owner_id":"9","thread_metadata":{"archived":false,"locked":true}}})).await;
-                zsend(&mut ws, &mut comp, json!({"op": 0, "t": "THREAD_LIST_SYNC", "s": 7, "d": {"guild_id":"100","channel_ids":["30"],"threads":[{"id":"31","type":11,"name":"Why is my shader black?","parent_id":"30","owner_id":"9"}],"members":[]}})).await;
-                zsend(&mut ws, &mut comp, json!({"op": 0, "t": "THREAD_DELETE", "s": 8, "d": {"id":"31","parent_id":"30"}})).await;
-                zsend(&mut ws, &mut comp, json!({"op": 0, "t": "MESSAGE_CREATE", "s": 9, "d": msg("15", "20", "after resume")})).await;
-                zsend(&mut ws, &mut comp, json!({"op": 0, "t": "MESSAGE_REACTION_ADD", "s": 10, "d": {"channel_id": "20", "message_id": "11", "user_id": "1", "emoji": {"id": null, "name": "👍"}}})).await;
-                zsend(&mut ws, &mut comp, json!({"op": 0, "t": "MESSAGE_REACTION_REMOVE", "s": 11, "d": {"channel_id": "20", "message_id": "11", "user_id": "1", "emoji": {"id": null, "name": "👍"}}})).await;
-                zsend(&mut ws, &mut comp, json!({"op": 0, "t": "MESSAGE_UPDATE", "s": 12, "d": {"id": "15", "channel_id": "20", "content": "after resume!", "edited_timestamp": "2026-12-20T06:01:00.000000+00:00"}})).await;
-                zsend(&mut ws, &mut comp, json!({"op": 0, "t": "TYPING_START", "s": 13, "d": {"channel_id": "20", "user_id": "2", "member": {"nick": "Bobby", "user": {"id": "2", "username": "bob"}}}})).await;
-                zsend(&mut ws, &mut comp, json!({"op": 0, "t": "MESSAGE_DELETE", "s": 14, "d": {"id": "15", "channel_id": "20"}})).await;
+                zsend(
+                    &mut ws,
+                    &mut comp,
+                    json!({"op": 0, "t": "CHANNEL_DELETE", "s": 5, "d": {"id":"8","type":3}}),
+                )
+                .await;
+                let mut dm = msg("21", "7", "live DM");
+                dm["guild_id"] = Value::Null;
+                zsend(
+                    &mut ws,
+                    &mut comp,
+                    json!({"op": 0, "t": "MESSAGE_CREATE", "s": 6, "d": dm}),
+                )
+                .await;
+                zsend(
+                    &mut ws,
+                    &mut comp,
+                    json!({"op": 0, "t": "MESSAGE_CREATE", "s": 7, "d": msg("16", "20", "live")}),
+                )
+                .await;
+                zsend(&mut ws, &mut comp, json!({"op": 0, "t": "THREAD_CREATE", "s": 8, "d": {"id":"31","type":11,"name":"Why is my shader black?","parent_id":"30","owner_id":"9"}})).await;
+                zsend(&mut ws, &mut comp, json!({"op": 0, "t": "THREAD_UPDATE", "s": 9, "d": {"id":"31","type":11,"name":"Why is my shader black?","parent_id":"30","owner_id":"9","thread_metadata":{"archived":false,"locked":true}}})).await;
+                zsend(&mut ws, &mut comp, json!({"op": 0, "t": "THREAD_LIST_SYNC", "s": 10, "d": {"guild_id":"100","channel_ids":["30"],"threads":[{"id":"31","type":11,"name":"Why is my shader black?","parent_id":"30","owner_id":"9"}],"members":[]}})).await;
+                zsend(&mut ws, &mut comp, json!({"op": 0, "t": "THREAD_DELETE", "s": 11, "d": {"id":"31","parent_id":"30"}})).await;
+                zsend(&mut ws, &mut comp, json!({"op": 0, "t": "MESSAGE_CREATE", "s": 12, "d": msg("15", "20", "after resume")})).await;
+                zsend(&mut ws, &mut comp, json!({"op": 0, "t": "MESSAGE_REACTION_ADD", "s": 13, "d": {"channel_id": "20", "message_id": "11", "user_id": "1", "emoji": {"id": null, "name": "👍"}}})).await;
+                zsend(&mut ws, &mut comp, json!({"op": 0, "t": "MESSAGE_REACTION_REMOVE", "s": 14, "d": {"channel_id": "20", "message_id": "11", "user_id": "1", "emoji": {"id": null, "name": "👍"}}})).await;
+                zsend(&mut ws, &mut comp, json!({"op": 0, "t": "MESSAGE_UPDATE", "s": 15, "d": {"id": "15", "channel_id": "20", "content": "after resume!", "edited_timestamp": "2026-12-20T06:01:00.000000+00:00"}})).await;
+                zsend(&mut ws, &mut comp, json!({"op": 0, "t": "TYPING_START", "s": 16, "d": {"channel_id": "20", "user_id": "2", "member": {"nick": "Bobby", "user": {"id": "2", "username": "bob"}}}})).await;
+                zsend(&mut ws, &mut comp, json!({"op": 0, "t": "MESSAGE_DELETE", "s": 17, "d": {"id": "15", "channel_id": "20"}})).await;
                 tokio::time::sleep(Duration::from_millis(500)).await;
             }
         }
@@ -770,6 +793,17 @@ fn full_session_login_history_send_live_and_resume() {
     assert!(seen.iter().any(|e| matches!(e, Event::ThreadUpdate(t) if t.id == "31" && t.thread_metadata.as_ref().is_some_and(|m| m.locked))), "thread update forwarded: {seen:#?}");
     assert!(seen.iter().any(|e| matches!(e, Event::ThreadListSync { guild, channel_ids: Some(ids), threads } if guild == "100" && ids.len() == 1 && ids[0] == "30" && threads.len() == 1)), "thread list sync forwarded: {seen:#?}");
     assert!(seen.iter().any(|e| matches!(e, Event::ThreadDelete { id, parent: Some(parent) } if id == "31" && parent == "30")), "thread delete forwarded: {seen:#?}");
+    assert!(
+        seen.iter()
+            .any(|e| matches!(e, Event::DmChannelUpsert(c) if c.id == "8" && c.kind == 3)),
+        "group DM create forwarded: {seen:#?}"
+    );
+    assert!(
+        seen.iter()
+            .any(|e| matches!(e, Event::DmChannelDelete { id } if id == "8")),
+        "group DM delete forwarded: {seen:#?}"
+    );
+    assert!(seen.iter().any(|e| matches!(e, Event::Message(m) if m.id == "21" && m.channel_id == "7" && m.guild_id.is_none())), "DM message forwarded: {seen:#?}");
 
     let gw = gw_log.lock().unwrap().clone();
     let find = |p: &str| {

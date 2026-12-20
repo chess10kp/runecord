@@ -154,6 +154,10 @@ pub enum Event {
     LoggedOut,
     Guilds(Vec<Guild>),
     Dms(Vec<Channel>),
+    DmChannelUpsert(Channel),
+    DmChannelDelete {
+        id: String,
+    },
     RelationshipAdd(Relationship),
     RelationshipUpdate(Relationship),
     RelationshipRemove(String),
@@ -478,6 +482,8 @@ async fn login(
                 GatewayEvent::MessageDelete { channel, id } => {
                     fwd.send(Event::MessageDelete { channel, id })
                 }
+                GatewayEvent::DmChannelCreate(channel) => fwd.send(Event::DmChannelUpsert(channel)),
+                GatewayEvent::DmChannelDelete { id } => fwd.send(Event::DmChannelDelete { id }),
                 GatewayEvent::Typing {
                     channel,
                     user,
