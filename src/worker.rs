@@ -1,0 +1,142 @@
+//! Background side: a tokio runtime on its own thread. The UI sends `Cmd`s in and drains `Event`s
+//! out; every event wakes the UI so an idle window draws nothing.
+
+use crate::api::{Api, ApiError};
+use crate::gateway::{self, GatewayEvent};
+use crate::model::{Channel, Guild, Message, User};
+use std::sync::Arc;
+use std::sync::mpsc::{Receiver, Sender, channel};
+use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
+
+pub type Waker = Arc<dyn Fn() + Send + Sync>;
+
+#[derive(Debug)]
+pub enum Cmd {
+    Login(String),
+    OpenGuild(String),
+    OpenChannel(String),
+    Send { channel: String, content: String, nonce: String },
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Event {
+    LoggedIn { user: User, token: String },
+    LoginFailed(String),
+    /// The gateway said the stored token is no longer valid.
+    LoggedOut,
+    Guilds(Vec<Guild>),
+    Dms(Vec<Channel>),
+    GuildChannels { guild: String, channels: Vec<Channel> },
+    History { channel: String, messages: Vec<Message> },
+    Message(Message),
+    SendFailed { nonce: String, error: String },
+    Sent { nonce: String, message: Message },
+    Online(bool),
+    Error(String),
+}
+
+#[derive(Clone)]
+struct Out {
+    tx: Sender<Event>,
+    wake: Waker,
+}
+
+impl Out {
+    fn send(&self, e: Event) {
+        let _ = self.tx.send(e);
+        (self.wake)();
+    }
+}
+
+pub struct Handle {
+    pub cmds: UnboundedSender<Cmd>,
+    pub events: Receiver<Event>,
+}
+
+/// Spawns the worker. `api_base` and `gateway_url` are injectable for tests.
+pub fn start(wake: Waker, api_base: String, gateway_url: String) -> Handle {
+    let (cmd_tx, mut cmd_rx) = unbounded_channel::<Cmd>();
+    let (ev_tx, ev_rx) = channel::<Event>();
+    let out = Out { tx: ev_tx, wake };
+    std::thread::Builder::new()
+        .name("runecord-worker".into())
+        .spawn(move || {
+            let rt = tokio::runtime::Builder::new_multi_thread()
+                .worker_threads(2)
+                .enable_all()
+                .build()
+                .expect("tokio runtime");
+            rt.block_on(async move {
+                let mut api: Option<Api> = None;
+                while let Some(cmd) = cmd_rx.recv().await {
+                    match cmd {
+                        Cmd::Login(token) => {
+                            let a = Api::new(api_base.clone(), token.trim());
+                            api = Some(a.clone());
+                            tokio::spawn(login(a, gateway_url.clone(), out.clone()));
+                        }
+                        other => {
+                            let Some(a) = api.clone() else { continue };
+                            tokio::spawn(handle(a, other, out.clone()));
+                        }
+                    }
+                }
+            });
+        })
+        .expect("spawn worker thread");
+    Handle { cmds: cmd_tx, events: ev_rx }
+}
+
+fn report(out: &Out, e: ApiError) {
+    out.send(Event::Error(e.to_string()));
+}
+
+async fn login(api: Api, gateway_url: String, out: Out) {
+    let user = match api.me().await {
+        Ok(u) => u,
+        Err(ApiError::Unauthorized) => return out.send(Event::LoginFailed("Discord rejected that token.".into())),
+        Err(e) => return out.send(Event::LoginFailed(e.to_string())),
+    };
+    out.send(Event::LoggedIn { user, token: api.token().to_owned() });
+
+    let (gw_tx, mut gw_rx) = unbounded_channel();
+    tokio::spawn(gateway::run(api.token().to_owned(), gateway_url, gw_tx));
+    let fwd = out.clone();
+    tokio::spawn(async move {
+        while let Some(ev) = gw_rx.recv().await {
+            match ev {
+                GatewayEvent::Connected => fwd.send(Event::Online(true)),
+                GatewayEvent::Disconnected(_) => fwd.send(Event::Online(false)),
+                GatewayEvent::MessageCreate(m) => fwd.send(Event::Message(m)),
+                GatewayEvent::AuthFailed => fwd.send(Event::LoggedOut),
+            }
+        }
+    });
+
+    match api.guilds().await {
+        Ok(g) => out.send(Event::Guilds(g)),
+        Err(e) => report(&out, e),
+    }
+    match api.dm_channels().await {
+        Ok(c) => out.send(Event::Dms(c)),
+        Err(e) => report(&out, e),
+    }
+}
+
+async fn handle(api: Api, cmd: Cmd, out: Out) {
+    match cmd {
+        Cmd::Login(_) => {}
+        Cmd::OpenGuild(guild) => match api.guild_channels(&guild).await {
+            Ok(channels) => out.send(Event::GuildChannels { guild, channels }),
+            Err(e) => report(&out, e),
+        },
+        Cmd::OpenChannel(channel) => match api.messages(&channel, 50).await {
+            Ok(messages) => out.send(Event::History { channel, messages }),
+            Err(e) => report(&out, e),
+        },
+        Cmd::Send { channel, content, nonce } => match api.send_message(&channel, &content, &nonce).await {
+            Ok(message) => out.send(Event::Sent { nonce, message }),
+            Err(e) => out.send(Event::SendFailed { nonce, error: e.to_string() }),
+        },
+    }
+}

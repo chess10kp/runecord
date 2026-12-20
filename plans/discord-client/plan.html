@@ -1,0 +1,113 @@
+<!doctype html><meta charset=utf-8><title>runecord plan</title><style>body{font:16px/1.6 system-ui;max-width:48rem;margin:2rem auto;padding:0 1rem}code{background:#eee;padding:.1em .3em;border-radius:3px}table{border-collapse:collapse}td,th{border:1px solid #ccc;padding:.3em .6em}@media print{body{max-width:none}}</style><h1>runecord plan</h1>
+<h2>Brief</h2>
+<ol>
+<li><b>What:</b> A native desktop Discord client in Rust. It uses the anomalyco <b>Rune</b> GPU UI framework for the interface and logs in with a user account.</li>
+</ol>
+<ol>
+<li><b>Why:</b> A fast, lightweight, GPU-rendered alternative to the Electron client. It also serves as a real-world test of Rune.</li>
+</ol>
+<ol>
+<li><b>Before / after:</b> The repo is an empty <code>cargo init</code> binary. After this plan it is a window that logs in, lists guilds and channels, and shows and sends messages live.</li>
+</ol>
+<ol>
+<li><b>Decisions:</b> See Open decisions.</li>
+</ol>
+<ol>
+<li><b>Acceptance:</b> See Acceptance criteria.</li>
+</ol>
+<h2>Current state</h2>
+<ul>
+<li><code>cargo init</code> binary <code>runecord</code> only. No dependencies yet.</li>
+</ul>
+<ul>
+<li>Rune is pre-release. The details come from secondary sources and need checking against the repo (<code>examples/hello</code>, <code>crates/rune/README.md</code>).</li>
+</ul>
+<h2>Acceptance criteria</h2>
+<ol>
+<li>A: a Rune window opens on Linux and renders an element tree.</li>
+</ol>
+<ol>
+<li>B: login works with a token, and the token is stored in the OS keyring.</li>
+</ol>
+<ol>
+<li>C: the Gateway connection stays alive (heartbeat, resume, reconnect).</li>
+</ol>
+<ol>
+<li>D: the guild and channel sidebar is populated from READY.</li>
+</ol>
+<ol>
+<li>E: the selected channel's message history loads (REST) and new messages appear live.</li>
+</ol>
+<ol>
+<li>F: the user can send a message.</li>
+</ol>
+<ol>
+<li>G: the client works with no panics across a 30 minute idle/reconnect test.</li>
+<li>H (optional, later): email/password login works with TOTP/SMS MFA, and a captcha response falls back to token paste.</li>
+</ol>
+<h2>Scope / non-goals</h2>
+<ul>
+<li>In scope: text channels and DMs, with plain text and basic markdown.</li>
+</ul>
+<ul>
+<li>Non-goals for v1: voice and video, threads, forum channels, embeds beyond images, and macOS, Windows and web builds.</li>
+</ul>
+<ul>
+<li>Risk: user-account automation violates Discord's ToS and can get the account banned. Use a throwaway account for testing.</li>
+</ul>
+<h2>Architecture</h2>
+<ul>
+<li><code>gateway</code>: tokio and tokio-tungstenite WebSocket with zlib-stream, plus session state and resume.</li>
+</ul>
+<ul>
+<li><code>api</code>: reqwest REST client with rate-limit buckets.</li>
+</ul>
+<ul>
+<li><code>model</code>: serde types for the subset of Discord objects we use.</li>
+</ul>
+<ul>
+<li><code>store</code>: normalized in-memory cache (guilds, channels, messages) fed by gateway events through a channel into the UI.</li>
+</ul>
+<ul>
+<li><code>ui</code>: Rune views (sidebar, channel list, message list, composer). It renders from store snapshots.</li>
+</ul>
+<ul>
+<li><code>auth</code>: login and keyring storage.</li>
+</ul>
+<h2>Open decisions</h2>
+<ul>
+<li>How the Rune event loop and tokio runtime interoperate. This is likely a background runtime plus a channel into the UI, but it depends on Rune's API.</li>
+</ul>
+<ul>
+<li><s>How a user token is obtained</s> Decided: paste a token for v1 and store it in the OS keyring. This follows endcord. Email/password login with MFA is deferred to step 8, and there is no QR login, because those flows can trigger a CAPTCHA.</li>
+</ul>
+<ul>
+<li>Whether to reuse twilight-model and twilight-gateway or write our own types. Reusing is faster, but user-account payloads differ from the bot ones.</li>
+</ul>
+<h2>Steps</h2>
+<ol>
+<li>Spike: add Rune and render hello-world (A).</li>
+</ol>
+<ol>
+<li>Add <code>model</code>, <code>api</code> and <code>auth</code>, with token validation via <code>/users/@me</code> (B).</li>
+</ol>
+<ol>
+<li>Add <code>gateway</code> with heartbeat, identify, resume and reconnect (C).</li>
+</ol>
+<ol>
+<li>Add <code>store</code>, then the sidebar UI (D).</li>
+</ol>
+<ol>
+<li>Add the message list, history fetch and live updates (E).</li>
+</ol>
+<ol>
+<li>Add the composer and send (F).</li>
+</ol>
+<ol>
+<li>Soak test, then fix rate-limit and reconnect bugs (G).</li>
+<li>Later (optional): email/password login with TOTP and SMS MFA, following concord's <code>password_auth.rs</code>. It uses <code>POST /api/v9/auth/login</code>, then <code>/auth/mfa/{totp,sms}</code>, with web-client headers. If Discord returns a captcha, fall back to token paste (H).</li>
+</ol>
+<h2>Verification</h2>
+<table><tr><th>Criterion</th><th>Check</th></tr><tr><td>A</td><td>Run the app. Render a PNG and inspect the element tree.</td></tr><tr><td>B</td><td>Integration test against <code>/users/@me</code>. Restart the app and confirm it restores the session.</td></tr><tr><td>C</td><td>Unit tests with a mock gateway. Drop the network and confirm it resumes.</td></tr><tr><td>D, E, F</td><td>Manual run against a throwaway account and server. Unit tests for the store reducers.</td></tr><tr><td>G</td><td>30 minute run with a log scan for panics.</td></tr><tr><td>H</td><td>Manual login with a throwaway account, with and without MFA. Unit tests for response parsing, including the captcha case.</td></tr></table>
+<h2>Rollback</h2>
+<p>Everything lives in a new crate. Revert the commits if needed.</p>
