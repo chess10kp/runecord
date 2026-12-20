@@ -40,6 +40,12 @@
 | 3 | Unit tests for Rust/Python/JS/JSON, unknown tags, oversized input, and UTF-8 range boundaries. |
 | 4 | `cargo test`; `cargo clippy --all-targets`; no new dependencies or network test endpoints. |
 
+## Implementation evidence and verification
+- **#14:** The in-tree lexer colors Rust, Python, JavaScript/TypeScript, and JSON tokens. Unknown languages and blocks over 64 KiB stay plain. Unit coverage includes aliases, token kinds, and UTF-8-safe ranges. `--scene code` shows colored and fallback blocks plus a long line.
+- **#11:** Action slots stay in layout and use Rune `hover_group`/`group_opacity`; buttons are explicitly focusable and labeled. Armed delete keeps the slot visible. `--scene hover-actions` shows the hovered controls; the existing delete test confirms two clicks.
+- **#12:** The message column is capped at 960 scaled points. Prose and fenced code wrap anywhere. Below 900 scaled points the member panel and header toggle are hidden and the channel list narrows; below 680 the rail and list compact further. Headless normal (1040×680) and narrow (640×480) scenes completed under timeout; the narrow snapshot keeps navigation and composer visible and did not hang.
+- **Checks:** `cargo test` — 41 passed, 2 ignored (live smoke and optional soak); `cargo clippy --all-targets` — clean. No real Discord connection or token was used.
+
 ## Risks and rollback
 - A small lexer is not a full language parser; keep its coverage explicit and preserve plain fallback.
 - Fully transparent controls must remain reachable by keyboard and not intercept pointer hits; verify focus-within and hovered scenes.

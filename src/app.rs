@@ -939,7 +939,7 @@ fn status_dot(online: bool, p: &Pal) -> El {
     el().size(sc(10.0), sc(10.0)).radius(sc(5.0)).fill(if online { p.green } else { p.muted })
 }
 
-fn rail_view(s: &State, p: &Pal) -> El {
+fn rail_view(s: &State, p: &Pal, width: f32) -> El {
     let btn = |id: String, label: &str, selected: bool, _unread: bool| {
         let key = format!("guild-{id}");
         let initial = if id == DMS { "DM".to_owned() } else { initials(label) };
@@ -956,7 +956,7 @@ fn rail_view(s: &State, p: &Pal) -> El {
                 .child(text(initial).font(style(if is_dm { 16.0 } else { 18.0 }, 600.0)).color(if selected { Color::WHITE } else { p.text }))
                 .on_press(move |s: &mut State| s.open_guild(&picked)))
     };
-    let mut rail = col().w(sc(crate::config::get().rail_width)).h_full().py(sc(12.0)).gap(sc(8.0)).fill(p.rail).scroll(ScrollSpec::default());
+    let mut rail = col().w(width).h_full().py(sc(12.0)).gap(sc(8.0)).fill(p.rail).scroll(ScrollSpec::default());
     rail = rail.child(btn(DMS.into(), "Direct Messages", s.guild.as_deref() == Some(DMS), s.dms_unread()));
     rail = rail.child(row().w_full().center().child(el().w(sc(32.0)).h(sc(2.0)).radius(sc(1.0)).fill(p.hover)));
     for g in &s.guilds {
@@ -966,7 +966,7 @@ fn rail_view(s: &State, p: &Pal) -> El {
     rail
 }
 
-fn sidebar_view(s: &State, p: &Pal) -> El {
+fn sidebar_view(s: &State, p: &Pal, width: f32) -> El {
     let (heading, chans): (String, &[Channel]) = match s.guild.as_deref() {
         Some(DMS) | None => ("Direct Messages".into(), &s.dms[..]),
         Some(id) => (
@@ -1016,7 +1016,7 @@ fn sidebar_view(s: &State, p: &Pal) -> El {
                 .child(text(if s.online { "Online" } else { "Connecting…" }).font(style(12.0, 400.0)).color(p.muted))))
         .child(el().key("settings").role("button").label("Settings").h(sc(30.0)).px(sc(10.0)).center().radius(sc(4.0)).hover(p.hover)
             .child(text("Settings").font(style(13.0, 500.0)).color(p.muted)).on_press(|s: &mut State| s.screen = Screen::Settings));
-    col().w(sc(crate::config::get().sidebar_width)).h_full().fill(p.side)
+    col().w(width).h_full().fill(p.side)
         .child(row().w_full().h(sc(48.0)).px(sc(16.0)).center_y().child(text(heading).font(style(16.0, 700.0)).color(p.text)))
         .child(divider(p.edge))
         .child(col().w_full().grow(1.0).shrink().scroll(ScrollSpec::default()).child(list))
@@ -1078,7 +1078,7 @@ fn markdown_el(src: &str, mentions: &[User], p: &Pal) -> El {
         }
         spans.push(sp);
     }
-    let mut t = rich(shown, spans).font(body_style()).color(p.body).w_full();
+    let mut t = rich(shown, spans).font(body_style()).color(p.body).w_full().wrap_anywhere();
     for l in links {
         t = t.link(l);
     }
@@ -1316,7 +1316,8 @@ fn messages_view(s: &State, p: &Pal) -> El {
         msgs = msgs.child(line);
     }
     col().key("messages").w_full().grow(1.0).shrink()
-        .scroll(ScrollSpec { stick_bottom: true }).scroll_edge_fade(16.0).child(msgs)
+        .scroll(ScrollSpec { stick_bottom: true }).scroll_edge_fade(16.0)
+        .child(row().w_full().justify_center().child(msgs.w_full().max_w(sc(960.0))))
 }
 
 /// First line of the channel topic, shortened.
@@ -1325,7 +1326,27 @@ fn topic_line(c: Option<&Channel>) -> String {
     if t.chars().count() > 90 { format!("{}…", t.chars().take(90).collect::<String>()) } else { t.to_owned() }
 }
 
-fn main_view(s: &State, dark: bool) -> El {
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct ResponsiveLayout {
+    rail_width: f32,
+    sidebar_width: f32,
+    members_available: bool,
+    members_visible: bool,
+}
+
+fn responsive_layout(width: f32, cfg: &Config) -> ResponsiveLayout {
+    let scale = cfg.scale;
+    let narrow = width < 900.0 * scale;
+    let compact = width < 680.0 * scale;
+    ResponsiveLayout {
+        rail_width: (if compact { 52.0 } else { cfg.rail_width }) * scale,
+        sidebar_width: (if compact { 160.0 } else if narrow { 200.0 } else { cfg.sidebar_width }) * scale,
+        members_available: !narrow,
+        members_visible: !narrow && cfg.show_members,
+    }
+}
+
+fn main_view(s: &State, dark: bool, layout: ResponsiveLayout) -> El {
     let p = pal(dark);
     let cur = s.current_channel();
     let title = cur.map(|c| c.title());
@@ -1336,12 +1357,14 @@ fn main_view(s: &State, dark: bool) -> El {
     }
     head = head
         .child(text(title.clone().unwrap_or_else(|| "runecord".into())).font(style(16.0, 700.0)).color(p.text))
-        .child(text(topic_line(cur)).font(style(13.0, 400.0)).color(p.muted).grow(1.0))
-        .child(el().key("members-toggle").role("button").label("Toggle members").h(sc(28.0)).px(sc(10.0)).center().radius(sc(4.0)).hover(p.hover)
+        .child(text(topic_line(cur)).font(style(13.0, 400.0)).color(p.muted).grow(1.0));
+    if layout.members_available {
+        head = head.child(el().key("members-toggle").role("button").label("Toggle members").h(sc(28.0)).px(sc(10.0)).center().radius(sc(4.0)).hover(p.hover)
             .child(text("Members").font(style(13.0, 600.0)).color(p.muted))
-            .on_press(|s: &mut State| tweak(s, |c| c.show_members = !c.show_members)))
-        .child(row().gap(sc(6.0)).center_y().child(status_dot(s.online, &p))
-            .child(text(if s.online { "Online" } else { "Offline" }).font(style(13.0, 500.0)).color(p.muted)));
+            .on_press(|s: &mut State| tweak(s, |c| c.show_members = !c.show_members)));
+    }
+    head = head.child(row().gap(sc(6.0)).center_y().child(status_dot(s.online, &p))
+        .child(text(if s.online { "Online" } else { "Offline" }).font(style(13.0, 500.0)).color(p.muted)));
 
     let mut main = col().grow(1.0).shrink().h_full().fill(p.chat).child(head).child(divider(p.edge));
     if title.is_none() {
@@ -1388,9 +1411,14 @@ fn main_view(s: &State, dark: bool) -> El {
     footer = footer.child(bar).child(el().h(sc(20.0)).px(sc(4.0)).center_y().child(text(s.typing_line()).font(style(12.0, 600.0)).color(p.muted)));
     main = main.child(footer);
 
-    row().w_full().h_full().fill(p.chat)
-        .child(rail_view(s, &p)).child(sidebar_view(s, &p)).child(divider_v(p.edge)).child(main)
-        .children(members_view(s, &p).map(|m| [divider_v(p.edge), m]).into_iter().flatten())
+    let mut root = row().key("app-root").w_full().h_full().fill(p.chat)
+        .child(rail_view(s, &p, layout.rail_width)).child(sidebar_view(s, &p, layout.sidebar_width)).child(divider_v(p.edge)).child(main);
+    if layout.members_visible
+        && let Some(members) = members_view(s, &p, sc(240.0))
+    {
+        root = root.child(divider_v(p.edge)).child(members);
+    }
+    root
 }
 
 fn switcher_view(s: &State, dark: bool) -> El {
@@ -1429,10 +1457,13 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         crate::config::Mode::Dark => true,
         crate::config::Mode::Light => false,
     };
+    let cfg = crate::config::get();
+    let width = cx.layout_size("app-root").map_or(1040.0, |[width, _]| width);
+    let layout = responsive_layout(width, &cfg);
     match s.screen {
         Screen::Login => login_view(s, dark),
-        Screen::Main if s.switcher.is_some() => el().w_full().h_full().child(main_view(s, dark)).child(switcher_view(s, dark)),
-        Screen::Main => main_view(s, dark),
+        Screen::Main if s.switcher.is_some() => el().w_full().h_full().child(main_view(s, dark, layout)).child(switcher_view(s, dark)),
+        Screen::Main => main_view(s, dark, layout),
         Screen::Settings => settings_view(s, dark),
     }
 }
@@ -1448,7 +1479,7 @@ fn status_color(status: &str, p: &Pal) -> Color {
 }
 
 /// The online-members panel: group headers and members, stopping at the offline group.
-fn members_view(s: &State, p: &Pal) -> Option<El> {
+fn members_view(s: &State, p: &Pal, width: f32) -> Option<El> {
     let guild = s.guild.as_deref().filter(|g| *g != DMS)?;
     if !crate::config::get().show_members {
         return None;
@@ -1476,7 +1507,7 @@ fn members_view(s: &State, p: &Pal) -> Option<El> {
             }
         }
     }
-    Some(col().w(sc(240.0)).h_full().fill(p.side)
+    Some(col().w(width).h_full().fill(p.side)
         .child(row().w_full().h(sc(48.0)).px(sc(16.0)).center_y().child(text("Members").font(style(16.0, 700.0)).color(p.text)))
         .child(divider(p.edge))
         .child(col().w_full().grow(1.0).shrink().scroll(ScrollSpec::default()).child(list)))
@@ -1709,8 +1740,19 @@ fn scene_code(s: &mut State) {
     let list = s.messages.get_mut("20").expect("scene messages");
     list.retain(|m| m.id == "14");
     let code = list.first_mut().expect("code scene message");
-    code.content = "Syntax samples:\n```rust\nfn main() { let answer: i32 = 42; println!(\"answer={answer}\"); }\n// a very long line that should wrap safely in a narrow message column without widening the whole window\n```\n```python\ndef greet(name): return f\"hello, {name}\"\n```\n```unknown\nplain fallback: no lexer is selected\n```".into();
+    let long = "x".repeat(120);
+    code.content = format!("Syntax samples:\n```rust\nfn main() {{ let answer: i32 = 42; println!(\"answer={{answer}}\"); }}\nlet payload = \"{long}\";\n```\n```python\ndef greet(name): return f\"hello, {{name}}\"\n```\n```unknown\nplain fallback: no lexer is selected\n```\nA long unbroken token: {long}");
     s.replying = None;
+}
+
+fn scene_narrow(s: &mut State) {
+    scene_code(s);
+    crate::config::set(Config { show_members: true, ..Config::default() });
+}
+
+fn scene_normal(s: &mut State) {
+    scene_main(s);
+    crate::config::set(Config::default());
 }
 
 fn scene_hover_actions(s: &mut State) {
@@ -1751,6 +1793,8 @@ pub fn spec() -> AppSpec<State> {
             ("switcher", scene_switcher),
             ("embed", scene_embed),
             ("code", scene_code),
+            ("narrow", scene_narrow),
+            ("normal", scene_normal),
             ("hover-actions", scene_hover_actions),
         ],
         setup: Some(|s: &mut State, waker| {
@@ -1787,6 +1831,23 @@ mod tests {
             id: "1".into(), channel_id: channel.into(), content: "x".into(), author: demo_user(author, "X"),
             timestamp: "2026-12-20T05:59:03.000000+00:00".into(), attachments: vec![], mentions: vec![], ..Default::default()
         }
+    }
+
+    #[test]
+    fn responsive_layout_compacts_navigation_before_chat_collapses() {
+        let cfg = Config::default();
+        assert_eq!(responsive_layout(1040.0, &cfg), ResponsiveLayout {
+            rail_width: 72.0, sidebar_width: 240.0, members_available: true, members_visible: true,
+        });
+        assert_eq!(responsive_layout(800.0, &cfg), ResponsiveLayout {
+            rail_width: 72.0, sidebar_width: 200.0, members_available: false, members_visible: false,
+        });
+        assert_eq!(responsive_layout(640.0, &cfg), ResponsiveLayout {
+            rail_width: 52.0, sidebar_width: 160.0, members_available: false, members_visible: false,
+        });
+        let no_members = Config { show_members: false, ..cfg };
+        let wide_without_members = responsive_layout(1040.0, &no_members);
+        assert!(wide_without_members.members_available && !wide_without_members.members_visible);
     }
 
     #[test]
