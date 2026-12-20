@@ -1,7 +1,7 @@
 //! Background side: a tokio runtime on its own thread. The UI sends `Cmd`s in and drains `Event`s
 //! out; every event wakes the UI so an idle window draws nothing.
 
-use crate::api::{Api, ApiError};
+use crate::api::{Api, ApiError, LoginStep};
 use crate::gateway::{self, GatewayEvent};
 use crate::model::{Channel, Guild, Message, User};
 use std::sync::Arc;
@@ -10,9 +10,12 @@ use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
 
 pub type Waker = Arc<dyn Fn() + Send + Sync>;
 
-#[derive(Debug)]
 pub enum Cmd {
     Login(String),
+    PasswordLogin { email: String, password: String },
+    /// `kind` is "totp" or "sms".
+    Mfa { kind: String, ticket: String, code: String },
+    SendSms { ticket: String },
     OpenGuild(String),
     OpenChannel(String),
     Send { channel: String, content: String, nonce: String },
@@ -22,6 +25,9 @@ pub enum Cmd {
 pub enum Event {
     LoggedIn { user: User, token: String },
     LoginFailed(String),
+    /// Email/password were right but a second factor is needed.
+    MfaRequired { ticket: String, totp: bool, sms: bool },
+    SmsSent,
     /// The gateway said the stored token is no longer valid.
     LoggedOut,
     Guilds(Vec<Guild>),
@@ -58,6 +64,7 @@ pub fn start(wake: Waker, api_base: String, gateway_url: String) -> Handle {
     let (cmd_tx, mut cmd_rx) = unbounded_channel::<Cmd>();
     let (ev_tx, ev_rx) = channel::<Event>();
     let out = Out { tx: ev_tx, wake };
+    let self_tx = cmd_tx.clone();
     std::thread::Builder::new()
         .name("runecord-worker".into())
         .spawn(move || {
@@ -74,6 +81,40 @@ pub fn start(wake: Waker, api_base: String, gateway_url: String) -> Handle {
                             let a = Api::new(api_base.clone(), token.trim());
                             api = Some(a.clone());
                             tokio::spawn(login(a, gateway_url.clone(), out.clone()));
+                        }
+                        Cmd::PasswordLogin { email, password } => {
+                            let (a, out, back) = (Api::new(api_base.clone(), ""), out.clone(), self_tx.clone());
+                            tokio::spawn(async move {
+                                match a.password_login(email.trim(), &password).await {
+                                    Ok(LoginStep::Token(t)) => {
+                                        let _ = back.send(Cmd::Login(t));
+                                    }
+                                    Ok(LoginStep::Mfa { ticket, totp, sms }) => {
+                                        out.send(Event::MfaRequired { ticket, totp, sms })
+                                    }
+                                    Err(e) => out.send(Event::LoginFailed(e.to_string())),
+                                }
+                            });
+                        }
+                        Cmd::Mfa { kind, ticket, code } => {
+                            let (a, out, back) = (Api::new(api_base.clone(), ""), out.clone(), self_tx.clone());
+                            tokio::spawn(async move {
+                                match a.mfa_login(&kind, &ticket, code.trim()).await {
+                                    Ok(t) => {
+                                        let _ = back.send(Cmd::Login(t));
+                                    }
+                                    Err(e) => out.send(Event::LoginFailed(e.to_string())),
+                                }
+                            });
+                        }
+                        Cmd::SendSms { ticket } => {
+                            let (a, out) = (Api::new(api_base.clone(), ""), out.clone());
+                            tokio::spawn(async move {
+                                match a.mfa_send_sms(&ticket).await {
+                                    Ok(()) => out.send(Event::SmsSent),
+                                    Err(e) => out.send(Event::LoginFailed(e.to_string())),
+                                }
+                            });
                         }
                         other => {
                             let Some(a) = api.clone() else { continue };
@@ -130,7 +171,7 @@ async fn login(api: Api, gateway_url: String, out: Out) {
 
 async fn handle(api: Api, cmd: Cmd, out: Out) {
     match cmd {
-        Cmd::Login(_) => {}
+        Cmd::Login(_) | Cmd::PasswordLogin { .. } | Cmd::Mfa { .. } | Cmd::SendSms { .. } => {}
         Cmd::OpenGuild(guild) => match api.guild_channels(&guild).await {
             Ok(channels) => out.send(Event::GuildChannels { guild, channels }),
             Err(e) => report(&out, e),

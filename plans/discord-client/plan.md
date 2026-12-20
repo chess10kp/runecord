@@ -12,7 +12,7 @@ Steps 1-6 are implemented in `src/`. Tests: `cargo test` (mock Discord REST + ga
 - Done: A (headless render), B (token login, keyring, `DISCORD_TOKEN` override), C (heartbeat, resume verified against a mock after a dropped connection), D, E, F.
 - Not yet verified against real Discord: no token was available. Guilds, channels and history use REST (`/users/@me/guilds`, `/guilds/{id}/channels`, `/channels/{id}/messages`), so the user-account READY payload is not parsed.
 - Headers now match endcord's desktop profile (`src/client.rs`): Electron User-Agent, `X-Super-Properties`, `Priority`/`Sec-Fetch-*`, and a gateway identify with `capabilities: 30717`, `client_state`, and `compress=zlib-stream`. Not yet re-verified on real Discord (the earlier token was revoked). Endcord's permessage-deflate and `/api/v9/gateway` discovery are not mirrored.
-- Remaining: G (30 minute soak) and H (email/MFA login).
+- H (email + TOTP/SMS login, captcha falls back to token paste) is implemented and tested against the mock. Remaining: G (30 minute soak) and real-Discord verification.
 
 ## Current state
 - `cargo init` binary `runecord` only. No dependencies yet.

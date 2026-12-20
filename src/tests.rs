@@ -45,7 +45,15 @@ async fn mock_http(log: Log) -> String {
                 if !ok {
                     log.lock().unwrap().push(format!("BADHEADERS {method} {path}"));
                 }
+                let req_body = req.split("\r\n\r\n").nth(1).unwrap_or("").to_owned();
                 let (status, body) = match (method, path.split('?').next().unwrap()) {
+                    ("POST", "/auth/login") if req_body.contains("mfa@x") => (200, json!({"mfa": true, "ticket": "tk", "totp": true, "sms": true, "token": null})),
+                    ("POST", "/auth/login") if req_body.contains("captcha@x") => (400, json!({"captcha_key": ["captcha-required"]})),
+                    ("POST", "/auth/login") if req_body.contains("bad@x") => (400, json!({"code": 50035, "errors": {"login": {"_errors": [{"message": "Login or password is invalid."}]}}})),
+                    ("POST", "/auth/login") => (200, json!({"token": "good-token"})),
+                    ("POST", "/auth/mfa/totp") if req_body.contains("123456") && req_body.contains("tk") => (200, json!({"token": "good-token"})),
+                    ("POST", "/auth/mfa/totp") => (400, json!({"message": "Invalid two-factor code", "code": 60008})),
+                    ("POST", "/auth/mfa/sms/send") => (200, json!({"phone": "+*******12"})),
                     ("GET", "/users/@me") if auth == "good-token" => (200, json!({"id": "1", "username": "ann", "global_name": "Ann"})),
                     ("GET", "/users/@me") => (401, json!({"message": "401: Unauthorized"})),
                     ("GET", "/users/@me/guilds") => (200, json!([{"id": "100", "name": "Rune Club"}])),
@@ -271,4 +279,50 @@ fn live_smoke() {
     let _ = (dm, channel_loaded);
     assert!(online, "gateway never reported online");
     assert!(history.is_some(), "no history loaded");
+}
+
+#[test]
+fn email_login_covers_plain_mfa_captcha_and_errors() {
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let log: Log = Arc::default();
+    let base = rt.block_on(mock_http(log.clone()));
+    let h = worker::start(Arc::new(|| {}), base, "ws://127.0.0.1:1".into());
+    let next = |pred: &dyn Fn(&Event) -> bool| -> Event {
+        let end = std::time::Instant::now() + Duration::from_secs(5);
+        while std::time::Instant::now() < end {
+            if let Ok(ev) = h.events.recv_timeout(Duration::from_millis(100))
+                && pred(&ev)
+            {
+                return ev;
+            }
+        }
+        panic!("event not seen");
+    };
+    let failed = |e: &Event| matches!(e, Event::LoginFailed(_));
+    let login = |email: &str| h.cmds.send(Cmd::PasswordLogin { email: email.into(), password: "pw".into() }).unwrap();
+
+    login("bad@x");
+    let Event::LoginFailed(m) = next(&failed) else { unreachable!() };
+    assert_eq!(m, "Login or password is invalid.");
+
+    login("captcha@x");
+    let Event::LoginFailed(m) = next(&failed) else { unreachable!() };
+    assert!(m.contains("captcha"), "{m}");
+
+    login("mfa@x");
+    let Event::MfaRequired { ticket, totp, sms } = next(&|e| matches!(e, Event::MfaRequired { .. })) else { unreachable!() };
+    assert!(totp && sms && ticket == "tk");
+    h.cmds.send(Cmd::SendSms { ticket: ticket.clone() }).unwrap();
+    next(&|e| *e == Event::SmsSent);
+    h.cmds.send(Cmd::Mfa { kind: "totp".into(), ticket: ticket.clone(), code: "000000".into() }).unwrap();
+    let Event::LoginFailed(m) = next(&failed) else { unreachable!() };
+    assert_eq!(m, "Invalid two-factor code");
+    h.cmds.send(Cmd::Mfa { kind: "totp".into(), ticket, code: "123456".into() }).unwrap();
+    assert!(matches!(next(&|e| matches!(e, Event::LoggedIn { .. })), Event::LoggedIn { token, .. } if token == "good-token"));
+
+    login("ann@x");
+    next(&|e| matches!(e, Event::LoggedIn { .. }));
+    let http = log.lock().unwrap().clone();
+    assert!(http.iter().filter(|l| l.contains("/auth/")).all(|l| l.ends_with(" -")), "login must be unauthenticated: {http:?}");
+    assert!(!http.iter().any(|l| l.starts_with("BADHEADERS")), "{http:?}");
 }

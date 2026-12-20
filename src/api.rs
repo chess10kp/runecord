@@ -18,16 +18,38 @@ pub enum ApiError {
     Unauthorized,
     Http(u16, String),
     Net(String),
+    /// Discord asked for a captcha, which a native client can't solve.
+    Captcha,
 }
 
 impl std::fmt::Display for ApiError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Unauthorized => write!(f, "token rejected (401)"),
+            Self::Http(code, body) if *code == 400 => write!(f, "{body}"),
             Self::Http(code, body) => write!(f, "HTTP {code}: {body}"),
             Self::Net(e) => write!(f, "network error: {e}"),
+            Self::Captcha => write!(f, "Discord wants a captcha. Log in elsewhere and paste a token instead"),
         }
     }
+}
+
+/// What Discord answered to an email/password login.
+#[derive(Debug, PartialEq)]
+pub enum LoginStep {
+    Token(String),
+    Mfa { ticket: String, totp: bool, sms: bool },
+}
+
+/// Pulls a human message out of a Discord error body.
+fn error_message(body: &str) -> String {
+    let v: serde_json::Value = serde_json::from_str(body).unwrap_or_default();
+    if let Some(m) = v["errors"].as_object().and_then(|o| {
+        o.values().find_map(|f| f["_errors"][0]["message"].as_str().map(str::to_owned))
+    }) {
+        return m;
+    }
+    v["message"].as_str().map(str::to_owned).unwrap_or_else(|| "Login failed.".into())
 }
 
 impl Api {
@@ -87,6 +109,61 @@ impl Api {
         let url = format!("{}{}", self.base, path);
         let body = self.send(|| self.http.get(&url)).await?;
         serde_json::from_str(&body).map_err(|e| ApiError::Net(format!("decode {path}: {e}")))
+    }
+
+    /// POST without credentials (the login endpoints). Returns the status and body.
+    async fn post_anon(&self, path: &str, payload: &serde_json::Value) -> Result<(u16, String), ApiError> {
+        let url = format!("{}{}", self.base, path);
+        let resp = self.http.post(&url).json(payload).send().await.map_err(|e| ApiError::Net(e.to_string()))?;
+        let status = resp.status().as_u16();
+        let body = resp.text().await.map_err(|e| ApiError::Net(e.to_string()))?;
+        Ok((status, body))
+    }
+
+    fn token_from(body: &str) -> Result<String, ApiError> {
+        serde_json::from_str::<serde_json::Value>(body)
+            .ok()
+            .and_then(|v| v["token"].as_str().map(str::to_owned))
+            .ok_or_else(|| ApiError::Net("login response had no token".into()))
+    }
+
+    pub async fn password_login(&self, email: &str, password: &str) -> Result<LoginStep, ApiError> {
+        let payload = serde_json::json!({
+            "login": email, "password": password, "undelete": false,
+            "login_source": null, "gift_code_sku_id": null,
+        });
+        let (status, body) = self.post_anon("/auth/login", &payload).await?;
+        let v: serde_json::Value = serde_json::from_str(&body).unwrap_or_default();
+        match status {
+            200..=299 if v["mfa"].as_bool() == Some(true) => Ok(LoginStep::Mfa {
+                ticket: v["ticket"].as_str().unwrap_or_default().to_owned(),
+                totp: v["totp"].as_bool().unwrap_or(false),
+                sms: v["sms"].as_bool().unwrap_or(false),
+            }),
+            200..=299 => Self::token_from(&body).map(LoginStep::Token),
+            _ if v.get("captcha_key").is_some() => Err(ApiError::Captcha),
+            _ => Err(ApiError::Http(status, error_message(&body))),
+        }
+    }
+
+    /// `kind` is "totp" or "sms".
+    pub async fn mfa_login(&self, kind: &str, ticket: &str, code: &str) -> Result<String, ApiError> {
+        let payload = serde_json::json!({
+            "code": code, "ticket": ticket, "login_source": null, "gift_code_sku_id": null,
+        });
+        let (status, body) = self.post_anon(&format!("/auth/mfa/{kind}"), &payload).await?;
+        match status {
+            200..=299 => Self::token_from(&body),
+            _ => Err(ApiError::Http(status, error_message(&body))),
+        }
+    }
+
+    pub async fn mfa_send_sms(&self, ticket: &str) -> Result<(), ApiError> {
+        let (status, body) = self.post_anon("/auth/mfa/sms/send", &serde_json::json!({ "ticket": ticket })).await?;
+        match status {
+            200..=299 => Ok(()),
+            _ => Err(ApiError::Http(status, error_message(&body))),
+        }
     }
 
     pub async fn me(&self) -> Result<User, ApiError> {
