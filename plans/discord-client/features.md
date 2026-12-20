@@ -1,0 +1,18 @@
+# Remaining Discord features
+
+Status of the text-chat feature set. Each item ships as its own commit with tests (mock-verified; not yet exercised on real Discord).
+
+| # | Feature | Status |
+|---|---------|--------|
+| 0 | Token file fallback when the keyring is unavailable | planned |
+| 1 | Live edit/delete (MESSAGE_UPDATE, MESSAGE_DELETE), edited marker, edit/delete own messages | planned |
+| 2 | Replies (referenced message preview, reply action) | planned |
+| 3 | Reactions (show, add/remove, live updates) | planned |
+| 4 | Typing indicators (TYPING_START, sending typing) | planned |
+| 5 | Embeds (title, description, colour bar, image/thumbnail) | planned |
+| 6 | Channel categories in the sidebar, voice channels shown disabled | planned |
+| 7 | Date separators and time-gap message grouping | planned |
+| 8 | Custom emoji images | planned |
+| 9 | Channel topic in the header | planned |
+
+Later / out of scope for now: file upload, threads and forums, search, pins, friends and DM creation, profiles, notifications, voice and video (needs voice gateway, UDP, Opus, E2EE).
