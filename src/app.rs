@@ -1080,8 +1080,19 @@ impl State {
         self.pins_request = self.pins_request.wrapping_add(1);
     }
 
+    fn current_search_target(&self) -> Option<worker::SearchTarget> {
+        match self.guild.as_deref()? {
+            DMS => self
+                .current_channel()
+                .filter(|channel| channel.is_dm())
+                .map(|channel| worker::SearchTarget::Channel(channel.id.clone())),
+            FRIENDS => None,
+            guild => Some(worker::SearchTarget::Guild(guild.to_owned())),
+        }
+    }
+
     pub fn open_search(&mut self, tx: &mut Tx) {
-        if self.guild.as_deref().is_none_or(|g| g == DMS) {
+        if self.current_search_target().is_none() {
             return;
         }
         self.search_request = self.search_request.wrapping_add(1);
@@ -1093,7 +1104,7 @@ impl State {
     }
 
     pub fn search(&mut self) {
-        let Some(guild) = self.guild.clone().filter(|g| g != DMS) else {
+        let Some(target) = self.current_search_target() else {
             return;
         };
         let query = self.search_query.text.trim().to_owned();
@@ -1108,7 +1119,7 @@ impl State {
         self.search_results = None;
         self.search_error = None;
         self.cmd(Cmd::Search {
-            guild,
+            target,
             query,
             request: self.search_request,
         });
@@ -2097,13 +2108,13 @@ impl State {
                 }
             }
             Event::SearchResults {
-                guild,
+                target,
                 request,
                 messages,
             } => {
                 if self.panel == Some(ChannelPanel::Search)
                     && self.search_request == request
-                    && self.guild.as_deref() == Some(guild.as_str())
+                    && self.current_search_target().as_ref() == Some(&target)
                 {
                     self.search_loading = false;
                     self.search_error = None;
@@ -2111,13 +2122,13 @@ impl State {
                 }
             }
             Event::SearchFailed {
-                guild,
+                target,
                 request,
                 error,
             } => {
                 if self.panel == Some(ChannelPanel::Search)
                     && self.search_request == request
-                    && self.guild.as_deref() == Some(guild.as_str())
+                    && self.current_search_target().as_ref() == Some(&target)
                 {
                     self.search_loading = false;
                     self.search_results = None;
@@ -4525,7 +4536,13 @@ fn channel_label(s: &State, id: &str) -> String {
         .iter()
         .chain(s.channels.values().flatten())
         .find(|c| c.id == id)
-        .map(|c| format!("#{}", c.title()))
+        .map(|c| {
+            if c.is_dm() {
+                format!("@{}", c.title())
+            } else {
+                format!("#{}", c.title())
+            }
+        })
         .unwrap_or_else(|| format!("channel {id}"))
 }
 
@@ -4552,10 +4569,18 @@ fn result_snippet(m: &Message) -> String {
 }
 
 fn search_panel(s: &State, p: &Pal) -> El {
+    let dm_search = s.guild.as_deref() == Some(DMS);
     let input = text_input(&s.search_query, body_style())
         .key("search-input")
         .label("Search messages")
-        .placeholder("Search this server", p.muted)
+        .placeholder(
+            if dm_search {
+                "Search this conversation"
+            } else {
+                "Search this server"
+            },
+            p.muted,
+        )
         .color(p.text)
         .grow(1.0)
         .h(sc(42.0))
@@ -4663,12 +4688,16 @@ fn search_panel(s: &State, p: &Pal) -> El {
         }
     } else {
         body = body.child(
-            text("Search messages across this server. Search runs only when you submit the query.")
-                .font(style(14.0, 400.0))
-                .color(p.muted)
-                .w_full()
-                .wrap()
-                .padding(sc(8.0)),
+            text(if dm_search {
+                "Search messages in this conversation. Search runs only when you submit the query."
+            } else {
+                "Search messages across this server. Search runs only when you submit the query."
+            })
+            .font(style(14.0, 400.0))
+            .color(p.muted)
+            .w_full()
+            .wrap()
+            .padding(sc(8.0)),
         );
     }
     col()
@@ -5358,7 +5387,7 @@ fn main_view(s: &State, dark: bool, layout: ResponsiveLayout) -> El {
                 .on_press(|s: &mut State| tweak(s, |c| c.show_members = !c.show_members)),
         );
     }
-    if s.guild.as_deref().is_some_and(|g| g != DMS && g != FRIENDS) {
+    if s.current_search_target().is_some() {
         head = head.child(
             el().key("search-open")
                 .role("button")
@@ -6743,6 +6772,34 @@ fn scene_search_error(s: &mut State) {
     s.search_error = Some("HTTP 403: Search is unavailable for this server.".into());
 }
 
+fn scene_search_dm(s: &mut State) {
+    scene_main(s);
+    let channel = Channel {
+        id: "7".into(),
+        kind: 1,
+        recipients: vec![demo_user("9", "Bob")],
+        last_message_id: Some("71".into()),
+        ..Default::default()
+    };
+    s.guild = Some(DMS.into());
+    s.dms = vec![channel];
+    s.channel = Some("7".into());
+    s.messages.insert(
+        "7".into(),
+        vec![Message {
+            id: "71".into(),
+            channel_id: "7".into(),
+            author: demo_user("9", "Bob"),
+            content: "The private conversation search returns this older message.".into(),
+            timestamp: "2026-12-20T06:02:00+00:00".into(),
+            ..Default::default()
+        }],
+    );
+    s.panel = Some(ChannelPanel::Search);
+    s.search_query.text = "private conversation".into();
+    s.search_results = Some(s.messages["7"].clone());
+}
+
 fn scene_pins_populated(s: &mut State) {
     scene_main(s);
     s.panel = Some(ChannelPanel::Pins);
@@ -7070,6 +7127,7 @@ pub fn spec() -> AppSpec<State> {
             ("search", scene_search_populated),
             ("search-empty", scene_search_empty),
             ("search-error", scene_search_error),
+            ("search-dm", scene_search_dm),
             ("pins", scene_pins_populated),
             ("pins-empty", scene_pins_empty),
             ("forum", scene_forum),
@@ -8221,7 +8279,7 @@ mod tests {
         let mut tx = Tx::default();
         s.apply(
             Event::SearchResults {
-                guild: "100".into(),
+                target: worker::SearchTarget::Guild("100".into()),
                 request: 1,
                 messages: vec![msg("22", "9")],
             },
@@ -8230,7 +8288,7 @@ mod tests {
         assert!(s.search_results.is_none() && s.search_loading);
         s.apply(
             Event::SearchResults {
-                guild: "101".into(),
+                target: worker::SearchTarget::Guild("101".into()),
                 request: 2,
                 messages: vec![msg("22", "9")],
             },
@@ -8239,7 +8297,7 @@ mod tests {
         assert!(s.search_results.is_none() && s.search_loading);
         s.apply(
             Event::SearchResults {
-                guild: "100".into(),
+                target: worker::SearchTarget::Guild("100".into()),
                 request: 2,
                 messages: Vec::new(),
             },
@@ -8251,13 +8309,148 @@ mod tests {
         s.search_request = 3;
         s.apply(
             Event::SearchFailed {
-                guild: "100".into(),
+                target: worker::SearchTarget::Guild("100".into()),
                 request: 2,
                 error: "old failure".into(),
             },
             &mut tx,
         );
         assert!(s.search_error.is_none());
+    }
+
+    #[test]
+    fn dm_search_is_scoped_to_current_conversation_and_ignores_stale_results() {
+        let (cmds, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let (_ev_tx, events) = std::sync::mpsc::channel();
+        let mut s = State {
+            worker: Some(Handle { cmds, events }),
+            guild: Some(DMS.into()),
+            channel: Some("7".into()),
+            dms: vec![
+                Channel {
+                    id: "7".into(),
+                    kind: 1,
+                    recipients: vec![demo_user("2", "Bob")],
+                    ..Default::default()
+                },
+                Channel {
+                    id: "8".into(),
+                    kind: 3,
+                    recipients: vec![demo_user("2", "Bob"), demo_user("3", "Cleo")],
+                    ..Default::default()
+                },
+            ],
+            ..State::default()
+        };
+        let mut tx = Tx::default();
+        s.open_search(&mut tx);
+        assert_eq!(s.panel, Some(ChannelPanel::Search));
+        assert_eq!(channel_label(&s, "7"), "@Bob");
+        s.search_query.text = "release notes".into();
+        s.search();
+        assert!(matches!(
+            rx.try_recv(),
+            Ok(Cmd::Search {
+                target: worker::SearchTarget::Channel(channel),
+                query,
+                request: 2,
+            }) if channel == "7" && query == "release notes"
+        ));
+
+        s.apply(
+            Event::SearchResults {
+                target: worker::SearchTarget::Channel("8".into()),
+                request: 2,
+                messages: vec![msg("8", "3")],
+            },
+            &mut tx,
+        );
+        assert!(s.search_results.is_none() && s.search_loading);
+        s.apply(
+            Event::SearchResults {
+                target: worker::SearchTarget::Channel("7".into()),
+                request: 1,
+                messages: vec![msg("7", "2")],
+            },
+            &mut tx,
+        );
+        assert!(s.search_results.is_none() && s.search_loading);
+        let hit = Message {
+            id: "71".into(),
+            channel_id: "7".into(),
+            author: demo_user("2", "Bob"),
+            content: "DM result".into(),
+            ..Default::default()
+        };
+        s.apply(
+            Event::SearchResults {
+                target: worker::SearchTarget::Channel("7".into()),
+                request: 2,
+                messages: vec![hit],
+            },
+            &mut tx,
+        );
+        assert_eq!(s.search_results.as_ref().unwrap()[0].channel_id, "7");
+        assert!(!s.search_loading);
+
+        s.channel = Some("8".into());
+        s.search_loading = true;
+        s.search_results = None;
+        s.apply(
+            Event::SearchFailed {
+                target: worker::SearchTarget::Channel("7".into()),
+                request: 2,
+                error: "stale DM error".into(),
+            },
+            &mut tx,
+        );
+        assert!(s.search_loading && s.search_error.is_none());
+
+        s.channel = Some("7".into());
+        s.apply(
+            Event::SearchFailed {
+                target: worker::SearchTarget::Channel("7".into()),
+                request: 2,
+                error: "mock denied".into(),
+            },
+            &mut tx,
+        );
+        assert!(!s.search_loading && s.search_error.as_deref() == Some("mock denied"));
+        s.jump_to_message("7", "71", Some(DMS));
+        assert_eq!(s.guild.as_deref(), Some(DMS));
+        assert_eq!(s.channel.as_deref(), Some("7"));
+        assert_eq!(s.panel, None);
+        assert!(matches!(
+            rx.try_recv(),
+            Ok(Cmd::OpenAround { channel, message, .. }) if channel == "7" && message == "71"
+        ));
+
+        s.channel = Some("8".into());
+        s.open_search(&mut tx);
+        s.search_query.text = "group context".into();
+        s.search();
+        assert!(matches!(
+            rx.try_recv(),
+            Ok(Cmd::Search {
+                target: worker::SearchTarget::Channel(channel),
+                query,
+                ..
+            }) if channel == "8" && query == "group context"
+        ));
+    }
+
+    #[test]
+    fn dm_search_is_unavailable_without_an_open_dm_channel() {
+        let mut s = State {
+            guild: Some(DMS.into()),
+            ..State::default()
+        };
+        let mut tx = Tx::default();
+        s.open_search(&mut tx);
+        assert_eq!(s.panel, None);
+        s.search_query.text = "query".into();
+        s.search();
+        assert!(s.search_results.is_none() && s.search_error.is_none());
     }
 
     #[test]

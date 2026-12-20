@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DM message search — implementation plan</title>
+<style>
+:root{color-scheme:light;--ink:#20252d;--muted:#5a6572;--line:#d9dee6;--accent:#5268d8;--panel:#f5f7fb}
+*{box-sizing:border-box}body{font:16px/1.65 system-ui,-apple-system,"Segoe UI",sans-serif;color:var(--ink);max-width:930px;margin:0 auto;padding:36px 24px 64px}
+header{border-bottom:1px solid var(--line);padding-bottom:20px;margin-bottom:24px}h1{font-size:2rem;line-height:1.2;margin:.2em 0}h2{font-size:1.3rem;margin:2em 0 .55em}p,li{max-width:78ch}nav{display:flex;flex-wrap:wrap;gap:8px;margin-top:16px}nav a{color:var(--accent);text-decoration:none;border:1px solid var(--line);border-radius:999px;padding:3px 10px;font-size:.9rem}
+code{font: .92em ui-monospace,SFMono-Regular,Consolas,monospace;background:var(--panel);padding:.12em .35em;border-radius:4px;overflow-wrap:anywhere}
+table{border-collapse:collapse;width:100%;margin:12px 0}th,td{border:1px solid var(--line);padding:9px 11px;text-align:left;vertical-align:top}th{background:var(--panel)}
+.brief{background:var(--panel);padding:12px 18px;border-radius:8px}.muted{color:var(--muted)}@media print{body{max-width:none;padding:0}nav{display:none}a{color:inherit}}
+</style>
+</head>
+<body>
+<header><p class="muted">runecord · implementation plan</p><h1>DM message search</h1><p>Extend the existing guild message search to the currently selected DM or group DM.</p>
+<nav aria-label="Sections"><a href="#brief">Brief</a><a href="#acceptance">Acceptance</a><a href="#scope">Scope</a><a href="#steps">Steps</a><a href="#verification">Verification</a><a href="#risks">Risks &amp; rollback</a></nav></header>
+<h2 id="brief">Five-question brief</h2><ol class="brief">
+<li><b>What:</b> Search the open DM/group DM alongside existing guild-wide search.</li>
+<li><b>Why:</b> Find older messages in the conversation being viewed without searching unrelated private conversations.</li>
+<li><b>Before / after:</b> Guild endpoint only → guild search plus current-DM channel endpoint.</li>
+<li><b>Decisions:</b> Search only the selected private conversation; reuse typed request context, existing results, and navigation flow.</li>
+<li><b>Acceptance:</b> DM control and endpoint work, results navigate correctly, errors/stale results stay scoped, and offline tests pass.</li></ol>
+<h2>Current state and evidence</h2><ul>
+<li>Checkout starts at <code>master</code> / <code>9fc6a1d</code>.</li>
+<li>Search currently targets guilds in <code>src/api.rs</code> and <code>src/worker.rs</code>; the UI hides it in DMs.</li>
+<li>Search already has request IDs, a shared result envelope, mock HTTP coverage, and message-jump behavior.</li>
+<li>Verification is offline only; no real Discord token/contact, and do not start or kill <code>./target/debug/runecord</code>.</li></ul>
+<h2 id="acceptance">Acceptance criteria</h2><ol>
+<li>Guild endpoint behavior remains unchanged; open DMs search only their own channel via <code>/channels/{channel_id}/messages/search</code>.</li>
+<li>Typed target identity survives success/failure and guards stale or wrong-context results.</li>
+<li>Guild and DM search controls, scope-specific placeholder, and correct result navigation work.</li>
+<li>Mocks and reducer tests cover endpoint encoding, result/failure, and stale/wrong-channel events; headless search remains usable.</li>
+<li>Formatting, full tests, clippy, and diff checks pass.</li></ol>
+<h2 id="scope">Scope and decisions</h2><p><b>In scope:</b> read-only search in the selected DM/group DM, shared result UI, docs, and resume packet.</p><p><b>Out of scope:</b> cross-DM search, filters, debounce, polling, pagination, and real-account verification.</p><p>Use an explicit typed target (<code>Guild(id)</code> or <code>Channel(id)</code>) and keep current explicit-submit behavior. There are no open product decisions.</p>
+<h2 id="steps">Ordered steps</h2><ol>
+<li><b>API and worker target:</b> add guild/channel search target and DM channel endpoint (AC 1–2).</li>
+<li><b>State and UI:</b> allow DM search, show the affordance, and navigate results to DMs (AC 2–3).</li>
+<li><b>Offline coverage:</b> assert mock requests, reducer guardrails, and DM result rendering (AC 1–4).</li>
+<li><b>Docs and verify:</b> update status/scope and run formatting, tests, clippy, and diff checks (AC 4–5).</li></ol>
+<h2 id="verification">Verification matrix</h2><table><thead><tr><th>Criterion</th><th>Verification</th></tr></thead><tbody>
+<tr><td>AC 1</td><td>Mock asserts guild and channel paths, query encoding, and selected DM target.</td></tr>
+<tr><td>AC 2</td><td>Worker event checks and reducer tests for matching, stale, and wrong-context events.</td></tr>
+<tr><td>AC 3</td><td>App tests for search entry/target/navigation plus headless DM results.</td></tr>
+<tr><td>AC 4</td><td>Full offline <code>cargo test</code>.</td></tr>
+<tr><td>AC 5</td><td><code>cargo fmt --check</code>, tests, <code>cargo clippy --all-targets</code>, and <code>git diff --check</code>.</td></tr></tbody></table>
+<h2 id="risks">Material risks and rollback</h2><p>The private DM endpoint is undocumented and may fail or change shape. Share the existing response decoder, surface errors without retry loops, and validate the path with a local mock. Revert the feature commit to return to guild-only search; no persisted or remote state changes.</p>
+</body></html>
+

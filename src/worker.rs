@@ -37,6 +37,13 @@ pub struct UploadFile {
     pub content_type: String,
 }
 
+/// Search is either guild-wide or limited to a single DM/group-DM channel.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SearchTarget {
+    Guild(String),
+    Channel(String),
+}
+
 pub enum Cmd {
     Login(String),
     PasswordLogin {
@@ -101,9 +108,9 @@ pub enum Cmd {
         max_file_bytes: u64,
         max_total_bytes: u64,
     },
-    /// Search a guild's messages for an explicit query.
+    /// Search a guild or one DM channel for an explicit query.
     Search {
-        guild: String,
+        target: SearchTarget,
         query: String,
         request: u64,
     },
@@ -243,12 +250,12 @@ pub enum Event {
         done: bool,
     },
     SearchResults {
-        guild: String,
+        target: SearchTarget,
         request: u64,
         messages: Vec<Message>,
     },
     SearchFailed {
-        guild: String,
+        target: SearchTarget,
         request: u64,
         error: String,
     },
@@ -677,21 +684,29 @@ async fn handle(api: Api, cmd: Cmd, out: Out) {
             }
         }
         Cmd::Search {
-            guild,
+            target,
             query,
             request,
-        } => match api.search_messages(&guild, &query).await {
-            Ok(results) => out.send(Event::SearchResults {
-                guild,
-                request,
-                messages: results.into_messages(),
-            }),
-            Err(e) => out.send(Event::SearchFailed {
-                guild,
-                request,
-                error: e.to_string(),
-            }),
-        },
+        } => {
+            let results = match &target {
+                SearchTarget::Guild(guild) => api.search_guild_messages(guild, &query).await,
+                SearchTarget::Channel(channel) => {
+                    api.search_channel_messages(channel, &query).await
+                }
+            };
+            match results {
+                Ok(results) => out.send(Event::SearchResults {
+                    target,
+                    request,
+                    messages: results.into_messages(),
+                }),
+                Err(e) => out.send(Event::SearchFailed {
+                    target,
+                    request,
+                    error: e.to_string(),
+                }),
+            }
+        }
         Cmd::Pins { channel, request } => match api.pins(&channel).await {
             Ok(messages) => out.send(Event::Pins {
                 channel,

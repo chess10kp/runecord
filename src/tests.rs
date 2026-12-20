@@ -2,7 +2,7 @@
 
 use crate::api::{Api, ApiError, UploadLimits, UploadPart};
 use crate::model::Emoji;
-use crate::worker::{self, Cmd, Event, FileRequest, UploadFile};
+use crate::worker::{self, Cmd, Event, FileRequest, SearchTarget, UploadFile};
 use flate2::{Compress, Compression, FlushCompress};
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{Value, json};
@@ -229,6 +229,13 @@ async fn mock_http(log: Log) -> String {
                         200,
                         json!({"total_results": 2, "messages": [[msg("12", "20", "search hit")], [msg("13", "22", "another hit")]], "analytics_id": "ignored"}),
                     ),
+                    ("GET", "/channels/7/messages/search") => (
+                        200,
+                        json!({"total_results": 1, "messages": [[msg("71", "7", "DM result")]]}),
+                    ),
+                    ("GET", "/channels/8/messages/search") => {
+                        (403, json!({"message": "DM search unavailable"}))
+                    }
                     ("GET", "/channels/20/pins") => (200, json!([msg("12", "20", "pinned hit")])),
                     ("GET", "/channels/21/pins") => (200, json!([])),
                     ("GET", "/channels/22/pins") => {
@@ -1689,20 +1696,20 @@ fn search_pins_and_jump_use_mock_rest_endpoints() {
 
     h.cmds
         .send(Cmd::Search {
-            guild: "100".into(),
+            target: SearchTarget::Guild("100".into()),
             query: "release notes & café".into(),
             request: 7,
         })
         .unwrap();
     let seen = recv_until(&h, |e| matches!(e, Event::SearchResults { request: 7, .. }));
     assert!(
-        matches!(seen.last(), Some(Event::SearchResults { guild, messages, .. })
+        matches!(seen.last(), Some(Event::SearchResults { target: SearchTarget::Guild(guild), messages, .. })
         if guild == "100" && messages.len() == 2 && messages[1].channel_id == "22")
     );
 
     h.cmds
         .send(Cmd::Search {
-            guild: "100".into(),
+            target: SearchTarget::Guild("100".into()),
             query: "forbidden".into(),
             request: 8,
         })
@@ -1714,7 +1721,7 @@ fn search_pins_and_jump_use_mock_rest_endpoints() {
 
     h.cmds
         .send(Cmd::Search {
-            guild: "100".into(),
+            target: SearchTarget::Guild("100".into()),
             query: "retry".into(),
             request: 12,
         })
@@ -1723,6 +1730,31 @@ fn search_pins_and_jump_use_mock_rest_endpoints() {
         matches!(recv_until(&h, |e| matches!(e, Event::SearchResults { request: 12, .. })).last(),
         Some(Event::SearchResults { messages, .. }) if messages.len() == 2)
     );
+
+    h.cmds
+        .send(Cmd::Search {
+            target: SearchTarget::Channel("7".into()),
+            query: "private topic & café".into(),
+            request: 14,
+        })
+        .unwrap();
+    assert!(matches!(
+        recv_until(&h, |e| matches!(e, Event::SearchResults { request: 14, .. })).last(),
+        Some(Event::SearchResults { target: SearchTarget::Channel(channel), messages, .. })
+            if channel == "7" && messages.len() == 1 && messages[0].content == "DM result"
+    ));
+    h.cmds
+        .send(Cmd::Search {
+            target: SearchTarget::Channel("8".into()),
+            query: "private topic".into(),
+            request: 15,
+        })
+        .unwrap();
+    assert!(matches!(
+        recv_until(&h, |e| matches!(e, Event::SearchFailed { request: 15, .. })).last(),
+        Some(Event::SearchFailed { target: SearchTarget::Channel(channel), error, .. })
+            if channel == "8" && error.contains("HTTP 403")
+    ));
 
     h.cmds
         .send(Cmd::Pins {
@@ -1780,6 +1812,18 @@ fn search_pins_and_jump_use_mock_rest_endpoints() {
         http.iter()
             .any(|l| l.starts_with("GET /guilds/100/messages/search?content=forbidden good-token")),
         "{http:?}"
+    );
+    assert!(
+        http.iter().any(|l| l.starts_with(
+            "GET /channels/7/messages/search?content=private%20topic%20%26%20caf%C3%A9 good-token"
+        )),
+        "DM query is encoded and scoped to the channel: {http:?}"
+    );
+    assert!(
+        http.iter()
+            .any(|l| l
+                .starts_with("GET /channels/8/messages/search?content=private%20topic good-token")),
+        "DM search errors come from the channel endpoint: {http:?}"
     );
     assert_eq!(
         http.iter()

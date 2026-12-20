@@ -436,16 +436,34 @@ impl Api {
     }
 
     /// Search messages in one guild. Discord returns a channel-grouped envelope.
-    pub async fn search_messages(
+    pub async fn search_guild_messages(
         &self,
         guild: &str,
         query: &str,
     ) -> Result<SearchResponse, ApiError> {
-        self.get(&format!(
+        self.search_messages_at(&format!(
             "/guilds/{guild}/messages/search?content={}",
             crate::model::percent_encode(query)
         ))
         .await
+    }
+
+    /// Search within one DM or group-DM channel. This private endpoint is undocumented and may
+    /// be unavailable for some accounts; callers surface its errors without changing guild search.
+    pub async fn search_channel_messages(
+        &self,
+        channel: &str,
+        query: &str,
+    ) -> Result<SearchResponse, ApiError> {
+        self.search_messages_at(&format!(
+            "/channels/{channel}/messages/search?content={}",
+            crate::model::percent_encode(query)
+        ))
+        .await
+    }
+
+    async fn search_messages_at(&self, path: &str) -> Result<SearchResponse, ApiError> {
+        self.get(path).await
     }
 
     /// Read the pinned messages in a channel.

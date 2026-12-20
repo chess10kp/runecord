@@ -16,7 +16,7 @@ Status of the text-chat feature set. Each item ships as its own commit with test
 | 9 | Channel topic in the header | done |
 | 10 | Friends list, live relationship updates, and DM creation (#5) | done |
 | 11 | User profiles from friends, members, and message authors (#6) | done |
-| 12 | Guild message search (#3) | done (mock-verified; explicit searches, results jump to nearby history; no DM search) |
+| 12 | Guild and DM message search (#3) | done (mock-verified; explicit guild-wide searches and per-open-DM searches, results jump to nearby history) |
 | 13 | Pinned messages (#4) | done (mock-verified; read-only list and jump to nearby history) |
 | 14 | Notifications (issue #7): desktop/in-app alerts, mention/DM-priority unread badges, and local controls | done |
 | 15 | File upload (composer attach, multipart send, previews, size limits) | done |
@@ -30,4 +30,4 @@ Status of the text-chat feature set. Each item ships as its own commit with test
 | 23 | Live DM channel updates and activity sorting | done (mock-verified): DM/group-DM create/delete events update the sidebar; newer messages advance and sort the channel by activity |
 | 24 | Archived threads, replies, and forum-post creation | done (mock-verified): public archives from forum/text channels, replies in active unlocked threads, text-only forum posts, and starter-author precedence |
 
-Remaining follow-up: DM search and the #13 verification checklist. Private archived-thread browsing, moderation, voice and video remain out of scope (voice needs voice gateway, UDP, Opus, E2EE).
+Remaining follow-up: the #13 verification checklist. DM search is limited to the currently open conversation; private archived-thread browsing, moderation, voice and video remain out of scope (voice needs voice gateway, UDP, Opus, E2EE).
