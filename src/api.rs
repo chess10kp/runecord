@@ -176,7 +176,8 @@ impl Api {
 
     pub async fn guild_channels(&self, guild: &str) -> Result<Vec<Channel>, ApiError> {
         let mut chans: Vec<Channel> = self.get(&format!("/guilds/{guild}/channels")).await?;
-        chans.retain(Channel::is_textual);
+        // Text, announcement, voice, stage and category channels; the rest (forums, threads) are skipped.
+        chans.retain(|c| matches!(c.kind, 0 | 2 | 4 | 5 | 13));
         chans.sort_by_key(|c| c.position);
         Ok(chans)
     }

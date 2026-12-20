@@ -194,11 +194,13 @@ fn full_session_login_history_send_live_and_resume() {
     assert!(seen.iter().any(|e| matches!(e, Event::Guilds(g) if g[0].name == "Rune Club")));
     assert!(seen.iter().any(|e| matches!(e, Event::Dms(d) if d[0].title() == "bob")));
 
-    // Channels: text only, ordered by position.
+    // Channels: text and voice (voice is listed but not openable), ordered by position.
     h.cmds.send(Cmd::OpenGuild("100".into())).unwrap();
     let seen = recv_until(&h, |e| matches!(e, Event::GuildChannels { .. }));
     let Some(Event::GuildChannels { channels, .. }) = seen.last() else { unreachable!() };
-    assert_eq!(channels.iter().map(|c| c.title()).collect::<Vec<_>>(), ["general", "random"]);
+    assert_eq!(channels.iter().map(|c| c.title()).collect::<Vec<_>>(), ["voice", "general", "random"]);
+    let Some(Event::GuildChannels { channels, .. }) = seen.last() else { unreachable!() };
+    assert!(channels[0].is_voice() && !channels[1].is_voice());
 
     // History arrives oldest first.
     h.cmds.send(Cmd::OpenChannel("20".into())).unwrap();

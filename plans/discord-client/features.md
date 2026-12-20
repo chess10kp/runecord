@@ -10,9 +10,9 @@ Status of the text-chat feature set. Each item ships as its own commit with test
 | 3 | Reactions (show, toggle, live updates; custom emoji as images) | done |
 | 4 | Typing indicators (TYPING_START shown with expiry, our typing announced every 8 s) | done |
 | 5 | Embeds (provider/author, title link, markdown description, fields, footer, proxied image/thumbnail) | done |
-| 6 | Channel categories in the sidebar, voice channels shown disabled | planned |
-| 7 | Date separators and time-gap message grouping | planned |
+| 6 | Channel categories in the sidebar, collapsible, voice channels shown disabled | done |
+| 7 | Date separators and 7-minute message grouping | done |
 | 8 | Custom emoji images | planned |
-| 9 | Channel topic in the header | planned |
+| 9 | Channel topic in the header | done |
 
 Later / out of scope for now: file upload, threads and forums, search, pins, friends and DM creation, profiles, notifications, voice and video (needs voice gateway, UDP, Opus, E2EE).

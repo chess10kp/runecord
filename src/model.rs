@@ -31,7 +31,7 @@ pub struct Guild {
     pub name: String,
 }
 
-#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
 pub struct Channel {
     pub id: String,
     #[serde(rename = "type")]
@@ -42,9 +42,48 @@ pub struct Channel {
     pub position: i32,
     #[serde(default)]
     pub recipients: Vec<User>,
+    /// The category a guild channel sits under.
+    #[serde(default)]
+    pub parent_id: Option<String>,
+    #[serde(default)]
+    pub topic: Option<String>,
+}
+
+/// A guild channel list in Discord's order: loose channels first, then each category with its
+/// children (text before voice, then by position). Collapsed categories hide their children.
+pub fn sidebar_order<'a>(chans: &'a [Channel], collapsed: &std::collections::HashSet<String>) -> Vec<&'a Channel> {
+    let key = |c: &&Channel| (c.is_voice(), c.position, c.id.clone());
+    let is_child_of = |c: &Channel, cat: &Channel| c.parent_id.as_deref() == Some(cat.id.as_str());
+    let cats: Vec<&Channel> = {
+        let mut v: Vec<&Channel> = chans.iter().filter(|c| c.is_category()).collect();
+        v.sort_by_key(|c| (c.position, c.id.clone()));
+        v
+    };
+    let mut out: Vec<&Channel> = Vec::new();
+    let mut loose: Vec<&Channel> = chans.iter().filter(|c| !c.is_category() && !cats.iter().any(|cat| is_child_of(c, cat))).collect();
+    loose.sort_by_key(key);
+    out.extend(loose);
+    for cat in cats {
+        out.push(cat);
+        if !collapsed.contains(&cat.id) {
+            let mut kids: Vec<&Channel> = chans.iter().filter(|c| is_child_of(c, cat)).collect();
+            kids.sort_by_key(key);
+            out.extend(kids);
+        }
+    }
+    out
 }
 
 impl Channel {
+    pub fn is_category(&self) -> bool {
+        self.kind == 4
+    }
+
+    /// Voice and stage channels: listed, but runecord has no voice.
+    pub fn is_voice(&self) -> bool {
+        matches!(self.kind, 2 | 13)
+    }
+
     /// Guild text and announcement channels, DMs and group DMs.
     pub fn is_textual(&self) -> bool {
         matches!(self.kind, 0 | 1 | 3 | 5)
@@ -248,6 +287,39 @@ impl Attachment {
 }
 
 impl Message {
+    /// Minutes since the Unix epoch (UTC) from the ISO timestamp, for grouping.
+    pub fn epoch_minutes(&self) -> Option<i64> {
+        let t = &self.timestamp;
+        let (y, mo, d) = (t.get(0..4)?.parse::<i64>().ok()?, t.get(5..7)?.parse::<i64>().ok()?, t.get(8..10)?.parse::<i64>().ok()?);
+        let (h, mi) = (t.get(11..13)?.parse::<i64>().ok()?, t.get(14..16)?.parse::<i64>().ok()?);
+        Some(days_from_civil(y, mo, d) * 1440 + h * 60 + mi)
+    }
+
+    /// Whether this message needs its own author header rather than joining `prev`'s group:
+    /// a different author, a reply, or more than `gap` minutes since `prev`.
+    pub fn starts_group_after(&self, prev: Option<&Message>, gap: i64) -> bool {
+        prev.is_none_or(|p| {
+            p.author.id != self.author.id
+                || self.referenced_message.is_some()
+                || self.epoch_minutes().zip(p.epoch_minutes()).is_some_and(|(a, b)| a - b > gap)
+        })
+    }
+
+    /// "December 20, 2026" for the date separator.
+    pub fn date_label(&self) -> String {
+        const MONTHS: [&str; 12] = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+        let t = &self.timestamp;
+        match (t.get(0..4), t.get(5..7).and_then(|m| m.parse::<usize>().ok()), t.get(8..10).and_then(|d| d.parse::<u32>().ok())) {
+            (Some(y), Some(mo @ 1..=12), Some(d)) => format!("{} {d}, {y}", MONTHS[mo - 1]),
+            _ => String::new(),
+        }
+    }
+
+    /// `YYYY-MM-DD`, to spot day changes.
+    pub fn date_key(&self) -> &str {
+        self.timestamp.get(0..10).unwrap_or("")
+    }
+
     /// `HH:MM` (UTC) from the ISO timestamp.
     pub fn clock(&self) -> &str {
         self.timestamp.get(11..16).unwrap_or("")
@@ -310,6 +382,16 @@ pub fn apply_member_ops(list: &mut Vec<MemberItem>, ops: &[serde_json::Value]) {
 }
 
 /// Snowflakes sort chronologically: by length, then lexically.
+/// Days since 1970-01-01 for a proleptic Gregorian date.
+fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
+    let y = if m <= 2 { y - 1 } else { y };
+    let era = y.div_euclid(400);
+    let yoe = y - era * 400;
+    let doy = (153 * (if m > 2 { m - 3 } else { m + 9 }) + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146_097 + doe - 719_468
+}
+
 pub fn snowflake_cmp(a: &str, b: &str) -> std::cmp::Ordering {
     a.len().cmp(&b.len()).then_with(|| a.cmp(b))
 }
@@ -340,6 +422,22 @@ mod tests {
 
     
 
+    fn later_same(m: &Message, minutes: i64) -> Message {
+        let t = 59 + minutes;
+        Message { timestamp: format!("2026-12-20T{:02}:{:02}:03.000000+00:00", 5 + t / 60, t % 60), ..m.clone() }
+    }
+
+    #[test]
+    fn sidebar_groups_categories_and_hides_collapsed_children() {
+        let ch = |id: &str, kind: u8, pos: i32, parent: Option<&str>| Channel { id: id.into(), kind, name: Some(id.into()), position: pos, parent_id: parent.map(str::to_owned), ..Default::default() };
+        let all = vec![ch("voice1", 2, 0, Some("catA")), ch("text2", 0, 2, Some("catA")), ch("catB", 4, 5, None), ch("catA", 4, 1, None), ch("text1", 0, 1, Some("catA")), ch("loose", 0, 9, None), ch("b1", 0, 0, Some("catB"))];
+        let ids = |v: Vec<&Channel>| v.into_iter().map(|c| c.id.clone()).collect::<Vec<_>>();
+        let none = std::collections::HashSet::new();
+        assert_eq!(ids(sidebar_order(&all, &none)), ["loose", "catA", "text1", "text2", "voice1", "catB", "b1"]);
+        let hide: std::collections::HashSet<String> = ["catA".to_owned()].into();
+        assert_eq!(ids(sidebar_order(&all, &hide)), ["loose", "catA", "catB", "b1"]);
+    }
+
     #[test]
     fn parses_a_message_and_orders_snowflakes() {
         let m: Message = serde_json::from_str(
@@ -350,6 +448,16 @@ mod tests {
         assert_eq!(m.author.display(), "Ann");
         assert_eq!(m.clock(), "05:59");
         assert_eq!(m.attachments[0].filename, "x.png");
+        assert!(m.starts_group_after(None, 7));
+        assert!(!later_same(&m, 3).starts_group_after(Some(&m), 7));
+        assert!(later_same(&m, 8).starts_group_after(Some(&m), 7));
+        assert_eq!(m.date_label(), "December 20, 2026");
+        assert_eq!(m.date_key(), "2026-12-20");
+        let later = Message { timestamp: "2026-12-20T06:01:03.000000+00:00".into(), ..m.clone() };
+        assert_eq!(later.epoch_minutes().unwrap() - m.epoch_minutes().unwrap(), 2);
+        let next_day = Message { timestamp: "2026-12-21T05:59:03.000000+00:00".into(), ..m.clone() };
+        assert_eq!(next_day.epoch_minutes().unwrap() - m.epoch_minutes().unwrap(), 1440);
+        assert_eq!(Message { timestamp: "1970-01-02T00:00:00.000000+00:00".into(), ..m.clone() }.epoch_minutes(), Some(1440));
         let e: Message = serde_json::from_str(r#"{"id":"3","channel_id":"5","author":{"id":"1","username":"a"},"embeds":[{"title":"T","description":"D","color":5814783,"fields":[{"name":"n","value":"v","inline":true}],"image":{"url":"https://example.com/a.png","proxy_url":"https://images-ext-1.discordapp.net/external/x/a.png","width":640,"height":360}}]}"#).unwrap();
         assert_eq!(e.embeds[0].color, Some(5814783));
         assert_eq!(e.embeds[0].image_proxy().unwrap().0, "https://images-ext-1.discordapp.net/external/x/a.png");

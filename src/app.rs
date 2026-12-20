@@ -3,7 +3,7 @@
 use crate::auth;
 use crate::config::{Config, Mode};
 use crate::markdown;
-use crate::model::{Embed, Emoji, Reaction, Channel, Guild, MemberItem, Message, User, snowflake_cmp};
+use crate::model::{sidebar_order, Embed, Emoji, Reaction, Channel, Guild, MemberItem, Message, User, snowflake_cmp};
 use crate::worker::{self, Cmd, Event, Handle};
 use rune::TextStyle;
 use rune::{Link, Key, KeyEvent, AppSpec, Color, Image, ImageCache, Span, SurfaceFit, rich, Cx, El, ScrollSpec, SecretInput, TextEdit, Tx, col, el, row, secret_input, text, text_input};
@@ -11,6 +11,8 @@ use std::collections::{HashMap, HashSet};
 
 pub const DMS: &str = "@dms";
 const KEEP: usize = 2000;
+/// Messages from one author this close together share a header.
+const GROUP_MINUTES: i64 = 7;
 
 #[derive(Default, PartialEq, Debug, Clone, Copy)]
 pub enum Screen {
@@ -97,6 +99,8 @@ pub struct State {
     pub worker: Option<Handle>,
     pub switcher: Option<Switcher>,
     pub editing: Option<Editing>,
+    /// Category ids collapsed in the sidebar.
+    pub collapsed: HashSet<String>,
     /// Clock from `poll` (seconds), used to expire typing indicators.
     pub now: f64,
     /// channel -> (user id, display name, expires at)
@@ -974,8 +978,31 @@ fn sidebar_view(s: &State, p: &Pal) -> El {
     if chans.is_empty() {
         list = list.child(text("Nothing here yet.").font(style(14.0, 400.0)).color(p.muted).padding(sc(8.0)));
     }
-    for ch in chans {
+    let ordered: Vec<&Channel> = if s.guild.as_deref().is_some_and(|g| g != DMS) { sidebar_order(chans, &s.collapsed) } else { chans.iter().collect() };
+    for ch in ordered {
         let id = ch.id.clone();
+        if ch.is_category() {
+            let shut = s.collapsed.contains(&ch.id);
+            list = list.child(
+                row().key(format!("cat-{}", ch.id)).role("button").label(ch.title()).w_full().h(sc(28.0)).px(sc(6.0)).gap(sc(4.0)).center_y().hover(p.hover).radius(sc(4.0))
+                    .child(text(if shut { "▸" } else { "▾" }).font(style(11.0, 600.0)).color(p.muted))
+                    .child(text(ch.title().to_uppercase()).font(style(12.0, 700.0)).color(p.muted).grow(1.0))
+                    .on_press(move |s: &mut State| {
+                        if !s.collapsed.remove(&id) {
+                            s.collapsed.insert(id.clone());
+                        }
+                    }),
+            );
+            continue;
+        }
+        if ch.is_voice() {
+            list = list.child(
+                row().key(format!("voice-{}", ch.id)).label(format!("{} (voice, unsupported)", ch.title())).w_full().h(sc(34.0)).px(sc(8.0)).gap(sc(8.0)).center_y()
+                    .child(text("♪").font(style(18.0, 500.0)).color(p.muted.alpha(0.6)).w(sc(22.0)))
+                    .child(text(ch.title()).font(style(16.0, 500.0)).color(p.muted.alpha(0.6)).grow(1.0)),
+            );
+            continue;
+        }
         let lead = ch.is_dm().then(|| avatar(&ch.title(), &ch.id, 28.0, (ch.recipients.len() == 1).then(|| s.avatar_image(&ch.recipients[0])).flatten(), p));
         list = list.child(nav_item(format!("chan-{}", ch.id), ch.title(), !ch.is_dm(), s.channel.as_deref() == Some(ch.id.as_str()), s.unread.contains(&ch.id), p, lead,
             move |s: &mut State, tx: &mut Tx| s.open_channel(&id, tx)));
@@ -1007,7 +1034,7 @@ fn markdown_el(src: &str, mentions: &[User], p: &Pal) -> El {
         '@' => mentions.iter().find(|u| u.id == id).map(|u| u.display().to_owned()),
         _ => None,
     };
-    let (shown, runs) = markdown::parse(&src, &resolve);
+    let (shown, runs) = markdown::parse(src, &resolve);
     let mut spans = Vec::new();
     let mut strikes = Vec::new();
     let mut links = Vec::new();
@@ -1213,6 +1240,13 @@ fn reply_preview(m: &Message, p: &Pal) -> Option<El> {
         .child(text(snippet).font(style(13.0, 400.0)).color(p.muted)))
 }
 
+fn date_separator(label: &str, p: &Pal) -> El {
+    row().w_full().px(sc(16.0)).py(sc(10.0)).gap(sc(10.0)).center_y()
+        .child(el().grow(1.0).h(sc(1.0)).fill(p.edge))
+        .child(text(label.to_owned()).font(style(12.0, 600.0)).color(p.muted))
+        .child(el().grow(1.0).h(sc(1.0)).fill(p.edge))
+}
+
 fn messages_view(s: &State, p: &Pal) -> El {
     let cfg = crate::config::get();
     let mut msgs = col().w_full().py(sc(16.0)).gap(0.0);
@@ -1233,10 +1267,14 @@ fn messages_view(s: &State, p: &Pal) -> El {
         });
     }
     let gutter = if cfg.compact { 0.0 } else { cfg.avatar_size };
-    let mut prev: Option<&str> = None;
+    let mut prev: Option<&Message> = None;
     for m in list.into_iter().flatten() {
-        let first = prev != Some(m.author.id.as_str());
-        prev = Some(m.author.id.as_str());
+        let new_day = prev.is_none_or(|pm| pm.date_key() != m.date_key());
+        if new_day && !m.date_label().is_empty() {
+            msgs = msgs.child(date_separator(&m.date_label(), p));
+        }
+        let first = new_day || m.starts_group_after(prev, GROUP_MINUTES);
+        prev = Some(m);
         let body = message_body(s, m, p);
         let name_row = row().gap(sc(8.0)).center_y()
             .child(text(m.author.display().to_owned()).font(style(cfg.font_size, 600.0)).color(p.text))
@@ -1261,6 +1299,12 @@ fn messages_view(s: &State, p: &Pal) -> El {
         .scroll(ScrollSpec { stick_bottom: true }).scroll_edge_fade(16.0).child(msgs)
 }
 
+/// First line of the channel topic, shortened.
+fn topic_line(c: Option<&Channel>) -> String {
+    let t = c.and_then(|c| c.topic.as_deref()).unwrap_or("").lines().next().unwrap_or("").trim();
+    if t.chars().count() > 90 { format!("{}…", t.chars().take(90).collect::<String>()) } else { t.to_owned() }
+}
+
 fn main_view(s: &State, dark: bool) -> El {
     let p = pal(dark);
     let cur = s.current_channel();
@@ -1271,7 +1315,8 @@ fn main_view(s: &State, dark: bool) -> El {
         head = head.child(text("#").font(style(24.0, 500.0)).color(p.muted));
     }
     head = head
-        .child(text(title.clone().unwrap_or_else(|| "runecord".into())).font(style(16.0, 700.0)).color(p.text).grow(1.0))
+        .child(text(title.clone().unwrap_or_else(|| "runecord".into())).font(style(16.0, 700.0)).color(p.text))
+        .child(text(topic_line(cur)).font(style(13.0, 400.0)).color(p.muted).grow(1.0))
         .child(el().key("members-toggle").role("button").label("Toggle members").h(sc(28.0)).px(sc(10.0)).center().radius(sc(4.0)).hover(p.hover)
             .child(text("Members").font(style(13.0, 600.0)).color(p.muted))
             .on_press(|s: &mut State| tweak(s, |c| c.show_members = !c.show_members)))
@@ -1533,7 +1578,7 @@ fn demo_png(w: u32, h: u32, rgb: [u8; 3]) -> Vec<u8> {
 }
 
 fn scene_main(s: &mut State) {
-    let chan = |id: &str, name: &str| Channel { id: id.into(), kind: 0, name: Some(name.into()), position: 0, recipients: vec![] };
+    let chan = |id: &str, name: &str| Channel { id: id.into(), kind: 0, name: Some(name.into()), ..Default::default() };
     let msg = |id: &str, uid: &str, who: &str, at: &str, body: &str| Message {
         id: id.into(), channel_id: "20".into(), content: body.into(), author: demo_user(uid, who),
         timestamp: format!("2026-12-20T{at}:03.000000+00:00"), attachments: vec![], mentions: vec![], ..Default::default()
@@ -1546,7 +1591,24 @@ fn scene_main(s: &mut State) {
         Guild { id: "101".into(), name: "Rust Lang".into() },
         Guild { id: "102".into(), name: "Game Night".into() },
     ];
-    s.channels.insert("100".into(), vec![chan("20", "general"), chan("22", "random"), chan("23", "show-and-tell")]);
+    let mut cat = chan("10", "Text Channels");
+    cat.kind = 4;
+    let mut voice = chan("12", "Lounge");
+    voice.kind = 2;
+    voice.parent_id = Some("11".into());
+    let mut cat2 = chan("11", "Voice");
+    cat2.kind = 4;
+    cat2.position = 1;
+    let mut general = chan("20", "general");
+    general.parent_id = Some("10".into());
+    general.topic = Some("Talk about anything. Be nice.".into());
+    let mut random = chan("22", "random");
+    random.parent_id = Some("10".into());
+    random.position = 1;
+    let mut tell = chan("23", "show-and-tell");
+    tell.parent_id = Some("10".into());
+    tell.position = 2;
+    s.channels.insert("100".into(), vec![cat, general, random, tell, cat2, voice]);
     s.unread.insert("22".into());
     s.members.insert("100".into(), vec![
         MemberItem::Group { id: "online".into(), count: 3 },
@@ -1624,7 +1686,7 @@ fn scene_embed(s: &mut State) {
 
 fn scene_switcher(s: &mut State) {
     scene_main(s);
-    s.dms = vec![Channel { id: "7".into(), kind: 1, name: None, position: 0, recipients: vec![demo_user("9", "Bob")] }];
+    s.dms = vec![Channel { id: "7".into(), kind: 1, recipients: vec![demo_user("9", "Bob")], ..Default::default() }];
     s.guilds.truncate(2);
     let mut sw = Switcher::default();
     sw.query.text = "r".into();
