@@ -63,6 +63,60 @@ impl Channel {
     }
 }
 
+/// A reaction emoji: unicode (name only) or custom (name and id).
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+pub struct Emoji {
+    #[serde(default)]
+    pub id: Option<String>,
+    #[serde(default)]
+    pub name: Option<String>,
+    #[serde(default)]
+    pub animated: bool,
+}
+
+impl Emoji {
+    /// The path segment Discord's reaction endpoints expect.
+    pub fn api_key(&self) -> String {
+        match (&self.id, &self.name) {
+            (Some(id), Some(n)) => format!("{n}:{id}"),
+            (Some(id), None) => format!("_:{id}"),
+            (None, n) => percent_encode(n.as_deref().unwrap_or("")),
+        }
+    }
+
+    pub fn image_url(&self) -> Option<String> {
+        self.id.as_ref().map(|id| format!("https://cdn.discordapp.com/emojis/{id}.png?size=32"))
+    }
+
+    pub fn label(&self) -> String {
+        match (&self.id, &self.name) {
+            (Some(_), Some(n)) => format!(":{n}:"),
+            (_, n) => n.clone().unwrap_or_default(),
+        }
+    }
+}
+
+pub fn percent_encode(s: &str) -> String {
+    let mut out = String::new();
+    for b in s.bytes() {
+        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~') {
+            out.push(b as char);
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+    }
+    out
+}
+
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+pub struct Reaction {
+    pub emoji: Emoji,
+    #[serde(default)]
+    pub count: u32,
+    #[serde(default)]
+    pub me: bool,
+}
+
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
 pub struct Message {
     pub id: String,
@@ -78,6 +132,8 @@ pub struct Message {
     pub mentions: Vec<User>,
     #[serde(default)]
     pub edited_timestamp: Option<String>,
+    #[serde(default)]
+    pub reactions: Vec<Reaction>,
     /// The message this one replies to, when Discord includes it.
     #[serde(default)]
     pub referenced_message: Option<Box<Message>>,
@@ -220,6 +276,12 @@ mod tests {
         assert_eq!(m.author.display(), "Ann");
         assert_eq!(m.clock(), "05:59");
         assert_eq!(m.attachments[0].filename, "x.png");
+        let e = Emoji { id: None, name: Some("👍".into()), animated: false };
+        assert_eq!(e.api_key(), "%F0%9F%91%8D");
+        let c = Emoji { id: Some("5".into()), name: Some("wave".into()), animated: false };
+        assert_eq!(c.api_key(), "wave:5");
+        assert_eq!(c.label(), ":wave:");
+        assert!(c.image_url().unwrap().contains("/emojis/5.png"));
         let r: Message = serde_json::from_str(r#"{"id":"11","channel_id":"5","content":"re","author":{"id":"2","username":"b"},"referenced_message":{"id":"10","channel_id":"5","content":"orig","author":{"id":"1","username":"a"}}}"#).unwrap();
         assert_eq!(r.referenced_message.unwrap().content, "orig");
         assert!(!m.attachments[0].is_image());

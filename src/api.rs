@@ -225,4 +225,10 @@ impl Api {
         let url = format!("{}/channels/{channel}/messages/{id}", self.base);
         self.send(|| self.http.delete(&url)).await.map(|_| ())
     }
+
+    /// Adds (or with `add == false` removes) our reaction.
+    pub async fn set_reaction(&self, channel: &str, message: &str, emoji_key: &str, add: bool) -> Result<(), ApiError> {
+        let url = format!("{}/channels/{channel}/messages/{message}/reactions/{emoji_key}/@me", self.base);
+        self.send(|| if add { self.http.put(&url).header("content-length", "0") } else { self.http.delete(&url) }).await.map(|_| ())
+    }
 }

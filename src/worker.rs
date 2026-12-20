@@ -27,6 +27,8 @@ pub enum Cmd {
     Send { channel: String, content: String, nonce: String, reply_to: Option<String> },
     EditMessage { channel: String, id: String, content: String },
     DeleteMessage { channel: String, id: String },
+    /// Add or remove our reaction; the gateway echoes the change back.
+    React { channel: String, message: String, emoji_key: String, add: bool },
     /// Download an avatar or attachment image from Discord's CDN.
     FetchImage { url: String },
 }
@@ -52,6 +54,7 @@ pub enum Event {
     Sent { nonce: String, message: Message },
     MessageUpdate { channel: String, id: String, content: Option<String>, edited: Option<String> },
     MessageDelete { channel: String, id: String },
+    Reaction { channel: String, message: String, emoji: crate::model::Emoji, user: String, add: bool },
     Online(bool),
     /// Raw bytes of an image, or None when it could not be fetched.
     Image { url: String, bytes: Option<Arc<[u8]>> },
@@ -195,6 +198,7 @@ async fn login(api: Api, gateway_url: String, out: Out, gw_cmds: tokio::sync::mp
                 GatewayEvent::MessageCreate(m) => fwd.send(Event::Message(m)),
                 GatewayEvent::MessageUpdate { channel, id, content, edited } => fwd.send(Event::MessageUpdate { channel, id, content, edited }),
                 GatewayEvent::MessageDelete { channel, id } => fwd.send(Event::MessageDelete { channel, id }),
+                GatewayEvent::Reaction { channel, message, emoji, user, add } => fwd.send(Event::Reaction { channel, message, emoji, user, add }),
                 GatewayEvent::Members { guild, items } => fwd.send(Event::Members { guild, items }),
                 GatewayEvent::AuthFailed => fwd.send(Event::LoggedOut),
             }
@@ -237,6 +241,11 @@ async fn handle(api: Api, cmd: Cmd, out: Out) {
             Ok(()) => out.send(Event::MessageDelete { channel, id }),
             Err(e) => out.send(Event::Error(format!("Delete failed: {e}"))),
         },
+        Cmd::React { channel, message, emoji_key, add } => {
+            if let Err(e) = api.set_reaction(&channel, &message, &emoji_key, add).await {
+                out.send(Event::Error(format!("Reaction failed: {e}")))
+            }
+        }
         Cmd::FetchImage { url } => {
             let bytes = if is_cdn(&url) { fetch_bytes(&url).await } else { None };
             out.send(Event::Image { url, bytes })

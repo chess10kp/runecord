@@ -576,3 +576,23 @@ fn edit_and_delete_over_rest_and_gateway() {
     let http = http_log.lock().unwrap().clone();
     assert!(http.iter().any(|l| l.starts_with("PATCH /channels/20/messages/11")) && http.iter().any(|l| l.starts_with("DELETE /channels/20/messages/11")), "{http:?}");
 }
+
+#[test]
+fn reactions_use_the_encoded_emoji_path() {
+    let (h, http_log, _) = setup();
+    h.cmds.send(Cmd::Login("good-token".into())).unwrap();
+    recv_until(&h, |e| matches!(e, Event::Dms(_)));
+    h.cmds.send(Cmd::React { channel: "20".into(), message: "11".into(), emoji_key: "%F0%9F%91%8D".into(), add: true }).unwrap();
+    h.cmds.send(Cmd::React { channel: "20".into(), message: "11".into(), emoji_key: "wave:5".into(), add: false }).unwrap();
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    loop {
+        let http = http_log.lock().unwrap().clone();
+        let put = http.iter().any(|l| l.starts_with("PUT /channels/20/messages/11/reactions/%F0%9F%91%8D/@me"));
+        let del = http.iter().any(|l| l.starts_with("DELETE /channels/20/messages/11/reactions/wave:5/@me"));
+        if put && del {
+            break;
+        }
+        assert!(std::time::Instant::now() < deadline, "{http:?}");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}

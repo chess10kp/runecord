@@ -3,7 +3,7 @@
 use crate::auth;
 use crate::config::{Config, Mode};
 use crate::markdown;
-use crate::model::{Channel, Guild, MemberItem, Message, User, snowflake_cmp};
+use crate::model::{Emoji, Reaction, Channel, Guild, MemberItem, Message, User, snowflake_cmp};
 use crate::worker::{self, Cmd, Event, Handle};
 use rune::TextStyle;
 use rune::{Link, Key, KeyEvent, AppSpec, Color, Image, ImageCache, Span, SurfaceFit, rich, Cx, El, ScrollSpec, SecretInput, TextEdit, Tx, col, el, row, secret_input, text, text_input};
@@ -364,6 +364,37 @@ impl State {
         }
     }
 
+    fn apply_reaction(&mut self, channel: &str, message: &str, emoji: Emoji, user: &str, add: bool) {
+        let mine = self.me.as_ref().is_some_and(|u| u.id == user);
+        let Some(m) = self.messages.get_mut(channel).and_then(|l| l.iter_mut().find(|m| m.id == message)) else { return };
+        let same = |e: &Emoji| e.id == emoji.id && e.name == emoji.name;
+        match (m.reactions.iter().position(|r| same(&r.emoji)), add) {
+            (Some(i), true) => {
+                m.reactions[i].count += 1;
+                m.reactions[i].me |= mine;
+            }
+            (None, true) => m.reactions.push(Reaction { emoji, count: 1, me: mine }),
+            (Some(i), false) => {
+                m.reactions[i].count = m.reactions[i].count.saturating_sub(1);
+                if mine {
+                    m.reactions[i].me = false;
+                }
+                if m.reactions[i].count == 0 {
+                    m.reactions.remove(i);
+                }
+            }
+            (None, false) => {}
+        }
+    }
+
+    /// Adds our reaction, or removes it when we already reacted. The gateway echo updates the list.
+    pub fn toggle_reaction(&mut self, message: &str, emoji: &Emoji) {
+        let Some(channel) = self.channel.clone() else { return };
+        let had = self.messages.get(&channel).and_then(|l| l.iter().find(|m| m.id == message))
+            .is_some_and(|m| m.reactions.iter().any(|r| r.me && r.emoji.id == emoji.id && r.emoji.name == emoji.name));
+        self.cmd(Cmd::React { channel, message: message.to_owned(), emoji_key: emoji.api_key(), add: !had });
+    }
+
     fn apply_update(&mut self, channel: &str, id: &str, content: Option<String>, edited: Option<String>) {
         if let Some(m) = self.messages.get_mut(channel).and_then(|l| l.iter_mut().find(|m| m.id == id)) {
             if let Some(c) = content {
@@ -491,10 +522,11 @@ impl State {
                     self.editing = None;
                 }
             }
+            Event::Reaction { channel, message, emoji, user, add } => self.apply_reaction(&channel, &message, emoji, &user, add),
             Event::Online(on) => self.online = on,
             Event::Image { url, bytes } => {
                 if let (Some(bytes), Some(cache)) = (bytes, &self.cache) {
-                    let img = if url.contains("/avatars/") { cache.load_scaled(bytes, 64.0, 2.0) } else { cache.load_scaled(bytes, 400.0, 2.0) };
+                    let img = if url.contains("/avatars/") { cache.load_scaled(bytes, 64.0, 2.0) } else if url.contains("/emojis/") { cache.load_scaled(bytes, 32.0, 2.0) } else { cache.load_scaled(bytes, 400.0, 2.0) };
                     self.images.insert(url, img);
                 }
             }
@@ -536,6 +568,7 @@ impl State {
             for m in list {
                 urls.extend(m.author.avatar_url());
                 urls.extend(m.attachments.iter().filter(|a| a.is_image()).map(|a| a.thumb_url()));
+                urls.extend(m.reactions.iter().filter_map(|r| r.emoji.image_url()));
             }
         }
         if let Some(items) = self.guild.as_ref().and_then(|g| self.members.get(g)) {
@@ -978,6 +1011,26 @@ fn message_body(s: &State, m: &Message, p: &Pal) -> El {
         }
         body = body.child(t);
     }
+    if !m.reactions.is_empty() {
+        let mut chips = row().gap(sc(6.0));
+        for r in &m.reactions {
+            let (id, emoji) = (m.id.clone(), r.emoji.clone());
+            let glyph = match r.emoji.image_url().and_then(|u| s.images.get(&u)) {
+                Some(img) => el().size(sc(18.0), sc(18.0)).pixels_fit(img.pixels(), SurfaceFit::Fit),
+                None => text(r.emoji.label()).font(style(15.0, 500.0)).color(p.text),
+            };
+            chips = chips.child(
+                row().key(format!("react-{}-{}", m.id, r.emoji.api_key())).role("button").label(format!("React {}", r.emoji.label()))
+                    .h(sc(26.0)).px(sc(8.0)).gap(sc(6.0)).center_y().radius(sc(6.0))
+                    .fill(if r.me { p.blurple.alpha(0.25) } else { p.hover }).border(1.0, if r.me { p.blurple } else { Color::TRANSPARENT })
+                    .hover(p.selected)
+                    .child(glyph)
+                    .child(text(r.count.to_string()).font(style(13.0, 600.0)).color(if r.me { p.link } else { p.muted }))
+                    .on_press(move |s: &mut State| s.toggle_reaction(&id, &emoji)),
+            );
+        }
+        body = body.child(chips);
+    }
     if m.edited_timestamp.is_some() {
         body = body.child(text("(edited)").font(style(11.0, 400.0)).color(p.muted));
     }
@@ -1404,11 +1457,15 @@ fn scene_main(s: &mut State) {
     }];
     let thumb = list[4].attachments[0].thumb_url();
     list[3].content = "Here is the loop:\n```rust\nfn main() {\n    for i in 0..3 {\n        println!(\"hello {i}\");\n    }\n}\n```\nand `inline` too.".into();
+    let up = crate::model::Emoji { id: None, name: Some("+1".into()), animated: false };
+    let wave = crate::model::Emoji { id: Some("5".into()), name: Some("wave".into()), animated: false };
+    list[4].reactions = vec![Reaction { emoji: up, count: 3, me: true }, Reaction { emoji: wave.clone(), count: 1, me: false }];
     let parent = list[0].clone();
     list[1].referenced_message = Some(Box::new(parent));
     s.replying = Some("12".into());
     s.images.insert(thumb, cache.load(demo_png(480, 280, [40, 60, 200])));
     s.images.insert(bob.avatar_url().expect("avatar"), cache.load(demo_png(64, 64, [200, 80, 60])));
+    s.images.insert(wave.image_url().expect("emoji url"), cache.load(demo_png(32, 32, [240, 190, 40])));
     s.cache = Some(cache);
 }
 
@@ -1528,6 +1585,38 @@ mod tests {
         s.draft.text = "again".into();
         s.send_draft(&mut tx);
         assert!(matches!(rx.try_recv(), Ok(Cmd::Send { reply_to: None, .. })));
+    }
+
+    #[test]
+    fn reactions_track_counts_and_mine() {
+        let mut s = State { me: Some(demo_user("1", "Ann")), channel: Some("20".into()), ..State::default() };
+        let mut tx = Tx::default();
+        s.apply(Event::Message(msg("20", "9")), &mut tx);
+        let up = Emoji { id: None, name: Some("👍".into()), animated: false };
+        let ev = |user: &str, add: bool| Event::Reaction { channel: "20".into(), message: "1".into(), emoji: up.clone(), user: user.into(), add };
+        s.apply(ev("9", true), &mut tx);
+        s.apply(ev("1", true), &mut tx);
+        let r = &s.messages["20"][0].reactions;
+        assert_eq!((r[0].count, r[0].me), (2, true));
+        s.apply(ev("1", false), &mut tx);
+        assert_eq!((s.messages["20"][0].reactions[0].count, s.messages["20"][0].reactions[0].me), (1, false));
+        s.apply(ev("9", false), &mut tx);
+        assert!(s.messages["20"][0].reactions.is_empty());
+    }
+
+    #[test]
+    fn toggling_a_reaction_adds_then_removes() {
+        let (cmds, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let (_ev_tx, events) = std::sync::mpsc::channel();
+        let mut s = State { worker: Some(Handle { cmds, events }), me: Some(demo_user("1", "Ann")), channel: Some("20".into()), ..State::default() };
+        let mut tx = Tx::default();
+        s.apply(Event::Message(msg("20", "9")), &mut tx);
+        let up = Emoji { id: None, name: Some("👍".into()), animated: false };
+        s.toggle_reaction("1", &up);
+        assert!(matches!(rx.try_recv(), Ok(Cmd::React { add: true, .. })));
+        s.apply(Event::Reaction { channel: "20".into(), message: "1".into(), emoji: up.clone(), user: "1".into(), add: true }, &mut tx);
+        s.toggle_reaction("1", &up);
+        assert!(matches!(rx.try_recv(), Ok(Cmd::React { add: false, .. })));
     }
 
     #[test]

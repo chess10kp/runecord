@@ -61,6 +61,7 @@ pub enum GatewayEvent {
     /// Partial update: only the fields Discord sent are Some.
     MessageUpdate { channel: String, id: String, content: Option<String>, edited: Option<String> },
     MessageDelete { channel: String, id: String },
+    Reaction { channel: String, message: String, emoji: crate::model::Emoji, user: String, add: bool },
     Members { guild: String, items: Vec<MemberItem> },
     /// The token was rejected (close 4004).
     AuthFailed,
@@ -308,6 +309,20 @@ async fn connect_once(
                                     id: id.to_owned(),
                                     content: d["content"].as_str().map(str::to_owned),
                                     edited: d["edited_timestamp"].as_str().map(str::to_owned),
+                                });
+                            }
+                        }
+                        Some(kind @ ("MESSAGE_REACTION_ADD" | "MESSAGE_REACTION_REMOVE")) => {
+                            let d = &v["d"];
+                            if let (Some(channel), Some(message), Some(user)) = (d["channel_id"].as_str(), d["message_id"].as_str(), d["user_id"].as_str())
+                                && let Ok(emoji) = serde_json::from_value(d["emoji"].clone())
+                            {
+                                let _ = events.send(GatewayEvent::Reaction {
+                                    channel: channel.to_owned(),
+                                    message: message.to_owned(),
+                                    emoji,
+                                    user: user.to_owned(),
+                                    add: kind.ends_with("ADD"),
                                 });
                             }
                         }
