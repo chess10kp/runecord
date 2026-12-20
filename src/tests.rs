@@ -89,7 +89,7 @@ where
     let s = v.to_string();
     let mut out = Vec::with_capacity(s.len() * 2 + 256);
     c.compress_vec(s.as_bytes(), &mut out, FlushCompress::Sync).unwrap();
-    ws.send(Ws::binary(out)).await.unwrap();
+    let _ = ws.send(Ws::binary(out)).await;
 }
 
 /// Mock gateway (zlib-stream). Connection 1: identify, READY, a message, then drop. Connection 2: expects resume.
@@ -403,4 +403,111 @@ fn member_list_subscription_round_trip() {
         }
     }
     panic!("no member list");
+}
+
+async fn zsend_sink<K>(ws: &mut K, c: &mut Compress, v: Value)
+where
+    K: futures_util::Sink<Ws> + Unpin,
+{
+    let s = v.to_string();
+    let mut out = Vec::with_capacity(s.len() * 2 + 256);
+    c.compress_vec(s.as_bytes(), &mut out, FlushCompress::Sync).unwrap();
+    let _ = ws.send(Ws::binary(out)).await;
+}
+
+/// Gateway that misbehaves in a rotating way: drop, op 7, op 9 (both kinds), close 4009 and a zombie
+/// that never acks. Streams messages while alive. Logs the first client op for every connection.
+async fn chaos_gateway(log: Log) -> String {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    tokio::spawn(async move {
+        let mut seq = 0u64;
+        for conn in 0u64.. {
+            let (sock, _) = listener.accept().await.unwrap();
+            let Ok(mut ws) = tokio_tungstenite::accept_async(sock).await else { continue };
+            let mut comp = Compress::new(Compression::default(), true);
+            zsend(&mut ws, &mut comp, json!({"op": 10, "d": {"heartbeat_interval": 150}})).await;
+            let Some(Ok(first)) = ws.next().await else { continue };
+            let first: Value = serde_json::from_str(first.to_text().unwrap()).unwrap();
+            log.lock().unwrap().push(format!("conn{conn} op{}", first["op"]));
+            if first["op"] == 2 {
+                seq += 1;
+                let d = json!({"session_id": format!("s{conn}"), "resume_gateway_url": format!("ws://127.0.0.1:{port}")});
+                zsend(&mut ws, &mut comp, json!({"op": 0, "t": "READY", "s": seq, "d": d})).await;
+            } else {
+                seq += 1;
+                zsend(&mut ws, &mut comp, json!({"op": 0, "t": "RESUMED", "s": seq, "d": {}})).await;
+            }
+            let kind = conn % 6;
+            let zombie = kind == 5;
+            let (mut sink, mut stream) = ws.split();
+            let (btx, mut brx) = tokio::sync::mpsc::unbounded_channel::<()>();
+            let reader = tokio::spawn(async move {
+                while let Some(Ok(m)) = stream.next().await {
+                    if let Ok(t) = m.to_text() && serde_json::from_str::<Value>(t).is_ok_and(|v| v["op"] == 1) { let _ = btx.send(()); }
+                }
+            });
+            let end = tokio::time::Instant::now() + Duration::from_millis(400);
+            let mut tick = tokio::time::interval(Duration::from_millis(25));
+            while tokio::time::Instant::now() < end {
+                tokio::select! {
+                    Some(()) = brx.recv() => {
+                        if !zombie { zsend_sink(&mut sink, &mut comp, json!({"op": 11})).await; }
+                    }
+                    _ = tick.tick() => {
+                        seq += 1;
+                        zsend_sink(&mut sink, &mut comp, json!({"op": 0, "t": "MESSAGE_CREATE", "s": seq, "d": msg(&format!("{}", 1000 + seq), "20", "soak")})).await;
+                    }
+                }
+            }
+            reader.abort();
+            let mut ws = sink;
+            match kind {
+                0 => drop(ws),
+                1 => zsend_sink(&mut ws, &mut comp, json!({"op": 7, "d": null})).await,
+                2 => zsend_sink(&mut ws, &mut comp, json!({"op": 9, "d": true})).await,
+                3 => zsend_sink(&mut ws, &mut comp, json!({"op": 9, "d": false})).await,
+                4 => { let _ = ws.send(Ws::Close(Some(tokio_tungstenite::tungstenite::protocol::CloseFrame { code: 4009.into(), reason: "".into() }))).await; }
+                _ => {}
+            }
+            // Give the client a moment to notice before the socket goes away.
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    });
+    format!("ws://127.0.0.1:{port}/?v=9&encoding=json&compress=zlib-stream")
+}
+
+/// Chaos soak against the mock. Length: SOAK_SECS (default 15). For the real 30 minutes:
+/// `SOAK_SECS=1800 cargo test soak -- --ignored --nocapture`
+#[test]
+#[ignore]
+fn soak_survives_reconnect_chaos() {
+    let secs: u64 = std::env::var("SOAK_SECS").ok().and_then(|s| s.parse().ok()).unwrap_or(15);
+    let http_log: Log = Default::default();
+    let gw_log: Log = Default::default();
+    let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap();
+    let (base, gw) = rt.block_on(async { (mock_http(http_log.clone()).await, chaos_gateway(gw_log.clone()).await) });
+    let h = worker::start(Arc::new(|| {}), base, gw);
+    h.cmds.send(Cmd::Login("good-token".into())).unwrap();
+
+    let (mut msgs, mut online, mut offline) = (0u64, 0u64, 0u64);
+    let mut last_msg = std::time::Instant::now();
+    let start = std::time::Instant::now();
+    while start.elapsed() < Duration::from_secs(secs) {
+        match h.events.recv_timeout(Duration::from_millis(200)) {
+            Ok(Event::Message(_)) => { msgs += 1; last_msg = std::time::Instant::now(); }
+            Ok(Event::Online(true)) => online += 1,
+            Ok(Event::Online(false)) => offline += 1,
+            Ok(_) => {}
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+            Err(e) => panic!("worker died: {e}"),
+        }
+        assert!(last_msg.elapsed() < Duration::from_secs(20) || start.elapsed() < Duration::from_secs(20), "no messages for 20s");
+    }
+    let log = gw_log.lock().unwrap().clone();
+    let resumes = log.iter().filter(|l| l.ends_with("op6")).count();
+    let identifies = log.iter().filter(|l| l.ends_with("op2")).count();
+    println!("soak {secs}s: {msgs} messages, {online} online, {offline} offline, {identifies} identifies, {resumes} resumes, {} conns", log.len());
+    assert!(msgs > 0 && online >= 2 && resumes >= 1 && identifies >= 2, "{log:?}");
+    assert!(last_msg.elapsed() < Duration::from_secs(20), "stalled at the end");
 }
