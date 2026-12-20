@@ -138,6 +138,7 @@ async fn mock_gateway(log: Log) -> String {
                 zsend(&mut ws, &mut comp, json!({"op": 0, "t": "RESUMED", "s": 3, "d": {}})).await;
                 zsend(&mut ws, &mut comp, json!({"op": 0, "t": "MESSAGE_CREATE", "s": 4, "d": msg("15", "20", "after resume")})).await;
                 zsend(&mut ws, &mut comp, json!({"op": 0, "t": "MESSAGE_UPDATE", "s": 5, "d": {"id": "15", "channel_id": "20", "content": "after resume!", "edited_timestamp": "2026-12-20T06:01:00.000000+00:00"}})).await;
+                zsend(&mut ws, &mut comp, json!({"op": 0, "t": "TYPING_START", "s": 7, "d": {"channel_id": "20", "user_id": "2", "member": {"nick": "Bobby", "user": {"id": "2", "username": "bob"}}}})).await;
                 zsend(&mut ws, &mut comp, json!({"op": 0, "t": "MESSAGE_DELETE", "s": 6, "d": {"id": "15", "channel_id": "20"}})).await;
                 tokio::time::sleep(Duration::from_millis(500)).await;
             }
@@ -565,6 +566,13 @@ fn edit_and_delete_over_rest_and_gateway() {
     h.cmds.send(Cmd::Login("good-token".into())).unwrap();
     // The mock gateway's second connection edits then deletes message 15.
     let seen = recv_until(&h, |e| matches!(e, Event::MessageDelete { id, .. } if id == "15"));
+    assert!(seen.iter().any(|e| matches!(e, Event::Typing { channel, user, name: Some(n) } if channel == "20" && user == "2" && n == "Bobby")), "{seen:#?}");
+    h.cmds.send(Cmd::Typing { channel: "20".into() }).unwrap();
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    while !http_log.lock().unwrap().iter().any(|l| l.starts_with("POST /channels/20/typing")) {
+        assert!(std::time::Instant::now() < deadline, "typing POST never arrived");
+        std::thread::sleep(Duration::from_millis(50));
+    }
     assert!(seen.iter().any(|e| matches!(e, Event::MessageUpdate { id, content: Some(c), edited: Some(_), .. } if id == "15" && c == "after resume!")), "{seen:#?}");
 
     h.cmds.send(Cmd::EditMessage { channel: "20".into(), id: "11".into(), content: "first (edited)".into() }).unwrap();

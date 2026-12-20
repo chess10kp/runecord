@@ -231,4 +231,9 @@ impl Api {
         let url = format!("{}/channels/{channel}/messages/{message}/reactions/{emoji_key}/@me", self.base);
         self.send(|| if add { self.http.put(&url).header("content-length", "0") } else { self.http.delete(&url) }).await.map(|_| ())
     }
+
+    pub async fn typing(&self, channel: &str) -> Result<(), ApiError> {
+        let url = format!("{}/channels/{channel}/typing", self.base);
+        self.send(|| self.http.post(&url).header("content-length", "0")).await.map(|_| ())
+    }
 }

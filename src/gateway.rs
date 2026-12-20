@@ -62,6 +62,7 @@ pub enum GatewayEvent {
     MessageUpdate { channel: String, id: String, content: Option<String>, edited: Option<String> },
     MessageDelete { channel: String, id: String },
     Reaction { channel: String, message: String, emoji: crate::model::Emoji, user: String, add: bool },
+    Typing { channel: String, user: String, name: Option<String> },
     Members { guild: String, items: Vec<MemberItem> },
     /// The token was rejected (close 4004).
     AuthFailed,
@@ -324,6 +325,17 @@ async fn connect_once(
                                     user: user.to_owned(),
                                     add: kind.ends_with("ADD"),
                                 });
+                            }
+                        }
+                        Some("TYPING_START") => {
+                            let d = &v["d"];
+                            if let (Some(channel), Some(user)) = (d["channel_id"].as_str(), d["user_id"].as_str()) {
+                                let m = &d["member"];
+                                let name = m["nick"].as_str().filter(|n| !n.is_empty())
+                                    .or_else(|| m["user"]["global_name"].as_str().filter(|n| !n.is_empty()))
+                                    .or_else(|| m["user"]["username"].as_str())
+                                    .map(str::to_owned);
+                                let _ = events.send(GatewayEvent::Typing { channel: channel.to_owned(), user: user.to_owned(), name });
                             }
                         }
                         Some("MESSAGE_DELETE") => {

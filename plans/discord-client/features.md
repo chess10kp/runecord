@@ -8,7 +8,7 @@ Status of the text-chat feature set. Each item ships as its own commit with test
 | 1 | Live edit/delete (MESSAGE_UPDATE, MESSAGE_DELETE), edited marker, edit/delete own messages | done |
 | 2 | Replies (referenced message preview, reply action) | done |
 | 3 | Reactions (show, toggle, live updates; custom emoji as images) | done |
-| 4 | Typing indicators (TYPING_START, sending typing) | planned |
+| 4 | Typing indicators (TYPING_START shown with expiry, our typing announced every 8 s) | done |
 | 5 | Embeds (title, description, colour bar, image/thumbnail) | planned |
 | 6 | Channel categories in the sidebar, voice channels shown disabled | planned |
 | 7 | Date separators and time-gap message grouping | planned |

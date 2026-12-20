@@ -97,6 +97,12 @@ pub struct State {
     pub worker: Option<Handle>,
     pub switcher: Option<Switcher>,
     pub editing: Option<Editing>,
+    /// Clock from `poll` (seconds), used to expire typing indicators.
+    pub now: f64,
+    /// channel -> (user id, display name, expires at)
+    pub typing: HashMap<String, Vec<(String, String, f64)>>,
+    pub typing_sent_at: f64,
+    pub typing_sent_len: usize,
     /// Message id the next send replies to.
     pub replying: Option<String>,
     /// A delete waiting for its second click.
@@ -498,6 +504,9 @@ impl State {
                 self.members.insert(guild, items);
             }
             Event::Message(m) => {
+                if let Some(l) = self.typing.get_mut(&m.channel_id) {
+                    l.retain(|t| t.0 != m.author.id);
+                }
                 self.mark_unread(&m);
                 let here = self.channel.as_deref() == Some(m.channel_id.as_str());
                 self.insert_message(m);
@@ -523,6 +532,20 @@ impl State {
                 }
             }
             Event::Reaction { channel, message, emoji, user, add } => self.apply_reaction(&channel, &message, emoji, &user, add),
+            Event::Typing { channel, user, name } => {
+                if self.me.as_ref().is_some_and(|u| u.id == user) {
+                    return;
+                }
+                let name = name
+                    .or_else(|| self.dms.iter().flat_map(|c| c.recipients.iter()).find(|u| u.id == user).map(|u| u.display().to_owned()))
+                    .unwrap_or_else(|| "Someone".into());
+                let until = self.now + 8.0;
+                let list = self.typing.entry(channel).or_default();
+                match list.iter_mut().find(|t| t.0 == user) {
+                    Some(t) => t.2 = until,
+                    None => list.push((user, name, until)),
+                }
+            }
             Event::Online(on) => self.online = on,
             Event::Image { url, bytes } => {
                 if let (Some(bytes), Some(cache)) = (bytes, &self.cache) {
@@ -535,6 +558,44 @@ impl State {
                 Ok(()) => self.notice = None,
                 Err(e) => self.notice = Some(e),
             },
+        }
+    }
+
+    /// Per-frame work: events, typing expiry, and announcing our own typing.
+    pub fn tick(&mut self, now: f64, tx: &mut Tx) -> bool {
+        self.now = now;
+        let mut changed = self.drain(tx);
+        for list in self.typing.values_mut() {
+            let before = list.len();
+            list.retain(|t| t.2 > now);
+            changed |= list.len() != before;
+        }
+        if self.typing.values().any(|l| !l.is_empty()) {
+            tx.wake_after(std::time::Duration::from_secs(1));
+        }
+        // Tell Discord we're typing (at most every 8 s) while the draft is growing.
+        let len = self.draft.text.len();
+        if let Some(channel) = self.channel.clone()
+            && len > self.typing_sent_len.min(len)
+            && now - self.typing_sent_at >= 8.0
+            && !self.draft.text.starts_with('/')
+        {
+            self.typing_sent_at = now;
+            self.cmd(Cmd::Typing { channel });
+        }
+        self.typing_sent_len = len;
+        changed
+    }
+
+    /// "Bob is typing…" for the open channel.
+    pub fn typing_line(&self) -> String {
+        let names: Vec<&str> = self.channel.as_ref().and_then(|c| self.typing.get(c)).into_iter().flatten()
+            .filter(|t| t.2 > self.now).map(|t| t.1.as_str()).collect();
+        match names.as_slice() {
+            [] => String::new(),
+            [a] => format!("{a} is typing…"),
+            [a, b] => format!("{a} and {b} are typing…"),
+            _ => "Several people are typing…".into(),
         }
     }
 
@@ -1196,7 +1257,8 @@ fn main_view(s: &State, dark: bool) -> El {
                     .on_press(|s: &mut State| s.replying = None)),
         );
     }
-    main = main.child(footer.child(bar)).child(el().h(sc(20.0)));
+    footer = footer.child(bar).child(el().h(sc(20.0)).px(sc(4.0)).center_y().child(text(s.typing_line()).font(style(12.0, 600.0)).color(p.muted)));
+    main = main.child(footer);
 
     row().w_full().h_full().fill(p.chat)
         .child(rail_view(s, &p)).child(sidebar_view(s, &p)).child(divider_v(p.edge)).child(main)
@@ -1527,7 +1589,7 @@ pub fn spec() -> AppSpec<State> {
                 s.login(token);
             }
         }),
-        poll: Some(|s: &mut State, _now, tx: &mut Tx| s.drain(tx)),
+        poll: Some(|s: &mut State, now, tx: &mut Tx| s.tick(now, tx)),
         ..AppSpec::new("runecord", (1040.0, 680.0), State::default, view)
     }
 }
@@ -1617,6 +1679,44 @@ mod tests {
         s.apply(Event::Reaction { channel: "20".into(), message: "1".into(), emoji: up.clone(), user: "1".into(), add: true }, &mut tx);
         s.toggle_reaction("1", &up);
         assert!(matches!(rx.try_recv(), Ok(Cmd::React { add: false, .. })));
+    }
+
+    #[test]
+    fn typing_indicator_names_expire_and_clear_on_message() {
+        let mut s = State { me: Some(demo_user("1", "Ann")), channel: Some("20".into()), ..State::default() };
+        let mut tx = Tx::default();
+        s.now = 100.0;
+        let typing = |u: &str, n: &str| Event::Typing { channel: "20".into(), user: u.into(), name: Some(n.into()) };
+        s.apply(typing("1", "Ann"), &mut tx); // our own typing is ignored
+        assert_eq!(s.typing_line(), "");
+        s.apply(typing("9", "Bob"), &mut tx);
+        assert_eq!(s.typing_line(), "Bob is typing…");
+        s.apply(typing("8", "Cleo"), &mut tx);
+        assert_eq!(s.typing_line(), "Bob and Cleo are typing…");
+        s.apply(typing("7", "Dee"), &mut tx);
+        assert_eq!(s.typing_line(), "Several people are typing…");
+        // Bob posts: his indicator goes away.
+        s.apply(Event::Message(msg("20", "9")), &mut tx);
+        assert_eq!(s.typing_line(), "Cleo and Dee are typing…");
+        s.tick(120.0, &mut tx);
+        assert_eq!(s.typing_line(), "");
+    }
+
+    #[test]
+    fn our_typing_is_announced_at_most_every_eight_seconds() {
+        let (cmds, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let (_ev_tx, events) = std::sync::mpsc::channel();
+        let mut s = State { worker: Some(Handle { cmds, events }), channel: Some("20".into()), ..State::default() };
+        let mut tx = Tx::default();
+        s.draft.text = "h".into();
+        s.tick(10.0, &mut tx);
+        assert!(matches!(rx.try_recv(), Ok(Cmd::Typing { .. })));
+        s.draft.text = "he".into();
+        s.tick(12.0, &mut tx);
+        assert!(rx.try_recv().is_err());
+        s.draft.text = "hel".into();
+        s.tick(19.0, &mut tx);
+        assert!(matches!(rx.try_recv(), Ok(Cmd::Typing { .. })));
     }
 
     #[test]
