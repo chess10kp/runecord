@@ -5362,13 +5362,7 @@ fn main_view(s: &State, dark: bool, layout: ResponsiveLayout) -> El {
                     )
                     .on_press(move |s: &mut State| {
                         let id = id.clone();
-                        tweak(s, move |c| {
-                            if let Some(i) = c.muted.iter().position(|m| *m == id) {
-                                c.muted.remove(i);
-                            } else {
-                                c.muted.push(id);
-                            }
-                        })
+                        tweak(s, move |c| toggle_mute(c, &id))
                     }),
             );
         }
@@ -6066,6 +6060,14 @@ fn members_view(s: &State, p: &Pal, width: f32) -> Option<El> {
 fn tweak(s: &mut State, f: impl FnOnce(&mut Config)) {
     if let Err(e) = crate::config::update(f) {
         s.notice = Some(e);
+    }
+}
+
+fn toggle_mute(config: &mut Config, id: &str) {
+    if let Some(index) = config.muted.iter().position(|muted| muted == id) {
+        config.muted.remove(index);
+    } else {
+        config.muted.push(id.to_owned());
     }
 }
 
@@ -6890,6 +6892,36 @@ fn scene_forum_empty(s: &mut State) {
     s.threads.insert("30".into(), vec![]);
 }
 
+fn scene_archived_threads(s: &mut State) {
+    scene_forum(s);
+    let thread = Channel {
+        id: "33".into(),
+        kind: 11,
+        name: Some("How should I cache textures?".into()),
+        parent_id: Some("30".into()),
+        owner_id: Some("8".into()),
+        last_message_id: Some("9012".into()),
+        message_count: Some(12),
+        member_count: Some(5),
+        thread_metadata: Some(ThreadMetadata {
+            archived: true,
+            ..Default::default()
+        }),
+        starter_author: Some(demo_user("8", "Cleo")),
+        ..Default::default()
+    };
+    s.archived_threads.insert("30".into(), vec![thread]);
+    s.archived_loaded.insert("30".into());
+    s.panel = Some(ChannelPanel::ArchivedThreads);
+}
+
+fn scene_forum_create(s: &mut State) {
+    scene_forum(s);
+    s.creating_post = true;
+    s.post_title.text = "How do I load a texture?".into();
+    s.post_body.text = "What path should I use for an image under assets/?".into();
+}
+
 fn scene_switcher(s: &mut State) {
     scene_main(s);
     s.dms = vec![Channel {
@@ -7133,6 +7165,8 @@ pub fn spec() -> AppSpec<State> {
             ("forum", scene_forum),
             ("thread", scene_thread),
             ("forum-empty", scene_forum_empty),
+            ("archived-threads", scene_archived_threads),
+            ("forum-create", scene_forum_create),
         ],
         setup: Some(|s: &mut State, waker| {
             // RUNECORD_API / RUNECORD_GATEWAY point the app at a test server (see examples/mock_discord.rs);
@@ -7198,6 +7232,20 @@ mod tests {
     }
 
     #[test]
+    fn mute_control_toggles_channel_or_guild_without_affecting_other_targets() {
+        let mut config = Config {
+            muted: vec!["100".into()],
+            ..Config::default()
+        };
+        toggle_mute(&mut config, "20");
+        assert_eq!(config.muted, ["100", "20"]);
+        toggle_mute(&mut config, "20");
+        assert_eq!(config.muted, ["100"]);
+        toggle_mute(&mut config, "100");
+        assert!(config.muted.is_empty());
+    }
+
+    #[test]
     fn gif_image_event_keeps_a_first_frame_fallback_and_animation_control() {
         let url = "https://media.discordapp.net/attachments/1/2/loop.gif?format=gif";
         let mut s = State {
@@ -7232,6 +7280,30 @@ mod tests {
         assert!(list[2].embeds[0].image_preview_url().is_some());
         assert_eq!(s.images.len(), 4); // screenshot, avatar, emoji, and synthetic GIF
         assert_eq!(s.animation_controls.len(), 1);
+    }
+
+    #[test]
+    fn thread_headless_scenes_cover_archives_and_post_creation() {
+        let mut archived = State::default();
+        scene_archived_threads(&mut archived);
+        assert_eq!(archived.panel, Some(ChannelPanel::ArchivedThreads));
+        assert!(archived.archived_loaded.contains("30"));
+        assert_eq!(
+            archived.archived_threads["30"][0].title(),
+            "How should I cache textures?"
+        );
+        assert!(
+            archived.archived_threads["30"][0]
+                .thread_metadata
+                .as_ref()
+                .is_some_and(|metadata| metadata.archived)
+        );
+
+        let mut create = State::default();
+        scene_forum_create(&mut create);
+        assert!(create.creating_post);
+        assert!(create.current_channel().is_some_and(Channel::is_forum));
+        assert!(!create.post_title.text.is_empty() && !create.post_body.text.is_empty());
     }
 
     #[test]

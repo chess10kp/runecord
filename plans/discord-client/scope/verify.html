@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Discord client verification checklist</title>
+<style>
+:root{color-scheme:light;--ink:#20252d;--muted:#5a6572;--line:#d9dee6;--accent:#5268d8;--panel:#f5f7fb;--warn:#7a4d0b;--warnbg:#fff7e8}
+*{box-sizing:border-box}body{font:16px/1.65 system-ui,-apple-system,"Segoe UI",sans-serif;color:var(--ink);max-width:980px;margin:0 auto;padding:36px 24px 64px}
+header{border-bottom:1px solid var(--line);padding-bottom:20px;margin-bottom:24px}h1{font-size:2rem;line-height:1.2;margin:.2em 0}h2{font-size:1.32rem;margin:2em 0 .6em}p,li{max-width:82ch}.muted{color:var(--muted)}
+nav{display:flex;flex-wrap:wrap;gap:8px;margin-top:16px}nav a{color:var(--accent);text-decoration:none;border:1px solid var(--line);border-radius:999px;padding:3px 10px;font-size:.9rem}
+code,pre{font: .92em ui-monospace,SFMono-Regular,Consolas,monospace}code{background:var(--panel);padding:.12em .35em;border-radius:4px;overflow-wrap:anywhere}pre{background:var(--panel);padding:12px 14px;border-radius:8px;overflow:auto}
+.callout{border-left:4px solid #d89a29;background:var(--warnbg);padding:12px 16px;border-radius:4px;color:var(--warn)}
+table{border-collapse:collapse;width:100%;margin:12px 0}th,td{border:1px solid var(--line);padding:9px 11px;text-align:left;vertical-align:top}th{background:var(--panel)}
+.checks{list-style:none;padding-left:0}.checks li{padding:.45em 0}.box{font-size:1.15em;margin-right:.45em;color:var(--accent)}
+@media print{body{max-width:none;padding:0}nav{display:none}a{color:inherit}}
+</style>
+</head>
+<body>
+<header><p class="muted">runecord · issue #13</p><h1>Verification and manual checklist</h1><p>Offline mocks and headless scenes are the verification gate. The real-account checklist is optional and user-run only.</p>
+<nav aria-label="Sections"><a href="#safety">Safety</a><a href="#offline">Offline gate</a><a href="#results">Results</a><a href="#scenes">Scenes</a><a href="#manual">Manual checklist</a><a href="#record">Record</a></nav></header>
+<h2 id="safety">Safety and scope</h2>
+<p class="callout"><b>No live Discord verification was performed.</b> No real token, account, or contact was used. User-token clients and private endpoints may violate Discord terms or risk account restrictions. The manual checklist is for the user only, if permitted. Never share a token in chat, logs, or screenshots.</p>
+<ul><li>Do not run an automated soak, send floods, or retry a non-idempotent action after an ambiguous response.</li><li>Never start or kill <code>./target/debug/runecord</code>. Use a separate binary copy for snapshots.</li><li>For each snapshot use <code>timeout 90 &lt;copy of binary&gt; --scene NAME --snap out.png</code>.</li></ul>
+<h2 id="offline">Offline verification gate</h2>
+<pre>CARGO_TARGET_DIR=/home/jac/repos/runecord/target CARGO_INCREMENTAL=0 cargo test
+CARGO_TARGET_DIR=/home/jac/repos/runecord/target CARGO_INCREMENTAL=0 cargo clippy --all-targets
+rustfmt --edition 2024 --check src/api.rs src/app.rs src/tests.rs src/worker.rs
+git diff --check</pre>
+<p>The ignored tests <code>tests::live_smoke</code> and <code>tests::soak_survives_reconnect_chaos</code> stay out of the offline gate.</p>
+<h2 id="results">Verified offline results (2026-12-20)</h2><ul><li><code>cargo test</code>: <b>88 passed, 0 failed, 2 ignored</b>; ignored tests are live smoke and soak.</li><li><code>cargo clippy --all-targets</code>: passed.</li><li>Rustfmt check on changed Rust files and <code>git diff --check</code>: passed.</li><li>All 35 scenes rendered using a copied binary and <code>timeout 90</code>. DM-search, archived-thread, and forum-create snapshots were visually checked.</li><li>No real Discord host/account/token was contacted; the optional manual checklist remains unrun.</li></ul>
+<table><thead><tr><th>Area</th><th>Evidence</th></tr></thead><tbody>
+<tr><td>API and worker</td><td>Local HTTP/WebSocket mocks check paths, payloads, decoding, failures, retries, and command-to-event routing.</td></tr>
+<tr><td>State/reducers</td><td>DM lifecycle/sorting, unread/notifications, social state, uploads, reactions, guild/DM search, threads, archives, replies, and forum-post creation.</td></tr>
+<tr><td>Headless UI</td><td>Synthetic scenes cover login, layouts, activity, social/DM, search/pins, uploads/media/emoji, and active/archived/forum flows.</td></tr>
+<tr><td>Quality</td><td>Formatting, full tests, clippy, and diff checks must pass; report test counts and failures.</td></tr></tbody></table>
+<h2 id="scenes">Headless scene names</h2>
+<p>Render representative scenes or all names below with a copied binary. Scene fixtures are synthetic; do not supply a token or API override.</p>
+<ul><li><b>Login/settings:</b> <code>login-token</code>, <code>login-mfa</code>, <code>login-error</code>, <code>settings</code></li>
+<li><b>Main/activity:</b> <code>main</code>, <code>normal</code>, <code>narrow</code>, <code>unread</code>, <code>notifications</code>, <code>switcher</code></li>
+<li><b>Social/DM:</b> <code>friends</code>, <code>friends-empty</code>, <code>friends-loading</code>, <code>profile</code>, <code>profile-minimal</code>, <code>search-dm</code></li>
+<li><b>Search/pins:</b> <code>search</code>, <code>search-empty</code>, <code>search-error</code>, <code>pins</code>, <code>pins-empty</code></li>
+<li><b>Messages/media:</b> <code>embed</code>, <code>gif</code>, <code>upload</code>, <code>upload-limit</code>, <code>emoji</code>, <code>emoji-empty</code>, <code>emoji-error</code>, <code>code</code>, <code>hover-actions</code></li>
+<li><b>Forums/threads:</b> <code>forum</code>, <code>forum-empty</code>, <code>thread</code>, <code>archived-threads</code>, <code>forum-create</code></li></ul>
+<pre>timeout 90 &lt;copy of binary&gt; --scene NAME --snap out.png</pre>
+<h2 id="manual">Optional manual checklist (user-run only)</h2>
+<p>Only perform checks if use of the client/account is permitted. Prefer a disposable test server and your own test messages. The items below are not claimed as completed here.</p>
+<ul class="checks">
+<li><span class="box">☐</span><b>Login, logout, and zoom:</b> Sign in through your chosen local flow, verify zoom in/out/reset, then log out and confirm the login view returns.</li>
+<li><span class="box">☐</span><b>Guild messages and timestamps:</b> Open a text channel; check history/order, one new message, and local-time display.</li>
+<li><span class="box">☐</span><b>DMs and controls:</b> Open a one-to-one and group DM; check activity sorting and Mute/Unmute (Block label) for a DM and guild channel.</li>
+<li><span class="box">☐</span><b>Search:</b> Search a guild and the currently open DM; open a result and verify nearby history. Switch conversations and confirm stale results do not appear.</li>
+<li><span class="box">☐</span><b>Forums/threads:</b> Browse active/public archived posts; confirm archived/locked is read-only and an unlocked thread accepts a reply. If testing creation, create one text-only post once and confirm no duplicate retry.</li>
+<li><span class="box">☐</span><b>Attachments:</b> Attach a small image and non-image, remove a selection, send one test message, and verify over-limit rejection and failed-upload retry state.</li>
+<li><span class="box">☐</span><b>Reactions/actions:</b> Add/remove Unicode and available custom reactions; check your own reply/edit/delete controls. Do not delete other users’ content.</li>
+<li><span class="box">☐</span><b>Unread/notifications:</b> Observe a message and mention in another channel; open it and confirm unread clears. Own/open messages should not create unrelated alerts.</li>
+<li><span class="box">☐</span><b>Reconnect (optional):</b> Only if a normal transient disconnect occurs and safe; confirm online/history recovers. Do not run a soak or stress account limits.</li></ul>
+<h2 id="record">Record for a user-run check</h2><ul><li>Date/version</li><li>Account/server (never record a token)</li><li>Items attempted and pass/fail notes</li><li>Rate limits, permission errors, or duplicate actions</li><li>Follow-up needed</li></ul>
+</body></html>
