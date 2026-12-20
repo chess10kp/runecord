@@ -1,6 +1,6 @@
 //! REST client. The base URL is injectable so tests can point it at a local mock.
 
-use crate::model::{Channel, Emoji, Guild, Message, User};
+use crate::model::{Channel, Emoji, Guild, Message, SearchResponse, User};
 use serde::de::DeserializeOwned;
 use std::sync::Arc;
 use std::time::Duration;
@@ -228,6 +228,23 @@ impl Api {
             self.get(&format!("/channels/{channel}/messages?limit={limit}&before={before}")).await?;
         msgs.sort_by(|a, b| crate::model::snowflake_cmp(&a.id, &b.id));
         Ok(msgs)
+    }
+
+    /// Messages surrounding a search result or pin, oldest first.
+    pub async fn messages_around(&self, channel: &str, message: &str, limit: u32) -> Result<Vec<Message>, ApiError> {
+        let mut msgs: Vec<Message> = self.get(&format!("/channels/{channel}/messages?around={message}&limit={limit}")).await?;
+        msgs.sort_by(|a, b| crate::model::snowflake_cmp(&a.id, &b.id));
+        Ok(msgs)
+    }
+
+    /// Search messages in one guild. Discord returns a channel-grouped envelope.
+    pub async fn search_messages(&self, guild: &str, query: &str) -> Result<SearchResponse, ApiError> {
+        self.get(&format!("/guilds/{guild}/messages/search?content={}", crate::model::percent_encode(query))).await
+    }
+
+    /// Read the pinned messages in a channel.
+    pub async fn pins(&self, channel: &str) -> Result<Vec<Message>, ApiError> {
+        self.get(&format!("/channels/{channel}/pins")).await
     }
 
     pub async fn send_message(&self, channel: &str, content: &str, nonce: &str, reply_to: Option<&str>) -> Result<Message, ApiError> {

@@ -290,6 +290,22 @@ pub struct Message {
     pub referenced_message: Option<Box<Message>>,
 }
 
+/// Discord's guild-search response. Search results are grouped into pages by channel.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+pub struct SearchResponse {
+    #[serde(default)]
+    pub messages: Vec<Vec<Message>>,
+    #[serde(default)]
+    pub total_results: u32,
+}
+
+impl SearchResponse {
+    /// Messages in Discord's channel-grouped search envelope, in the returned order.
+    pub fn into_messages(self) -> Vec<Message> {
+        self.messages.into_iter().flatten().collect()
+    }
+}
+
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 pub struct Attachment {
     pub filename: String,

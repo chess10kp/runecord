@@ -62,6 +62,12 @@ pub enum Cmd {
         max_file_bytes: u64,
         max_total_bytes: u64,
     },
+    /// Search a guild's messages for an explicit query.
+    Search { guild: String, query: String, request: u64 },
+    /// Fetch the pinned messages for a channel.
+    Pins { channel: String, request: u64 },
+    /// Load history around a search result or pinned message.
+    OpenAround { channel: String, message: String, request: u64 },
     EditMessage { channel: String, id: String, content: String },
     DeleteMessage { channel: String, id: String },
     /// Add or remove our reaction; the gateway echoes the change back.
@@ -91,6 +97,12 @@ pub enum Event {
     AckFailed { channel: String, message: String, error: String },
     /// An older page; `done` means there is nothing earlier.
     Older { channel: String, messages: Vec<Message>, done: bool },
+    SearchResults { guild: String, request: u64, messages: Vec<Message> },
+    SearchFailed { guild: String, request: u64, error: String },
+    Pins { channel: String, request: u64, messages: Vec<Message> },
+    PinsFailed { channel: String, request: u64, error: String },
+    Around { channel: String, message: String, request: u64, messages: Vec<Message> },
+    AroundFailed { channel: String, message: String, request: u64, error: String },
     Message(Message),
     Members { guild: String, items: Vec<MemberItem> },
     FilesInspected(Vec<InspectedFile>),
@@ -301,6 +313,18 @@ async fn handle(api: Api, cmd: Cmd, out: Out) {
                 Err(e) => out.send(Event::Error(format!("Could not inspect attachments: {e}"))),
             }
         }
+        Cmd::Search { guild, query, request } => match api.search_messages(&guild, &query).await {
+            Ok(results) => out.send(Event::SearchResults { guild, request, messages: results.into_messages() }),
+            Err(e) => out.send(Event::SearchFailed { guild, request, error: e.to_string() }),
+        },
+        Cmd::Pins { channel, request } => match api.pins(&channel).await {
+            Ok(messages) => out.send(Event::Pins { channel, request, messages }),
+            Err(e) => out.send(Event::PinsFailed { channel, request, error: e.to_string() }),
+        },
+        Cmd::OpenAround { channel, message, request } => match api.messages_around(&channel, &message, 50).await {
+            Ok(messages) => out.send(Event::Around { channel, message, request, messages }),
+            Err(e) => out.send(Event::AroundFailed { channel, message, request, error: e.to_string() }),
+        },
         Cmd::EditMessage { channel, id, content } => match api.edit_message(&channel, &id, &content).await {
             Ok(m) => out.send(Event::MessageUpdate { channel, id, content: Some(m.content), edited: m.edited_timestamp }),
             Err(e) => out.send(Event::Error(format!("Edit failed: {e}"))),

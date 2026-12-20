@@ -63,6 +63,8 @@ async fn mock_http(log: Log) -> String {
                 } else {
                     lower.contains("content-type: application/json")
                 };
+                let retry_seen = log.lock().unwrap().iter()
+                    .filter(|l| l.starts_with("GET /guilds/100/messages/search?content=retry ")).count();
                 let ok = lower.contains("electron/") && lower.contains("discord/")
                     && lower.contains("x-super-properties: ") && lower.contains("priority: u=1")
                     && lower.contains("sec-fetch-mode: cors") && valid_content_type;
@@ -91,6 +93,13 @@ async fn mock_http(log: Log) -> String {
                     ("GET", "/guilds/100/emojis") => (200, json!([
                         {"id": "501", "name": "wave", "animated": false},
                         {"id": "502", "name": "party", "animated": true}])),
+                    ("GET", "/guilds/100/messages/search") if path.ends_with("content=forbidden") => (403, json!({"message": "Search is not available"})),
+                    ("GET", "/guilds/100/messages/search") if path.ends_with("content=retry") && retry_seen == 1 => (429, json!({"message": "try again", "retry_after": 0.0})),
+                    ("GET", "/guilds/100/messages/search") => (200, json!({"total_results": 2, "messages": [[msg("12", "20", "search hit")], [msg("13", "22", "another hit")]], "analytics_id": "ignored"})),
+                    ("GET", "/channels/20/pins") => (200, json!([msg("12", "20", "pinned hit")])),
+                    ("GET", "/channels/21/pins") => (200, json!([])),
+                    ("GET", "/channels/22/pins") => (403, json!({"message": "Missing permissions"})),
+                    ("GET", "/channels/20/messages") if path.contains("around=12") => (200, json!([msg("13", "20", "after target"), msg("11", "20", "before target"), msg("12", "20", "target")])),
                     ("GET", "/channels/20/messages") if path.contains("before=11") => (200, json!([msg("10", "20", "older")])),
                     // Newest first, like Discord.
                     ("GET", "/channels/20/messages") => (200, json!([msg("12", "20", "second"), msg("11", "20", "first")])),
@@ -750,4 +759,48 @@ fn guild_custom_emoji_inventory_is_mock_loaded() {
     h.cmds.send(Cmd::FetchGuildEmojis { guild: "404".into() }).unwrap();
     let failed = recv_until(&h, |e| matches!(e, Event::GuildEmojis { guild, .. } if guild == "404"));
     assert!(matches!(failed.last(), Some(Event::GuildEmojis { result: Err(_), .. })));
+}
+
+#[test]
+fn search_pins_and_jump_use_mock_rest_endpoints() {
+    let (h, http_log, _) = setup();
+    h.cmds.send(Cmd::Login("good-token".into())).unwrap();
+    recv_until(&h, |e| matches!(e, Event::Dms(_)));
+
+    h.cmds.send(Cmd::Search { guild: "100".into(), query: "release notes & café".into(), request: 7 }).unwrap();
+    let seen = recv_until(&h, |e| matches!(e, Event::SearchResults { request: 7, .. }));
+    assert!(matches!(seen.last(), Some(Event::SearchResults { guild, messages, .. })
+        if guild == "100" && messages.len() == 2 && messages[1].channel_id == "22"));
+
+    h.cmds.send(Cmd::Search { guild: "100".into(), query: "forbidden".into(), request: 8 }).unwrap();
+    let seen = recv_until(&h, |e| matches!(e, Event::SearchFailed { request: 8, .. }));
+    assert!(matches!(seen.last(), Some(Event::SearchFailed { error, .. }) if error.contains("HTTP 403")));
+
+    h.cmds.send(Cmd::Search { guild: "100".into(), query: "retry".into(), request: 12 }).unwrap();
+    assert!(matches!(recv_until(&h, |e| matches!(e, Event::SearchResults { request: 12, .. })).last(),
+        Some(Event::SearchResults { messages, .. }) if messages.len() == 2));
+
+    h.cmds.send(Cmd::Pins { channel: "20".into(), request: 9 }).unwrap();
+    let seen = recv_until(&h, |e| matches!(e, Event::Pins { request: 9, .. }));
+    assert!(matches!(seen.last(), Some(Event::Pins { channel, messages, .. })
+        if channel == "20" && messages.len() == 1 && messages[0].content == "pinned hit"));
+    h.cmds.send(Cmd::Pins { channel: "21".into(), request: 10 }).unwrap();
+    assert!(matches!(recv_until(&h, |e| matches!(e, Event::Pins { request: 10, .. })).last(),
+        Some(Event::Pins { messages, .. }) if messages.is_empty()));
+    h.cmds.send(Cmd::Pins { channel: "22".into(), request: 13 }).unwrap();
+    assert!(matches!(recv_until(&h, |e| matches!(e, Event::PinsFailed { request: 13, .. })).last(),
+        Some(Event::PinsFailed { error, .. }) if error.contains("HTTP 403")));
+
+    h.cmds.send(Cmd::OpenAround { channel: "20".into(), message: "12".into(), request: 11 }).unwrap();
+    let seen = recv_until(&h, |e| matches!(e, Event::Around { request: 11, .. }));
+    assert!(matches!(seen.last(), Some(Event::Around { messages, message, .. })
+        if message == "12" && messages.iter().map(|m| m.id.as_str()).collect::<Vec<_>>() == ["11", "12", "13"]));
+
+    let http = http_log.lock().unwrap().clone();
+    assert!(http.iter().any(|l| l.starts_with("GET /guilds/100/messages/search?content=release%20notes%20%26%20caf%C3%A9 good-token")), "{http:?}");
+    assert!(http.iter().any(|l| l.starts_with("GET /guilds/100/messages/search?content=forbidden good-token")), "{http:?}");
+    assert_eq!(http.iter().filter(|l| l.starts_with("GET /guilds/100/messages/search?content=retry good-token")).count(), 2, "a 429 is retried once: {http:?}");
+    assert!(http.iter().any(|l| l.starts_with("GET /channels/20/pins good-token")), "{http:?}");
+    assert!(http.iter().any(|l| l.starts_with("GET /channels/20/messages?around=12&limit=50 good-token")), "{http:?}");
+
 }
