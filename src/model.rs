@@ -33,8 +33,10 @@ pub struct Guild {
 
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
 pub struct Channel {
+    #[serde(default)]
     pub id: String,
     #[serde(rename = "type")]
+    #[serde(default)]
     pub kind: u8,
     #[serde(default)]
     pub name: Option<String>,
@@ -47,6 +49,30 @@ pub struct Channel {
     pub parent_id: Option<String>,
     #[serde(default)]
     pub topic: Option<String>,
+    /// The most recent message known by Discord for this channel.
+    #[serde(default)]
+    pub last_message_id: Option<String>,
+}
+
+/// A Discord per-channel read marker from READY's `read_state.entries`.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+pub struct ReadState {
+    #[serde(default, rename = "id", alias = "channel_id")]
+    pub channel_id: String,
+    /// Discord's channel read marker (not the channel object's newest message ID).
+    #[serde(default)]
+    pub last_message_id: Option<String>,
+    /// Some payloads use an explicit read/acked ID instead.
+    #[serde(default, alias = "last_acked_id")]
+    pub last_read_id: Option<String>,
+    #[serde(default, alias = "badge_count")]
+    pub mention_count: Option<u64>,
+}
+
+impl ReadState {
+    pub fn marker(&self) -> Option<&str> {
+        self.last_read_id.as_deref().or(self.last_message_id.as_deref())
+    }
 }
 
 /// A guild channel list in Discord's order: loose channels first, then each category with its
@@ -488,5 +514,18 @@ mod tests {
         .unwrap();
         assert!(c.is_dm() && c.is_textual());
         assert_eq!(c.title(), "bob");
+    }
+
+    #[test]
+    fn ready_read_state_fields_are_tolerant_and_accept_aliases() {
+        let state: ReadState = serde_json::from_str(r#"{"id":"20","last_acked_id":"100","badge_count":2,"ignored":true}"#).unwrap();
+        assert_eq!(state.channel_id, "20");
+        assert_eq!(state.marker(), Some("100"));
+        assert_eq!(state.mention_count, Some(2));
+        let partial: ReadState = serde_json::from_str(r#"{"channel_id":"21"}"#).unwrap();
+        assert_eq!(partial.marker(), None);
+        assert_eq!(partial.mention_count, None);
+        let channel: Channel = serde_json::from_str(r#"{"id":"22","type":1,"last_message_id":"101"}"#).unwrap();
+        assert_eq!(channel.last_message_id.as_deref(), Some("101"));
     }
 }

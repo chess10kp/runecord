@@ -2,7 +2,9 @@
 
 use crate::model::{Channel, Guild, Message, User};
 use serde::de::DeserializeOwned;
+use std::sync::Arc;
 use std::time::Duration;
+use tokio::sync::Mutex;
 
 pub const DEFAULT_BASE: &str = "https://discord.com/api/v9";
 
@@ -11,6 +13,8 @@ pub struct Api {
     http: reqwest::Client,
     base: String,
     token: String,
+    /// Discord's read-state acknowledgement token is scoped to this login.
+    ack_token: Arc<Mutex<Option<String>>>,
 }
 
 #[derive(Debug)]
@@ -71,7 +75,7 @@ impl Api {
             .timeout(Duration::from_secs(30))
             .build()
             .expect("static reqwest config");
-        Self { http, base: base.into(), token: token.into() }
+        Self { http, base: base.into(), token: token.into(), ack_token: Arc::new(Mutex::new(None)) }
     }
 
     pub fn token(&self) -> &str {
@@ -184,8 +188,11 @@ impl Api {
 
     pub async fn dm_channels(&self) -> Result<Vec<Channel>, ApiError> {
         let mut chans: Vec<Channel> = self.get("/users/@me/channels").await?;
-        // Most recently active first: last_message_id isn't modelled, so order by channel id.
-        chans.sort_by(|a, b| crate::model::snowflake_cmp(&b.id, &a.id));
+        // Most recently active first; missing last_message_id falls back to channel ID.
+        chans.sort_by(|a, b| match (a.last_message_id.as_deref(), b.last_message_id.as_deref()) {
+            (Some(a), Some(b)) => crate::model::snowflake_cmp(b, a),
+            _ => crate::model::snowflake_cmp(&b.id, &a.id),
+        });
         Ok(chans)
     }
 
@@ -236,5 +243,84 @@ impl Api {
     pub async fn typing(&self, channel: &str) -> Result<(), ApiError> {
         let url = format!("{}/channels/{channel}/typing", self.base);
         self.send(|| self.http.post(&url).header("content-length", "0")).await.map(|_| ())
+    }
+
+    /// Acknowledges the latest message visible in a channel. Discord's undocumented ack route
+    /// expects a token field, initially null, and can return a token for later acknowledgements.
+    pub async fn ack_message(&self, channel: &str, message: &str) -> Result<(), ApiError> {
+        let mut ack_token = self.ack_token.lock().await;
+        let url = format!("{}/channels/{channel}/messages/{message}/ack", self.base);
+        let payload = serde_json::json!({ "token": ack_token.clone() });
+        let body = self.send(|| self.http.post(&url).json(&payload)).await?;
+        if let Ok(response) = serde_json::from_str::<serde_json::Value>(&body)
+            && let Some(next) = response["token"].as_str() {
+                *ack_token = Some(next.to_owned());
+            }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::Mutex as StdMutex;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::TcpListener;
+
+    async fn ack_server(responses: Vec<(u16, &'static str)>) -> (String, Arc<StdMutex<Vec<String>>>) {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let requests = Arc::new(StdMutex::new(Vec::new()));
+        let seen = requests.clone();
+        tokio::spawn(async move {
+            for (status, body) in responses {
+                let (mut sock, _) = listener.accept().await.unwrap();
+                let mut bytes = Vec::new();
+                let mut chunk = [0u8; 2048];
+                let (header_end, body_len) = loop {
+                    let n = sock.read(&mut chunk).await.unwrap();
+                    assert!(n > 0, "client closed before sending request");
+                    bytes.extend_from_slice(&chunk[..n]);
+                    let text = String::from_utf8_lossy(&bytes);
+                    if let Some(end) = text.find("\r\n\r\n") {
+                        let headers = text[..end].to_ascii_lowercase();
+                        let length = headers.lines().find_map(|line| line.strip_prefix("content-length: "))
+                            .and_then(|n| n.parse::<usize>().ok()).unwrap_or(0);
+                        if bytes.len() >= end + 4 + length { break (end, length); }
+                    }
+                };
+                let request = String::from_utf8_lossy(&bytes).to_string();
+                let first = request.lines().next().unwrap_or("");
+                let body_start = header_end + 4;
+                let req_body = &request[body_start..body_start + body_len];
+                seen.lock().unwrap().push(format!("{first}\n{req_body}"));
+                let phrase = match status { 204 => "No Content", 429 => "Too Many Requests", _ => "Forbidden" };
+                let response = format!("HTTP/1.1 {status} {phrase}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
+                sock.write_all(response.as_bytes()).await.unwrap();
+            }
+        });
+        (format!("http://{addr}"), requests)
+    }
+
+    #[tokio::test]
+    async fn ack_sends_path_and_reuses_returned_token() {
+        let (base, requests) = ack_server(vec![(200, r#"{"token":"next"}"#), (204, "")]).await;
+        let api = Api::new(base, "mock-auth");
+        api.ack_message("20", "105").await.unwrap();
+        api.ack_message("20", "106").await.unwrap();
+        let requests = requests.lock().unwrap().clone();
+        assert!(requests[0].starts_with("POST /channels/20/messages/105/ack HTTP/1.1"));
+        assert!(requests[0].contains(r#"{"token":null}"#));
+        assert!(requests[1].starts_with("POST /channels/20/messages/106/ack HTTP/1.1"));
+        assert!(requests[1].contains(r#"{"token":"next"}"#));
+    }
+
+    #[tokio::test]
+    async fn ack_retries_rate_limit_and_reports_failure() {
+        let (base, requests) = ack_server(vec![(429, r#"{"retry_after":0}"#), (204, "")]).await;
+        Api::new(base, "mock-auth").ack_message("20", "105").await.unwrap();
+        assert_eq!(requests.lock().unwrap().len(), 2);
+        let (base, _) = ack_server(vec![(403, r#"{"message":"denied"}"#)]).await;
+        assert!(matches!(Api::new(base, "mock-auth").ack_message("20", "105").await, Err(ApiError::Http(403, _))));
     }
 }
