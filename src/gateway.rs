@@ -1,6 +1,6 @@
 //! Gateway connection: hello, heartbeat, identify/resume, dispatch, reconnect with backoff.
 
-use crate::model::{MemberItem, Message, apply_member_ops};
+use crate::model::{Channel, MemberItem, Message, apply_member_ops};
 use std::collections::HashMap;
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{Value, json};
@@ -64,6 +64,10 @@ pub enum GatewayEvent {
     Reaction { channel: String, message: String, emoji: crate::model::Emoji, user: String, add: bool },
     Typing { channel: String, user: String, name: Option<String> },
     Members { guild: String, items: Vec<MemberItem> },
+    ThreadCreate(Channel),
+    ThreadUpdate(Channel),
+    ThreadDelete { id: String, parent: Option<String> },
+    ThreadListSync { guild: String, channel_ids: Option<Vec<String>>, threads: Vec<Channel> },
     /// The token was rejected (close 4004).
     AuthFailed,
 }
@@ -87,6 +91,33 @@ fn subscribe_payload(guild: &str, channel: &str) -> Value {
             "channels": { channel: [[0, 99]] },
         }
     })
+}
+
+/// Decode thread lifecycle dispatches independently so their defensive parsing is unit-testable.
+fn parse_thread_dispatch(kind: &str, d: &Value) -> Option<GatewayEvent> {
+    match kind {
+        "THREAD_CREATE" | "THREAD_UPDATE" => {
+            let thread = serde_json::from_value::<Channel>(d.clone()).ok()?;
+            if !thread.is_thread() { return None; }
+            if kind == "THREAD_CREATE" { Some(GatewayEvent::ThreadCreate(thread)) } else { Some(GatewayEvent::ThreadUpdate(thread)) }
+        }
+        "THREAD_DELETE" => Some(GatewayEvent::ThreadDelete {
+            id: d["id"].as_str()?.to_owned(),
+            parent: d["parent_id"].as_str().map(str::to_owned),
+        }),
+        "THREAD_LIST_SYNC" => {
+            let guild = d["guild_id"].as_str()?.to_owned();
+            let channel_ids = d.get("channel_ids").and_then(Value::as_array).map(|ids| {
+                ids.iter().filter_map(Value::as_str).map(str::to_owned).collect()
+            });
+            let threads = d["threads"].as_array().into_iter().flatten()
+                .filter_map(|v| serde_json::from_value::<Channel>(v.clone()).ok())
+                .filter(Channel::is_thread)
+                .collect();
+            Some(GatewayEvent::ThreadListSync { guild, channel_ids, threads })
+        }
+        _ => None,
+    }
 }
 
 /// Resume state kept across reconnects.
@@ -349,6 +380,11 @@ async fn connect_once(
                                 let _ = events.send(GatewayEvent::MessageCreate(m));
                             }
                         }
+                        Some(kind @ ("THREAD_CREATE" | "THREAD_UPDATE" | "THREAD_DELETE" | "THREAD_LIST_SYNC")) => {
+                            if let Some(event) = parse_thread_dispatch(kind, &v["d"]) {
+                                let _ = events.send(event);
+                            }
+                        }
                         _ => {}
                     },
                     _ => {}
@@ -400,5 +436,26 @@ mod tests {
         assert_eq!(v["d"]["properties"]["is_fast_connect"], true);
         assert_eq!(v["d"]["client_state"]["guild_versions"], json!({}));
         assert_eq!(v["d"]["compress"], false);
+    }
+
+    #[test]
+    fn parses_thread_lifecycle_dispatches_and_optional_fields() {
+        let thread = json!({
+            "id": "31", "type": 11, "name": "Post title", "parent_id": "30",
+            "owner_id": "9", "thread_metadata": {"archived": false, "locked": true}
+        });
+        assert!(matches!(parse_thread_dispatch("THREAD_CREATE", &thread), Some(GatewayEvent::ThreadCreate(c)) if c.id == "31" && c.parent_id.as_deref() == Some("30") && c.thread_metadata.as_ref().is_some_and(|m| m.locked)));
+        assert!(matches!(parse_thread_dispatch("THREAD_UPDATE", &thread), Some(GatewayEvent::ThreadUpdate(c)) if c.title() == "Post title"));
+        assert_eq!(parse_thread_dispatch("THREAD_DELETE", &json!({"id": "31", "parent_id": "30"})),
+            Some(GatewayEvent::ThreadDelete { id: "31".into(), parent: Some("30".into()) }));
+        assert_eq!(parse_thread_dispatch("THREAD_DELETE", &json!({"id": "31"})),
+            Some(GatewayEvent::ThreadDelete { id: "31".into(), parent: None }));
+        assert!(matches!(parse_thread_dispatch("THREAD_LIST_SYNC", &json!({
+            "guild_id": "100", "channel_ids": ["30"], "threads": [thread], "members": []
+        })), Some(GatewayEvent::ThreadListSync { guild, channel_ids: Some(ids), threads }) if guild == "100" && ids == ["30"] && threads.len() == 1));
+        assert!(matches!(parse_thread_dispatch("THREAD_LIST_SYNC", &json!({"guild_id":"100","threads":[]})),
+            Some(GatewayEvent::ThreadListSync { channel_ids: None, threads, .. }) if threads.is_empty()));
+        assert!(parse_thread_dispatch("THREAD_CREATE", &json!({"id":"31","type":0})).is_none());
+        assert!(parse_thread_dispatch("THREAD_DELETE", &json!({})).is_none());
     }
 }

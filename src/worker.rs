@@ -19,6 +19,7 @@ pub enum Cmd {
     Mfa { kind: String, ticket: String, code: String },
     SendSms { ticket: String },
     OpenGuild(String),
+    OpenForum(String),
     OpenChannel(String),
     /// Watch a guild's member list (via one of its channels).
     Members { guild: String, channel: String },
@@ -47,6 +48,8 @@ pub enum Event {
     Guilds(Vec<Guild>),
     Dms(Vec<Channel>),
     GuildChannels { guild: String, channels: Vec<Channel> },
+    ForumThreads { forum: String, threads: Vec<Channel> },
+    ForumThreadsFailed { forum: String, error: String },
     History { channel: String, messages: Vec<Message> },
     /// An older page; `done` means there is nothing earlier.
     Older { channel: String, messages: Vec<Message>, done: bool },
@@ -57,6 +60,10 @@ pub enum Event {
     MessageUpdate { channel: String, id: String, content: Option<String>, edited: Option<String> },
     MessageDelete { channel: String, id: String },
     Reaction { channel: String, message: String, emoji: crate::model::Emoji, user: String, add: bool },
+    ThreadCreate(Channel),
+    ThreadUpdate(Channel),
+    ThreadDelete { id: String, parent: Option<String> },
+    ThreadListSync { guild: String, channel_ids: Option<Vec<String>>, threads: Vec<Channel> },
     Typing { channel: String, user: String, name: Option<String> },
     Online(bool),
     /// Raw bytes of an image, or None when it could not be fetched.
@@ -204,6 +211,10 @@ async fn login(api: Api, gateway_url: String, out: Out, gw_cmds: tokio::sync::mp
                 GatewayEvent::Typing { channel, user, name } => fwd.send(Event::Typing { channel, user, name }),
                 GatewayEvent::Reaction { channel, message, emoji, user, add } => fwd.send(Event::Reaction { channel, message, emoji, user, add }),
                 GatewayEvent::Members { guild, items } => fwd.send(Event::Members { guild, items }),
+                GatewayEvent::ThreadCreate(thread) => fwd.send(Event::ThreadCreate(thread)),
+                GatewayEvent::ThreadUpdate(thread) => fwd.send(Event::ThreadUpdate(thread)),
+                GatewayEvent::ThreadDelete { id, parent } => fwd.send(Event::ThreadDelete { id, parent }),
+                GatewayEvent::ThreadListSync { guild, channel_ids, threads } => fwd.send(Event::ThreadListSync { guild, channel_ids, threads }),
                 GatewayEvent::AuthFailed => fwd.send(Event::LoggedOut),
             }
         }
@@ -225,6 +236,10 @@ async fn handle(api: Api, cmd: Cmd, out: Out) {
         Cmd::OpenGuild(guild) => match api.guild_channels(&guild).await {
             Ok(channels) => out.send(Event::GuildChannels { guild, channels }),
             Err(e) => report(&out, e),
+        },
+        Cmd::OpenForum(forum) => match api.active_threads(&forum).await {
+            Ok(threads) => out.send(Event::ForumThreads { forum, threads }),
+            Err(e) => out.send(Event::ForumThreadsFailed { forum, error: e.to_string() }),
         },
         Cmd::OpenChannel(channel) => match api.messages(&channel, 50).await {
             Ok(messages) => out.send(Event::History { channel, messages }),
