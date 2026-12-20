@@ -2,8 +2,8 @@
 //! out; every event wakes the UI so an idle window draws nothing.
 
 use crate::api::{Api, ApiError, LoginStep};
-use crate::gateway::{self, GatewayEvent};
-use crate::model::{Channel, Guild, Message, User};
+use crate::gateway::{self, GatewayEvent, GwCmd};
+use crate::model::{Channel, Guild, MemberItem, Message, User};
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
@@ -20,6 +20,8 @@ pub enum Cmd {
     SendSms { ticket: String },
     OpenGuild(String),
     OpenChannel(String),
+    /// Watch a guild's member list (via one of its channels).
+    Members { guild: String, channel: String },
     /// Fetch a page of messages older than `before`.
     LoadOlder { channel: String, before: String },
     Send { channel: String, content: String, nonce: String },
@@ -41,6 +43,7 @@ pub enum Event {
     /// An older page; `done` means there is nothing earlier.
     Older { channel: String, messages: Vec<Message>, done: bool },
     Message(Message),
+    Members { guild: String, items: Vec<MemberItem> },
     SendFailed { nonce: String, error: String },
     Sent { nonce: String, message: Message },
     Online(bool),
@@ -95,12 +98,15 @@ pub fn start(wake: Waker, api_base: String, gateway_url: String) -> Handle {
                     }
                 });
                 let mut api: Option<Api> = None;
+                let mut gw: Option<tokio::sync::mpsc::UnboundedSender<GwCmd>> = None;
                 while let Some(cmd) = cmd_rx.recv().await {
                     match cmd {
                         Cmd::Login(token) => {
                             let a = Api::new(api_base.clone(), token.trim());
                             api = Some(a.clone());
-                            tokio::spawn(login(a, gateway_url.clone(), out.clone()));
+                            let (gw_tx, gw_rx) = unbounded_channel();
+                            gw = Some(gw_tx);
+                            tokio::spawn(login(a, gateway_url.clone(), out.clone(), gw_rx));
                         }
                         Cmd::PasswordLogin { email, password } => {
                             let (a, out, back) = (Api::new(api_base.clone(), ""), out.clone(), self_tx.clone());
@@ -136,6 +142,11 @@ pub fn start(wake: Waker, api_base: String, gateway_url: String) -> Handle {
                                 }
                             });
                         }
+                        Cmd::Members { guild, channel } => {
+                            if let Some(g) = &gw {
+                                let _ = g.send(GwCmd::SubscribeMembers { guild, channel });
+                            }
+                        }
                         other => {
                             let Some(a) = api.clone() else { continue };
                             tokio::spawn(handle(a, other, out.clone()));
@@ -152,7 +163,7 @@ fn report(out: &Out, e: ApiError) {
     out.send(Event::Error(e.to_string()));
 }
 
-async fn login(api: Api, gateway_url: String, out: Out) {
+async fn login(api: Api, gateway_url: String, out: Out, gw_cmds: tokio::sync::mpsc::UnboundedReceiver<GwCmd>) {
     let user = match api.me().await {
         Ok(u) => u,
         Err(ApiError::Unauthorized) => return out.send(Event::LoginFailed("Discord rejected that token.".into())),
@@ -161,7 +172,7 @@ async fn login(api: Api, gateway_url: String, out: Out) {
     out.send(Event::LoggedIn { user, token: api.token().to_owned() });
 
     let (gw_tx, mut gw_rx) = unbounded_channel();
-    tokio::spawn(gateway::run(api.token().to_owned(), gateway_url, gw_tx));
+    tokio::spawn(gateway::run(api.token().to_owned(), gateway_url, gw_tx, gw_cmds));
     let fwd = out.clone();
     tokio::spawn(async move {
         while let Some(ev) = gw_rx.recv().await {
@@ -174,6 +185,7 @@ async fn login(api: Api, gateway_url: String, out: Out) {
                     fwd.send(Event::Online(false))
                 }
                 GatewayEvent::MessageCreate(m) => fwd.send(Event::Message(m)),
+                GatewayEvent::Members { guild, items } => fwd.send(Event::Members { guild, items }),
                 GatewayEvent::AuthFailed => fwd.send(Event::LoggedOut),
             }
         }
@@ -191,7 +203,7 @@ async fn login(api: Api, gateway_url: String, out: Out) {
 
 async fn handle(api: Api, cmd: Cmd, out: Out) {
     match cmd {
-        Cmd::Login(_) | Cmd::PasswordLogin { .. } | Cmd::Mfa { .. } | Cmd::SendSms { .. } => {}
+        Cmd::Login(_) | Cmd::Members { .. } | Cmd::PasswordLogin { .. } | Cmd::Mfa { .. } | Cmd::SendSms { .. } => {}
         Cmd::OpenGuild(guild) => match api.guild_channels(&guild).await {
             Ok(channels) => out.send(Event::GuildChannels { guild, channels }),
             Err(e) => report(&out, e),

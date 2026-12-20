@@ -1,11 +1,11 @@
 //! User configuration: `~/.config/runecord/config.toml` (override with `RUNECORD_CONFIG`).
 //! It is created with documented defaults on first run and reloaded live when the file changes.
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 use std::sync::{Arc, OnceLock, RwLock};
 
-#[derive(Deserialize, Clone, Copy, Debug, PartialEq, Default)]
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Default)]
 #[serde(rename_all = "lowercase")]
 pub enum Mode {
     /// Follow the system light/dark setting.
@@ -16,29 +16,46 @@ pub enum Mode {
 }
 
 /// Optional `#rrggbb` overrides for one theme.
-#[derive(Deserialize, Clone, Debug, Default)]
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
 #[serde(default, deny_unknown_fields)]
 pub struct Colors {
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub rail: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub sidebar: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub chat: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub panel: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub input: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub composer: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub hover: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub selected: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub text: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub body: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub muted: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub edge: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub accent: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub accent_hover: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub online: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub danger: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub link: Option<String>,
 }
 
-#[derive(Deserialize, Clone, Debug)]
+#[derive(Serialize, Deserialize, Clone, Debug)]
 #[serde(default, deny_unknown_fields)]
 pub struct Config {
     pub theme: Mode,
@@ -55,6 +72,8 @@ pub struct Config {
     pub message_spacing: f32,
     /// Hide avatars and tighten messages.
     pub compact: bool,
+    /// Show the online members panel on the right.
+    pub show_members: bool,
     pub dark: Colors,
     pub light: Colors,
 }
@@ -71,6 +90,7 @@ impl Default for Config {
             radius: 4.0,
             message_spacing: 16.0,
             compact: false,
+            show_members: true,
             dark: Colors::default(),
             light: Colors::default(),
         }
@@ -105,6 +125,7 @@ sidebar_width = 240     # channel list
 radius = 4              # corners of inputs, buttons, rows
 message_spacing = 16    # gap between groups of messages
 compact = false         # true: no avatars, tighter messages
+show_members = true     # online members panel on the right
 
 # Colour overrides, as "#rrggbb". Uncomment any to change it.
 [dark]
@@ -183,6 +204,21 @@ pub fn init() -> Result<(), String> {
     reload()
 }
 
+/// Applies `f` to the current config, clamps, stores and writes it to disk.
+/// Writing re-serialises the file, so hand-written comments are not kept.
+pub fn update(f: impl FnOnce(&mut Config)) -> Result<(), String> {
+    let mut next = (*get()).clone();
+    f(&mut next);
+    let next = next.clamped();
+    let text = toml::to_string_pretty(&next).map_err(|e| e.to_string())?;
+    set(next);
+    let p = path();
+    if let Some(dir) = p.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    std::fs::write(&p, text).map_err(|e| format!("could not save config: {e}"))
+}
+
 pub fn mtime() -> Option<std::time::SystemTime> {
     std::fs::metadata(path()).and_then(|m| m.modified()).ok()
 }
@@ -190,6 +226,17 @@ pub fn mtime() -> Option<std::time::SystemTime> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn config_round_trips_through_toml() {
+        let mut c = Config { compact: true, scale: 1.25, ..Config::default() };
+        c.dark.accent = Some("#ff0000".into());
+        let text = toml::to_string_pretty(&c).unwrap();
+        let back = parse(&text).unwrap();
+        assert!(back.compact && back.scale == 1.25 && back.show_members);
+        assert_eq!(back.dark.accent.as_deref(), Some("#ff0000"));
+        assert!(back.light.accent.is_none());
+    }
 
     #[test]
     fn default_file_parses_to_defaults() {

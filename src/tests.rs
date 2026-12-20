@@ -347,3 +347,60 @@ fn load_older_fetches_the_page_before_a_message() {
     }
     panic!("no Older event");
 }
+
+/// A gateway that answers an op-14 member subscription with a SYNC list.
+#[test]
+fn member_list_subscription_round_trip() {
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let log: Log = Arc::default();
+    let base = rt.block_on(mock_http(log.clone()));
+    let seen: Log = Arc::default();
+    let seen2 = seen.clone();
+    let gw_url = rt.block_on(async move {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            let (sock, _) = listener.accept().await.unwrap();
+            let mut ws = tokio_tungstenite::accept_async(sock).await.unwrap();
+            let mut comp = Compress::new(Compression::default(), true);
+            zsend(&mut ws, &mut comp, json!({"op": 10, "d": {"heartbeat_interval": 60000}})).await;
+            let _identify = ws.next().await;
+            zsend(&mut ws, &mut comp, json!({"op": 0, "t": "READY", "s": 1, "d": {"session_id": "s", "resume_gateway_url": format!("ws://127.0.0.1:{port}")}})).await;
+            while let Some(Ok(frame)) = ws.next().await {
+                let Ws::Text(txt) = frame else { continue };
+                let v: Value = serde_json::from_str(txt.as_str()).unwrap();
+                if v["op"] == 14 {
+                    seen2.lock().unwrap().push(v["d"].to_string());
+                    let sync = json!({"op": 0, "t": "GUILD_MEMBER_LIST_UPDATE", "s": 2, "d": {"guild_id": "100", "ops": [
+                        {"op": "SYNC", "range": [0, 99], "items": [
+                            {"group": {"id": "online", "count": 1}},
+                            {"member": {"user": {"id": "2", "username": "bob"}, "presence": {"status": "online"}}}]}]}});
+                    zsend(&mut ws, &mut comp, sync).await;
+                }
+            }
+        });
+        format!("ws://127.0.0.1:{port}/?v=9&encoding=json&compress=zlib-stream")
+    });
+    let h = worker::start(Arc::new(|| {}), base, gw_url);
+    h.cmds.send(Cmd::Login("good-token".into())).unwrap();
+    // Wait for the gateway to be ready, then subscribe.
+    let end = std::time::Instant::now() + Duration::from_secs(5);
+    let mut subscribed = false;
+    while std::time::Instant::now() < end {
+        match h.events.recv_timeout(Duration::from_millis(100)) {
+            Ok(Event::Online(true)) if !subscribed => {
+                h.cmds.send(Cmd::Members { guild: "100".into(), channel: "20".into() }).unwrap();
+                subscribed = true;
+            }
+            Ok(Event::Members { guild, items }) => {
+                assert_eq!(guild, "100");
+                assert_eq!(items.len(), 2);
+                let sent = seen.lock().unwrap().clone();
+                assert!(sent[0].contains("\"guild_id\":\"100\"") && sent[0].contains("\"20\":[[0,99]]"), "{sent:?}");
+                return;
+            }
+            _ => {}
+        }
+    }
+    panic!("no member list");
+}

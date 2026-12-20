@@ -1,10 +1,11 @@
 //! Gateway connection: hello, heartbeat, identify/resume, dispatch, reconnect with backoff.
 
-use crate::model::Message;
+use crate::model::{MemberItem, Message, apply_member_ops};
+use std::collections::HashMap;
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{Value, json};
 use std::time::Duration;
-use tokio::sync::mpsc::UnboundedSender;
+use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
 use tokio_tungstenite::tungstenite::Message as Ws;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 
@@ -57,8 +58,30 @@ pub enum GatewayEvent {
     Connected,
     Disconnected(String),
     MessageCreate(Message),
+    Members { guild: String, items: Vec<MemberItem> },
     /// The token was rejected (close 4004).
     AuthFailed,
+}
+
+/// Requests from the UI to the live connection.
+#[derive(Debug, Clone, PartialEq)]
+pub enum GwCmd {
+    /// Ask for the member list of a guild, as seen from one of its channels.
+    SubscribeMembers { guild: String, channel: String },
+}
+
+fn subscribe_payload(guild: &str, channel: &str) -> Value {
+    json!({
+        "op": 14,
+        "d": {
+            "guild_id": guild,
+            "typing": true,
+            "threads": true,
+            "activities": true,
+            "members": [],
+            "channels": { channel: [[0, 99]] },
+        }
+    })
 }
 
 /// Resume state kept across reconnects.
@@ -75,20 +98,29 @@ enum Exit {
     /// Reconnect with a fresh identify.
     Fresh(String),
     AuthFailed,
+    /// The UI dropped its command channel (re-login): this connection is obsolete.
+    Stop,
 }
 
-pub async fn run(token: String, url: String, events: UnboundedSender<GatewayEvent>) {
+pub async fn run(
+    token: String,
+    url: String,
+    events: UnboundedSender<GatewayEvent>,
+    mut cmds: UnboundedReceiver<GwCmd>,
+) {
     let mut session = Session::default();
+    let mut wanted: Option<(String, String)> = None;
     let mut first_connect = true;
     let mut backoff = Duration::from_secs(1);
     loop {
         let target = session.resume_url.clone().unwrap_or_else(|| url.clone());
         let first = std::mem::replace(&mut first_connect, false);
-        match connect_once(&token, &target, first, &mut session, &events, &mut backoff).await {
+        match connect_once(&token, &target, first, &mut session, &events, &mut backoff, &mut cmds, &mut wanted).await {
             Exit::AuthFailed => {
                 let _ = events.send(GatewayEvent::AuthFailed);
                 return;
             }
+            Exit::Stop => return,
             Exit::Fresh(why) => {
                 session = Session::default();
                 let _ = events.send(GatewayEvent::Disconnected(why));
@@ -126,6 +158,8 @@ async fn connect_once(
     session: &mut Session,
     events: &UnboundedSender<GatewayEvent>,
     backoff: &mut Duration,
+    cmds: &mut UnboundedReceiver<GwCmd>,
+    wanted: &mut Option<(String, String)>,
 ) -> Exit {
     let mut request = match url.into_client_request() {
         Ok(r) => r,
@@ -141,6 +175,8 @@ async fn connect_once(
     let mut inflater = Inflater::new();
     let mut interval: Option<tokio::time::Interval> = None;
     let mut acked = true;
+    let mut ready = false;
+    let mut lists: HashMap<String, Vec<MemberItem>> = HashMap::new();
 
     loop {
         let tick = async {
@@ -152,6 +188,16 @@ async fn connect_once(
             }
         };
         tokio::select! {
+            cmd = cmds.recv() => {
+                let Some(GwCmd::SubscribeMembers { guild, channel }) = cmd else { return Exit::Stop };
+                *wanted = Some((guild.clone(), channel.clone()));
+                if ready {
+                    lists.remove(&guild);
+                    if ws.send(Ws::text(subscribe_payload(&guild, &channel).to_string())).await.is_err() {
+                        return Exit::Resume("send failed".into());
+                    }
+                }
+            }
             _ = tick => {
                 if !acked {
                     // Zombie connection: no ack since the last heartbeat.
@@ -229,10 +275,26 @@ async fn connect_once(
                                 .map(|u| format!("{u}/?v=9&encoding=json&compress=zlib-stream"));
                             *backoff = Duration::from_secs(1);
                             let _ = events.send(GatewayEvent::Connected);
+                            ready = true;
+                            if let Some((guild, channel)) = wanted.clone()
+                                && ws.send(Ws::text(subscribe_payload(&guild, &channel).to_string())).await.is_err()
+                            {
+                                return Exit::Resume("send failed".into());
+                            }
                         }
                         Some("RESUMED") => {
                             *backoff = Duration::from_secs(1);
+                            ready = true;
                             let _ = events.send(GatewayEvent::Connected);
+                        }
+                        Some("GUILD_MEMBER_LIST_UPDATE") => {
+                            if let Some(guild) = v["d"]["guild_id"].as_str() {
+                                let list = lists.entry(guild.to_owned()).or_default();
+                                if let Some(ops) = v["d"]["ops"].as_array() {
+                                    apply_member_ops(list, ops);
+                                }
+                                let _ = events.send(GatewayEvent::Members { guild: guild.to_owned(), items: list.clone() });
+                            }
                         }
                         Some("MESSAGE_CREATE") => {
                             if let Ok(m) = serde_json::from_value::<Message>(v["d"].clone()) {

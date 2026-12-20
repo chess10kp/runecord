@@ -1,7 +1,8 @@
 //! UI state, event reduction and the Rune view.
 
 use crate::auth;
-use crate::model::{Channel, Guild, Message, User, snowflake_cmp};
+use crate::config::{Config, Mode};
+use crate::model::{Channel, Guild, MemberItem, Message, User, snowflake_cmp};
 use crate::worker::{self, Cmd, Event, Handle};
 use rune::TextStyle;
 use rune::{AppSpec, Color, Cx, El, ScrollSpec, SecretInput, TextEdit, Tx, col, el, row, secret_input, text, text_input};
@@ -15,6 +16,7 @@ pub enum Screen {
     #[default]
     Login,
     Main,
+    Settings,
 }
 
 #[derive(Default, PartialEq, Debug, Clone, Copy)]
@@ -55,6 +57,7 @@ pub struct State {
     pub draft: TextEdit,
     /// Channels that got a live message while not open.
     pub unread: HashSet<String>,
+    pub members: HashMap<String, Vec<MemberItem>>,
     /// Channels whose full history is loaded.
     pub exhausted: HashSet<String>,
     pub loading_older: bool,
@@ -160,6 +163,11 @@ impl State {
     pub fn open_channel(&mut self, id: &str, tx: &mut Tx) {
         self.unread.remove(id);
         self.channel = Some(id.to_owned());
+        if let Some(g) = self.guild.clone()
+            && g != DMS
+        {
+            self.cmd(Cmd::Members { guild: g, channel: id.to_owned() });
+        }
         self.cmd(Cmd::OpenChannel(id.to_owned()));
         tx.scroll_to_bottom("messages");
     }
@@ -264,6 +272,9 @@ impl State {
                 for m in messages {
                     self.insert_message(m);
                 }
+            }
+            Event::Members { guild, items } => {
+                self.members.insert(guild, items);
             }
             Event::Message(m) => {
                 self.mark_unread(&m);
@@ -634,8 +645,8 @@ fn sidebar_view(s: &State, p: &Pal) -> El {
             .child(text(me).font(style(14.0, 600.0)).color(p.text))
             .child(row().gap(sc(6.0)).center_y().child(status_dot(s.online, p))
                 .child(text(if s.online { "Online" } else { "Connecting…" }).font(style(12.0, 400.0)).color(p.muted))))
-        .child(el().key("logout").role("button").label("Log out").h(sc(30.0)).px(sc(10.0)).center().radius(sc(4.0)).hover(p.hover)
-            .child(text("Log out").font(style(13.0, 500.0)).color(p.muted)).on_press(|s: &mut State| s.logout()));
+        .child(el().key("settings").role("button").label("Settings").h(sc(30.0)).px(sc(10.0)).center().radius(sc(4.0)).hover(p.hover)
+            .child(text("Settings").font(style(13.0, 500.0)).color(p.muted)).on_press(|s: &mut State| s.screen = Screen::Settings));
     col().w(sc(crate::config::get().sidebar_width)).h_full().fill(p.side)
         .child(row().w_full().h(sc(48.0)).px(sc(16.0)).center_y().child(text(heading).font(style(16.0, 700.0)).color(p.text)))
         .child(divider(p.edge))
@@ -702,6 +713,9 @@ fn main_view(s: &State, dark: bool) -> El {
     }
     head = head
         .child(text(title.clone().unwrap_or_else(|| "runecord".into())).font(style(16.0, 700.0)).color(p.text).grow(1.0))
+        .child(el().key("members-toggle").role("button").label("Toggle members").h(sc(28.0)).px(sc(10.0)).center().radius(sc(4.0)).hover(p.hover)
+            .child(text("Members").font(style(13.0, 600.0)).color(p.muted))
+            .on_press(|s: &mut State| tweak(s, |c| c.show_members = !c.show_members)))
         .child(row().gap(sc(6.0)).center_y().child(status_dot(s.online, &p))
             .child(text(if s.online { "Online" } else { "Offline" }).font(style(13.0, 500.0)).color(p.muted)));
 
@@ -742,6 +756,7 @@ fn main_view(s: &State, dark: bool) -> El {
 
     row().w_full().h_full().fill(p.chat)
         .child(rail_view(s, &p)).child(sidebar_view(s, &p)).child(divider_v(p.edge)).child(main)
+        .children(members_view(s, &p).map(|m| [divider_v(p.edge), m]).into_iter().flatten())
 }
 
 pub fn view(s: &State, cx: &mut Cx<State>) -> El {
@@ -753,7 +768,152 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     match s.screen {
         Screen::Login => login_view(s, dark),
         Screen::Main => main_view(s, dark),
+        Screen::Settings => settings_view(s, dark),
     }
+}
+
+
+fn status_color(status: &str, p: &Pal) -> Color {
+    match status {
+        "online" => p.green,
+        "idle" => c("#f0b232"),
+        "dnd" => c("#f23f42"),
+        _ => p.muted,
+    }
+}
+
+/// The online-members panel: group headers and members, stopping at the offline group.
+fn members_view(s: &State, p: &Pal) -> Option<El> {
+    let guild = s.guild.as_deref().filter(|g| *g != DMS)?;
+    if !crate::config::get().show_members {
+        return None;
+    }
+    let mut list = col().w_full().padding(sc(8.0)).gap(sc(2.0));
+    match s.members.get(guild) {
+        None => list = list.child(text("Loading members…").font(style(13.0, 500.0)).color(p.muted).padding(sc(8.0))),
+        Some(items) => {
+            for item in items {
+                match item {
+                    MemberItem::Group { id, .. } if id == "offline" => break,
+                    MemberItem::Group { id, count } => {
+                        let name = if id == "online" { "ONLINE".to_owned() } else { "MEMBERS".to_owned() };
+                        list = list.child(text(format!("{name} — {count}")).font(style(12.0, 700.0)).color(p.muted).padding(sc(8.0)));
+                    }
+                    MemberItem::Member { user, status } => {
+                        list = list.child(
+                            row().key(format!("member-{}", user.id)).w_full().h(sc(42.0)).px(sc(8.0)).gap(sc(10.0)).center_y().radius(sc(4.0)).hover(p.hover)
+                                .child(avatar(user.display(), &user.id, 32.0, p))
+                                .child(text(user.display().to_owned()).font(style(15.0, 500.0)).color(p.muted).grow(1.0))
+                                .child(el().size(sc(8.0), sc(8.0)).radius(sc(4.0)).fill(status_color(status, p))),
+                        );
+                    }
+                }
+            }
+        }
+    }
+    Some(col().w(sc(240.0)).h_full().fill(p.side)
+        .child(row().w_full().h(sc(48.0)).px(sc(16.0)).center_y().child(text("Members").font(style(16.0, 700.0)).color(p.text)))
+        .child(divider(p.edge))
+        .child(col().w_full().grow(1.0).shrink().scroll(ScrollSpec::default()).child(list)))
+}
+
+fn tweak(s: &mut State, f: impl FnOnce(&mut Config)) {
+    if let Err(e) = crate::config::update(f) {
+        s.notice = Some(e);
+    }
+}
+
+fn darken(hex: &str) -> String {
+    let n = u32::from_str_radix(hex.trim_start_matches('#'), 16).unwrap_or(0x5865f2);
+    let f = |v: u32| (v as f32 * 0.8) as u32;
+    format!("#{:02x}{:02x}{:02x}", f((n >> 16) & 255), f((n >> 8) & 255), f(n & 255))
+}
+
+fn segment(key: &str, label: &str, on: bool, p: &Pal, press: impl Fn(&mut State) + 'static) -> El {
+    el().key(key.to_owned()).role("button").h(sc(32.0)).px(sc(14.0)).center().radius(sc(4.0))
+        .fill(if on { p.blurple } else { p.input }).hover(if on { p.blurple_hover } else { p.hover })
+        .child(text(label.to_owned()).font(style(14.0, 600.0)).color(if on { Color::WHITE } else { p.muted }))
+        .on_press(press)
+}
+
+fn stepper(key: &str, value: String, p: &Pal, minus: impl Fn(&mut State) + 'static, plus: impl Fn(&mut State) + 'static) -> El {
+    row().gap(sc(8.0)).center_y()
+        .child(segment(&format!("{key}-minus"), "−", false, p, minus))
+        .child(el().w(sc(56.0)).center().child(text(value).font(style(15.0, 600.0)).color(p.text)))
+        .child(segment(&format!("{key}-plus"), "+", false, p, plus))
+}
+
+fn setting_row(label: &str, hint: &str, p: &Pal, control: El) -> El {
+    row().w_full().py(sc(12.0)).gap(sc(16.0)).center_y()
+        .child(col().grow(1.0).gap(sc(2.0))
+            .child(text(label.to_owned()).font(style(16.0, 600.0)).color(p.text))
+            .child(text(hint.to_owned()).font(style(13.0, 400.0)).color(p.muted)))
+        .child(control)
+}
+
+fn settings_view(s: &State, dark: bool) -> El {
+    let p = pal(dark);
+    let cfg = crate::config::get();
+    let mode = |key: &str, label: &str, m: Mode| {
+        segment(key, label, cfg.theme == m, &p, move |s: &mut State| tweak(s, |c| c.theme = m))
+    };
+    let swatches = ["#5865f2", "#3ba55d", "#eb459e", "#faa61a", "#ed4245", "#00a8fc"];
+    let mut accents = row().gap(sc(8.0)).center_y();
+    for (i, hex) in swatches.iter().enumerate() {
+        let hex = hex.to_string();
+        let chosen = cfg.dark.accent.as_deref().unwrap_or("#5865f2") == hex;
+        accents = accents.child(
+            el().key(format!("accent-{i}")).role("button").label(format!("Accent {hex}")).size(sc(28.0), sc(28.0)).radius(sc(14.0))
+                .fill(c(&hex)).border(if chosen { 3.0 } else { 0.0 }, p.text)
+                .on_press(move |s: &mut State| {
+                    let h = hex.clone();
+                    tweak(s, move |c| {
+                        for t in [&mut c.dark, &mut c.light] {
+                            t.accent = Some(h.clone());
+                            t.accent_hover = Some(darken(&h));
+                        }
+                    })
+                }),
+        );
+    }
+    let toggle = |key: &str, on: bool, f: fn(&mut Config)| {
+        segment(key, if on { "On" } else { "Off" }, on, &p, move |s: &mut State| tweak(s, f))
+    };
+    let me = s.me.as_ref().map(|u| u.display().to_owned()).unwrap_or_default();
+    let body = col().w_full().gap(sc(4.0))
+        .child(text("Appearance").font(style(12.0, 700.0)).color(p.muted).padding(sc(4.0)))
+        .child(setting_row("Theme", "Follow the system or force one.", &p,
+            row().gap(sc(6.0)).child(mode("theme-auto", "Auto", Mode::Auto)).child(mode("theme-dark", "Dark", Mode::Dark)).child(mode("theme-light", "Light", Mode::Light))))
+        .child(divider(p.edge))
+        .child(setting_row("Accent colour", "Buttons, selection and links.", &p, accents))
+        .child(divider(p.edge))
+        .child(setting_row("Text size", "Message text, in points.", &p, stepper("font", format!("{:.0}", cfg.font_size), &p,
+            |s: &mut State| tweak(s, |c| c.font_size -= 1.0), |s: &mut State| tweak(s, |c| c.font_size += 1.0))))
+        .child(divider(p.edge))
+        .child(setting_row("Interface scale", "Scales everything, text and spacing.", &p, stepper("scale", format!("{:.1}×", cfg.scale), &p,
+            |s: &mut State| tweak(s, |c| c.scale = ((c.scale - 0.1) * 10.0).round() / 10.0),
+            |s: &mut State| tweak(s, |c| c.scale = ((c.scale + 0.1) * 10.0).round() / 10.0))))
+        .child(divider(p.edge))
+        .child(setting_row("Channel list width", "Pixels, before scale.", &p, stepper("sidebar", format!("{:.0}", cfg.sidebar_width), &p,
+            |s: &mut State| tweak(s, |c| c.sidebar_width -= 20.0), |s: &mut State| tweak(s, |c| c.sidebar_width += 20.0))))
+        .child(divider(p.edge))
+        .child(setting_row("Compact messages", "Hide avatars and tighten spacing.", &p, toggle("compact", cfg.compact, |c| c.compact = !c.compact)))
+        .child(divider(p.edge))
+        .child(setting_row("Members panel", "Show online members of the current server.", &p, toggle("members", cfg.show_members, |c| c.show_members = !c.show_members)))
+        .child(el().h(sc(16.0)))
+        .child(text("Account").font(style(12.0, 700.0)).color(p.muted).padding(sc(4.0)))
+        .child(setting_row(&format!("Logged in as {me}"), "Removes the saved login from the OS keyring.", &p,
+            el().key("settings-logout").role("button").h(sc(32.0)).px(sc(14.0)).center().radius(sc(4.0)).fill(p.danger.alpha(0.18)).hover(p.danger.alpha(0.3))
+                .child(text("Log out").font(style(14.0, 600.0)).color(p.danger)).on_press(|s: &mut State| s.logout())))
+        .child(el().h(sc(8.0)))
+        .child(text(format!("Config file: {}", crate::config::path().display())).font(style(12.0, 400.0)).color(p.muted).w_full().wrap());
+    let page = col().w(sc(620.0)).gap(sc(16.0)).padding(sc(32.0))
+        .child(row().w_full().center_y()
+            .child(text("Settings").font(style(24.0, 700.0)).color(p.text).grow(1.0))
+            .child(el().key("settings-done").role("button").h(sc(36.0)).px(sc(18.0)).center().radius(sc(4.0)).fill(p.blurple).hover(p.blurple_hover)
+                .child(text("Done").font(style(14.0, 600.0)).color(Color::WHITE)).on_press(|s: &mut State| s.screen = Screen::Main)))
+        .child(body);
+    row().w_full().h_full().fill(p.chat).justify_center().child(col().h_full().scroll(ScrollSpec::default()).child(page))
 }
 
 fn demo_user(id: &str, n: &str) -> User {
@@ -776,6 +936,13 @@ fn scene_main(s: &mut State) {
     ];
     s.channels.insert("100".into(), vec![chan("20", "general"), chan("22", "random"), chan("23", "show-and-tell")]);
     s.unread.insert("22".into());
+    s.members.insert("100".into(), vec![
+        MemberItem::Group { id: "online".into(), count: 3 },
+        MemberItem::Member { user: demo_user("1", "Ann"), status: "online".into() },
+        MemberItem::Member { user: demo_user("9", "Bob"), status: "idle".into() },
+        MemberItem::Member { user: demo_user("8", "Cleo"), status: "dnd".into() },
+        MemberItem::Group { id: "offline".into(), count: 12 },
+    ]);
     s.guild = Some("100".into());
     s.channel = Some("20".into());
     s.messages.insert("20".into(), vec![
@@ -797,6 +964,11 @@ fn scene_login_mfa(s: &mut State) {
     s.mfa_code = TextEdit::new("123");
 }
 
+fn scene_settings(s: &mut State) {
+    scene_main(s);
+    s.screen = Screen::Settings;
+}
+
 fn scene_login_token(s: &mut State) {
     s.login_mode = LoginMode::Token;
 }
@@ -808,6 +980,7 @@ pub fn spec() -> AppSpec<State> {
             ("login-error", scene_login_error),
             ("login-mfa", scene_login_mfa),
             ("login-token", scene_login_token),
+            ("settings", scene_settings),
         ],
         setup: Some(|s: &mut State, waker| {
             s.persist_token = true;

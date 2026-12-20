@@ -92,6 +92,61 @@ impl Message {
     }
 }
 
+/// One row of a guild's member list: a group header or a member.
+#[derive(Clone, Debug, PartialEq)]
+pub enum MemberItem {
+    Group { id: String, count: u64 },
+    Member { user: User, status: String },
+}
+
+impl MemberItem {
+    pub fn parse(v: &serde_json::Value) -> Option<Self> {
+        if let Some(g) = v.get("group") {
+            return Some(Self::Group { id: g["id"].as_str()?.to_owned(), count: g["count"].as_u64().unwrap_or(0) });
+        }
+        let m = v.get("member")?;
+        let mut user: User = serde_json::from_value(m["user"].clone()).ok()?;
+        // A server nickname wins over the global name.
+        if let Some(nick) = m["nick"].as_str().filter(|n| !n.is_empty()) {
+            user.global_name = Some(nick.to_owned());
+        }
+        let status = m["presence"]["status"].as_str().unwrap_or("offline").to_owned();
+        Some(Self::Member { user, status })
+    }
+}
+
+/// Applies GUILD_MEMBER_LIST_UPDATE ops (SYNC/INSERT/UPDATE/DELETE) to a list.
+pub fn apply_member_ops(list: &mut Vec<MemberItem>, ops: &[serde_json::Value]) {
+    for op in ops {
+        match op["op"].as_str() {
+            Some("SYNC") => {
+                let start = op["range"][0].as_u64().unwrap_or(0) as usize;
+                list.truncate(start);
+                list.extend(op["items"].as_array().into_iter().flatten().filter_map(MemberItem::parse));
+            }
+            Some("INSERT") => {
+                let i = op["index"].as_u64().unwrap_or(0) as usize;
+                if let Some(item) = MemberItem::parse(&op["item"]) {
+                    list.insert(i.min(list.len()), item);
+                }
+            }
+            Some("UPDATE") => {
+                let i = op["index"].as_u64().unwrap_or(0) as usize;
+                if let (Some(item), true) = (MemberItem::parse(&op["item"]), i < list.len()) {
+                    list[i] = item;
+                }
+            }
+            Some("DELETE") => {
+                let i = op["index"].as_u64().unwrap_or(0) as usize;
+                if i < list.len() {
+                    list.remove(i);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
 /// Snowflakes sort chronologically: by length, then lexically.
 pub fn snowflake_cmp(a: &str, b: &str) -> std::cmp::Ordering {
     a.len().cmp(&b.len()).then_with(|| a.cmp(b))
@@ -100,6 +155,28 @@ pub fn snowflake_cmp(a: &str, b: &str) -> std::cmp::Ordering {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn member_ops_sync_insert_update_delete() {
+        let mut l = Vec::new();
+        let sync = serde_json::json!([{"op":"SYNC","range":[0,99],"items":[
+            {"group":{"id":"online","count":2}},
+            {"member":{"user":{"id":"1","username":"ann"},"presence":{"status":"online"}}},
+            {"member":{"user":{"id":"2","username":"bob"},"nick":"Bobby","presence":{"status":"idle"}}}]}]);
+        apply_member_ops(&mut l, sync.as_array().unwrap());
+        assert_eq!(l.len(), 3);
+        assert!(matches!(&l[2], MemberItem::Member { user, status } if user.display() == "Bobby" && status == "idle"));
+        let ops = serde_json::json!([
+            {"op":"INSERT","index":1,"item":{"member":{"user":{"id":"3","username":"cy"},"presence":{"status":"online"}}}},
+            {"op":"DELETE","index":3},
+            {"op":"UPDATE","index":0,"item":{"group":{"id":"online","count":9}}}]);
+        apply_member_ops(&mut l, ops.as_array().unwrap());
+        assert_eq!(l.len(), 3);
+        assert!(matches!(&l[0], MemberItem::Group { count: 9, .. }));
+        assert!(matches!(&l[1], MemberItem::Member { user, .. } if user.id == "3"));
+    }
+
+    
 
     #[test]
     fn parses_a_message_and_orders_snowflakes() {
