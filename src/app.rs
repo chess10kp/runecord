@@ -1008,16 +1008,18 @@ fn sidebar_view(s: &State, p: &Pal) -> El {
             move |s: &mut State, tx: &mut Tx| s.open_channel(&id, tx)));
     }
     let (me, me_id) = s.me.as_ref().map(|u| (u.display().to_owned(), u.id.clone())).unwrap_or_default();
-    let panel = row().w_full().h(sc(54.0)).px(sc(8.0)).gap(sc(8.0)).center_y().fill(p.panel)
+    let user_row = row().w_full().h(sc(54.0)).px(sc(8.0)).gap(sc(8.0)).center_y().fill(p.panel)
         .child(avatar(&me, &me_id, 34.0, s.me.as_ref().and_then(|u| s.avatar_image(u)), p))
         .child(col().grow(1.0).gap(sc(1.0))
             .child(text(me).font(style(14.0, 600.0)).color(p.text))
             .child(row().gap(sc(6.0)).center_y().child(status_dot(s.online, p))
                 .child(text(if s.online { "Online" } else { "Connecting…" }).font(style(12.0, 400.0)).color(p.muted))))
         .child(el().key("settings").role("button").label("Settings").h(sc(30.0)).px(sc(10.0)).center().radius(sc(4.0)).hover(p.hover)
-            .child(text("Settings").font(style(13.0, 500.0)).color(p.muted)).on_press(|s: &mut State| s.screen = Screen::Settings))
-        .child(el().key("panel-logout").role("button").label("Log out").h(sc(30.0)).px(sc(10.0)).center().radius(sc(4.0)).hover(p.danger.alpha(0.3))
-            .child(text("Log out").font(style(13.0, 500.0)).color(p.danger)).on_press(|s: &mut State| s.logout()));
+            .child(text("Settings").font(style(13.0, 500.0)).color(p.muted)).on_press(|s: &mut State| s.screen = Screen::Settings));
+    let panel = col().w_full().fill(p.panel).child(user_row)
+        .child(row().w_full().px(sc(8.0)).pb(sc(8.0))
+            .child(el().key("panel-logout").role("button").label("Log out").grow(1.0).h(sc(28.0)).center().radius(sc(4.0)).fill(p.danger.alpha(0.18)).hover(p.danger.alpha(0.3))
+                .child(text("Log out").font(style(13.0, 600.0)).color(p.danger)).on_press(|s: &mut State| s.logout())));
     col().w(sc(crate::config::get().sidebar_width)).h_full().fill(p.side)
         .child(row().w_full().h(sc(48.0)).px(sc(16.0)).center_y().child(text(heading).font(style(16.0, 700.0)).color(p.text)))
         .child(divider(p.edge))
