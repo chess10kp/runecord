@@ -93,6 +93,8 @@ pub struct EmojiPicker {
 pub enum Target {
     Guild(String),
     Channel { guild: String, id: String },
+    MuteAllServers,
+    UnmuteAllServers,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1487,6 +1489,18 @@ impl State {
                 }
             }
         }
+        all.push(Entry {
+            label: "Mute all servers".into(),
+            hint: "Block notifications from every server".into(),
+            glyph: "⌀",
+            target: Target::MuteAllServers,
+        });
+        all.push(Entry {
+            label: "Unmute all servers".into(),
+            hint: "Allow notifications from every server".into(),
+            glyph: "♪",
+            target: Target::UnmuteAllServers,
+        });
         let mut scored: Vec<(u8, Entry)> = all
             .into_iter()
             .filter_map(|e| {
@@ -1514,9 +1528,22 @@ impl State {
         }
     }
 
+    /// Blocks (or allows) notifications for every joined server. Channel and DM entries are untouched.
+    pub fn set_all_servers_muted(&mut self, mute: bool) {
+        let ids: Vec<String> = self.guilds.iter().map(|g| g.id.clone()).collect();
+        let mut changed = 0usize;
+        let res = crate::config::update(|c| changed = apply_server_mute(&mut c.muted, &ids, mute));
+        self.notice = Some(match res {
+            Ok(()) => format!("{} {changed} server{}", if mute { "Muted" } else { "Unmuted" }, if changed == 1 { "" } else { "s" }),
+            Err(e) => e,
+        });
+    }
+
     pub fn pick(&mut self, target: Target, tx: &mut Tx) {
         self.switcher = None;
         match target {
+            Target::MuteAllServers => return self.set_all_servers_muted(true),
+            Target::UnmuteAllServers => return self.set_all_servers_muted(false),
             Target::Guild(id) => self.open_guild(&id),
             Target::Channel { guild, id } => {
                 if self.guild.as_deref() != Some(guild.as_str()) {
@@ -6712,6 +6739,41 @@ fn scene_emoji_target(s: &mut State) -> Message {
     target.reactions.clear();
     s.messages.insert("20".into(), vec![target.clone()]);
     target
+}
+
+/// Adds (or removes) the given server ids in `muted`, leaving every other entry alone. Returns how many changed.
+fn apply_server_mute(muted: &mut Vec<String>, ids: &[String], mute: bool) -> usize {
+    let mut changed = 0;
+    for id in ids {
+        match (mute, muted.iter().position(|m| m == id)) {
+            (true, None) => {
+                muted.push(id.clone());
+                changed += 1;
+            }
+            (false, Some(i)) => {
+                muted.remove(i);
+                changed += 1;
+            }
+            _ => {}
+        }
+    }
+    changed
+}
+
+#[cfg(test)]
+mod mute_all_tests {
+    use super::apply_server_mute;
+
+    #[test]
+    fn mute_all_adds_servers_once_and_unmute_keeps_channels() {
+        let servers: Vec<String> = vec!["1".into(), "2".into()];
+        let mut muted: Vec<String> = vec!["2".into(), "chan".into()];
+        assert_eq!(apply_server_mute(&mut muted, &servers, true), 1);
+        assert_eq!(muted, ["2", "chan", "1"]);
+        assert_eq!(apply_server_mute(&mut muted, &servers, true), 0);
+        assert_eq!(apply_server_mute(&mut muted, &servers, false), 2);
+        assert_eq!(muted, ["chan"]);
+    }
 }
 
 fn scene_code(s: &mut State) {
