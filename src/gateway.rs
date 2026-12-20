@@ -151,6 +151,7 @@ fn identify(token: &str, first_connect: bool) -> Value {
     })
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn connect_once(
     token: &str,
     url: &str,
