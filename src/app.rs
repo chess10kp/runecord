@@ -5,7 +5,7 @@ use crate::model::{Channel, Guild, Message, User, snowflake_cmp};
 use crate::worker::{self, Cmd, Event, Handle};
 use rune::TextStyle;
 use rune::{AppSpec, Color, Cx, El, ScrollSpec, SecretInput, TextEdit, Tx, col, el, row, secret_input, text, text_input};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 pub const DMS: &str = "@dms";
 const KEEP: usize = 300;
@@ -53,6 +53,8 @@ pub struct State {
     pub channel: Option<String>,
     pub messages: HashMap<String, Vec<Message>>,
     pub draft: TextEdit,
+    /// Channels that got a live message while not open.
+    pub unread: HashSet<String>,
     pub online: bool,
     pub notice: Option<String>,
     pub persist_token: bool,
@@ -130,7 +132,20 @@ impl State {
         }
     }
 
+    /// Notes a live message in a channel that isn't open, unless it is our own.
+    pub fn mark_unread(&mut self, m: &Message) {
+        let mine = self.me.as_ref().is_some_and(|u| u.id == m.author.id);
+        if !mine && self.channel.as_deref() != Some(m.channel_id.as_str()) {
+            self.unread.insert(m.channel_id.clone());
+        }
+    }
+
+    pub fn dms_unread(&self) -> bool {
+        self.dms.iter().any(|c| self.unread.contains(&c.id))
+    }
+
     pub fn open_channel(&mut self, id: &str, tx: &mut Tx) {
+        self.unread.remove(id);
         self.channel = Some(id.to_owned());
         self.cmd(Cmd::OpenChannel(id.to_owned()));
         tx.scroll_to_bottom("messages");
@@ -228,7 +243,15 @@ impl State {
                     tx.scroll_to_bottom("messages");
                 }
             }
-            Event::Message(m) | Event::Sent { message: m, .. } => {
+            Event::Message(m) => {
+                self.mark_unread(&m);
+                let here = self.channel.as_deref() == Some(m.channel_id.as_str());
+                self.insert_message(m);
+                if here {
+                    tx.scroll_to_bottom("messages");
+                }
+            }
+            Event::Sent { message: m, .. } => {
                 let here = self.channel.as_deref() == Some(m.channel_id.as_str());
                 self.insert_message(m);
                 if here {
@@ -514,7 +537,7 @@ fn login_view(s: &State, dark: bool) -> El {
     col().w_full().h_full().center().fill(p.blurple).child(card)
 }
 
-fn nav_item(key: String, label: String, glyph: bool, selected: bool, p: &Pal, lead: Option<El>, on: impl Fn(&mut State, &mut Tx) + 'static) -> El {
+fn nav_item(key: String, label: String, glyph: bool, selected: bool, unread: bool, p: &Pal, lead: Option<El>, on: impl Fn(&mut State, &mut Tx) + 'static) -> El {
     let hover = if selected { p.selected } else { p.hover };
     let mut r = el().key(key).role("button").label(label.clone()).w_full().h(sc(34.0)).px(sc(8.0)).gap(sc(8.0)).center_y().radius(sc(4.0))
         .fill(if selected { p.selected } else { Color::TRANSPARENT })
@@ -524,7 +547,12 @@ fn nav_item(key: String, label: String, glyph: bool, selected: bool, p: &Pal, le
     } else if glyph {
         r = r.child(text("#").font(style(22.0, 500.0)).color(p.muted));
     }
-    r.child(text(label).font(style(16.0, 500.0)).color(if selected { p.text } else { p.muted })).on_press(on)
+    let strong = selected || unread;
+    r = r.child(text(label).font(style(16.0, if unread { 700.0 } else { 500.0 })).color(if strong { p.text } else { p.muted }).grow(1.0));
+    if unread && !selected {
+        r = r.child(el().size(sc(8.0), sc(8.0)).radius(sc(4.0)).fill(p.text));
+    }
+    r.on_press(on)
 }
 
 fn status_dot(online: bool, p: &Pal) -> El {
@@ -532,7 +560,7 @@ fn status_dot(online: bool, p: &Pal) -> El {
 }
 
 fn rail_view(s: &State, p: &Pal) -> El {
-    let btn = |id: String, label: &str, selected: bool| {
+    let btn = |id: String, label: &str, selected: bool, _unread: bool| {
         let key = format!("guild-{id}");
         let initial = if id == DMS { "DM".to_owned() } else { initials(label) };
         let picked = id.clone();
@@ -549,10 +577,11 @@ fn rail_view(s: &State, p: &Pal) -> El {
                 .on_press(move |s: &mut State| s.open_guild(&picked)))
     };
     let mut rail = col().w(sc(crate::config::get().rail_width)).h_full().py(sc(12.0)).gap(sc(8.0)).fill(p.rail).scroll(ScrollSpec::default());
-    rail = rail.child(btn(DMS.into(), "Direct Messages", s.guild.as_deref() == Some(DMS)));
+    rail = rail.child(btn(DMS.into(), "Direct Messages", s.guild.as_deref() == Some(DMS), s.dms_unread()));
     rail = rail.child(row().w_full().center().child(el().w(sc(32.0)).h(sc(2.0)).radius(sc(1.0)).fill(p.hover)));
     for g in &s.guilds {
-        rail = rail.child(btn(g.id.clone(), &g.name, s.guild.as_deref() == Some(g.id.as_str())));
+        let unread = s.channels.get(&g.id).is_some_and(|cs| cs.iter().any(|c| s.unread.contains(&c.id)));
+        rail = rail.child(btn(g.id.clone(), &g.name, s.guild.as_deref() == Some(g.id.as_str()), unread));
     }
     rail
 }
@@ -572,7 +601,7 @@ fn sidebar_view(s: &State, p: &Pal) -> El {
     for ch in chans {
         let id = ch.id.clone();
         let lead = ch.is_dm().then(|| avatar(&ch.title(), &ch.id, 28.0, p));
-        list = list.child(nav_item(format!("chan-{}", ch.id), ch.title(), !ch.is_dm(), s.channel.as_deref() == Some(ch.id.as_str()), p, lead,
+        list = list.child(nav_item(format!("chan-{}", ch.id), ch.title(), !ch.is_dm(), s.channel.as_deref() == Some(ch.id.as_str()), s.unread.contains(&ch.id), p, lead,
             move |s: &mut State, tx: &mut Tx| s.open_channel(&id, tx)));
     }
     let (me, me_id) = s.me.as_ref().map(|u| (u.display().to_owned(), u.id.clone())).unwrap_or_default();
@@ -711,6 +740,7 @@ fn scene_main(s: &mut State) {
         Guild { id: "102".into(), name: "Game Night".into() },
     ];
     s.channels.insert("100".into(), vec![chan("20", "general"), chan("22", "random"), chan("23", "show-and-tell")]);
+    s.unread.insert("22".into());
     s.guild = Some("100".into());
     s.channel = Some("20".into());
     s.messages.insert("20".into(), vec![
@@ -757,5 +787,27 @@ pub fn spec() -> AppSpec<State> {
         }),
         poll: Some(|s: &mut State, _now, tx: &mut Tx| s.drain(tx)),
         ..AppSpec::new("runecord", (1040.0, 680.0), State::default, view)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn msg(channel: &str, author: &str) -> Message {
+        Message {
+            id: "1".into(), channel_id: channel.into(), content: "x".into(), author: demo_user(author, "X"),
+            timestamp: "2026-12-20T05:59:03.000000+00:00".into(), attachments: vec![],
+        }
+    }
+
+    #[test]
+    fn unread_tracks_other_channels_but_not_open_or_own_messages() {
+        let mut s = State { me: Some(demo_user("1", "Ann")), channel: Some("20".into()), ..State::default() };
+        s.mark_unread(&msg("20", "9"));
+        s.mark_unread(&msg("22", "1"));
+        assert!(s.unread.is_empty());
+        s.mark_unread(&msg("22", "9"));
+        assert!(s.unread.contains("22"));
     }
 }
