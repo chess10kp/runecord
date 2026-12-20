@@ -204,9 +204,12 @@ impl Api {
         Ok(msgs)
     }
 
-    pub async fn send_message(&self, channel: &str, content: &str, nonce: &str) -> Result<Message, ApiError> {
+    pub async fn send_message(&self, channel: &str, content: &str, nonce: &str, reply_to: Option<&str>) -> Result<Message, ApiError> {
         let url = format!("{}/channels/{channel}/messages", self.base);
-        let payload = serde_json::json!({ "content": content, "nonce": nonce, "tts": false });
+        let mut payload = serde_json::json!({ "content": content, "nonce": nonce, "tts": false });
+        if let Some(id) = reply_to {
+            payload["message_reference"] = serde_json::json!({ "message_id": id, "channel_id": channel, "fail_if_not_exists": false });
+        }
         let body = self.send(|| self.http.post(&url).json(&payload)).await?;
         serde_json::from_str(&body).map_err(|e| ApiError::Net(format!("decode send: {e}")))
     }

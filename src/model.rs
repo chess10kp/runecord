@@ -78,6 +78,9 @@ pub struct Message {
     pub mentions: Vec<User>,
     #[serde(default)]
     pub edited_timestamp: Option<String>,
+    /// The message this one replies to, when Discord includes it.
+    #[serde(default)]
+    pub referenced_message: Option<Box<Message>>,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq)]
@@ -217,6 +220,8 @@ mod tests {
         assert_eq!(m.author.display(), "Ann");
         assert_eq!(m.clock(), "05:59");
         assert_eq!(m.attachments[0].filename, "x.png");
+        let r: Message = serde_json::from_str(r#"{"id":"11","channel_id":"5","content":"re","author":{"id":"2","username":"b"},"referenced_message":{"id":"10","channel_id":"5","content":"orig","author":{"id":"1","username":"a"}}}"#).unwrap();
+        assert_eq!(r.referenced_message.unwrap().content, "orig");
         assert!(!m.attachments[0].is_image());
         let a: Attachment = serde_json::from_str(r#"{"filename":"c.png","url":"https://cdn.discordapp.com/attachments/1/2/c.png","content_type":"image/png","width":1600,"height":800}"#).unwrap();
         assert!(a.is_image());

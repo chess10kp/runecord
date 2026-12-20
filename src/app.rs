@@ -97,6 +97,8 @@ pub struct State {
     pub worker: Option<Handle>,
     pub switcher: Option<Switcher>,
     pub editing: Option<Editing>,
+    /// Message id the next send replies to.
+    pub replying: Option<String>,
     /// A delete waiting for its second click.
     pub confirm_delete: Option<String>,
     pub cache: Option<ImageCache>,
@@ -200,6 +202,7 @@ impl State {
 
     pub fn open_channel(&mut self, id: &str, tx: &mut Tx) {
         self.unread.remove(id);
+        self.replying = None;
         self.channel = Some(id.to_owned());
         if let Some(g) = self.guild.clone()
             && g != DMS
@@ -218,7 +221,8 @@ impl State {
         }
         self.next_nonce += 1;
         let nonce = format!("{}", 1_000_000_000_000_000_000u64 + self.next_nonce);
-        self.cmd(Cmd::Send { channel, content, nonce });
+        let reply_to = self.replying.take();
+        self.cmd(Cmd::Send { channel, content, nonce, reply_to });
         self.draft.clear();
         tx.scroll_to_bottom("messages");
     }
@@ -280,6 +284,10 @@ impl State {
             }
             return true;
         }
+        if ev.key == Key::Escape && self.switcher.is_none() && self.editing.is_none() && self.replying.is_some() {
+            self.replying = None;
+            return true;
+        }
         if ev.key == Key::Escape && self.switcher.is_none() && self.editing.is_some() {
             self.editing = None;
             tx.focus("composer", false);
@@ -305,6 +313,16 @@ impl State {
             _ => return false,
         }
         true
+    }
+
+    pub fn start_reply(&mut self, id: &str, tx: &mut Tx) {
+        self.replying = Some(id.to_owned());
+        tx.focus("composer", false);
+    }
+
+    fn reply_target(&self) -> Option<&Message> {
+        let id = self.replying.as_deref()?;
+        self.channel.as_ref().and_then(|c| self.messages.get(c))?.iter().find(|m| m.id == id)
     }
 
     fn is_mine(&self, m: &Message) -> bool {
@@ -981,21 +999,41 @@ fn message_body(s: &State, m: &Message, p: &Pal) -> El {
     body
 }
 
-/// Edit and delete buttons for our own messages.
-fn own_actions(s: &State, m: &Message, p: &Pal) -> Option<El> {
-    if !s.is_mine(m) || s.editing.as_ref().is_some_and(|e| e.id == m.id) {
+/// Reply for every message; edit and delete for our own.
+fn actions(s: &State, m: &Message, p: &Pal) -> Option<El> {
+    if s.editing.as_ref().is_some_and(|e| e.id == m.id) {
         return None;
     }
-    let (id_e, id_d) = (m.id.clone(), m.id.clone());
-    let armed = s.confirm_delete.as_deref() == Some(m.id.as_str());
-    Some(row().gap(sc(4.0)).center_y()
-        .child(el().key(format!("edit-{}", m.id)).role("button").label("Edit message").h(sc(22.0)).px(sc(8.0)).center().radius(sc(4.0)).hover(p.selected)
-            .child(text("Edit").font(style(12.0, 500.0)).color(p.muted))
-            .on_press(move |s: &mut State, tx: &mut Tx| s.start_edit(&id_e, tx)))
-        .child(el().key(format!("del-{}", m.id)).role("button").label("Delete message").h(sc(22.0)).px(sc(8.0)).center().radius(sc(4.0))
-            .fill(if armed { p.danger.alpha(0.2) } else { Color::TRANSPARENT }).hover(p.danger.alpha(0.2))
-            .child(text(if armed { "Confirm delete" } else { "Delete" }).font(style(12.0, 500.0)).color(p.danger))
-            .on_press(move |s: &mut State| s.delete_message(&id_d))))
+    let id_r = m.id.clone();
+    let mut r = row().gap(sc(4.0)).center_y().child(
+        el().key(format!("reply-{}", m.id)).role("button").label("Reply").h(sc(24.0)).px(sc(6.0)).center().radius(sc(4.0)).hover(p.selected)
+            .child(text("↩").font(style(15.0, 500.0)).color(p.muted))
+            .on_press(move |s: &mut State, tx: &mut Tx| s.start_reply(&id_r, tx)),
+    );
+    if s.is_mine(m) {
+        let (id_e, id_d) = (m.id.clone(), m.id.clone());
+        let armed = s.confirm_delete.as_deref() == Some(m.id.as_str());
+        r = r
+            .child(el().key(format!("edit-{}", m.id)).role("button").label("Edit message").h(sc(24.0)).px(sc(6.0)).center().radius(sc(4.0)).hover(p.selected)
+                .child(text("✎").font(style(15.0, 500.0)).color(p.muted))
+                .on_press(move |s: &mut State, tx: &mut Tx| s.start_edit(&id_e, tx)))
+            .child(el().key(format!("del-{}", m.id)).role("button").label("Delete message").h(sc(24.0)).px(sc(6.0)).center().radius(sc(4.0))
+                .fill(if armed { p.danger.alpha(0.2) } else { Color::TRANSPARENT }).hover(p.danger.alpha(0.2))
+                .child(text(if armed { "Sure?" } else { "✕" }).font(style(if armed { 12.0 } else { 14.0 }, 600.0)).color(p.danger))
+                .on_press(move |s: &mut State| s.delete_message(&id_d)));
+    }
+    Some(r)
+}
+
+/// The "replying to" line above a reply.
+fn reply_preview(m: &Message, p: &Pal) -> Option<El> {
+    let r = m.referenced_message.as_deref()?;
+    let snippet: String = r.content.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(90).collect();
+    let snippet = if snippet.is_empty() && !r.attachments.is_empty() { "Click to see attachment".to_owned() } else { snippet };
+    Some(row().gap(sc(6.0)).center_y()
+        .child(text("↳").font(style(13.0, 500.0)).color(p.muted))
+        .child(text(format!("@{}", r.author.display())).font(style(13.0, 600.0)).color(p.muted))
+        .child(text(snippet).font(style(13.0, 400.0)).color(p.muted)))
 }
 
 fn messages_view(s: &State, p: &Pal) -> El {
@@ -1032,13 +1070,13 @@ fn messages_view(s: &State, p: &Pal) -> El {
             if !cfg.compact {
                 r = r.child(avatar(m.author.display(), &m.author.id, cfg.avatar_size, s.avatar_image(&m.author), p));
             }
-            r.child(col().grow(1.0).gap(sc(2.0)).child(name_row).child(body)).children(own_actions(s, m, p))
+            r.child(col().grow(1.0).shrink().gap(sc(2.0)).children(reply_preview(m, p)).child(name_row).child(body)).children(actions(s, m, p))
         } else {
             let mut r = row().key(format!("msg-{}", m.id)).w_full().gap(sc(16.0)).px(sc(16.0)).py(sc(1.0)).hover(p.hover.alpha(0.5));
             if !cfg.compact {
                 r = r.child(el().w(sc(gutter)));
             }
-            r.child(col().grow(1.0).child(body)).children(own_actions(s, m, p))
+            r.child(col().grow(1.0).shrink().children(reply_preview(m, p)).child(body)).children(actions(s, m, p))
         };
         msgs = msgs.child(line);
     }
@@ -1063,7 +1101,7 @@ fn main_view(s: &State, dark: bool) -> El {
         .child(row().gap(sc(6.0)).center_y().child(status_dot(s.online, &p))
             .child(text(if s.online { "Online" } else { "Offline" }).font(style(13.0, 500.0)).color(p.muted)));
 
-    let mut main = col().grow(1.0).h_full().fill(p.chat).child(head).child(divider(p.edge));
+    let mut main = col().grow(1.0).shrink().h_full().fill(p.chat).child(head).child(divider(p.edge));
     if title.is_none() {
         main = main.child(col().w_full().grow(1.0).center().gap(sc(8.0))
             .child(text("Pick a conversation").font(style(24.0, 700.0)).color(p.text))
@@ -1095,6 +1133,15 @@ fn main_view(s: &State, dark: bool) -> El {
             .fill(p.blurple).hover(p.blurple_hover)
             .child(text("Send").font(style(14.0, 600.0)).color(Color::WHITE))
             .on_press(|s: &mut State, tx: &mut Tx| s.send_draft(tx)));
+    }
+    if let Some(t) = s.reply_target() {
+        footer = footer.child(
+            row().w_full().h(sc(32.0)).px(sc(12.0)).gap(sc(8.0)).center_y().radius(sc(6.0)).fill(p.hover)
+                .child(text(format!("Replying to {}", t.author.display())).font(style(13.0, 500.0)).color(p.muted).grow(1.0))
+                .child(el().key("reply-cancel").role("button").label("Cancel reply").h(sc(24.0)).px(sc(6.0)).center().radius(sc(4.0)).hover(p.selected)
+                    .child(text("✕").font(style(13.0, 600.0)).color(p.muted))
+                    .on_press(|s: &mut State| s.replying = None)),
+        );
     }
     main = main.child(footer.child(bar)).child(el().h(sc(20.0)));
 
@@ -1357,6 +1404,9 @@ fn scene_main(s: &mut State) {
     }];
     let thumb = list[4].attachments[0].thumb_url();
     list[3].content = "Here is the loop:\n```rust\nfn main() {\n    for i in 0..3 {\n        println!(\"hello {i}\");\n    }\n}\n```\nand `inline` too.".into();
+    let parent = list[0].clone();
+    list[1].referenced_message = Some(Box::new(parent));
+    s.replying = Some("12".into());
     s.images.insert(thumb, cache.load(demo_png(480, 280, [40, 60, 200])));
     s.images.insert(bob.avatar_url().expect("avatar"), cache.load(demo_png(64, 64, [200, 80, 60])));
     s.cache = Some(cache);
@@ -1463,6 +1513,21 @@ mod tests {
         assert_eq!((m.content.as_str(), m.edited_timestamp.as_deref()), ("changed", Some("t")));
         s.apply(Event::MessageDelete { channel: "20".into(), id: "1".into() }, &mut tx);
         assert!(s.messages["20"].is_empty());
+    }
+
+    #[test]
+    fn replying_sends_the_reference_once() {
+        let (cmds, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let (_ev_tx, events) = std::sync::mpsc::channel();
+        let mut s = State { worker: Some(Handle { cmds, events }), channel: Some("20".into()), ..State::default() };
+        let mut tx = Tx::default();
+        s.start_reply("7", &mut tx);
+        s.draft.text = "hi".into();
+        s.send_draft(&mut tx);
+        assert!(matches!(rx.try_recv(), Ok(Cmd::Send { reply_to: Some(r), .. }) if r == "7"));
+        s.draft.text = "again".into();
+        s.send_draft(&mut tx);
+        assert!(matches!(rx.try_recv(), Ok(Cmd::Send { reply_to: None, .. })));
     }
 
     #[test]

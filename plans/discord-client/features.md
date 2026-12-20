@@ -6,7 +6,7 @@ Status of the text-chat feature set. Each item ships as its own commit with test
 |---|---------|--------|
 | 0 | Token file fallback when the keyring is unavailable | done |
 | 1 | Live edit/delete (MESSAGE_UPDATE, MESSAGE_DELETE), edited marker, edit/delete own messages | done |
-| 2 | Replies (referenced message preview, reply action) | planned |
+| 2 | Replies (referenced message preview, reply action) | done |
 | 3 | Reactions (show, add/remove, live updates) | planned |
 | 4 | Typing indicators (TYPING_START, sending typing) | planned |
 | 5 | Embeds (title, description, colour bar, image/thumbnail) | planned |

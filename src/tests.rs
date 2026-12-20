@@ -46,6 +46,9 @@ async fn mock_http(log: Log) -> String {
                     log.lock().unwrap().push(format!("BADHEADERS {method} {path}"));
                 }
                 let req_body = req.split("\r\n\r\n").nth(1).unwrap_or("").to_owned();
+                if method == "POST" && path.ends_with("/messages") {
+                    log.lock().unwrap().push(format!("BODY {req_body}"));
+                }
                 let (status, body) = match (method, path.split('?').next().unwrap()) {
                     ("POST", "/auth/login") if req_body.contains("mfa@x") => (200, json!({"mfa": true, "ticket": "tk", "totp": true, "sms": true, "token": null})),
                     ("POST", "/auth/login") if req_body.contains("captcha@x") => (400, json!({"captcha_key": ["captcha-required"]})),
@@ -203,7 +206,7 @@ fn full_session_login_history_send_live_and_resume() {
     assert_eq!(messages.iter().map(|m| m.content.as_str()).collect::<Vec<_>>(), ["first", "second"]);
 
     // Send.
-    h.cmds.send(Cmd::Send { channel: "20".into(), content: "hello".into(), nonce: "n1".into() }).unwrap();
+    h.cmds.send(Cmd::Send { channel: "20".into(), content: "hello".into(), nonce: "n1".into(), reply_to: Some("12".into()) }).unwrap();
     recv_until(&h, |e| matches!(e, Event::Sent { nonce, .. } if nonce == "n1"));
 
     // Gateway: online, a live message, drop, resume, and a message after the resume.
@@ -226,8 +229,9 @@ fn full_session_login_history_send_live_and_resume() {
 
     let http = http_log.lock().unwrap().clone();
     assert!(!http.iter().any(|l| l.starts_with("BADHEADERS")), "{http:?}");
-    assert!(http.iter().filter(|l| !l.starts_with("BADHEADERS")).all(|l| l.ends_with("good-token")), "token sent raw as Authorization: {http:?}");
+    assert!(http.iter().filter(|l| !l.starts_with("BADHEADERS") && !l.starts_with("BODY")).all(|l| l.ends_with("good-token")), "token sent raw as Authorization: {http:?}");
     assert!(http.iter().any(|l| l.starts_with("POST /channels/20/messages")));
+    assert!(http.iter().any(|l| l.starts_with("BODY") && l.contains("message_reference") && l.contains("\"message_id\":\"12\"")), "reply reference sent: {http:?}");
 }
 
 /// Read-only smoke test against real Discord. Run with:

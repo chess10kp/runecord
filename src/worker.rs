@@ -24,7 +24,7 @@ pub enum Cmd {
     Members { guild: String, channel: String },
     /// Fetch a page of messages older than `before`.
     LoadOlder { channel: String, before: String },
-    Send { channel: String, content: String, nonce: String },
+    Send { channel: String, content: String, nonce: String, reply_to: Option<String> },
     EditMessage { channel: String, id: String, content: String },
     DeleteMessage { channel: String, id: String },
     /// Download an avatar or attachment image from Discord's CDN.
@@ -241,7 +241,7 @@ async fn handle(api: Api, cmd: Cmd, out: Out) {
             let bytes = if is_cdn(&url) { fetch_bytes(&url).await } else { None };
             out.send(Event::Image { url, bytes })
         }
-        Cmd::Send { channel, content, nonce } => match api.send_message(&channel, &content, &nonce).await {
+        Cmd::Send { channel, content, nonce, reply_to } => match api.send_message(&channel, &content, &nonce, reply_to.as_deref()).await {
             Ok(message) => out.send(Event::Sent { nonce, message }),
             Err(e) => out.send(Event::SendFailed { nonce, error: e.to_string() }),
         },
