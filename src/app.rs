@@ -50,6 +50,12 @@ pub enum Target {
     Channel { guild: String, id: String },
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ChannelPanel {
+    Search,
+    Pins,
+}
+
 pub struct Entry {
     pub label: String,
     pub hint: String,
@@ -84,6 +90,18 @@ pub struct State {
     pub channels: HashMap<String, Vec<Channel>>,
     pub guild: Option<String>,
     pub channel: Option<String>,
+    pub panel: Option<ChannelPanel>,
+    pub search_query: TextEdit,
+    pub search_results: Option<Vec<Message>>,
+    pub search_loading: bool,
+    pub search_error: Option<String>,
+    pub search_request: u64,
+    pub pins: Vec<Message>,
+    pub pins_loaded: bool,
+    pub pins_loading: bool,
+    pub pins_error: Option<String>,
+    pub pins_request: u64,
+    pub jump_request: u64,
     pub messages: HashMap<String, Vec<Message>>,
     pub draft: TextEdit,
     /// Channels that got a live message while not open.
@@ -181,6 +199,8 @@ impl State {
     }
 
     pub fn open_guild(&mut self, id: &str) {
+        self.close_panel();
+        self.jump_request = self.jump_request.wrapping_add(1);
         self.guild = Some(id.to_owned());
         self.channel = None;
         if id != DMS && !self.channels.contains_key(id) {
@@ -211,6 +231,8 @@ impl State {
     }
 
     pub fn open_channel(&mut self, id: &str, tx: &mut Tx) {
+        self.close_panel();
+        self.jump_request = self.jump_request.wrapping_add(1);
         self.unread.remove(id);
         self.replying = None;
         self.channel = Some(id.to_owned());
@@ -221,6 +243,76 @@ impl State {
         }
         self.cmd(Cmd::OpenChannel(id.to_owned()));
         tx.scroll_to_bottom("messages");
+    }
+
+    pub fn close_panel(&mut self) {
+        self.panel = None;
+        self.search_request = self.search_request.wrapping_add(1);
+        self.pins_request = self.pins_request.wrapping_add(1);
+    }
+
+    pub fn open_search(&mut self, tx: &mut Tx) {
+        if self.guild.as_deref().is_none_or(|g| g == DMS) {
+            return;
+        }
+        self.search_request = self.search_request.wrapping_add(1);
+        self.panel = Some(ChannelPanel::Search);
+        self.search_results = None;
+        self.search_error = None;
+        self.search_loading = false;
+        tx.focus_when_shown("search-input", false);
+    }
+
+    pub fn search(&mut self) {
+        let Some(guild) = self.guild.clone().filter(|g| g != DMS) else { return };
+        let query = self.search_query.text.trim().to_owned();
+        if query.is_empty() {
+            self.search_loading = false;
+            self.search_results = None;
+            self.search_error = Some("Enter a search term.".into());
+            return;
+        }
+        self.search_request = self.search_request.wrapping_add(1);
+        self.search_loading = true;
+        self.search_results = None;
+        self.search_error = None;
+        self.cmd(Cmd::Search { guild, query, request: self.search_request });
+    }
+
+    pub fn open_pins(&mut self, tx: &mut Tx) {
+        let Some(channel) = self.channel.clone() else { return };
+        self.pins_request = self.pins_request.wrapping_add(1);
+        self.panel = Some(ChannelPanel::Pins);
+        self.pins.clear();
+        self.pins_loaded = false;
+        self.pins_loading = true;
+        self.pins_error = None;
+        self.cmd(Cmd::Pins { channel, request: self.pins_request });
+        tx.focus_when_shown("pins-close", false);
+    }
+
+    /// Opens the result's channel and fetches nearby history before revealing the target row.
+    pub fn jump_to_message(&mut self, channel: &str, message: &str, guild: Option<&str>) {
+        self.close_panel();
+        if let Some(guild) = guild.filter(|g| *g != DMS) {
+            if self.guild.as_deref() != Some(guild) {
+                self.guild = Some(guild.to_owned());
+                self.channel = None;
+            }
+            if !self.channels.contains_key(guild) {
+                self.cmd(Cmd::OpenGuild(guild.to_owned()));
+            }
+        }
+        self.channel = Some(channel.to_owned());
+        self.unread.remove(channel);
+        self.replying = None;
+        self.loading_older = false;
+        self.exhausted.remove(channel);
+        self.jump_request = self.jump_request.wrapping_add(1);
+        if let Some(guild) = self.guild.clone().filter(|g| g != DMS) {
+            self.cmd(Cmd::Members { guild, channel: channel.to_owned() });
+        }
+        self.cmd(Cmd::OpenAround { channel: channel.to_owned(), message: message.to_owned(), request: self.jump_request });
     }
 
     pub fn send_draft(&mut self, tx: &mut Tx) {
@@ -502,6 +594,63 @@ impl State {
                 }
                 for m in messages {
                     self.insert_message(m);
+                }
+            }
+            Event::SearchResults { guild, request, messages } => {
+                if self.panel == Some(ChannelPanel::Search)
+                    && self.search_request == request
+                    && self.guild.as_deref() == Some(guild.as_str())
+                {
+                    self.search_loading = false;
+                    self.search_error = None;
+                    self.search_results = Some(messages);
+                }
+            }
+            Event::SearchFailed { guild, request, error } => {
+                if self.panel == Some(ChannelPanel::Search)
+                    && self.search_request == request
+                    && self.guild.as_deref() == Some(guild.as_str())
+                {
+                    self.search_loading = false;
+                    self.search_results = None;
+                    self.search_error = Some(error);
+                }
+            }
+            Event::Pins { channel, request, messages } => {
+                if self.panel == Some(ChannelPanel::Pins)
+                    && self.pins_request == request
+                    && self.channel.as_deref() == Some(channel.as_str())
+                {
+                    self.pins_loading = false;
+                    self.pins_loaded = true;
+                    self.pins_error = None;
+                    self.pins = messages;
+                }
+            }
+            Event::PinsFailed { channel, request, error } => {
+                if self.panel == Some(ChannelPanel::Pins)
+                    && self.pins_request == request
+                    && self.channel.as_deref() == Some(channel.as_str())
+                {
+                    self.pins_loading = false;
+                    self.pins_loaded = false;
+                    self.pins_error = Some(error);
+                }
+            }
+            Event::Around { channel, message, request, messages } => {
+                if self.jump_request == request && self.channel.as_deref() == Some(channel.as_str()) {
+                    self.messages.entry(channel.clone()).or_default().clear();
+                    for m in messages {
+                        self.insert_message(m);
+                    }
+                    self.loading_older = false;
+                    tx.scroll_into_view(format!("msg-{message}"));
+                    tx.focus("composer", false);
+                }
+            }
+            Event::AroundFailed { channel, message: _, request, error } => {
+                if self.jump_request == request && self.channel.as_deref() == Some(channel.as_str()) {
+                    self.notice = Some(format!("Could not open message: {error}"));
                 }
             }
             Event::Members { guild, items } => {
@@ -1305,7 +1454,100 @@ fn topic_line(c: Option<&Channel>) -> String {
     if t.chars().count() > 90 { format!("{}…", t.chars().take(90).collect::<String>()) } else { t.to_owned() }
 }
 
-fn main_view(s: &State, dark: bool) -> El {
+fn channel_label(s: &State, id: &str) -> String {
+    s.dms.iter().chain(s.channels.values().flatten()).find(|c| c.id == id)
+        .map(|c| format!("#{}", c.title())).unwrap_or_else(|| format!("channel {id}"))
+}
+
+fn result_snippet(m: &Message) -> String {
+    let snippet: String = m.content.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(180).collect();
+    if snippet.is_empty() {
+        if !m.attachments.is_empty() { "Attachment".into() }
+        else if !m.embeds.is_empty() { "Embed".into() }
+        else { "(no text)".into() }
+    } else {
+        snippet
+    }
+}
+
+fn search_panel(s: &State, p: &Pal) -> El {
+    let input = text_input(&s.search_query, body_style()).key("search-input").label("Search messages")
+        .placeholder("Search this server", p.muted).color(p.text).grow(1.0).h(sc(42.0)).padding(sc(12.0))
+        .on_edit(|s: &mut State| &mut s.search_query)
+        .on_submit(|s: &mut State, _: &mut Tx| s.search());
+    let form = row().w_full().gap(sc(8.0)).center_y().child(input)
+        .child(el().key("search-submit").role("button").label("Search").h(sc(42.0)).px(sc(14.0)).center().radius(sc(5.0))
+            .fill(p.blurple).hover(p.blurple_hover)
+            .child(text("Search").font(style(14.0, 600.0)).color(Color::WHITE))
+            .on_press(|s: &mut State| s.search()));
+    let mut body = col().w_full().grow(1.0).shrink().gap(sc(6.0)).padding(sc(16.0)).scroll(ScrollSpec::default());
+    if s.search_loading {
+        body = body.child(text("Searching…").font(style(14.0, 500.0)).color(p.muted).padding(sc(8.0)));
+    } else if let Some(error) = &s.search_error {
+        body = body.child(text(error.clone()).font(style(14.0, 500.0)).color(p.danger).w_full().wrap().padding(sc(8.0)));
+    } else if let Some(results) = &s.search_results {
+        if results.is_empty() {
+            body = body.child(text("No messages found.").font(style(14.0, 400.0)).color(p.muted).padding(sc(8.0)));
+        }
+        let guild = s.guild.clone().unwrap_or_default();
+        for m in results {
+            let channel = m.channel_id.clone();
+            let id = m.id.clone();
+            let guild_for_jump = guild.clone();
+            body = body.child(
+                col().key(format!("search-result-{}", m.id)).role("button")
+                    .label(format!("{} in {}", m.author.display(), channel_label(s, &m.channel_id)))
+                    .w_full().gap(sc(4.0)).padding(sc(12.0)).radius(sc(6.0)).fill(p.panel).hover(p.hover)
+                    .child(row().w_full().gap(sc(8.0)).center_y()
+                        .child(text(m.author.display().to_owned()).font(style(14.0, 600.0)).color(p.text).grow(1.0))
+                        .child(text(channel_label(s, &m.channel_id)).font(style(12.0, 500.0)).color(p.link))
+                        .child(text(format!("{} · {}", m.date_label(), m.clock())).font(style(11.0, 400.0)).color(p.muted)))
+                    .child(text(result_snippet(m)).font(style(14.0, 400.0)).color(p.body).w_full().wrap())
+                    .on_press(move |s: &mut State, _: &mut Tx| s.jump_to_message(&channel, &id, Some(&guild_for_jump))),
+            );
+        }
+    } else {
+        body = body.child(text("Search messages across this server. Search runs only when you submit the query.").font(style(14.0, 400.0)).color(p.muted).w_full().wrap().padding(sc(8.0)));
+    }
+    col().w_full().grow(1.0).shrink()
+        .child(row().w_full().h(sc(48.0)).px(sc(16.0)).gap(sc(8.0)).center_y()
+            .child(text("Search messages").font(style(16.0, 700.0)).color(p.text).grow(1.0))
+            .child(el().key("search-close").role("button").label("Close search").h(sc(28.0)).px(sc(10.0)).center().radius(sc(4.0)).hover(p.hover)
+                .child(text("Close").font(style(13.0, 500.0)).color(p.muted)).on_press(|s: &mut State| s.close_panel())))
+        .child(divider(p.edge)).child(row().w_full().px(sc(16.0)).py(sc(12.0)).child(form)).child(body)
+}
+
+fn pins_panel(s: &State, p: &Pal) -> El {
+    let mut body = col().w_full().grow(1.0).shrink().gap(sc(6.0)).padding(sc(16.0)).scroll(ScrollSpec::default());
+    if s.pins_loading {
+        body = body.child(text("Loading pinned messages…").font(style(14.0, 500.0)).color(p.muted).padding(sc(8.0)));
+    } else if let Some(error) = &s.pins_error {
+        body = body.child(text(error.clone()).font(style(14.0, 500.0)).color(p.danger).w_full().wrap().padding(sc(8.0)));
+    } else if s.pins_loaded && s.pins.is_empty() {
+        body = body.child(text("No pinned messages in this channel.").font(style(14.0, 400.0)).color(p.muted).padding(sc(8.0)));
+    }
+    for m in &s.pins {
+        let channel = m.channel_id.clone();
+        let id = m.id.clone();
+        body = body.child(
+            col().key(format!("pin-{}", m.id)).role("button").label(format!("Pinned message from {}", m.author.display()))
+                .w_full().gap(sc(4.0)).padding(sc(12.0)).radius(sc(6.0)).fill(p.panel).hover(p.hover)
+                .child(row().w_full().gap(sc(8.0)).center_y()
+                    .child(text(m.author.display().to_owned()).font(style(14.0, 600.0)).color(p.text).grow(1.0))
+                    .child(text(format!("{} · {}", m.date_label(), m.clock())).font(style(11.0, 400.0)).color(p.muted)))
+                .child(text(result_snippet(m)).font(style(14.0, 400.0)).color(p.body).w_full().wrap())
+                .on_press(move |s: &mut State, _: &mut Tx| s.jump_to_message(&channel, &id, None)),
+        );
+    }
+    col().w_full().grow(1.0).shrink()
+        .child(row().w_full().h(sc(48.0)).px(sc(16.0)).center_y()
+            .child(text("Pinned messages").font(style(16.0, 700.0)).color(p.text).grow(1.0))
+            .child(el().key("pins-close").role("button").label("Close pins").h(sc(28.0)).px(sc(10.0)).center().radius(sc(4.0)).hover(p.hover)
+                .child(text("Close").font(style(13.0, 500.0)).color(p.muted)).on_press(|s: &mut State| s.close_panel())))
+        .child(divider(p.edge)).child(body)
+}
+
+fn main_view(s: &State, dark: bool, narrow: bool) -> El {
     let p = pal(dark);
     let cur = s.current_channel();
     let title = cur.map(|c| c.title());
@@ -1316,21 +1558,37 @@ fn main_view(s: &State, dark: bool) -> El {
     }
     head = head
         .child(text(title.clone().unwrap_or_else(|| "runecord".into())).font(style(16.0, 700.0)).color(p.text))
-        .child(text(topic_line(cur)).font(style(13.0, 400.0)).color(p.muted).grow(1.0))
-        .child(el().key("members-toggle").role("button").label("Toggle members").h(sc(28.0)).px(sc(10.0)).center().radius(sc(4.0)).hover(p.hover)
-            .child(text("Members").font(style(13.0, 600.0)).color(p.muted))
-            .on_press(|s: &mut State| tweak(s, |c| c.show_members = !c.show_members)))
-        .child(row().gap(sc(6.0)).center_y().child(status_dot(s.online, &p))
-            .child(text(if s.online { "Online" } else { "Offline" }).font(style(13.0, 500.0)).color(p.muted)));
+        .child(text(topic_line(cur)).font(style(13.0, 400.0)).color(p.muted).grow(1.0));
+    if s.guild.as_deref().is_some_and(|g| g != DMS) {
+        head = head.child(el().key("search-open").role("button").label("Search messages").h(sc(28.0)).px(sc(10.0)).center().radius(sc(4.0))
+            .fill(if s.panel == Some(ChannelPanel::Search) { p.selected } else { Color::TRANSPARENT }).hover(p.hover)
+            .child(text("Search").font(style(13.0, 600.0)).color(if s.panel == Some(ChannelPanel::Search) { p.link } else { p.muted }))
+            .on_press(|s: &mut State, tx: &mut Tx| s.open_search(tx)));
+    }
+    if s.channel.is_some() {
+        head = head.child(el().key("pins-open").role("button").label("Pinned messages").h(sc(28.0)).px(sc(10.0)).center().radius(sc(4.0))
+            .fill(if s.panel == Some(ChannelPanel::Pins) { p.selected } else { Color::TRANSPARENT }).hover(p.hover)
+            .child(text("Pins").font(style(13.0, 600.0)).color(if s.panel == Some(ChannelPanel::Pins) { p.link } else { p.muted }))
+            .on_press(|s: &mut State, tx: &mut Tx| s.open_pins(tx)));
+    }
+    if !narrow {
+        head = head
+            .child(el().key("members-toggle").role("button").label("Toggle members").h(sc(28.0)).px(sc(10.0)).center().radius(sc(4.0)).hover(p.hover)
+                .child(text("Members").font(style(13.0, 600.0)).color(p.muted))
+                .on_press(|s: &mut State| tweak(s, |c| c.show_members = !c.show_members)))
+            .child(row().gap(sc(6.0)).center_y().child(status_dot(s.online, &p))
+                .child(text(if s.online { "Online" } else { "Offline" }).font(style(13.0, 500.0)).color(p.muted)));
+    }
 
     let mut main = col().grow(1.0).shrink().h_full().fill(p.chat).child(head).child(divider(p.edge));
-    if title.is_none() {
-        main = main.child(col().w_full().grow(1.0).center().gap(sc(8.0))
+    main = match s.panel {
+        Some(ChannelPanel::Search) => main.child(search_panel(s, &p)),
+        Some(ChannelPanel::Pins) => main.child(pins_panel(s, &p)),
+        None if title.is_none() => main.child(col().w_full().grow(1.0).center().gap(sc(8.0))
             .child(text("Pick a conversation").font(style(24.0, 700.0)).color(p.text))
-            .child(text("Choose a server and channel, or open a direct message.").font(style(16.0, 400.0)).color(p.muted)));
-    } else {
-        main = main.child(messages_view(s, &p));
-    }
+            .child(text("Choose a server and channel, or open a direct message.").font(style(16.0, 400.0)).color(p.muted))),
+        None => main.child(messages_view(s, &p)),
+    };
     let mut footer = col().w_full().px(sc(16.0)).gap(sc(8.0));
     if let Some(n) = &s.notice {
         footer = footer.child(
@@ -1366,11 +1624,13 @@ fn main_view(s: &State, dark: bool) -> El {
         );
     }
     footer = footer.child(bar).child(el().h(sc(20.0)).px(sc(4.0)).center_y().child(text(s.typing_line()).font(style(12.0, 600.0)).color(p.muted)));
-    main = main.child(footer);
+    if s.panel.is_none() {
+        main = main.child(footer);
+    }
 
     row().w_full().h_full().fill(p.chat)
         .child(rail_view(s, &p)).child(sidebar_view(s, &p)).child(divider_v(p.edge)).child(main)
-        .children(members_view(s, &p).map(|m| [divider_v(p.edge), m]).into_iter().flatten())
+        .children((!narrow).then(|| members_view(s, &p)).flatten().map(|m| [divider_v(p.edge), m]).into_iter().flatten())
 }
 
 fn switcher_view(s: &State, dark: bool) -> El {
@@ -1404,6 +1664,7 @@ fn switcher_view(s: &State, dark: bool) -> El {
 }
 
 pub fn view(s: &State, cx: &mut Cx<State>) -> El {
+    let narrow = cx.window_size().0 < 900.0;
     let dark = match crate::config::get().theme {
         crate::config::Mode::Auto => cx.system_dark(),
         crate::config::Mode::Dark => true,
@@ -1411,8 +1672,8 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     };
     match s.screen {
         Screen::Login => login_view(s, dark),
-        Screen::Main if s.switcher.is_some() => el().w_full().h_full().child(main_view(s, dark)).child(switcher_view(s, dark)),
-        Screen::Main => main_view(s, dark),
+        Screen::Main if s.switcher.is_some() => el().w_full().h_full().child(main_view(s, dark, narrow)).child(switcher_view(s, dark)),
+        Screen::Main => main_view(s, dark, narrow),
         Screen::Settings => settings_view(s, dark),
     }
 }
@@ -1684,6 +1945,40 @@ fn scene_embed(s: &mut State) {
     list.drain(..2);
 }
 
+fn scene_search_populated(s: &mut State) {
+    scene_main(s);
+    s.panel = Some(ChannelPanel::Search);
+    s.search_query.text = "renderer".into();
+    let mut result = s.messages["20"][2].clone();
+    result.channel_id = "22".into();
+    result.content = "The GPU renderer keeps the entire window smooth.".into();
+    s.search_results = Some(vec![s.messages["20"][0].clone(), result]);
+}
+
+fn scene_search_empty(s: &mut State) {
+    scene_search_populated(s);
+    s.search_query.text = "not found".into();
+    s.search_results = Some(Vec::new());
+}
+
+fn scene_search_error(s: &mut State) {
+    scene_search_populated(s);
+    s.search_results = None;
+    s.search_error = Some("HTTP 403: Search is unavailable for this server.".into());
+}
+
+fn scene_pins_populated(s: &mut State) {
+    scene_main(s);
+    s.panel = Some(ChannelPanel::Pins);
+    s.pins_loaded = true;
+    s.pins = vec![s.messages["20"][0].clone(), s.messages["20"][3].clone()];
+}
+
+fn scene_pins_empty(s: &mut State) {
+    scene_pins_populated(s);
+    s.pins.clear();
+}
+
 fn scene_switcher(s: &mut State) {
     scene_main(s);
     s.dms = vec![Channel { id: "7".into(), kind: 1, recipients: vec![demo_user("9", "Bob")], ..Default::default() }];
@@ -1712,6 +2007,11 @@ pub fn spec() -> AppSpec<State> {
             ("settings", scene_settings),
             ("switcher", scene_switcher),
             ("embed", scene_embed),
+            ("search", scene_search_populated),
+            ("search-empty", scene_search_empty),
+            ("search-error", scene_search_error),
+            ("pins", scene_pins_populated),
+            ("pins-empty", scene_pins_empty),
         ],
         setup: Some(|s: &mut State, waker| {
             // RUNECORD_API / RUNECORD_GATEWAY point the app at a test server (see examples/mock_discord.rs);
@@ -1882,5 +2182,68 @@ mod tests {
         assert!(s.unread.is_empty());
         s.mark_unread(&msg("22", "9"));
         assert!(s.unread.contains("22"));
+    }
+
+    #[test]
+    fn search_state_ignores_stale_and_out_of_scope_results() {
+        let mut s = State { guild: Some("100".into()), panel: Some(ChannelPanel::Search), search_request: 2, search_loading: true, ..State::default() };
+        let mut tx = Tx::default();
+        s.apply(Event::SearchResults { guild: "100".into(), request: 1, messages: vec![msg("22", "9")] }, &mut tx);
+        assert!(s.search_results.is_none() && s.search_loading);
+        s.apply(Event::SearchResults { guild: "101".into(), request: 2, messages: vec![msg("22", "9")] }, &mut tx);
+        assert!(s.search_results.is_none() && s.search_loading);
+        s.apply(Event::SearchResults { guild: "100".into(), request: 2, messages: Vec::new() }, &mut tx);
+        assert_eq!(s.search_results, Some(Vec::new()));
+        assert!(!s.search_loading);
+        s.panel = None;
+        s.search_request = 3;
+        s.apply(Event::SearchFailed { guild: "100".into(), request: 2, error: "old failure".into() }, &mut tx);
+        assert!(s.search_error.is_none());
+    }
+
+    #[test]
+    fn pins_state_is_channel_scoped_and_empty_is_distinct_from_loading() {
+        let mut s = State { channel: Some("20".into()), panel: Some(ChannelPanel::Pins), pins_request: 4, pins_loading: true, ..State::default() };
+        let mut tx = Tx::default();
+        s.apply(Event::Pins { channel: "21".into(), request: 4, messages: Vec::new() }, &mut tx);
+        assert!(s.pins_loading && !s.pins_loaded);
+        s.apply(Event::Pins { channel: "20".into(), request: 3, messages: Vec::new() }, &mut tx);
+        assert!(s.pins_loading && !s.pins_loaded);
+        s.apply(Event::Pins { channel: "20".into(), request: 4, messages: Vec::new() }, &mut tx);
+        assert!(!s.pins_loading && s.pins_loaded && s.pins.is_empty());
+    }
+
+    #[test]
+    fn jumping_to_a_result_loads_around_the_target_and_rejects_stale_pages() {
+        let (cmds, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let (_ev_tx, events) = std::sync::mpsc::channel();
+        let mut s = State {
+            worker: Some(Handle { cmds, events }),
+            guild: Some("100".into()),
+            channel: Some("20".into()),
+            panel: Some(ChannelPanel::Search),
+            channels: HashMap::from([("100".into(), vec![Channel { id: "22".into(), kind: 0, ..Default::default() }])]),
+            ..State::default()
+        };
+        s.jump_to_message("22", "13", Some("100"));
+        assert_eq!(s.panel, None);
+        assert_eq!(s.channel.as_deref(), Some("22"));
+        assert!(matches!(rx.try_recv(), Ok(Cmd::Members { guild, channel }) if guild == "100" && channel == "22"));
+        assert!(matches!(rx.try_recv(), Ok(Cmd::OpenAround { channel, message, .. }) if channel == "22" && message == "13"));
+        let page = vec![
+            Message { id: "12".into(), channel_id: "22".into(), ..msg("22", "9") },
+            Message { id: "13".into(), channel_id: "22".into(), ..msg("22", "9") },
+            Message { id: "14".into(), channel_id: "22".into(), ..msg("22", "9") },
+        ];
+        let current = s.jump_request;
+        let mut tx = Tx::default();
+        s.open_channel("22", &mut tx); // switching away invalidates even a same-channel late response
+        s.apply(Event::Around { channel: "22".into(), message: "13".into(), request: current - 1, messages: page.clone() }, &mut tx);
+        s.apply(Event::Around { channel: "22".into(), message: "13".into(), request: current, messages: page.clone() }, &mut tx);
+        assert!(!s.messages.contains_key("22"));
+        s.jump_to_message("22", "13", Some("100"));
+        let current = s.jump_request;
+        s.apply(Event::Around { channel: "22".into(), message: "13".into(), request: current, messages: page }, &mut tx);
+        assert_eq!(s.messages["22"].iter().map(|m| m.id.as_str()).collect::<Vec<_>>(), ["12", "13", "14"]);
     }
 }

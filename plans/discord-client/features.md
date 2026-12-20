@@ -14,5 +14,7 @@ Status of the text-chat feature set. Each item ships as its own commit with test
 | 7 | Date separators and 7-minute message grouping | done |
 | 8 | Custom emoji images | partial: images in reactions; inline `<:name:id>` in text shows as `:name:` |
 | 9 | Channel topic in the header | done |
+| 10 | Guild message search (#3) | done (mock-verified; explicit searches, results jump to nearby history; no DM search) |
+| 11 | Pinned messages (#4) | done (mock-verified; read-only list and jump to nearby history) |
 
-Later / out of scope for now: file upload, threads and forums, search, pins, friends and DM creation, profiles, notifications, voice and video (needs voice gateway, UDP, Opus, E2EE).
+Later / out of scope for now: file upload, threads and forums, friends and DM creation, profiles, notifications, voice and video (needs voice gateway, UDP, Opus, E2EE).
