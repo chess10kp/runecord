@@ -118,6 +118,78 @@ pub struct Reaction {
 }
 
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+pub struct EmbedMedia {
+    #[serde(default)]
+    pub url: Option<String>,
+    /// Discord's own proxy of the image: the only address runecord ever fetches.
+    #[serde(default)]
+    pub proxy_url: Option<String>,
+    #[serde(default)]
+    pub width: Option<u32>,
+    #[serde(default)]
+    pub height: Option<u32>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+pub struct EmbedField {
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub value: String,
+    #[serde(default)]
+    pub inline: bool,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+pub struct EmbedText {
+    #[serde(default)]
+    pub name: Option<String>,
+    #[serde(default)]
+    pub text: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+pub struct Embed {
+    #[serde(default)]
+    pub title: Option<String>,
+    #[serde(default)]
+    pub description: Option<String>,
+    #[serde(default)]
+    pub url: Option<String>,
+    #[serde(default)]
+    pub color: Option<u32>,
+    #[serde(default)]
+    pub author: Option<EmbedText>,
+    #[serde(default)]
+    pub provider: Option<EmbedText>,
+    #[serde(default)]
+    pub footer: Option<EmbedText>,
+    #[serde(default)]
+    pub fields: Vec<EmbedField>,
+    #[serde(default)]
+    pub thumbnail: Option<EmbedMedia>,
+    #[serde(default)]
+    pub image: Option<EmbedMedia>,
+}
+
+impl Embed {
+    /// The main picture's proxied URL and size, if any.
+    pub fn image_proxy(&self) -> Option<(&str, Option<u32>, Option<u32>)> {
+        let i = self.image.as_ref()?;
+        Some((i.proxy_url.as_deref()?, i.width, i.height))
+    }
+
+    pub fn thumb_proxy(&self) -> Option<&str> {
+        self.thumbnail.as_ref()?.proxy_url.as_deref()
+    }
+
+    /// Whether there is anything to draw.
+    pub fn is_empty(&self) -> bool {
+        self.title.is_none() && self.description.is_none() && self.fields.is_empty() && self.image.is_none() && self.thumbnail.is_none() && self.author.is_none()
+    }
+}
+
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
 pub struct Message {
     pub id: String,
     pub channel_id: String,
@@ -134,6 +206,8 @@ pub struct Message {
     pub edited_timestamp: Option<String>,
     #[serde(default)]
     pub reactions: Vec<Reaction>,
+    #[serde(default)]
+    pub embeds: Vec<Embed>,
     /// The message this one replies to, when Discord includes it.
     #[serde(default)]
     pub referenced_message: Option<Box<Message>>,
@@ -276,6 +350,10 @@ mod tests {
         assert_eq!(m.author.display(), "Ann");
         assert_eq!(m.clock(), "05:59");
         assert_eq!(m.attachments[0].filename, "x.png");
+        let e: Message = serde_json::from_str(r#"{"id":"3","channel_id":"5","author":{"id":"1","username":"a"},"embeds":[{"title":"T","description":"D","color":5814783,"fields":[{"name":"n","value":"v","inline":true}],"image":{"url":"https://example.com/a.png","proxy_url":"https://images-ext-1.discordapp.net/external/x/a.png","width":640,"height":360}}]}"#).unwrap();
+        assert_eq!(e.embeds[0].color, Some(5814783));
+        assert_eq!(e.embeds[0].image_proxy().unwrap().0, "https://images-ext-1.discordapp.net/external/x/a.png");
+        assert!(!e.embeds[0].is_empty());
         let e = Emoji { id: None, name: Some("👍".into()), animated: false };
         assert_eq!(e.api_key(), "%F0%9F%91%8D");
         let c = Emoji { id: Some("5".into()), name: Some("wave".into()), animated: false };

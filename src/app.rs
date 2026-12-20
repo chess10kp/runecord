@@ -3,7 +3,7 @@
 use crate::auth;
 use crate::config::{Config, Mode};
 use crate::markdown;
-use crate::model::{Emoji, Reaction, Channel, Guild, MemberItem, Message, User, snowflake_cmp};
+use crate::model::{Embed, Emoji, Reaction, Channel, Guild, MemberItem, Message, User, snowflake_cmp};
 use crate::worker::{self, Cmd, Event, Handle};
 use rune::TextStyle;
 use rune::{Link, Key, KeyEvent, AppSpec, Color, Image, ImageCache, Span, SurfaceFit, rich, Cx, El, ScrollSpec, SecretInput, TextEdit, Tx, col, el, row, secret_input, text, text_input};
@@ -630,6 +630,10 @@ impl State {
                 urls.extend(m.author.avatar_url());
                 urls.extend(m.attachments.iter().filter(|a| a.is_image()).map(|a| a.thumb_url()));
                 urls.extend(m.reactions.iter().filter_map(|r| r.emoji.image_url()));
+                for e in &m.embeds {
+                    urls.extend(e.image_proxy().map(|i| i.0.to_owned()));
+                    urls.extend(e.thumb_proxy().map(str::to_owned));
+                }
             }
         }
         if let Some(items) = self.guild.as_ref().and_then(|g| self.members.get(g)) {
@@ -997,6 +1001,108 @@ fn cfg_code_size() -> f32 {
     (cfg.font_size - 1.0).max(10.0) * cfg.scale
 }
 
+/// Discord markdown as styled, link-aware text.
+fn markdown_el(src: &str, mentions: &[User], p: &Pal) -> El {
+    let resolve = |kind: char, id: &str| match kind {
+        '@' => mentions.iter().find(|u| u.id == id).map(|u| u.display().to_owned()),
+        _ => None,
+    };
+    let (shown, runs) = markdown::parse(&src, &resolve);
+    let mut spans = Vec::new();
+    let mut strikes = Vec::new();
+    let mut links = Vec::new();
+    for r in &runs {
+        let f = r.flags;
+        let mut sp = Span::new(r.start, r.end);
+        if f.bold {
+            sp = sp.bold();
+        }
+        if f.italic {
+            sp = sp.italic();
+        }
+        if f.underline {
+            sp = sp.underline(p.body);
+        }
+        if f.code {
+            sp = sp.mono().bg(p.rail, 3.0);
+        }
+        if f.link {
+            sp = sp.color(p.link).underline(p.link);
+            let url = r.href.clone().unwrap_or_else(|| shown[r.start..r.end].to_owned());
+            links.push(Link::new(r.start..r.end, url.clone()).href(url));
+        }
+        if f.mention {
+            sp = sp.color(p.link).bg(p.link.alpha(0.18), 1.0).weight(500.0);
+        }
+        if f.strike {
+            strikes.push((r.start, r.end, None));
+        }
+        spans.push(sp);
+    }
+    let mut t = rich(shown, spans).font(body_style()).color(p.body).w_full();
+    for l in links {
+        t = t.link(l);
+    }
+    t = t.on_link(|_: &mut State, url: &str, tx: &mut Tx| {
+        let _ = tx.open_url(url);
+    });
+    if !strikes.is_empty() {
+        t = t.strikes(strikes);
+    }
+    t
+}
+
+fn embed_color(e: &Embed, p: &Pal) -> Color {
+    e.color.map(|c| Color::srgb_u8(((c >> 16) & 0xff) as u8, ((c >> 8) & 0xff) as u8, (c & 0xff) as u8)).unwrap_or(p.hover)
+}
+
+/// A rich embed: colour bar, author/provider, title link, description, fields, picture.
+fn embed_view(s: &State, e: &Embed, p: &Pal) -> El {
+    let mut inner = col().grow(1.0).shrink().gap(sc(6.0)).padding(sc(12.0));
+    if let Some(n) = e.provider.as_ref().and_then(|x| x.name.as_deref()).filter(|_| e.author.is_none()) {
+        inner = inner.child(text(n.to_owned()).font(style(12.0, 500.0)).color(p.muted));
+    }
+    if let Some(n) = e.author.as_ref().and_then(|x| x.name.as_deref()) {
+        inner = inner.child(text(n.to_owned()).font(style(13.0, 600.0)).color(p.text));
+    }
+    if let Some(t) = &e.title {
+        let mut title = text(t.clone()).font(style(16.0, 700.0)).color(if e.url.is_some() { p.link } else { p.text }).w_full().wrap();
+        if let Some(url) = e.url.clone().filter(|u| u.starts_with("https://") || u.starts_with("http://")) {
+            title = title.link(Link::new(0..t.len(), url.clone()).href(url)).on_link(|_: &mut State, u: &str, tx: &mut Tx| {
+                let _ = tx.open_url(u);
+            });
+        }
+        inner = inner.child(title);
+    }
+    if let Some(d) = e.description.as_deref().filter(|d| !d.is_empty()) {
+        inner = inner.child(markdown_el(d, &[], p));
+    }
+    for f in &e.fields {
+        inner = inner.child(col().w_full().gap(sc(2.0))
+            .child(text(f.name.clone()).font(style(13.0, 700.0)).color(p.text).w_full().wrap())
+            .child(markdown_el(&f.value, &[], p)));
+    }
+    if let Some((url, w, h)) = e.image_proxy() {
+        let (w, h) = (w.unwrap_or(400).max(1) as f32, h.unwrap_or(225).max(1) as f32);
+        let k = (400.0 / w).min(300.0 / h).min(1.0);
+        let frame = el().w(sc((w * k).round())).h(sc((h * k).round())).radius(sc(4.0)).fill(p.hover);
+        inner = inner.child(match s.images.get(url) {
+            Some(img) => frame.pixels_fit(img.pixels(), SurfaceFit::Fit),
+            None => frame,
+        });
+    }
+    if let Some(t) = e.footer.as_ref().and_then(|f| f.text.as_deref()) {
+        inner = inner.child(text(t.to_owned()).font(style(12.0, 500.0)).color(p.muted));
+    }
+    let mut card = row().w_full().radius(sc(4.0)).fill(p.rail)
+        .child(el().w(sc(4.0)).h_full().fill(embed_color(e, p)))
+        .child(inner);
+    if let Some(img) = e.thumb_proxy().and_then(|u| s.images.get(u)) {
+        card = card.child(col().padding(sc(12.0)).child(el().size(sc(72.0), sc(72.0)).radius(sc(4.0)).pixels_fit(img.pixels(), SurfaceFit::Fit)));
+    }
+    el().w_full().max_w(sc(520.0)).child(card)
+}
+
 /// Message text (Discord markdown) followed by its attachments.
 fn message_body(s: &State, m: &Message, p: &Pal) -> El {
     if let Some(e) = s.editing.as_ref().filter(|e| e.id == m.id) {
@@ -1024,53 +1130,10 @@ fn message_body(s: &State, m: &Message, p: &Pal) -> El {
             markdown::Block::Text(t) if t.is_empty() => continue,
             markdown::Block::Text(t) => t,
         };
-        let resolve = |kind: char, id: &str| match kind {
-            '@' => m.mentions.iter().find(|u| u.id == id).map(|u| u.display().to_owned()),
-            _ => None,
-        };
-        let (shown, runs) = markdown::parse(&src, &resolve);
-        let mut spans = Vec::new();
-        let mut strikes = Vec::new();
-        let mut links = Vec::new();
-        for r in &runs {
-            let f = r.flags;
-            let mut sp = Span::new(r.start, r.end);
-            if f.bold {
-                sp = sp.bold();
-            }
-            if f.italic {
-                sp = sp.italic();
-            }
-            if f.underline {
-                sp = sp.underline(p.body);
-            }
-            if f.code {
-                sp = sp.mono().bg(p.rail, 3.0);
-            }
-            if f.link {
-                sp = sp.color(p.link).underline(p.link);
-                let url = r.href.clone().unwrap_or_else(|| shown[r.start..r.end].to_owned());
-                links.push(Link::new(r.start..r.end, url.clone()).href(url));
-            }
-            if f.mention {
-                sp = sp.color(p.link).bg(p.link.alpha(0.18), 1.0).weight(500.0);
-            }
-            if f.strike {
-                strikes.push((r.start, r.end, None));
-            }
-            spans.push(sp);
-        }
-        let mut t = rich(shown, spans).font(body_style()).color(p.body).w_full();
-        for l in links {
-            t = t.link(l);
-        }
-        t = t.on_link(|_: &mut State, url: &str, tx: &mut Tx| {
-            let _ = tx.open_url(url);
-        });
-        if !strikes.is_empty() {
-            t = t.strikes(strikes);
-        }
-        body = body.child(t);
+        body = body.child(markdown_el(&src, &m.mentions, p));
+    }
+    for e in m.embeds.iter().filter(|e| !e.is_empty()) {
+        body = body.child(embed_view(s, e, p));
     }
     if !m.reactions.is_empty() {
         let mut chips = row().gap(sc(6.0));
@@ -1519,6 +1582,16 @@ fn scene_main(s: &mut State) {
     }];
     let thumb = list[4].attachments[0].thumb_url();
     list[3].content = "Here is the loop:\n```rust\nfn main() {\n    for i in 0..3 {\n        println!(\"hello {i}\");\n    }\n}\n```\nand `inline` too.".into();
+    list[2].embeds = vec![Embed {
+        title: Some("Rune: a native UI framework".into()),
+        description: Some("GPU-drawn, **hot-reloadable** and small. See https://example.com for more.".into()),
+        url: Some("https://example.com".into()),
+        color: Some(0x5865f2),
+        provider: Some(crate::model::EmbedText { name: Some("Example".into()), text: None }),
+        fields: vec![crate::model::EmbedField { name: "Stars".into(), value: "1.2k".into(), inline: true }],
+        footer: Some(crate::model::EmbedText { name: None, text: Some("Posted today".into()) }),
+        ..Default::default()
+    }];
     let up = crate::model::Emoji { id: None, name: Some("+1".into()), animated: false };
     let wave = crate::model::Emoji { id: Some("5".into()), name: Some("wave".into()), animated: false };
     list[4].reactions = vec![Reaction { emoji: up, count: 3, me: true }, Reaction { emoji: wave.clone(), count: 1, me: false }];
@@ -1539,6 +1612,14 @@ fn scene_login_error(s: &mut State) {
 fn scene_login_mfa(s: &mut State) {
     s.mfa = Some(MfaPrompt { ticket: "t".into(), totp: true, sms: true, use_sms: false, sms_sent: false });
     s.mfa_code = TextEdit::new("123");
+}
+
+fn scene_embed(s: &mut State) {
+    scene_main(s);
+    s.replying = None;
+    let list = s.messages.get_mut("20").expect("scene messages");
+    list.drain(3..);
+    list.drain(..2);
 }
 
 fn scene_switcher(s: &mut State) {
@@ -1568,6 +1649,7 @@ pub fn spec() -> AppSpec<State> {
             ("login-token", scene_login_token),
             ("settings", scene_settings),
             ("switcher", scene_switcher),
+            ("embed", scene_embed),
         ],
         setup: Some(|s: &mut State, waker| {
             // RUNECORD_API / RUNECORD_GATEWAY point the app at a test server (see examples/mock_discord.rs);
