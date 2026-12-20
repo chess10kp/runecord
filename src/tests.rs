@@ -176,7 +176,22 @@ async fn mock_http(log: Log) -> String {
                         json!([
                         {"id": "21", "type": 2, "name": "voice", "position": 0},
                         {"id": "22", "type": 0, "name": "random", "position": 2},
-                        {"id": "20", "type": 0, "name": "general", "position": 1}]),
+                        {"id": "20", "type": 0, "name": "general", "position": 1},
+                        {"id": "30", "type": 15, "name": "help", "position": 3,
+                         "available_tags": [{"id":"tag1","name":"Question"}]}]),
+                    ),
+                    ("GET", "/channels/30/threads/active") => (
+                        200,
+                        json!({"threads": [
+                        {"id":"31","type":11,"name":"Why is my shader black?","parent_id":"30","owner_id":"9",
+                         "last_message_id":"32","message_count":2,"member_count":3,"applied_tags":["tag1"],
+                         "thread_metadata":{"archived":false,"locked":true}},
+                        {"id":"99","type":0,"name":"not a thread"}
+                    ],"members":[],"has_more":false}),
+                    ),
+                    ("GET", "/channels/31/messages") => (
+                        200,
+                        json!([msg("31", "31", "starter"), msg("32", "31", "reply")]),
                     ),
                     ("GET", "/guilds/100/emojis") => (
                         200,
@@ -348,12 +363,22 @@ async fn mock_gateway(log: Log) -> String {
                     json!({"op": 0, "t": "RESUMED", "s": 3, "d": {}}),
                 )
                 .await;
-                zsend(&mut ws, &mut comp, json!({"op": 0, "t": "MESSAGE_CREATE", "s": 4, "d": msg("15", "20", "after resume")})).await;
-                zsend(&mut ws, &mut comp, json!({"op": 0, "t": "MESSAGE_REACTION_ADD", "s": 5, "d": {"channel_id": "20", "message_id": "11", "user_id": "1", "emoji": {"id": null, "name": "👍"}}})).await;
-                zsend(&mut ws, &mut comp, json!({"op": 0, "t": "MESSAGE_REACTION_REMOVE", "s": 6, "d": {"channel_id": "20", "message_id": "11", "user_id": "1", "emoji": {"id": null, "name": "👍"}}})).await;
-                zsend(&mut ws, &mut comp, json!({"op": 0, "t": "MESSAGE_UPDATE", "s": 7, "d": {"id": "15", "channel_id": "20", "content": "after resume!", "edited_timestamp": "2026-12-20T06:01:00.000000+00:00"}})).await;
-                zsend(&mut ws, &mut comp, json!({"op": 0, "t": "TYPING_START", "s": 8, "d": {"channel_id": "20", "user_id": "2", "member": {"nick": "Bobby", "user": {"id": "2", "username": "bob"}}}})).await;
-                zsend(&mut ws, &mut comp, json!({"op": 0, "t": "MESSAGE_DELETE", "s": 9, "d": {"id": "15", "channel_id": "20"}})).await;
+                zsend(
+                    &mut ws,
+                    &mut comp,
+                    json!({"op": 0, "t": "MESSAGE_CREATE", "s": 4, "d": msg("16", "20", "live")}),
+                )
+                .await;
+                zsend(&mut ws, &mut comp, json!({"op": 0, "t": "THREAD_CREATE", "s": 5, "d": {"id":"31","type":11,"name":"Why is my shader black?","parent_id":"30","owner_id":"9"}})).await;
+                zsend(&mut ws, &mut comp, json!({"op": 0, "t": "THREAD_UPDATE", "s": 6, "d": {"id":"31","type":11,"name":"Why is my shader black?","parent_id":"30","owner_id":"9","thread_metadata":{"archived":false,"locked":true}}})).await;
+                zsend(&mut ws, &mut comp, json!({"op": 0, "t": "THREAD_LIST_SYNC", "s": 7, "d": {"guild_id":"100","channel_ids":["30"],"threads":[{"id":"31","type":11,"name":"Why is my shader black?","parent_id":"30","owner_id":"9"}],"members":[]}})).await;
+                zsend(&mut ws, &mut comp, json!({"op": 0, "t": "THREAD_DELETE", "s": 8, "d": {"id":"31","parent_id":"30"}})).await;
+                zsend(&mut ws, &mut comp, json!({"op": 0, "t": "MESSAGE_CREATE", "s": 9, "d": msg("15", "20", "after resume")})).await;
+                zsend(&mut ws, &mut comp, json!({"op": 0, "t": "MESSAGE_REACTION_ADD", "s": 10, "d": {"channel_id": "20", "message_id": "11", "user_id": "1", "emoji": {"id": null, "name": "👍"}}})).await;
+                zsend(&mut ws, &mut comp, json!({"op": 0, "t": "MESSAGE_REACTION_REMOVE", "s": 11, "d": {"channel_id": "20", "message_id": "11", "user_id": "1", "emoji": {"id": null, "name": "👍"}}})).await;
+                zsend(&mut ws, &mut comp, json!({"op": 0, "t": "MESSAGE_UPDATE", "s": 12, "d": {"id": "15", "channel_id": "20", "content": "after resume!", "edited_timestamp": "2026-12-20T06:01:00.000000+00:00"}})).await;
+                zsend(&mut ws, &mut comp, json!({"op": 0, "t": "TYPING_START", "s": 13, "d": {"channel_id": "20", "user_id": "2", "member": {"nick": "Bobby", "user": {"id": "2", "username": "bob"}}}})).await;
+                zsend(&mut ws, &mut comp, json!({"op": 0, "t": "MESSAGE_DELETE", "s": 14, "d": {"id": "15", "channel_id": "20"}})).await;
                 tokio::time::sleep(Duration::from_millis(500)).await;
             }
         }
@@ -644,7 +669,7 @@ fn full_session_login_history_send_live_and_resume() {
         if private_channels[0].last_message_id.as_deref() == Some("15") && read_states.iter().any(|r| r.channel_id == "7" && r.mention_count == Some(1)))
     );
 
-    // Channels: text and voice (voice is listed but not openable), ordered by position.
+    // Forum channels survive filtering; voice is listed but not openable.
     h.cmds.send(Cmd::OpenGuild("100".into())).unwrap();
     let seen = recv_until(&h, |e| matches!(e, Event::GuildChannels { .. }));
     events_seen.extend(seen.iter().cloned());
@@ -653,12 +678,30 @@ fn full_session_login_history_send_live_and_resume() {
     };
     assert_eq!(
         channels.iter().map(|c| c.title()).collect::<Vec<_>>(),
-        ["voice", "general", "random"]
+        ["voice", "general", "random", "help"]
     );
     let Some(Event::GuildChannels { channels, .. }) = seen.last() else {
         unreachable!()
     };
     assert!(channels[0].is_voice() && !channels[1].is_voice());
+    assert!(channels[3].is_forum() && channels[3].available_tags[0].name == "Question");
+
+    h.cmds.send(Cmd::OpenForum("30".into())).unwrap();
+    let seen = recv_until(&h, |e| matches!(e, Event::ForumThreads { .. }));
+    assert!(
+        matches!(seen.last(), Some(Event::ForumThreads { forum, threads }) if forum == "30" && threads.len() == 1
+        && threads[0].id == "31" && threads[0].thread_metadata.as_ref().is_some_and(|m| m.locked))
+    );
+
+    // Thread IDs use the ordinary message-history endpoint.
+    h.cmds.send(Cmd::OpenChannel("31".into())).unwrap();
+    let seen = recv_until(
+        &h,
+        |e| matches!(e, Event::History { channel, .. } if channel == "31"),
+    );
+    assert!(
+        matches!(seen.last(), Some(Event::History { messages, .. }) if messages.iter().map(|m| m.channel_id.as_str()).all(|c| c == "31") && messages.len() == 2)
+    );
 
     // History arrives oldest first.
     h.cmds.send(Cmd::OpenChannel("20".into())).unwrap();
@@ -719,6 +762,14 @@ fn full_session_login_history_send_live_and_resume() {
         events_seen.contains(&Event::Online(false)),
         "drop is reported: {events_seen:#?}"
     );
+    assert!(
+        seen.iter()
+            .any(|e| matches!(e, Event::ThreadCreate(t) if t.id == "31")),
+        "thread create forwarded: {seen:#?}"
+    );
+    assert!(seen.iter().any(|e| matches!(e, Event::ThreadUpdate(t) if t.id == "31" && t.thread_metadata.as_ref().is_some_and(|m| m.locked))), "thread update forwarded: {seen:#?}");
+    assert!(seen.iter().any(|e| matches!(e, Event::ThreadListSync { guild, channel_ids: Some(ids), threads } if guild == "100" && ids.len() == 1 && ids[0] == "30" && threads.len() == 1)), "thread list sync forwarded: {seen:#?}");
+    assert!(seen.iter().any(|e| matches!(e, Event::ThreadDelete { id, parent: Some(parent) } if id == "31" && parent == "30")), "thread delete forwarded: {seen:#?}");
 
     let gw = gw_log.lock().unwrap().clone();
     let find = |p: &str| {
@@ -770,6 +821,16 @@ fn full_session_login_history_send_live_and_resume() {
     assert!(
         http.iter()
             .any(|l| l.starts_with("POST /channels/20/messages/12/ack"))
+    );
+    assert!(
+        http.iter()
+            .any(|l| l.starts_with("GET /channels/30/threads/active")),
+        "active forum threads fetched: {http:?}"
+    );
+    assert!(
+        http.iter()
+            .any(|l| l.starts_with("GET /channels/31/messages?limit=50")),
+        "thread history fetched: {http:?}"
     );
     assert!(
         http.iter().any(|l| l.starts_with("BODY")

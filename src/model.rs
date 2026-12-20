@@ -99,6 +99,66 @@ pub struct Channel {
     /// The most recent message known by Discord for this channel; used to sort DMs and unread state.
     #[serde(default)]
     pub last_message_id: Option<String>,
+    /// Thread owner (also the forum post's starter author ID).
+    #[serde(default)]
+    pub owner_id: Option<String>,
+    #[serde(default)]
+    pub message_count: Option<u32>,
+    #[serde(default)]
+    pub member_count: Option<u32>,
+    #[serde(default, deserialize_with = "optional_thread_metadata")]
+    pub thread_metadata: Option<ThreadMetadata>,
+    #[serde(default)]
+    pub applied_tags: Vec<String>,
+    /// Available forum tags, present on forum channels rather than their posts.
+    #[serde(default)]
+    pub available_tags: Vec<ForumTag>,
+    /// Resolved from a starter message when it is present in loaded history.
+    #[serde(skip)]
+    pub starter_author: Option<User>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+pub struct ThreadMetadata {
+    #[serde(default)]
+    pub archived: bool,
+    #[serde(default)]
+    pub auto_archive_duration: Option<u32>,
+    #[serde(default)]
+    pub archive_timestamp: Option<String>,
+    #[serde(default)]
+    pub locked: bool,
+    #[serde(default)]
+    pub invitable: Option<bool>,
+    #[serde(default)]
+    pub create_timestamp: Option<String>,
+}
+
+fn optional_thread_metadata<'de, D>(deserializer: D) -> Result<Option<ThreadMetadata>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let value = serde_json::Value::deserialize(deserializer)?;
+    Ok(serde_json::from_value(value).ok())
+}
+
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+pub struct ForumTag {
+    pub id: String,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub moderated: bool,
+    #[serde(default)]
+    pub emoji_id: Option<String>,
+    #[serde(default)]
+    pub emoji_name: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+pub struct ActiveThreadResponse {
+    #[serde(default)]
+    pub threads: Vec<Channel>,
 }
 
 /// A Discord per-channel read marker from READY's `read_state.entries`.
@@ -165,9 +225,18 @@ impl Channel {
         matches!(self.kind, 2 | 13)
     }
 
-    /// Guild text and announcement channels, DMs and group DMs.
+    pub fn is_forum(&self) -> bool {
+        self.kind == 15
+    }
+
+    /// Public, announcement and private thread channels.
+    pub fn is_thread(&self) -> bool {
+        matches!(self.kind, 10..=12)
+    }
+
+    /// Text-capable guild channels, DMs, threads and forums.
     pub fn is_textual(&self) -> bool {
-        matches!(self.kind, 0 | 1 | 3 | 5)
+        matches!(self.kind, 0 | 1 | 3 | 5 | 10..=12 | 15)
     }
 
     pub fn is_dm(&self) -> bool {
@@ -745,5 +814,34 @@ mod tests {
         let channel: Channel =
             serde_json::from_str(r#"{"id":"22","type":1,"last_message_id":"101"}"#).unwrap();
         assert_eq!(channel.last_message_id.as_deref(), Some("101"));
+    }
+
+    #[test]
+    fn parses_forum_tags_and_optional_thread_metadata() {
+        let forum: Channel = serde_json::from_value(serde_json::json!({
+            "id": "30", "type": 15, "name": "help", "available_tags": [
+                {"id": "t1", "name": "Question", "moderated": false, "emoji_name": "❓"}
+            ]
+        }))
+        .unwrap();
+        assert!(forum.is_forum() && forum.is_textual());
+        assert_eq!(forum.available_tags[0].name, "Question");
+        let thread: Channel = serde_json::from_value(serde_json::json!({
+            "id": "31", "type": 11, "name": "Why is my shader black?", "parent_id": "30",
+            "owner_id": "9", "message_count": 4, "member_count": 2,
+            "thread_metadata": {}, "applied_tags": ["t1"]
+        }))
+        .unwrap();
+        assert!(thread.is_thread() && thread.is_textual());
+        assert_eq!(thread.thread_metadata, Some(ThreadMetadata::default()));
+        assert_eq!(thread.owner_id.as_deref(), Some("9"));
+        assert_eq!(thread.applied_tags, ["t1"]);
+        let malformed: Channel = serde_json::from_value(serde_json::json!({
+            "id":"33", "type":11, "name":"defensive", "parent_id":"30", "thread_metadata":"unexpected"
+        })).unwrap();
+        assert!(malformed.thread_metadata.is_none());
+        let empty: ActiveThreadResponse =
+            serde_json::from_str(r#"{"threads":[],"members":[]}"#).unwrap();
+        assert!(empty.threads.is_empty());
     }
 }

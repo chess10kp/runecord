@@ -25,5 +25,6 @@ Status of the text-chat feature set. Each item ships as its own commit with test
 | 18 | Hover-only message actions | done: reply/edit/delete reveal on hover or keyboard focus; reserved action space; delete confirmation retained |
 | 19 | Narrow message column / Rune layout | done: message width capped, code/prose wrap anywhere, navigation compacts and members hide below breakpoint |
 | 20 | Syntax highlighting in fenced code | done: Rust, Python, JavaScript/TypeScript and JSON token colors; unknown and oversized blocks stay plain |
+| 21 | Threads and forum channels | done (mock-verified): active forum posts, read-only thread history, and live thread lifecycle updates |
 
-Later / out of scope for now: threads and forums, voice and video (needs voice gateway, UDP, Opus, E2EE).
+Later / out of scope for now: archived-thread browsing, creating forum posts, thread replies, moderation, voice and video (needs voice gateway, UDP, Opus, E2EE).

@@ -1,7 +1,8 @@
 //! REST client. The base URL is injectable so tests can point it at a local mock.
 
 use crate::model::{
-    Channel, Emoji, Guild, Message, Relationship, SearchResponse, User, percent_encode,
+    ActiveThreadResponse, Channel, Emoji, Guild, Message, Relationship, SearchResponse, User,
+    percent_encode,
 };
 use serde::de::DeserializeOwned;
 use std::sync::Arc;
@@ -251,8 +252,9 @@ impl Api {
 
     pub async fn guild_channels(&self, guild: &str) -> Result<Vec<Channel>, ApiError> {
         let mut chans: Vec<Channel> = self.get(&format!("/guilds/{guild}/channels")).await?;
-        // Text, announcement, voice, stage and category channels; the rest (forums, threads) are skipped.
-        chans.retain(|c| matches!(c.kind, 0 | 2 | 4 | 5 | 13));
+        // Text, announcement, voice, stage, category and forum channels. Threads are fetched
+        // through their parent's active-thread endpoint rather than the guild channel listing.
+        chans.retain(|c| matches!(c.kind, 0 | 2 | 4 | 5 | 13 | 15));
         chans.sort_by_key(|c| c.position);
         Ok(chans)
     }
@@ -260,6 +262,19 @@ impl Api {
     /// Custom emoji available to the current guild. DMs intentionally use visible emoji instead.
     pub async fn guild_emojis(&self, guild: &str) -> Result<Vec<Emoji>, ApiError> {
         self.get(&format!("/guilds/{guild}/emojis")).await
+    }
+
+    /// Active public threads for a forum or text channel. Archived threads are intentionally not
+    /// fetched here; browsing archived posts is a separate feature.
+    pub async fn active_threads(&self, channel: &str) -> Result<Vec<Channel>, ApiError> {
+        let response: ActiveThreadResponse = self
+            .get(&format!("/channels/{channel}/threads/active"))
+            .await?;
+        Ok(response
+            .threads
+            .into_iter()
+            .filter(Channel::is_thread)
+            .collect())
     }
 
     pub async fn dm_channels(&self) -> Result<Vec<Channel>, ApiError> {

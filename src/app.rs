@@ -4,8 +4,8 @@ use crate::auth;
 use crate::config::{Config, Mode, NotificationMode};
 use crate::markdown;
 use crate::model::{
-    Channel, Embed, Emoji, Guild, MemberItem, Message, Reaction, ReadState, Relationship, User,
-    sidebar_order, snowflake_cmp,
+    Channel, Embed, Emoji, ForumTag, Guild, MemberItem, Message, Reaction, ReadState, Relationship,
+    ThreadMetadata, User, sidebar_order, snowflake_cmp,
 };
 use crate::worker::{self, Cmd, Event, FileRequest, Handle, UploadFile};
 use rune::TextStyle;
@@ -165,6 +165,10 @@ pub struct State {
     pub profile_loading: bool,
     pub profile_error: Option<String>,
     pub channels: HashMap<String, Vec<Channel>>,
+    /// Active posts keyed by their parent forum channel ID.
+    pub threads: HashMap<String, Vec<Channel>>,
+    pub forum_loaded: HashSet<String>,
+    pub forum_loading: HashSet<String>,
     pub guild: Option<String>,
     pub channel: Option<String>,
     pub panel: Option<ChannelPanel>,
@@ -667,6 +671,186 @@ impl State {
         });
     }
 
+    fn is_read_only_channel(&self) -> bool {
+        self.current_channel()
+            .is_some_and(|c| c.is_thread() || c.is_forum())
+    }
+
+    fn channel(&self, id: &str) -> Option<&Channel> {
+        self.dms
+            .iter()
+            .chain(self.channels.values().flatten())
+            .chain(self.threads.values().flatten())
+            .find(|c| c.id == id)
+    }
+
+    fn forum_has_unread(&self, forum: &str) -> bool {
+        self.unread.contains(forum)
+            || self
+                .threads
+                .get(forum)
+                .is_some_and(|ts| ts.iter().any(|t| self.unread.contains(&t.id)))
+    }
+
+    fn ordered_threads(mut threads: Vec<Channel>) -> Vec<Channel> {
+        threads.sort_by(|a, b| {
+            snowflake_cmp(
+                b.last_message_id.as_deref().unwrap_or(&b.id),
+                a.last_message_id.as_deref().unwrap_or(&a.id),
+            )
+            .then_with(|| snowflake_cmp(&b.id, &a.id))
+        });
+        threads
+    }
+
+    fn upsert_thread(&mut self, mut thread: Channel) {
+        let old = self
+            .threads
+            .values()
+            .flatten()
+            .find(|t| t.id == thread.id)
+            .cloned();
+        if let Some(old) = old {
+            if thread.parent_id.is_none() {
+                thread.parent_id = old.parent_id.clone();
+            }
+            if thread.name.is_none() {
+                thread.name = old.name.clone();
+            }
+            if thread.owner_id.is_none() {
+                thread.owner_id = old.owner_id.clone();
+            }
+            if thread.last_message_id.is_none() {
+                thread.last_message_id = old.last_message_id.clone();
+            }
+            if thread.message_count.is_none() {
+                thread.message_count = old.message_count;
+            }
+            if thread.member_count.is_none() {
+                thread.member_count = old.member_count;
+            }
+            if thread.thread_metadata.is_none() {
+                thread.thread_metadata = old.thread_metadata.clone();
+            }
+            if thread.starter_author.is_none() {
+                thread.starter_author = old.starter_author;
+            }
+        }
+        let Some(parent) = thread.parent_id.clone() else {
+            return;
+        };
+        let list = self.threads.entry(parent).or_default();
+        if let Some(at) = list.iter().position(|t| t.id == thread.id) {
+            list[at] = thread;
+        } else {
+            list.push(thread);
+        }
+        *list = Self::ordered_threads(std::mem::take(list));
+    }
+
+    fn remove_thread(&mut self, id: &str, parent: Option<&str>) {
+        let parent = parent.map(str::to_owned).or_else(|| {
+            self.threads
+                .iter()
+                .find_map(|(parent, list)| list.iter().any(|t| t.id == id).then(|| parent.clone()))
+        });
+        if let Some(parent) = parent.as_deref() {
+            if let Some(list) = self.threads.get_mut(parent) {
+                list.retain(|t| t.id != id);
+            }
+        } else {
+            for list in self.threads.values_mut() {
+                list.retain(|t| t.id != id);
+            }
+        }
+        if self.channel.as_deref() == Some(id) {
+            self.channel = parent;
+            self.replying = None;
+            self.editing = None;
+        }
+        self.unread.remove(id);
+    }
+
+    fn note_thread_message(&mut self, message: &Message, increment: bool) {
+        let parent = if let Some(thread) = self
+            .threads
+            .values_mut()
+            .flatten()
+            .find(|t| t.id == message.channel_id)
+        {
+            if thread
+                .last_message_id
+                .as_deref()
+                .is_none_or(|id| snowflake_cmp(id, &message.id).is_lt())
+            {
+                thread.last_message_id = Some(message.id.clone());
+            }
+            if increment {
+                thread.message_count = Some(thread.message_count.unwrap_or(0).saturating_add(1));
+            }
+            if message.id == thread.id {
+                thread.starter_author = Some(message.author.clone());
+                thread.owner_id = Some(message.author.id.clone());
+            }
+            thread.parent_id.clone()
+        } else {
+            None
+        };
+        if let Some(parent) = parent
+            && let Some(list) = self.threads.get_mut(&parent)
+        {
+            *list = Self::ordered_threads(std::mem::take(list));
+        }
+    }
+
+    fn apply_thread_list_sync(
+        &mut self,
+        guild: &str,
+        channel_ids: Option<Vec<String>>,
+        threads: Vec<Channel>,
+    ) {
+        let parents: HashSet<String> = if let Some(ids) = channel_ids {
+            ids.into_iter().collect()
+        } else {
+            let mut ids: HashSet<String> = self
+                .channels
+                .get(guild)
+                .into_iter()
+                .flatten()
+                .filter(|c| c.is_forum())
+                .map(|c| c.id.clone())
+                .collect();
+            ids.extend(
+                self.threads
+                    .keys()
+                    .filter(|parent| self.channel(parent).is_some_and(Channel::is_forum))
+                    .cloned(),
+            );
+            ids.extend(threads.iter().filter_map(|t| t.parent_id.clone()));
+            ids
+        };
+        for parent in &parents {
+            let mut next: Vec<Channel> = threads
+                .iter()
+                .filter(|t| t.parent_id.as_deref() == Some(parent.as_str()))
+                .cloned()
+                .collect();
+            let old = self.threads.get(parent).cloned().unwrap_or_default();
+            for thread in &mut next {
+                if thread.starter_author.is_none() {
+                    thread.starter_author = old
+                        .iter()
+                        .find(|t| t.id == thread.id)
+                        .and_then(|t| t.starter_author.clone());
+                }
+            }
+            self.threads
+                .insert(parent.clone(), Self::ordered_threads(next));
+            self.forum_loaded.insert(parent.clone());
+            self.forum_loading.remove(parent);
+        }
+    }
+
     pub fn load_older(&mut self) {
         let Some(channel) = self.channel.clone() else {
             return;
@@ -703,13 +887,23 @@ impl State {
         self.replying = None;
         self.emoji_picker = None;
         self.channel = Some(id.to_owned());
+        if self.channel(id).is_some_and(Channel::is_forum) {
+            self.forum_loading.insert(id.to_owned());
+            self.cmd(Cmd::OpenForum(id.to_owned()));
+            return;
+        }
         if let Some(g) = self.guild.clone()
             && g != DMS
             && g != FRIENDS
         {
+            let member_channel = self
+                .channel(id)
+                .filter(|c| c.is_thread())
+                .and_then(|c| c.parent_id.as_deref())
+                .unwrap_or(id);
             self.cmd(Cmd::Members {
                 guild: g,
-                channel: id.to_owned(),
+                channel: member_channel.to_owned(),
             });
         }
         self.cmd(Cmd::OpenChannel(id.to_owned()));
@@ -960,7 +1154,7 @@ impl State {
     }
 
     pub fn send_draft(&mut self, tx: &mut Tx) {
-        if !self.can_send() {
+        if !self.can_send() || self.is_read_only_channel() {
             return;
         }
         let content = self.draft.text.trim().to_owned();
@@ -1048,6 +1242,19 @@ impl State {
                         id: c.id.clone(),
                     },
                 });
+                if c.is_forum() {
+                    for t in self.threads.get(&c.id).into_iter().flatten() {
+                        all.push(Entry {
+                            label: t.title(),
+                            hint: format!("{} · {}", g.name, c.title()),
+                            glyph: "↳",
+                            target: Target::Channel {
+                                guild: g.id.clone(),
+                                id: t.id.clone(),
+                            },
+                        });
+                    }
+                }
             }
         }
         let mut scored: Vec<(u8, Entry)> = all
@@ -1174,6 +1381,9 @@ impl State {
     }
 
     pub fn start_reply(&mut self, id: &str, tx: &mut Tx) {
+        if self.is_read_only_channel() {
+            return;
+        }
         self.replying = Some(id.to_owned());
         tx.focus("composer", false);
     }
@@ -1192,6 +1402,9 @@ impl State {
     }
 
     pub fn start_edit(&mut self, id: &str, tx: &mut Tx) {
+        if self.is_read_only_channel() {
+            return;
+        }
         let Some(m) = self
             .channel
             .as_ref()
@@ -1236,6 +1449,9 @@ impl State {
 
     /// First click arms the delete, the second sends it.
     pub fn delete_message(&mut self, id: &str) {
+        if self.is_read_only_channel() {
+            return;
+        }
         if self.confirm_delete.as_deref() != Some(id) {
             self.confirm_delete = Some(id.to_owned());
             return;
@@ -1291,6 +1507,9 @@ impl State {
 
     /// Adds our reaction, or removes it when we already reacted. The gateway echo updates the list.
     pub fn toggle_reaction(&mut self, message: &str, emoji: &Emoji) {
+        if self.is_read_only_channel() {
+            return;
+        }
         let Some(channel) = self.channel.clone() else {
             return;
         };
@@ -1347,10 +1566,7 @@ impl State {
 
     pub fn current_channel(&self) -> Option<&Channel> {
         let id = self.channel.as_deref()?;
-        self.dms
-            .iter()
-            .chain(self.channels.values().flatten())
-            .find(|c| c.id == id)
+        self.channel(id)
     }
 
     fn insert_message(&mut self, m: Message) -> bool {
@@ -1492,7 +1708,37 @@ impl State {
                     }
                 }
             }
+            Event::ForumThreads { forum, threads } => {
+                let old = self.threads.get(&forum).cloned().unwrap_or_default();
+                let mut threads = threads;
+                for thread in &mut threads {
+                    if thread.starter_author.is_none() {
+                        thread.starter_author = old
+                            .iter()
+                            .find(|t| t.id == thread.id)
+                            .and_then(|t| t.starter_author.clone());
+                    }
+                }
+                self.threads
+                    .insert(forum.clone(), Self::ordered_threads(threads));
+                self.forum_loaded.insert(forum.clone());
+                self.forum_loading.remove(&forum);
+            }
+            Event::ForumThreadsFailed { forum, error } => {
+                self.forum_loading.remove(&forum);
+                self.notice = Some(format!("Could not load forum posts: {error}"));
+            }
+            Event::ThreadCreate(thread) | Event::ThreadUpdate(thread) => self.upsert_thread(thread),
+            Event::ThreadDelete { id, parent } => self.remove_thread(&id, parent.as_deref()),
+            Event::ThreadListSync {
+                guild,
+                channel_ids,
+                threads,
+            } => self.apply_thread_list_sync(&guild, channel_ids, threads),
             Event::History { channel, messages } => {
+                if let Some(starter) = messages.iter().find(|m| m.id == channel) {
+                    self.note_thread_message(starter, false);
+                }
                 let list = self.messages.entry(channel.clone()).or_default();
                 let known: Vec<Message> = std::mem::take(list);
                 for m in messages.into_iter().chain(known) {
@@ -1677,6 +1923,7 @@ impl State {
                     .dms
                     .iter()
                     .chain(self.channels.values().flatten())
+                    .chain(self.threads.values().flatten())
                     .find(|c| c.id == channel_id)
                     .map(Channel::title)
                     .unwrap_or_else(|| channel_id.clone());
@@ -1689,6 +1936,7 @@ impl State {
                     .get(&channel_id)
                     .is_some_and(|list| list.iter().any(|existing| existing.id == message_id));
                 let marked_unread = is_new && self.mark_unread(&m);
+                self.note_thread_message(&m, is_new);
                 let inserted = self.insert_message(m);
                 if inserted && marked_unread && self.notification_mode.includes(is_dm, is_mention) {
                     let notification = IncomingNotification {
@@ -1846,7 +2094,8 @@ impl State {
         }
         // Tell Discord we're typing (at most every 8 s) while the draft is growing.
         let len = self.draft.text.len();
-        if let Some(channel) = self.channel.clone()
+        if !self.is_read_only_channel()
+            && let Some(channel) = self.channel.clone()
             && len > self.typing_sent_len.min(len)
             && now - self.typing_sent_at >= 8.0
             && !self.draft.text.starts_with('/')
@@ -2423,7 +2672,7 @@ fn login_view(s: &State, dark: bool) -> El {
 fn nav_item(
     key: String,
     label: String,
-    glyph: bool,
+    glyph: Option<&str>,
     selected: bool,
     unread: bool,
     mention: bool,
@@ -2451,8 +2700,12 @@ fn nav_item(
         .hover(hover);
     if let Some(l) = lead {
         r = r.child(l);
-    } else if glyph {
-        r = r.child(text("#").font(style(22.0, 500.0)).color(p.muted));
+    } else if let Some(glyph) = glyph {
+        r = r.child(
+            text(glyph.to_owned())
+                .font(style(if glyph == "#" { 22.0 } else { 18.0 }, 500.0))
+                .color(p.muted),
+        );
     }
     let strong = selected || unread;
     r = r.child(
@@ -2621,14 +2874,24 @@ fn rail_view(s: &State, p: &Pal, width: f32) -> El {
             .child(el().w(sc(32.0)).h(sc(2.0)).radius(sc(1.0)).fill(p.hover)),
     );
     for g in &s.guilds {
-        let unread = s
-            .channels
-            .get(&g.id)
-            .is_some_and(|cs| cs.iter().any(|c| s.channel_unread(&c.id)));
-        let mention = s
-            .channels
-            .get(&g.id)
-            .is_some_and(|cs| cs.iter().any(|c| s.mention_unread.contains(&c.id)));
+        let unread = s.channels.get(&g.id).is_some_and(|cs| {
+            cs.iter().any(|c| {
+                if c.is_forum() {
+                    s.forum_has_unread(&c.id)
+                } else {
+                    s.channel_unread(&c.id)
+                }
+            })
+        });
+        let mention = s.channels.get(&g.id).is_some_and(|cs| {
+            cs.iter().any(|c| {
+                s.mention_unread.contains(&c.id)
+                    || (c.is_forum()
+                        && s.threads
+                            .get(&c.id)
+                            .is_some_and(|ts| ts.iter().any(|t| s.mention_unread.contains(&t.id))))
+            })
+        });
         rail = rail.child(btn(
             g.id.clone(),
             &g.name,
@@ -2837,12 +3100,27 @@ fn sidebar_view(s: &State, p: &Pal, width: f32) -> El {
                 p,
             )
         });
-        let unread = s.channel_unread(&ch.id);
-        let mention = s.mention_unread.contains(&ch.id);
+        let glyph = if ch.is_forum() {
+            Some("▤")
+        } else if ch.is_dm() {
+            None
+        } else {
+            Some("#")
+        };
+        let unread = if ch.is_forum() {
+            s.forum_has_unread(&ch.id)
+        } else {
+            s.channel_unread(&ch.id)
+        };
+        let mention = s.mention_unread.contains(&ch.id)
+            || (ch.is_forum()
+                && s.threads
+                    .get(&ch.id)
+                    .is_some_and(|ts| ts.iter().any(|t| s.mention_unread.contains(&t.id))));
         list = list.child(nav_item(
             format!("chan-{}", ch.id),
             ch.title(),
-            !ch.is_dm(),
+            glyph,
             s.channel.as_deref() == Some(ch.id.as_str()),
             unread,
             mention,
@@ -3200,27 +3478,28 @@ fn message_body(s: &State, m: &Message, p: &Pal) -> El {
                     .pixels_fit(img.pixels(), SurfaceFit::Fit),
                 None => text(r.emoji.label()).font(style(15.0, 500.0)).color(p.text),
             };
-            chips = chips.child(
-                row()
-                    .key(format!("react-{}-{}", m.id, r.emoji.api_key()))
-                    .role("button")
-                    .label(format!("React {}", r.emoji.label()))
-                    .h(sc(26.0))
-                    .px(sc(8.0))
-                    .gap(sc(6.0))
-                    .center_y()
-                    .radius(sc(6.0))
-                    .fill(if r.me { p.blurple.alpha(0.25) } else { p.hover })
-                    .border(1.0, if r.me { p.blurple } else { Color::TRANSPARENT })
-                    .hover(p.selected)
-                    .child(glyph)
-                    .child(
-                        text(r.count.to_string())
-                            .font(style(13.0, 600.0))
-                            .color(if r.me { p.link } else { p.muted }),
-                    )
-                    .on_press(move |s: &mut State| s.toggle_reaction(&id, &emoji)),
-            );
+            let mut chip = row()
+                .key(format!("react-{}-{}", m.id, r.emoji.api_key()))
+                .role("button")
+                .label(format!("React {}", r.emoji.label()))
+                .h(sc(26.0))
+                .px(sc(8.0))
+                .gap(sc(6.0))
+                .center_y()
+                .radius(sc(6.0))
+                .fill(if r.me { p.blurple.alpha(0.25) } else { p.hover })
+                .border(1.0, if r.me { p.blurple } else { Color::TRANSPARENT })
+                .hover(p.selected)
+                .child(glyph)
+                .child(
+                    text(r.count.to_string())
+                        .font(style(13.0, 600.0))
+                        .color(if r.me { p.link } else { p.muted }),
+                );
+            if !s.is_read_only_channel() {
+                chip = chip.on_press(move |s: &mut State| s.toggle_reaction(&id, &emoji));
+            }
+            chips = chips.child(chip);
         }
         body = body.child(chips);
     }
@@ -3644,7 +3923,11 @@ fn messages_view(s: &State, p: &Pal) -> El {
                     .child(name_row)
                     .child(body),
             )
-            .children(actions(s, m, p))
+            .children(
+                (!s.is_read_only_channel())
+                    .then(|| actions(s, m, p))
+                    .flatten(),
+            )
         } else {
             let mut r = row()
                 .key(format!("msg-{}", m.id))
@@ -3664,7 +3947,11 @@ fn messages_view(s: &State, p: &Pal) -> El {
                     .children(reply_preview(m, p))
                     .child(body),
             )
-            .children(actions(s, m, p))
+            .children(
+                (!s.is_read_only_channel())
+                    .then(|| actions(s, m, p))
+                    .flatten(),
+            )
         };
         msgs = msgs.child(line);
     }
@@ -4089,19 +4376,224 @@ fn pins_panel(s: &State, p: &Pal) -> El {
         .child(body)
 }
 
+fn thread_author(s: &State, thread: &Channel) -> String {
+    if let Some(author) = &thread.starter_author {
+        return author.display().to_owned();
+    }
+    if let Some(owner) = thread.owner_id.as_deref() {
+        if let Some(name) = s
+            .guild
+            .as_ref()
+            .and_then(|g| s.members.get(g))
+            .into_iter()
+            .flatten()
+            .find_map(|item| match item {
+                MemberItem::Member { user, .. } if user.id == owner => {
+                    Some(user.display().to_owned())
+                }
+                _ => None,
+            })
+        {
+            return name;
+        }
+        return format!("user {owner}");
+    }
+    "Unknown author".into()
+}
+
+fn thread_tags(forum: &Channel, thread: &Channel) -> String {
+    thread
+        .applied_tags
+        .iter()
+        .filter_map(|id| {
+            forum
+                .available_tags
+                .iter()
+                .find(|tag| tag.id == *id)
+                .map(|tag| tag.name.as_str())
+        })
+        .collect::<Vec<_>>()
+        .join(" · ")
+}
+
+fn forum_view(s: &State, p: &Pal) -> El {
+    let Some(forum) = s.current_channel() else {
+        return el();
+    };
+    let forum_id = forum.id.clone();
+    let mut list = col()
+        .w_full()
+        .grow(1.0)
+        .shrink()
+        .scroll(ScrollSpec::default());
+    if s.forum_loading.contains(&forum_id) {
+        list = list.child(
+            text("Loading active posts…")
+                .font(style(15.0, 400.0))
+                .color(p.muted)
+                .padding(sc(20.0)),
+        );
+    } else {
+        let threads = s.threads.get(&forum_id).map(Vec::as_slice).unwrap_or(&[]);
+        if threads.is_empty() {
+            let label = if s.forum_loaded.contains(&forum_id) {
+                "No active posts in this forum."
+            } else {
+                "Posts have not been loaded yet."
+            };
+            let refresh = forum_id.clone();
+            list = list.child(
+                col()
+                    .w_full()
+                    .items_center()
+                    .gap(sc(8.0))
+                    .padding(sc(24.0))
+                    .child(text(label).font(style(15.0, 400.0)).color(p.muted))
+                    .child(
+                        el().key("forum-refresh")
+                            .role("button")
+                            .label("Refresh posts")
+                            .h(sc(30.0))
+                            .px(sc(12.0))
+                            .center()
+                            .radius(sc(4.0))
+                            .fill(p.hover)
+                            .hover(p.selected)
+                            .child(text("Refresh").font(style(13.0, 600.0)).color(p.link))
+                            .on_press(move |s: &mut State| {
+                                s.forum_loading.insert(refresh.clone());
+                                s.cmd(Cmd::OpenForum(refresh.clone()));
+                            }),
+                    ),
+            );
+        } else {
+            list = list.child(
+                text("Active posts")
+                    .font(style(13.0, 700.0))
+                    .color(p.muted)
+                    .padding(sc(16.0)),
+            );
+            for thread in threads {
+                let id = thread.id.clone();
+                let mut details = vec![format!("Started by {}", thread_author(s, thread))];
+                if let Some(count) = thread.message_count {
+                    details.push(format!("{count} messages"));
+                }
+                if let Some(meta) = &thread.thread_metadata {
+                    if meta.locked {
+                        details.push("Locked".into());
+                    }
+                    if meta.archived {
+                        details.push("Archived".into());
+                    }
+                }
+                let tags = thread_tags(forum, thread);
+                let selected = s.channel.as_deref() == Some(thread.id.as_str());
+                let unread = s.unread.contains(&thread.id);
+                list = list.child(
+                    row()
+                        .key(format!("forum-post-{}", thread.id))
+                        .role("button")
+                        .label(thread.title())
+                        .w_full()
+                        .px(sc(16.0))
+                        .py(sc(12.0))
+                        .gap(sc(12.0))
+                        .center_y()
+                        .radius(sc(6.0))
+                        .fill(if selected {
+                            p.selected
+                        } else {
+                            Color::TRANSPARENT
+                        })
+                        .hover(p.hover)
+                        .child(
+                            text(if unread { "●" } else { "▤" })
+                                .font(style(17.0, 600.0))
+                                .color(if unread { p.blurple } else { p.muted }),
+                        )
+                        .child(
+                            col()
+                                .grow(1.0)
+                                .shrink()
+                                .gap(sc(4.0))
+                                .child(
+                                    text(thread.title())
+                                        .font(style(16.0, if unread { 700.0 } else { 600.0 }))
+                                        .color(p.text)
+                                        .w_full()
+                                        .wrap(),
+                                )
+                                .child(
+                                    text(details.join(" · "))
+                                        .font(style(12.0, 400.0))
+                                        .color(p.muted)
+                                        .w_full()
+                                        .wrap(),
+                                )
+                                .children((!tags.is_empty()).then(|| {
+                                    text(format!("Tags: {tags}"))
+                                        .font(style(12.0, 500.0))
+                                        .color(p.link)
+                                        .w_full()
+                                        .wrap()
+                                })),
+                        )
+                        .on_press(move |s: &mut State, tx: &mut Tx| s.open_channel(&id, tx)),
+                );
+                list = list.child(divider(p.edge));
+            }
+        }
+    }
+    col()
+        .key("forum-posts")
+        .w_full()
+        .grow(1.0)
+        .shrink()
+        .child(list)
+}
+
 fn main_view(s: &State, dark: bool, layout: ResponsiveLayout) -> El {
     let p = pal(dark);
     let cur = s.current_channel();
     let title = cur.map(|c| c.title());
     let is_dm = cur.is_some_and(|c| c.is_dm());
+    let is_forum = cur.is_some_and(Channel::is_forum);
+    let is_thread = cur.is_some_and(Channel::is_thread);
+    let thread_parent = cur
+        .filter(|c| c.is_thread())
+        .and_then(|c| c.parent_id.as_deref())
+        .and_then(|id| s.channel(id));
     let mut head = row()
         .w_full()
         .h(sc(48.0))
         .px(sc(16.0))
         .gap(sc(8.0))
         .center_y();
-    if title.is_some() && !is_dm {
-        head = head.child(text("#").font(style(24.0, 500.0)).color(p.muted));
+    if let Some(parent) = thread_parent {
+        let parent_id = parent.id.clone();
+        head = head.child(
+            el().key("thread-back")
+                .role("button")
+                .label(format!("Back to {}", parent.title()))
+                .h(sc(30.0))
+                .px(sc(8.0))
+                .center()
+                .radius(sc(4.0))
+                .hover(p.hover)
+                .child(
+                    text(format!("‹ {}", parent.title()))
+                        .font(style(13.0, 600.0))
+                        .color(p.link),
+                )
+                .on_press(move |s: &mut State, tx: &mut Tx| s.open_channel(&parent_id, tx)),
+        );
+    } else if title.is_some() && !is_dm {
+        head = head.child(
+            text(if is_forum { "▤" } else { "#" })
+                .font(style(if is_forum { 18.0 } else { 24.0 }, 500.0))
+                .color(p.muted),
+        );
     }
     head = head
         .child(
@@ -4218,6 +4710,7 @@ fn main_view(s: &State, dark: bool, layout: ResponsiveLayout) -> El {
                         .color(p.muted),
                 ),
         ),
+        None if is_forum => main.child(forum_view(s, &p)),
         None => main.child(messages_view(s, &p)),
     };
     let mut footer = col().w_full().px(sc(16.0)).gap(sc(8.0));
@@ -4244,73 +4737,102 @@ fn main_view(s: &State, dark: bool, layout: ResponsiveLayout) -> El {
                 .on_press(|s: &mut State| s.notice = None),
         );
     }
-    let can_send = s.can_send();
+    let can_send = s.can_send() && !is_forum && !is_thread;
     let placeholder = match (&title, is_dm) {
         (Some(t), true) => format!("Message @{t}"),
         (Some(t), false) => format!("Message #{t}"),
         _ => "Select a channel to chat".into(),
     };
-    let composer = text_input(&s.draft, body_style())
-        .key("composer")
-        .label("Message")
-        .placeholder(placeholder, p.muted)
-        .color(p.text)
-        .grow(1.0)
-        .h(sc(44.0))
-        .padding(sc(12.0))
-        .on_edit(|s: &mut State| &mut s.draft)
-        .on_submit(|s: &mut State, tx: &mut Tx| s.send_draft(tx));
-    let mut bar = row()
-        .w_full()
-        .h(sc(44.0))
-        .gap(sc(6.0))
-        .center_y()
-        .radius(sc(8.0))
-        .fill(p.composer);
-    if s.channel.is_some() && s.uploading.is_none() {
-        bar = bar.child(
-            el().key("attach")
-                .role("button")
-                .label("Attach files")
-                .w(sc(58.0))
-                .h(sc(32.0))
-                .ml(6.0)
-                .center()
-                .radius(sc(4.0))
-                .hover(p.hover)
-                .child(text("Attach").font(style(12.0, 600.0)).color(p.muted))
-                .on_press(|_s: &mut State, tx: &mut Tx| {
-                    tx.open_files(
-                        FileDialogOptions {
-                            title: "Attach files to message".into(),
-                            ..Default::default()
-                        },
-                        |s: &mut State, result, _| match result {
-                            Ok(Some(paths)) => s.add_attachment_paths(paths),
-                            Ok(None) => {}
-                            Err(e) => s.notice = Some(format!("File picker failed: {e}")),
-                        },
-                    );
-                }),
-        );
-    }
-    bar = bar.child(composer);
-    if can_send {
-        bar = bar.child(
-            el().key("send")
-                .role("button")
-                .label("Send")
-                .h(sc(32.0))
-                .px(sc(14.0))
-                .mr(6.0)
-                .center()
-                .radius(sc(4.0))
-                .fill(p.blurple)
-                .hover(p.blurple_hover)
-                .child(text("Send").font(style(14.0, 600.0)).color(Color::WHITE))
-                .on_press(|s: &mut State, tx: &mut Tx| s.send_draft(tx)),
-        );
-    }
+    let bar = if is_forum {
+        row()
+            .w_full()
+            .h(sc(40.0))
+            .px(sc(12.0))
+            .center_y()
+            .radius(sc(8.0))
+            .fill(p.composer)
+            .child(
+                text("Choose a post to read its conversation.")
+                    .font(style(13.0, 500.0))
+                    .color(p.muted),
+            )
+    } else if is_thread {
+        row()
+            .w_full()
+            .h(sc(40.0))
+            .px(sc(12.0))
+            .center_y()
+            .radius(sc(8.0))
+            .fill(p.composer)
+            .child(
+                text("Read-only thread view · replies are not supported yet.")
+                    .font(style(13.0, 500.0))
+                    .color(p.muted),
+            )
+    } else {
+        let composer = text_input(&s.draft, body_style())
+            .key("composer")
+            .label("Message")
+            .placeholder(placeholder, p.muted)
+            .color(p.text)
+            .grow(1.0)
+            .h(sc(44.0))
+            .padding(sc(12.0))
+            .on_edit(|s: &mut State| &mut s.draft)
+            .on_submit(|s: &mut State, tx: &mut Tx| s.send_draft(tx));
+        let mut bar = row()
+            .w_full()
+            .h(sc(44.0))
+            .gap(sc(6.0))
+            .center_y()
+            .radius(sc(8.0))
+            .fill(p.composer);
+        if s.channel.is_some() && !is_forum && !is_thread && s.uploading.is_none() {
+            bar = bar.child(
+                el().key("attach")
+                    .role("button")
+                    .label("Attach files")
+                    .w(sc(58.0))
+                    .h(sc(32.0))
+                    .ml(6.0)
+                    .center()
+                    .radius(sc(4.0))
+                    .hover(p.hover)
+                    .child(text("Attach").font(style(12.0, 600.0)).color(p.muted))
+                    .on_press(|_s: &mut State, tx: &mut Tx| {
+                        tx.open_files(
+                            FileDialogOptions {
+                                title: "Attach files to message".into(),
+                                ..Default::default()
+                            },
+                            |s: &mut State, result, _| match result {
+                                Ok(Some(paths)) => s.add_attachment_paths(paths),
+                                Ok(None) => {}
+                                Err(e) => s.notice = Some(format!("File picker failed: {e}")),
+                            },
+                        );
+                    }),
+            );
+        }
+        bar = bar.child(composer);
+        if can_send {
+            bar = bar.child(
+                el().key("send")
+                    .role("button")
+                    .label("Send")
+                    .h(sc(32.0))
+                    .px(sc(14.0))
+                    .mr(6.0)
+                    .center()
+                    .radius(sc(4.0))
+                    .fill(p.blurple)
+                    .hover(p.blurple_hover)
+                    .child(text("Send").font(style(14.0, 600.0)).color(Color::WHITE))
+                    .on_press(|s: &mut State, tx: &mut Tx| s.send_draft(tx)),
+            );
+        }
+        bar
+    };
     if let Some(t) = s.reply_target() {
         footer = footer.child(
             row()
@@ -4341,16 +4863,22 @@ fn main_view(s: &State, dark: bool, layout: ResponsiveLayout) -> El {
                 ),
         );
     }
-    if let Some(files) = composer_attachments(s, &p) {
+    if !is_forum
+        && !is_thread
+        && let Some(files) = composer_attachments(s, &p)
+    {
         footer = footer.child(files);
     }
-    footer = footer.child(bar).child(
-        el().h(sc(20.0)).px(sc(4.0)).center_y().child(
-            text(s.typing_line())
-                .font(style(12.0, 600.0))
-                .color(p.muted),
-        ),
-    );
+    footer = footer.child(bar);
+    if !is_forum && !is_thread {
+        footer = footer.child(
+            el().h(sc(20.0)).px(sc(4.0)).center_y().child(
+                text(s.typing_line())
+                    .font(style(12.0, 600.0))
+                    .color(p.muted),
+            ),
+        );
+    }
     if s.panel.is_none() {
         main = main.child(footer);
     }
@@ -5405,6 +5933,84 @@ fn scene_pins_empty(s: &mut State) {
     s.pins.clear();
 }
 
+fn scene_forum(s: &mut State) {
+    scene_main(s);
+    let forum = Channel {
+        id: "30".into(),
+        kind: 15,
+        name: Some("help-and-support".into()),
+        parent_id: Some("10".into()),
+        topic: Some("Ask questions and share answers.".into()),
+        position: 3,
+        available_tags: vec![ForumTag {
+            id: "tag-q".into(),
+            name: "Question".into(),
+            emoji_name: Some("❓".into()),
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    s.channels
+        .get_mut("100")
+        .expect("scene guild channels")
+        .push(forum);
+    let thread = |id: &str, name: &str, owner: &str, last: &str, count: u32| Channel {
+        id: id.into(),
+        kind: 11,
+        name: Some(name.into()),
+        parent_id: Some("30".into()),
+        owner_id: Some(owner.into()),
+        last_message_id: Some(last.into()),
+        message_count: Some(count),
+        member_count: Some(4),
+        applied_tags: vec!["tag-q".into()],
+        thread_metadata: Some(ThreadMetadata {
+            locked: id == "32",
+            ..Default::default()
+        }),
+        starter_author: Some(demo_user(owner, if owner == "9" { "Bob" } else { "Cleo" })),
+        ..Default::default()
+    };
+    s.threads.insert(
+        "30".into(),
+        vec![
+            thread("31", "How do I load a texture?", "9", "9002", 8),
+            thread("32", "Renderer crashes on launch", "8", "9004", 3),
+        ],
+    );
+    s.forum_loaded.insert("30".into());
+    s.unread.insert("32".into());
+    s.channel = Some("30".into());
+    s.replying = None;
+}
+
+fn scene_thread(s: &mut State) {
+    scene_forum(s);
+    s.channel = Some("31".into());
+    let starter = Message {
+        id: "31".into(),
+        channel_id: "31".into(),
+        content: "What's the expected URL shape for textures?".into(),
+        author: demo_user("9", "Bob"),
+        timestamp: "2026-12-20T05:58:03.000000+00:00".into(),
+        ..Default::default()
+    };
+    let reply = Message {
+        id: "32".into(),
+        channel_id: "31".into(),
+        content: "Put them under `assets/` and use a relative path.".into(),
+        author: demo_user("8", "Cleo"),
+        timestamp: "2026-12-20T06:01:03.000000+00:00".into(),
+        ..Default::default()
+    };
+    s.messages.insert("31".into(), vec![starter, reply]);
+}
+
+fn scene_forum_empty(s: &mut State) {
+    scene_forum(s);
+    s.threads.insert("30".into(), vec![]);
+}
+
 fn scene_switcher(s: &mut State) {
     scene_main(s);
     s.dms = vec![Channel {
@@ -5643,6 +6249,9 @@ pub fn spec() -> AppSpec<State> {
             ("search-error", scene_search_error),
             ("pins", scene_pins_populated),
             ("pins-empty", scene_pins_empty),
+            ("forum", scene_forum),
+            ("thread", scene_thread),
+            ("forum-empty", scene_forum_empty),
         ],
         setup: Some(|s: &mut State, waker| {
             // RUNECORD_API / RUNECORD_GATEWAY point the app at a test server (see examples/mock_discord.rs);
@@ -6810,5 +7419,175 @@ mod tests {
                 .collect::<Vec<_>>(),
             ["12", "13", "14"]
         );
+    }
+
+    #[test]
+    fn forum_navigation_loads_threads_and_opens_read_only_history() {
+        let (cmds, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let (_ev_tx, events) = std::sync::mpsc::channel();
+        let forum = Channel {
+            id: "30".into(),
+            kind: 15,
+            name: Some("help".into()),
+            ..Default::default()
+        };
+        let thread = Channel {
+            id: "31".into(),
+            kind: 11,
+            name: Some("Shader question".into()),
+            parent_id: Some("30".into()),
+            owner_id: Some("9".into()),
+            message_count: Some(2),
+            last_message_id: Some("32".into()),
+            thread_metadata: Some(ThreadMetadata {
+                locked: true,
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let mut s = State {
+            worker: Some(Handle { cmds, events }),
+            guild: Some("100".into()),
+            channels: HashMap::from([("100".into(), vec![forum])]),
+            ..State::default()
+        };
+        let mut tx = Tx::default();
+        s.open_channel("30", &mut tx);
+        assert!(matches!(rx.try_recv(), Ok(Cmd::OpenForum(id)) if id == "30"));
+        s.draft.text = "not sent".into();
+        s.send_draft(&mut tx);
+        assert!(rx.try_recv().is_err(), "forum channels are read-only");
+        assert!(s.forum_loading.contains("30"));
+        s.apply(
+            Event::ForumThreads {
+                forum: "30".into(),
+                threads: vec![thread.clone()],
+            },
+            &mut tx,
+        );
+        assert!(s.forum_loaded.contains("30") && !s.forum_loading.contains("30"));
+        assert_eq!(s.threads["30"][0].id, "31");
+
+        s.apply(Event::Message(msg("31", "9")), &mut tx);
+        assert!(s.unread.contains("31") && s.forum_has_unread("30"));
+        s.open_channel("31", &mut tx);
+        assert!(
+            s.unread.contains("31"),
+            "opening alone must not clear pending unread state"
+        );
+        assert!(
+            matches!(rx.try_recv(), Ok(Cmd::Members { guild, channel }) if guild == "100" && channel == "30")
+        );
+        assert!(matches!(rx.try_recv(), Ok(Cmd::OpenChannel(id)) if id == "31"));
+        let starter = Message {
+            id: "31".into(),
+            channel_id: "31".into(),
+            author: demo_user("9", "Bob"),
+            ..Default::default()
+        };
+        s.apply(
+            Event::History {
+                channel: "31".into(),
+                messages: vec![starter],
+            },
+            &mut tx,
+        );
+        assert!(
+            s.unread.contains("31"),
+            "unread remains until the read acknowledgement succeeds"
+        );
+        assert!(
+            matches!(rx.try_recv(), Ok(Cmd::Ack { channel, message }) if channel == "31" && message == "31")
+        );
+        assert_eq!(
+            s.threads["30"][0]
+                .starter_author
+                .as_ref()
+                .map(User::display),
+            Some("Bob")
+        );
+        s.draft.text = "still not sent".into();
+        s.send_draft(&mut tx);
+        assert!(rx.try_recv().is_err(), "thread conversations are read-only");
+        s.apply(
+            Event::Acked {
+                channel: "31".into(),
+                message: "31".into(),
+            },
+            &mut tx,
+        );
+        assert!(!s.unread.contains("31"));
+
+        s.apply(
+            Event::ThreadDelete {
+                id: "31".into(),
+                parent: Some("30".into()),
+            },
+            &mut tx,
+        );
+        assert!(s.threads["30"].is_empty());
+        assert_eq!(s.channel.as_deref(), Some("30"));
+    }
+
+    #[test]
+    fn thread_lifecycle_and_list_sync_replace_the_parent_list() {
+        let mut s = State::default();
+        let mut tx = Tx::default();
+        let mk = |id: &str, title: &str| Channel {
+            id: id.into(),
+            kind: 11,
+            name: Some(title.into()),
+            parent_id: Some("30".into()),
+            ..Default::default()
+        };
+        s.apply(Event::ThreadCreate(mk("31", "first")), &mut tx);
+        s.apply(Event::ThreadCreate(mk("32", "second")), &mut tx);
+        s.apply(
+            Event::ThreadUpdate(Channel {
+                thread_metadata: Some(ThreadMetadata {
+                    archived: true,
+                    ..Default::default()
+                }),
+                ..mk("32", "renamed")
+            }),
+            &mut tx,
+        );
+        assert_eq!(s.threads["30"].len(), 2);
+        assert!(
+            s.threads["30"].iter().any(|t| t.title() == "renamed"
+                && t.thread_metadata.as_ref().is_some_and(|m| m.archived))
+        );
+        s.apply(Event::ThreadUpdate(mk("32", "metadata retained")), &mut tx);
+        assert!(
+            s.threads["30"]
+                .iter()
+                .any(|t| t.title() == "metadata retained"
+                    && t.thread_metadata.as_ref().is_some_and(|m| m.archived))
+        );
+        s.apply(
+            Event::ThreadListSync {
+                guild: "100".into(),
+                channel_ids: Some(vec!["30".into()]),
+                threads: vec![mk("33", "synced")],
+            },
+            &mut tx,
+        );
+        assert_eq!(
+            s.threads["30"]
+                .iter()
+                .map(|t| t.id.as_str())
+                .collect::<Vec<_>>(),
+            ["33"]
+        );
+        s.channel = Some("33".into());
+        s.apply(
+            Event::ThreadDelete {
+                id: "33".into(),
+                parent: None,
+            },
+            &mut tx,
+        );
+        assert!(s.threads["30"].is_empty());
+        assert_eq!(s.channel.as_deref(), Some("30"));
     }
 }
