@@ -74,6 +74,10 @@ pub struct Config {
     pub compact: bool,
     /// Show the online members panel on the right.
     pub show_members: bool,
+    /// Maximum size of one composer attachment, in MiB.
+    pub upload_file_limit_mb: u32,
+    /// Maximum combined size of composer attachments, in MiB.
+    pub upload_total_limit_mb: u32,
     pub dark: Colors,
     pub light: Colors,
 }
@@ -91,6 +95,8 @@ impl Default for Config {
             message_spacing: 16.0,
             compact: false,
             show_members: true,
+            upload_file_limit_mb: 8,
+            upload_total_limit_mb: 25,
             dark: Colors::default(),
             light: Colors::default(),
         }
@@ -106,6 +112,8 @@ impl Config {
         self.sidebar_width = self.sidebar_width.clamp(120.0, 480.0);
         self.radius = self.radius.clamp(0.0, 24.0);
         self.message_spacing = self.message_spacing.clamp(0.0, 48.0);
+        self.upload_file_limit_mb = self.upload_file_limit_mb.clamp(1, 256);
+        self.upload_total_limit_mb = self.upload_total_limit_mb.clamp(self.upload_file_limit_mb, 512);
         self
     }
 }
@@ -126,6 +134,8 @@ radius = 4              # corners of inputs, buttons, rows
 message_spacing = 16    # gap between groups of messages
 compact = false         # true: no avatars, tighter messages
 show_members = true     # online members panel on the right
+upload_file_limit_mb = 8    # conservative per-file client cap (1–256 MiB)
+upload_total_limit_mb = 25  # combined cap (at least per-file cap, at most 512 MiB)
 
 # Colour overrides, as "#rrggbb". Uncomment any to change it.
 [dark]
@@ -243,14 +253,16 @@ mod tests {
         let c = parse(DEFAULT_FILE).unwrap();
         assert_eq!(c.theme, Mode::Auto);
         assert_eq!(c.font_size, 16.0);
+        assert_eq!((c.upload_file_limit_mb, c.upload_total_limit_mb), (8, 25));
         assert!(c.dark.rail.is_none());
     }
 
     #[test]
     fn overrides_parse_clamp_and_unknown_keys_are_rejected() {
-        let c = parse("scale = 9.0\ncompact = true\n[dark]\naccent = \"#ff0000\"").unwrap();
+        let c = parse("scale = 9.0\ncompact = true\nupload_file_limit_mb = 300\nupload_total_limit_mb = 0\n[dark]\naccent = \"#ff0000\"").unwrap();
         assert_eq!(c.scale, 3.0);
         assert!(c.compact);
+        assert_eq!((c.upload_file_limit_mb, c.upload_total_limit_mb), (256, 256));
         assert_eq!(c.dark.accent.as_deref(), Some("#ff0000"));
         assert!(parse("scal = 1").unwrap_err().contains("scal"));
     }

@@ -4,10 +4,11 @@ use crate::auth;
 use crate::config::{Config, Mode};
 use crate::markdown;
 use crate::model::{sidebar_order, Embed, Emoji, Reaction, Channel, Guild, MemberItem, Message, User, snowflake_cmp};
-use crate::worker::{self, Cmd, Event, Handle};
+use crate::worker::{self, Cmd, Event, FileRequest, Handle, UploadFile};
 use rune::TextStyle;
-use rune::{Link, Key, KeyEvent, AppSpec, Color, Image, ImageCache, Span, SurfaceFit, rich, Cx, El, ScrollSpec, SecretInput, TextEdit, Tx, col, el, row, secret_input, text, text_input};
+use rune::{Link, Key, KeyEvent, AppSpec, Color, FileDialogOptions, Image, ImageCache, Span, SurfaceFit, rich, Cx, El, ScrollSpec, SecretInput, TextEdit, Tx, col, el, row, secret_input, text, text_input};
 use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
 
 pub const DMS: &str = "@dms";
 const KEEP: usize = 2000;
@@ -67,6 +68,23 @@ pub struct MfaPrompt {
     pub sms_sent: bool,
 }
 
+pub struct PendingAttachment {
+    pub id: u64,
+    pub path: PathBuf,
+    pub name: String,
+    pub size: Option<u64>,
+    pub content_type: String,
+    pub loading: bool,
+    pub error: Option<String>,
+    pub preview: Option<Image>,
+}
+
+struct UploadInProgress {
+    nonce: String,
+    content: String,
+    reply_to: Option<String>,
+}
+
 #[derive(Default)]
 pub struct State {
     pub screen: Screen,
@@ -86,6 +104,10 @@ pub struct State {
     pub channel: Option<String>,
     pub messages: HashMap<String, Vec<Message>>,
     pub draft: TextEdit,
+    /// Files selected for the next message.
+    pub attachments: Vec<PendingAttachment>,
+    pub next_attachment_id: u64,
+    uploading: Option<UploadInProgress>,
     /// Channels that got a live message while not open.
     pub unread: HashSet<String>,
     pub members: HashMap<String, Vec<MemberItem>>,
@@ -223,17 +245,107 @@ impl State {
         tx.scroll_to_bottom("messages");
     }
 
-    pub fn send_draft(&mut self, tx: &mut Tx) {
-        let content = self.draft.text.trim().to_owned();
-        let Some(channel) = self.channel.clone() else { return };
-        if content.is_empty() {
+    fn upload_limits() -> (u64, u64, u32, u32) {
+        let cfg = crate::config::get();
+        let file_mb = cfg.upload_file_limit_mb;
+        let total_mb = cfg.upload_total_limit_mb;
+        (u64::from(file_mb) * 1024 * 1024, u64::from(total_mb) * 1024 * 1024, file_mb, total_mb)
+    }
+
+    fn attachment_total_size(&self) -> Option<u64> {
+        self.attachments.iter().try_fold(0u64, |total, file| total.checked_add(file.size?))
+    }
+
+    pub fn attachment_error(&self, file: &PendingAttachment) -> Option<String> {
+        if let Some(error) = &file.error {
+            return Some(error.clone());
+        }
+        if file.loading || file.size.is_none() {
+            return Some("Checking file…".into());
+        }
+        let (max_file, max_total, file_mb, total_mb) = Self::upload_limits();
+        if file.size.is_some_and(|size| size > max_file) {
+            return Some(format!("File is larger than the {file_mb} MiB per-file client limit."));
+        }
+        if self.attachment_total_size().is_some_and(|total| total > max_total) {
+            return Some(format!("Combined attachments exceed the {total_mb} MiB client limit."));
+        }
+        None
+    }
+
+    pub fn can_send(&self) -> bool {
+        if self.channel.is_none() || self.uploading.is_some() {
+            return false;
+        }
+        let has_files = !self.attachments.is_empty();
+        if self.draft.text.trim().is_empty() && !has_files {
+            return false;
+        }
+        if has_files && self.attachments.iter().any(|file| self.attachment_error(file).is_some()) {
+            return false;
+        }
+        true
+    }
+
+    pub fn add_attachment_paths(&mut self, paths: Vec<PathBuf>) {
+        if self.uploading.is_some() {
             return;
         }
+        let (max_file_bytes, _, _, _) = Self::upload_limits();
+        let mut requests = Vec::new();
+        for path in paths {
+            if self.attachments.iter().any(|file| file.path == path) {
+                continue;
+            }
+            self.next_attachment_id += 1;
+            let id = self.next_attachment_id;
+            let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "file".into());
+            self.attachments.push(PendingAttachment {
+                id,
+                path: path.clone(),
+                name,
+                size: None,
+                content_type: String::new(),
+                loading: true,
+                error: None,
+                preview: None,
+            });
+            requests.push(FileRequest { id, path });
+        }
+        if !requests.is_empty() {
+            self.notice = None;
+            self.cmd(Cmd::InspectFiles { files: requests, max_file_bytes });
+        }
+    }
+
+    pub fn remove_attachment(&mut self, id: u64) {
+        if self.uploading.is_none() {
+            self.attachments.retain(|file| file.id != id);
+        }
+    }
+
+    pub fn send_draft(&mut self, tx: &mut Tx) {
+        if !self.can_send() {
+            return;
+        }
+        let content = self.draft.text.trim().to_owned();
+        let Some(channel) = self.channel.clone() else { return };
         self.next_nonce += 1;
         let nonce = format!("{}", 1_000_000_000_000_000_000u64 + self.next_nonce);
-        let reply_to = self.replying.take();
-        self.cmd(Cmd::Send { channel, content, nonce, reply_to });
-        self.draft.clear();
+        let (max_file_bytes, max_total_bytes, _, _) = Self::upload_limits();
+        let files: Vec<UploadFile> = self.attachments.iter().map(|file| UploadFile {
+            path: file.path.clone(),
+            filename: file.name.clone(),
+            content_type: file.content_type.clone(),
+        }).collect();
+        let reply_to = self.replying.clone();
+        if files.is_empty() {
+            self.replying = None;
+            self.draft.clear();
+        } else {
+            self.uploading = Some(UploadInProgress { nonce: nonce.clone(), content: content.clone(), reply_to: reply_to.clone() });
+        }
+        self.cmd(Cmd::Send { channel, content, nonce, reply_to, files, max_file_bytes, max_total_bytes });
         tx.scroll_to_bottom("messages");
     }
 
@@ -522,6 +634,20 @@ impl State {
             Event::Members { guild, items } => {
                 self.members.insert(guild, items);
             }
+            Event::FilesInspected(files) => {
+                for inspected in files {
+                    let preview = inspected.preview.and_then(|bytes| self.cache.as_ref().map(|cache| cache.load_scaled(bytes, 64.0, 1.0)));
+                    if let Some(file) = self.attachments.iter_mut().find(|file| file.id == inspected.id) {
+                        file.path = inspected.path;
+                        file.name = inspected.name;
+                        file.size = inspected.size;
+                        file.content_type = inspected.content_type;
+                        file.loading = false;
+                        file.error = inspected.error;
+                        file.preview = preview;
+                    }
+                }
+            }
             Event::Message(m) => {
                 if let Some(l) = self.typing.get_mut(&m.channel_id) {
                     l.retain(|t| t.0 != m.author.id);
@@ -533,14 +659,29 @@ impl State {
                     tx.scroll_to_bottom("messages");
                 }
             }
-            Event::Sent { message: m, .. } => {
+            Event::Sent { nonce, message: m } => {
+                if self.uploading.as_ref().is_some_and(|upload| upload.nonce == nonce) {
+                    let upload = self.uploading.take().expect("matching upload");
+                    self.attachments.clear();
+                    if self.draft.text.trim() == upload.content {
+                        self.draft.clear();
+                    }
+                    if self.replying == upload.reply_to {
+                        self.replying = None;
+                    }
+                }
                 let here = self.channel.as_deref() == Some(m.channel_id.as_str());
                 self.insert_message(m);
                 if here {
                     tx.scroll_to_bottom("messages");
                 }
             }
-            Event::SendFailed { error, .. } => self.notice = Some(format!("Send failed: {error}")),
+            Event::SendFailed { nonce, error } => {
+                if self.uploading.as_ref().is_some_and(|upload| upload.nonce == nonce) {
+                    self.uploading = None;
+                }
+                self.notice = Some(format!("Send failed: {error}"));
+            }
             Event::MessageUpdate { channel, id, content, edited } => self.apply_update(&channel, &id, content, edited),
             Event::MessageDelete { channel, id } => {
                 if let Some(l) = self.messages.get_mut(&channel) {
@@ -1214,10 +1355,13 @@ fn message_body(s: &State, m: &Message, p: &Pal) -> El {
                 None => frame,
             });
         } else {
-            body = body.child(
-                row().px(sc(10.0)).py(sc(6.0)).radius(sc(4.0)).fill(p.hover)
-                    .child(text(a.filename.clone()).font(style(14.0, 500.0)).color(p.link)),
-            );
+            let mut name = text(a.filename.clone()).font(style(14.0, 500.0)).color(p.link);
+            if let Some(url) = a.url.strip_prefix("https://") {
+                let url = format!("https://{url}");
+                name = name.link(Link::new(0..a.filename.len(), url.clone()).href(url))
+                    .on_link(|_: &mut State, url: &str, tx: &mut Tx| { let _ = tx.open_url(url); });
+            }
+            body = body.child(row().px(sc(10.0)).py(sc(6.0)).radius(sc(4.0)).fill(p.hover).child(name));
         }
     }
     body
@@ -1325,6 +1469,45 @@ fn topic_line(c: Option<&Channel>) -> String {
     if t.chars().count() > 90 { format!("{}…", t.chars().take(90).collect::<String>()) } else { t.to_owned() }
 }
 
+fn attachment_size(size: Option<u64>) -> String {
+    match size {
+        None => "Checking size…".into(),
+        Some(bytes) if bytes < 1024 => format!("{bytes} B"),
+        Some(bytes) if bytes < 1024 * 1024 => format!("{:.1} KiB", bytes as f64 / 1024.0),
+        Some(bytes) => format!("{:.1} MiB", bytes as f64 / (1024.0 * 1024.0)),
+    }
+}
+
+fn composer_attachments(s: &State, p: &Pal) -> Option<El> {
+    if s.attachments.is_empty() {
+        return None;
+    }
+    let mut list = col().w_full().gap(sc(4.0));
+    for file in &s.attachments {
+        let id = file.id;
+        let mut detail = col().grow(1.0).shrink().gap(sc(2.0))
+            .child(text(format!("{} · {}", file.name, attachment_size(file.size))).font(style(13.0, 500.0)).color(p.text));
+        if let Some(error) = s.attachment_error(file).filter(|e| e != "Checking file…") {
+            detail = detail.child(text(error).font(style(11.0, 500.0)).color(p.danger).w_full().wrap());
+        }
+        let icon = match &file.preview {
+            Some(img) => el().size(sc(36.0), sc(36.0)).radius(sc(4.0)).pixels_fit(img.pixels(), SurfaceFit::Fit),
+            None => el().size(sc(36.0), sc(36.0)).center().radius(sc(4.0)).fill(p.hover)
+                .child(text("▤").font(style(16.0, 500.0)).color(p.muted)),
+        };
+        let mut row = row().key(format!("upload-file-{}", file.id)).w_full().gap(sc(8.0)).px(sc(8.0)).py(sc(5.0)).center_y().radius(sc(6.0)).fill(p.rail)
+            .child(icon).child(detail);
+        if s.uploading.is_none() {
+            row = row.child(el().key(format!("remove-upload-{}", file.id)).role("button").label(format!("Remove {}", file.name))
+                .h(sc(28.0)).px(sc(8.0)).center().radius(sc(4.0)).hover(p.selected)
+                .child(text("✕").font(style(13.0, 600.0)).color(p.muted))
+                .on_press(move |s: &mut State| s.remove_attachment(id)));
+        }
+        list = list.child(row);
+    }
+    Some(list)
+}
+
 fn main_view(s: &State, dark: bool) -> El {
     let p = pal(dark);
     let cur = s.current_channel();
@@ -1360,7 +1543,7 @@ fn main_view(s: &State, dark: bool) -> El {
                 .on_press(|s: &mut State| s.notice = None),
         );
     }
-    let can_send = s.channel.is_some() && !s.draft.text.trim().is_empty();
+    let can_send = s.can_send();
     let placeholder = match (&title, is_dm) {
         (Some(t), true) => format!("Message @{t}"),
         (Some(t), false) => format!("Message #{t}"),
@@ -1369,7 +1552,19 @@ fn main_view(s: &State, dark: bool) -> El {
     let composer = text_input(&s.draft, body_style()).key("composer").label("Message")
         .placeholder(placeholder, p.muted).color(p.text).grow(1.0).h(sc(44.0)).padding(sc(12.0))
         .on_edit(|s: &mut State| &mut s.draft).on_submit(|s: &mut State, tx: &mut Tx| s.send_draft(tx));
-    let mut bar = row().w_full().h(sc(44.0)).gap(sc(6.0)).center_y().radius(sc(8.0)).fill(p.composer).child(composer);
+    let mut bar = row().w_full().h(sc(44.0)).gap(sc(6.0)).center_y().radius(sc(8.0)).fill(p.composer);
+    if s.channel.is_some() && s.uploading.is_none() {
+        bar = bar.child(el().key("attach").role("button").label("Attach files").w(sc(58.0)).h(sc(32.0)).ml(6.0).center().radius(sc(4.0)).hover(p.hover)
+            .child(text("Attach").font(style(12.0, 600.0)).color(p.muted))
+            .on_press(|_s: &mut State, tx: &mut Tx| {
+                tx.open_files(FileDialogOptions { title: "Attach files to message".into(), ..Default::default() }, |s: &mut State, result, _| match result {
+                    Ok(Some(paths)) => s.add_attachment_paths(paths),
+                    Ok(None) => {},
+                    Err(e) => s.notice = Some(format!("File picker failed: {e}")),
+                });
+            }));
+    }
+    bar = bar.child(composer);
     if can_send {
         bar = bar.child(el().key("send").role("button").label("Send").h(sc(32.0)).px(sc(14.0)).mr(6.0).center().radius(sc(4.0))
             .fill(p.blurple).hover(p.blurple_hover)
@@ -1384,6 +1579,9 @@ fn main_view(s: &State, dark: bool) -> El {
                     .child(text("✕").font(style(13.0, 600.0)).color(p.muted))
                     .on_press(|s: &mut State| s.replying = None)),
         );
+    }
+    if let Some(files) = composer_attachments(s, &p) {
+        footer = footer.child(files);
     }
     footer = footer.child(bar).child(el().h(sc(20.0)).px(sc(4.0)).center_y().child(text(s.typing_line()).font(style(12.0, 600.0)).color(p.muted)));
     main = main.child(footer);
@@ -1661,6 +1859,12 @@ fn scene_main(s: &mut State) {
         content_type: Some("image/png".into()),
         width: Some(1200),
         height: Some(700),
+    }, crate::model::Attachment {
+        filename: "notes.txt".into(),
+        url: "https://cdn.discordapp.com/attachments/1/2/notes.txt".into(),
+        content_type: Some("text/plain".into()),
+        width: None,
+        height: None,
     }];
     let thumb = list[4].attachments[0].thumb_url();
     list[3].content = "Here is the loop:\n```rust\nfn main() {\n    for i in 0..3 {\n        println!(\"hello {i}\");\n    }\n}\n```\nand `inline` too.".into();
@@ -1718,6 +1922,35 @@ fn scene_settings(s: &mut State) {
     s.screen = Screen::Settings;
 }
 
+fn scene_upload(s: &mut State) {
+    scene_main(s);
+    s.replying = None;
+    let cache = s.cache.as_ref().expect("scene image cache");
+    s.attachments = vec![
+        PendingAttachment {
+            id: 1, path: "/scene/preview.png".into(), name: "preview.png".into(), size: Some(182_440),
+            content_type: "image/png".into(), loading: false, error: None,
+            preview: Some(cache.load(demo_png(120, 80, [60, 140, 210]))),
+        },
+        PendingAttachment {
+            id: 2, path: "/scene/notes.txt".into(), name: "notes.txt".into(), size: Some(932),
+            content_type: "text/plain".into(), loading: false, error: None, preview: None,
+        },
+    ];
+    s.draft.text = "Two files, one message.".into();
+}
+
+fn scene_upload_limit(s: &mut State) {
+    scene_upload(s);
+    s.draft.clear();
+    for id in 3..=6 {
+        s.attachments.push(PendingAttachment {
+            id, path: format!("/scene/file-{id}.bin").into(), name: format!("file-{id}.bin"), size: Some(7 * 1024 * 1024),
+            content_type: "application/octet-stream".into(), loading: false, error: None, preview: None,
+        });
+    }
+}
+
 fn scene_login_token(s: &mut State) {
     s.login_mode = LoginMode::Token;
 }
@@ -1732,6 +1965,8 @@ pub fn spec() -> AppSpec<State> {
             ("settings", scene_settings),
             ("switcher", scene_switcher),
             ("embed", scene_embed),
+            ("upload", scene_upload),
+            ("upload-limit", scene_upload_limit),
         ],
         setup: Some(|s: &mut State, waker| {
             // RUNECORD_API / RUNECORD_GATEWAY point the app at a test server (see examples/mock_discord.rs);
@@ -1811,6 +2046,82 @@ mod tests {
         s.draft.text = "again".into();
         s.send_draft(&mut tx);
         assert!(matches!(rx.try_recv(), Ok(Cmd::Send { reply_to: None, .. })));
+    }
+
+    #[test]
+    fn attachment_only_send_is_available_and_success_clears_files() {
+        let (cmds, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let (_ev_tx, events) = std::sync::mpsc::channel();
+        let file = PendingAttachment {
+            id: 1, path: "/tmp/only.png".into(), name: "only.png".into(), size: Some(4),
+            content_type: "image/png".into(), loading: false, error: None, preview: None,
+        };
+        let mut s = State { worker: Some(Handle { cmds, events }), channel: Some("20".into()), attachments: vec![file], ..State::default() };
+        let mut tx = Tx::default();
+        assert!(s.can_send());
+        s.send_draft(&mut tx);
+        let Ok(Cmd::Send { content, nonce, files, .. }) = rx.try_recv() else { panic!("attachment send command") };
+        assert!(content.is_empty() && files.len() == 1);
+        assert_eq!(s.attachments.len(), 1, "files remain until success");
+        s.apply(Event::Sent { nonce, message: msg("20", "1") }, &mut tx);
+        assert!(s.attachments.is_empty());
+    }
+
+    #[test]
+    fn failed_upload_keeps_files_text_and_reply_for_retry() {
+        let (cmds, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let (_ev_tx, events) = std::sync::mpsc::channel();
+        let file = PendingAttachment {
+            id: 1, path: "/tmp/reply.png".into(), name: "reply.png".into(), size: Some(4),
+            content_type: "image/png".into(), loading: false, error: None, preview: None,
+        };
+        let mut s = State { worker: Some(Handle { cmds, events }), channel: Some("20".into()), attachments: vec![file], replying: Some("7".into()), ..State::default() };
+        s.draft.text = "caption".into();
+        let mut tx = Tx::default();
+        s.send_draft(&mut tx);
+        let Ok(Cmd::Send { nonce, reply_to: Some(reply), .. }) = rx.try_recv() else { panic!("reply upload command") };
+        assert_eq!(reply, "7");
+        s.apply(Event::SendFailed { nonce, error: "mock rejection".into() }, &mut tx);
+        assert_eq!(s.draft.text, "caption");
+        assert_eq!(s.replying.as_deref(), Some("7"));
+        assert_eq!(s.attachments.len(), 1);
+        assert!(s.can_send());
+    }
+
+    #[test]
+    fn removing_a_file_clears_combined_size_error() {
+        let files = (1..=4).map(|id| PendingAttachment {
+            id, path: format!("/tmp/file-{id}.bin").into(), name: format!("file-{id}.bin"), size: Some(7 * 1024 * 1024),
+            content_type: "application/octet-stream".into(), loading: false, error: None, preview: None,
+        }).collect();
+        let mut s = State { channel: Some("20".into()), attachments: files, ..State::default() };
+        assert!(!s.can_send());
+        assert!(s.attachments.iter().any(|file| s.attachment_error(file).is_some_and(|e| e.contains("Combined"))));
+        s.remove_attachment(1);
+        assert!(s.can_send());
+        assert_eq!(s.attachments.len(), 3);
+    }
+
+    #[test]
+    fn file_selection_inspects_in_worker_and_remove_cancels_it() {
+        let (cmds, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let (_ev_tx, events) = std::sync::mpsc::channel();
+        let mut s = State { worker: Some(Handle { cmds, events }), channel: Some("20".into()), ..State::default() };
+        let mut tx = Tx::default();
+        s.add_attachment_paths(vec!["/tmp/selected.png".into()]);
+        let Ok(Cmd::InspectFiles { files, max_file_bytes }) = rx.try_recv() else { panic!("file inspection command") };
+        assert_eq!(files[0].path, PathBuf::from("/tmp/selected.png"));
+        assert_eq!(max_file_bytes, 8 * 1024 * 1024);
+        assert!(!s.can_send());
+        let id = files[0].id;
+        s.apply(Event::FilesInspected(vec![crate::worker::InspectedFile {
+            id, path: files[0].path.clone(), name: "selected.png".into(), size: Some(8), content_type: "image/png".into(),
+            preview: None, error: None,
+        }]), &mut tx);
+        assert!(s.can_send());
+        s.remove_attachment(id);
+        assert!(s.attachments.is_empty());
+        assert!(!s.can_send());
     }
 
     #[test]

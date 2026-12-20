@@ -18,6 +18,7 @@ pub enum ApiError {
     Unauthorized,
     Http(u16, String),
     Net(String),
+    UploadLimit(String),
     /// Discord asked for a captcha, which a native client can't solve.
     Captcha,
 }
@@ -29,9 +30,23 @@ impl std::fmt::Display for ApiError {
             Self::Http(code, body) if *code == 400 => write!(f, "{body}"),
             Self::Http(code, body) => write!(f, "HTTP {code}: {body}"),
             Self::Net(e) => write!(f, "network error: {e}"),
+            Self::UploadLimit(e) => write!(f, "{e}"),
             Self::Captcha => write!(f, "Discord wants a captcha. Log in elsewhere and paste a token instead"),
         }
     }
+}
+
+/// One file already read and size-checked by the worker.
+pub struct UploadPart {
+    pub filename: String,
+    pub content_type: String,
+    pub bytes: Vec<u8>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct UploadLimits {
+    pub per_file_bytes: u64,
+    pub total_bytes: u64,
 }
 
 /// What Discord answered to an email/password login.
@@ -214,6 +229,73 @@ impl Api {
         }
         let body = self.send(|| self.http.post(&url).json(&payload)).await?;
         serde_json::from_str(&body).map_err(|e| ApiError::Net(format!("decode send: {e}")))
+    }
+
+    /// Uploads a message exactly once: unlike ordinary requests, an upload is not retried after
+    /// a 429 because the server may already have accepted the non-idempotent request.
+    pub async fn upload_message(
+        &self,
+        channel: &str,
+        content: &str,
+        nonce: &str,
+        reply_to: Option<&str>,
+        files: Vec<UploadPart>,
+        limits: UploadLimits,
+    ) -> Result<Message, ApiError> {
+        if files.is_empty() {
+            return Err(ApiError::UploadLimit("Choose at least one file to upload.".into()));
+        }
+        let mut total = 0u64;
+        for file in &files {
+            let size = file.bytes.len() as u64;
+            if size > limits.per_file_bytes {
+                return Err(ApiError::UploadLimit(format!(
+                    "{} is larger than the {} MiB per-file limit.", file.filename, limits.per_file_bytes.div_ceil(1024 * 1024)
+                )));
+            }
+            total = total.checked_add(size).ok_or_else(|| ApiError::UploadLimit("Combined attachment size overflowed.".into()))?;
+        }
+        if total > limits.total_bytes {
+            return Err(ApiError::UploadLimit(format!(
+                "Attachments exceed the {} MiB combined limit.", limits.total_bytes.div_ceil(1024 * 1024)
+            )));
+        }
+
+        let url = format!("{}/channels/{channel}/messages", self.base);
+        let mut payload = serde_json::json!({ "content": content, "nonce": nonce, "tts": false });
+        if let Some(id) = reply_to {
+            payload["message_reference"] = serde_json::json!({ "message_id": id, "channel_id": channel, "fail_if_not_exists": false });
+        }
+        payload["attachments"] = serde_json::Value::Array(files.iter().enumerate().map(|(id, file)| {
+            serde_json::json!({ "id": id, "filename": file.filename })
+        }).collect());
+
+        let mut form = reqwest::multipart::Form::new().part(
+            "payload_json",
+            reqwest::multipart::Part::text(payload.to_string())
+                .mime_str("application/json")
+                .map_err(|e| ApiError::Net(e.to_string()))?,
+        );
+        for (id, file) in files.into_iter().enumerate() {
+            let part = reqwest::multipart::Part::bytes(file.bytes)
+                .file_name(file.filename)
+                .mime_str(&file.content_type)
+                .map_err(|e| ApiError::Net(e.to_string()))?;
+            form = form.part(format!("files[{id}]"), part);
+        }
+        let resp = self.http.post(&url)
+            .header("Authorization", &self.token)
+            .multipart(form)
+            .send()
+            .await
+            .map_err(|e| ApiError::Net(e.to_string()))?;
+        let status = resp.status().as_u16();
+        let body = resp.text().await.map_err(|e| ApiError::Net(e.to_string()))?;
+        match status {
+            200..=299 => serde_json::from_str(&body).map_err(|e| ApiError::Net(format!("decode upload: {e}"))),
+            401 => Err(ApiError::Unauthorized),
+            _ => Err(ApiError::Http(status, body.chars().take(200).collect())),
+        }
     }
 
     pub async fn edit_message(&self, channel: &str, id: &str, content: &str) -> Result<Message, ApiError> {
