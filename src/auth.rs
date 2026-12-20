@@ -8,11 +8,10 @@ fn entry() -> Option<keyring::Entry> {
 }
 
 pub fn load() -> Option<String> {
-    if let Ok(t) = std::env::var("DISCORD_TOKEN") {
-        if !t.trim().is_empty() {
+    if let Ok(t) = std::env::var("DISCORD_TOKEN")
+        && !t.trim().is_empty() {
             return Some(t);
         }
-    }
     entry()?.get_password().ok().filter(|t| !t.is_empty())
 }
 

@@ -192,7 +192,7 @@ fn full_session_login_history_send_live_and_resume() {
     // Gateway: online, a live message, drop, resume, and a message after the resume.
     let seen = recv_until(&h, |e| matches!(e, Event::Message(m) if m.content == "after resume"));
     assert!(seen.iter().any(|e| matches!(e, Event::Message(m) if m.content == "live")));
-    assert!(seen.iter().any(|e| *e == Event::Online(false)), "drop is reported: {seen:#?}");
+    assert!(seen.contains(&Event::Online(false)), "drop is reported: {seen:#?}");
 
     let gw = gw_log.lock().unwrap().clone();
     let find = |p: &str| gw.iter().find(|l| l.starts_with(p)).cloned().unwrap_or_else(|| panic!("no {p} in {gw:?}"));
@@ -245,11 +245,10 @@ fn live_smoke() {
             Event::GuildChannels { channels, .. } => {
                 println!("first guild text channels: {}", channels.len());
                 channel_loaded = true;
-                if history.is_none() {
-                    if let Some(c) = channels.first() {
+                if history.is_none()
+                    && let Some(c) = channels.first() {
                         h.cmds.send(Cmd::OpenChannel(c.id.clone())).unwrap();
                     }
-                }
             }
             Event::History { messages, .. } => {
                 println!("history messages: {}", messages.len());
@@ -263,12 +262,11 @@ fn live_smoke() {
             Event::LoggedOut => panic!("gateway rejected the token"),
             _ => {}
         }
-        if !asked_channels {
-            if let Some(g) = &guild {
+        if !asked_channels
+            && let Some(g) = &guild {
                 h.cmds.send(Cmd::OpenGuild(g.clone())).unwrap();
                 asked_channels = true;
             }
-        }
     }
     let _ = (dm, channel_loaded);
     assert!(online, "gateway never reported online");

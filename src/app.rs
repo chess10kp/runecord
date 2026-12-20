@@ -111,11 +111,10 @@ impl State {
     pub fn apply(&mut self, ev: Event, tx: &mut Tx) {
         match ev {
             Event::LoggedIn { user, token } => {
-                if self.persist_token {
-                    if let Err(e) = auth::save(&token) {
+                if self.persist_token
+                    && let Err(e) = auth::save(&token) {
                         self.notice = Some(format!("Could not save token: {e}"));
                     }
-                }
                 self.me = Some(user);
                 self.screen = Screen::Main;
                 self.logging_in = false;
