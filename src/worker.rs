@@ -25,6 +25,8 @@ pub enum Cmd {
     /// Fetch a page of messages older than `before`.
     LoadOlder { channel: String, before: String },
     Send { channel: String, content: String, nonce: String },
+    EditMessage { channel: String, id: String, content: String },
+    DeleteMessage { channel: String, id: String },
     /// Download an avatar or attachment image from Discord's CDN.
     FetchImage { url: String },
 }
@@ -48,6 +50,8 @@ pub enum Event {
     Members { guild: String, items: Vec<MemberItem> },
     SendFailed { nonce: String, error: String },
     Sent { nonce: String, message: Message },
+    MessageUpdate { channel: String, id: String, content: Option<String>, edited: Option<String> },
+    MessageDelete { channel: String, id: String },
     Online(bool),
     /// Raw bytes of an image, or None when it could not be fetched.
     Image { url: String, bytes: Option<Arc<[u8]>> },
@@ -189,6 +193,8 @@ async fn login(api: Api, gateway_url: String, out: Out, gw_cmds: tokio::sync::mp
                     fwd.send(Event::Online(false))
                 }
                 GatewayEvent::MessageCreate(m) => fwd.send(Event::Message(m)),
+                GatewayEvent::MessageUpdate { channel, id, content, edited } => fwd.send(Event::MessageUpdate { channel, id, content, edited }),
+                GatewayEvent::MessageDelete { channel, id } => fwd.send(Event::MessageDelete { channel, id }),
                 GatewayEvent::Members { guild, items } => fwd.send(Event::Members { guild, items }),
                 GatewayEvent::AuthFailed => fwd.send(Event::LoggedOut),
             }
@@ -222,6 +228,14 @@ async fn handle(api: Api, cmd: Cmd, out: Out) {
                 out.send(Event::Older { channel, messages, done })
             }
             Err(e) => report(&out, e),
+        },
+        Cmd::EditMessage { channel, id, content } => match api.edit_message(&channel, &id, &content).await {
+            Ok(m) => out.send(Event::MessageUpdate { channel, id, content: Some(m.content), edited: m.edited_timestamp }),
+            Err(e) => out.send(Event::Error(format!("Edit failed: {e}"))),
+        },
+        Cmd::DeleteMessage { channel, id } => match api.delete_message(&channel, &id).await {
+            Ok(()) => out.send(Event::MessageDelete { channel, id }),
+            Err(e) => out.send(Event::Error(format!("Delete failed: {e}"))),
         },
         Cmd::FetchImage { url } => {
             let bytes = if is_cdn(&url) { fetch_bytes(&url).await } else { None };

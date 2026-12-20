@@ -63,7 +63,7 @@ impl Channel {
     }
 }
 
-#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
 pub struct Message {
     pub id: String,
     pub channel_id: String,
@@ -76,6 +76,8 @@ pub struct Message {
     pub attachments: Vec<Attachment>,
     #[serde(default)]
     pub mentions: Vec<User>,
+    #[serde(default)]
+    pub edited_timestamp: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq)]

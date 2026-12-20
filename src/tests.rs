@@ -65,7 +65,13 @@ async fn mock_http(log: Log) -> String {
                     ("GET", "/channels/20/messages") if path.contains("before=11") => (200, json!([msg("10", "20", "older")])),
                     // Newest first, like Discord.
                     ("GET", "/channels/20/messages") => (200, json!([msg("12", "20", "second"), msg("11", "20", "first")])),
-                    ("POST", "/channels/20/messages") => (200, msg("13", "20", "sent")),
+                ("POST", "/channels/20/messages") => (200, msg("13", "20", "sent")),
+                ("PATCH", "/channels/20/messages/11") => (200, {
+                    let mut m = msg("11", "20", "first (edited)");
+                    m["edited_timestamp"] = json!("2026-12-20T06:00:00.000000+00:00");
+                    m
+                }),
+                ("DELETE", "/channels/20/messages/11") => (200, json!({})),
                     _ => (404, json!({"message": "Unknown"})),
                 };
                 let body = body.to_string();
@@ -128,6 +134,8 @@ async fn mock_gateway(log: Log) -> String {
             } else {
                 zsend(&mut ws, &mut comp, json!({"op": 0, "t": "RESUMED", "s": 3, "d": {}})).await;
                 zsend(&mut ws, &mut comp, json!({"op": 0, "t": "MESSAGE_CREATE", "s": 4, "d": msg("15", "20", "after resume")})).await;
+                zsend(&mut ws, &mut comp, json!({"op": 0, "t": "MESSAGE_UPDATE", "s": 5, "d": {"id": "15", "channel_id": "20", "content": "after resume!", "edited_timestamp": "2026-12-20T06:01:00.000000+00:00"}})).await;
+                zsend(&mut ws, &mut comp, json!({"op": 0, "t": "MESSAGE_DELETE", "s": 6, "d": {"id": "15", "channel_id": "20"}})).await;
                 tokio::time::sleep(Duration::from_millis(500)).await;
             }
         }
@@ -545,4 +553,22 @@ fn image_fetch_is_restricted_to_the_cdn_and_capped() {
         assert!(worker::fetch_bytes(&format!("{base}/big")).await.is_none());
         assert!(worker::fetch_bytes(&format!("{base}/missing")).await.is_none());
     });
+}
+
+#[test]
+fn edit_and_delete_over_rest_and_gateway() {
+    let (h, http_log, _) = setup();
+    h.cmds.send(Cmd::Login("good-token".into())).unwrap();
+    // The mock gateway's second connection edits then deletes message 15.
+    let seen = recv_until(&h, |e| matches!(e, Event::MessageDelete { id, .. } if id == "15"));
+    assert!(seen.iter().any(|e| matches!(e, Event::MessageUpdate { id, content: Some(c), edited: Some(_), .. } if id == "15" && c == "after resume!")), "{seen:#?}");
+
+    h.cmds.send(Cmd::EditMessage { channel: "20".into(), id: "11".into(), content: "first (edited)".into() }).unwrap();
+    let seen = recv_until(&h, |e| matches!(e, Event::MessageUpdate { id, .. } if id == "11"));
+    assert!(matches!(seen.last(), Some(Event::MessageUpdate { content: Some(c), edited: Some(_), .. }) if c == "first (edited)"));
+
+    h.cmds.send(Cmd::DeleteMessage { channel: "20".into(), id: "11".into() }).unwrap();
+    recv_until(&h, |e| matches!(e, Event::MessageDelete { id, .. } if id == "11"));
+    let http = http_log.lock().unwrap().clone();
+    assert!(http.iter().any(|l| l.starts_with("PATCH /channels/20/messages/11")) && http.iter().any(|l| l.starts_with("DELETE /channels/20/messages/11")), "{http:?}");
 }

@@ -58,6 +58,9 @@ pub enum GatewayEvent {
     Connected,
     Disconnected(String),
     MessageCreate(Message),
+    /// Partial update: only the fields Discord sent are Some.
+    MessageUpdate { channel: String, id: String, content: Option<String>, edited: Option<String> },
+    MessageDelete { channel: String, id: String },
     Members { guild: String, items: Vec<MemberItem> },
     /// The token was rejected (close 4004).
     AuthFailed,
@@ -295,6 +298,23 @@ async fn connect_once(
                                     apply_member_ops(list, ops);
                                 }
                                 let _ = events.send(GatewayEvent::Members { guild: guild.to_owned(), items: list.clone() });
+                            }
+                        }
+                        Some("MESSAGE_UPDATE") => {
+                            let d = &v["d"];
+                            if let (Some(channel), Some(id)) = (d["channel_id"].as_str(), d["id"].as_str()) {
+                                let _ = events.send(GatewayEvent::MessageUpdate {
+                                    channel: channel.to_owned(),
+                                    id: id.to_owned(),
+                                    content: d["content"].as_str().map(str::to_owned),
+                                    edited: d["edited_timestamp"].as_str().map(str::to_owned),
+                                });
+                            }
+                        }
+                        Some("MESSAGE_DELETE") => {
+                            let d = &v["d"];
+                            if let (Some(channel), Some(id)) = (d["channel_id"].as_str(), d["id"].as_str()) {
+                                let _ = events.send(GatewayEvent::MessageDelete { channel: channel.to_owned(), id: id.to_owned() });
                             }
                         }
                         Some("MESSAGE_CREATE") => {

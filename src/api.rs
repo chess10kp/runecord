@@ -210,4 +210,16 @@ impl Api {
         let body = self.send(|| self.http.post(&url).json(&payload)).await?;
         serde_json::from_str(&body).map_err(|e| ApiError::Net(format!("decode send: {e}")))
     }
+
+    pub async fn edit_message(&self, channel: &str, id: &str, content: &str) -> Result<Message, ApiError> {
+        let url = format!("{}/channels/{channel}/messages/{id}", self.base);
+        let payload = serde_json::json!({ "content": content });
+        let body = self.send(|| self.http.patch(&url).json(&payload)).await?;
+        serde_json::from_str(&body).map_err(|e| ApiError::Net(format!("decode edit: {e}")))
+    }
+
+    pub async fn delete_message(&self, channel: &str, id: &str) -> Result<(), ApiError> {
+        let url = format!("{}/channels/{channel}/messages/{id}", self.base);
+        self.send(|| self.http.delete(&url)).await.map(|_| ())
+    }
 }

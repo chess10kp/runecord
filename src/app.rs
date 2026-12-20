@@ -27,6 +27,13 @@ pub enum LoginMode {
     Token,
 }
 
+/// An in-progress edit of one of our own messages.
+#[derive(Default)]
+pub struct Editing {
+    pub id: String,
+    pub edit: TextEdit,
+}
+
 /// Ctrl+K quick switcher.
 #[derive(Default)]
 pub struct Switcher {
@@ -89,6 +96,9 @@ pub struct State {
     pub next_nonce: u64,
     pub worker: Option<Handle>,
     pub switcher: Option<Switcher>,
+    pub editing: Option<Editing>,
+    /// A delete waiting for its second click.
+    pub confirm_delete: Option<String>,
     pub cache: Option<ImageCache>,
     /// Decoded avatars and attachment thumbnails by URL.
     pub images: HashMap<String, Image>,
@@ -270,6 +280,11 @@ impl State {
             }
             return true;
         }
+        if ev.key == Key::Escape && self.switcher.is_none() && self.editing.is_some() {
+            self.editing = None;
+            tx.focus("composer", false);
+            return true;
+        }
         if self.switcher.is_none() {
             return false;
         }
@@ -290,6 +305,56 @@ impl State {
             _ => return false,
         }
         true
+    }
+
+    fn is_mine(&self, m: &Message) -> bool {
+        self.me.as_ref().is_some_and(|u| u.id == m.author.id)
+    }
+
+    pub fn start_edit(&mut self, id: &str, tx: &mut Tx) {
+        let Some(m) = self.channel.as_ref().and_then(|c| self.messages.get(c)).and_then(|l| l.iter().find(|m| m.id == id)) else { return };
+        if !self.is_mine(m) {
+            return;
+        }
+        let mut edit = TextEdit::default();
+        edit.text = m.content.clone();
+        self.editing = Some(Editing { id: id.to_owned(), edit });
+        self.confirm_delete = None;
+        tx.focus_when_shown("edit-input", false);
+    }
+
+    pub fn commit_edit(&mut self, tx: &mut Tx) {
+        let Some(e) = self.editing.take() else { return };
+        let content = e.edit.text.trim().to_owned();
+        let Some(channel) = self.channel.clone() else { return };
+        let unchanged = self.messages.get(&channel).and_then(|l| l.iter().find(|m| m.id == e.id)).is_none_or(|m| m.content == content);
+        if !content.is_empty() && !unchanged {
+            self.cmd(Cmd::EditMessage { channel, id: e.id, content });
+        }
+        tx.focus("composer", false);
+    }
+
+    /// First click arms the delete, the second sends it.
+    pub fn delete_message(&mut self, id: &str) {
+        if self.confirm_delete.as_deref() != Some(id) {
+            self.confirm_delete = Some(id.to_owned());
+            return;
+        }
+        self.confirm_delete = None;
+        if let Some(channel) = self.channel.clone() {
+            self.cmd(Cmd::DeleteMessage { channel, id: id.to_owned() });
+        }
+    }
+
+    fn apply_update(&mut self, channel: &str, id: &str, content: Option<String>, edited: Option<String>) {
+        if let Some(m) = self.messages.get_mut(channel).and_then(|l| l.iter_mut().find(|m| m.id == id)) {
+            if let Some(c) = content {
+                m.content = c;
+            }
+            if edited.is_some() {
+                m.edited_timestamp = edited;
+            }
+        }
     }
 
     pub fn logout(&mut self) {
@@ -399,6 +464,15 @@ impl State {
                 }
             }
             Event::SendFailed { error, .. } => self.notice = Some(format!("Send failed: {error}")),
+            Event::MessageUpdate { channel, id, content, edited } => self.apply_update(&channel, &id, content, edited),
+            Event::MessageDelete { channel, id } => {
+                if let Some(l) = self.messages.get_mut(&channel) {
+                    l.retain(|m| m.id != id);
+                }
+                if self.editing.as_ref().is_some_and(|e| e.id == id) {
+                    self.editing = None;
+                }
+            }
             Event::Online(on) => self.online = on,
             Event::Image { url, bytes } => {
                 if let (Some(bytes), Some(cache)) = (bytes, &self.cache) {
@@ -813,6 +887,14 @@ fn cfg_code_size() -> f32 {
 
 /// Message text (Discord markdown) followed by its attachments.
 fn message_body(s: &State, m: &Message, p: &Pal) -> El {
+    if let Some(e) = s.editing.as_ref().filter(|e| e.id == m.id) {
+        let input = text_input(&e.edit, body_style()).key("edit-input").label("Edit message")
+            .color(p.text).w_full().padding(sc(10.0)).radius(sc(6.0)).fill(p.composer)
+            .on_edit(|s: &mut State| &mut s.editing.get_or_insert_with(Editing::default).edit)
+            .on_submit(|s: &mut State, tx: &mut Tx| s.commit_edit(tx));
+        return col().w_full().gap(sc(4.0)).child(input)
+            .child(text("Enter to save · Esc to cancel").font(style(12.0, 400.0)).color(p.muted));
+    }
     let mut body = col().w_full().gap(sc(4.0));
     for block in markdown::blocks(&m.content) {
         let src = match block {
@@ -878,6 +960,9 @@ fn message_body(s: &State, m: &Message, p: &Pal) -> El {
         }
         body = body.child(t);
     }
+    if m.edited_timestamp.is_some() {
+        body = body.child(text("(edited)").font(style(11.0, 400.0)).color(p.muted));
+    }
     for a in &m.attachments {
         if a.is_image() {
             let [w, h] = a.fit(400.0, 300.0);
@@ -894,6 +979,23 @@ fn message_body(s: &State, m: &Message, p: &Pal) -> El {
         }
     }
     body
+}
+
+/// Edit and delete buttons for our own messages.
+fn own_actions(s: &State, m: &Message, p: &Pal) -> Option<El> {
+    if !s.is_mine(m) || s.editing.as_ref().is_some_and(|e| e.id == m.id) {
+        return None;
+    }
+    let (id_e, id_d) = (m.id.clone(), m.id.clone());
+    let armed = s.confirm_delete.as_deref() == Some(m.id.as_str());
+    Some(row().gap(sc(4.0)).center_y()
+        .child(el().key(format!("edit-{}", m.id)).role("button").label("Edit message").h(sc(22.0)).px(sc(8.0)).center().radius(sc(4.0)).hover(p.selected)
+            .child(text("Edit").font(style(12.0, 500.0)).color(p.muted))
+            .on_press(move |s: &mut State, tx: &mut Tx| s.start_edit(&id_e, tx)))
+        .child(el().key(format!("del-{}", m.id)).role("button").label("Delete message").h(sc(22.0)).px(sc(8.0)).center().radius(sc(4.0))
+            .fill(if armed { p.danger.alpha(0.2) } else { Color::TRANSPARENT }).hover(p.danger.alpha(0.2))
+            .child(text(if armed { "Confirm delete" } else { "Delete" }).font(style(12.0, 500.0)).color(p.danger))
+            .on_press(move |s: &mut State| s.delete_message(&id_d))))
 }
 
 fn messages_view(s: &State, p: &Pal) -> El {
@@ -930,13 +1032,13 @@ fn messages_view(s: &State, p: &Pal) -> El {
             if !cfg.compact {
                 r = r.child(avatar(m.author.display(), &m.author.id, cfg.avatar_size, s.avatar_image(&m.author), p));
             }
-            r.child(col().grow(1.0).gap(sc(2.0)).child(name_row).child(body))
+            r.child(col().grow(1.0).gap(sc(2.0)).child(name_row).child(body)).children(own_actions(s, m, p))
         } else {
             let mut r = row().key(format!("msg-{}", m.id)).w_full().gap(sc(16.0)).px(sc(16.0)).py(sc(1.0)).hover(p.hover.alpha(0.5));
             if !cfg.compact {
                 r = r.child(el().w(sc(gutter)));
             }
-            r.child(col().grow(1.0).child(body))
+            r.child(col().grow(1.0).child(body)).children(own_actions(s, m, p))
         };
         msgs = msgs.child(line);
     }
@@ -1209,7 +1311,7 @@ fn scene_main(s: &mut State) {
     let chan = |id: &str, name: &str| Channel { id: id.into(), kind: 0, name: Some(name.into()), position: 0, recipients: vec![] };
     let msg = |id: &str, uid: &str, who: &str, at: &str, body: &str| Message {
         id: id.into(), channel_id: "20".into(), content: body.into(), author: demo_user(uid, who),
-        timestamp: format!("2026-12-20T{at}:03.000000+00:00"), attachments: vec![], mentions: vec![],
+        timestamp: format!("2026-12-20T{at}:03.000000+00:00"), attachments: vec![], mentions: vec![], ..Default::default()
     };
     s.screen = Screen::Main;
     s.online = true;
@@ -1330,7 +1432,7 @@ mod tests {
     fn msg(channel: &str, author: &str) -> Message {
         Message {
             id: "1".into(), channel_id: channel.into(), content: "x".into(), author: demo_user(author, "X"),
-            timestamp: "2026-12-20T05:59:03.000000+00:00".into(), attachments: vec![], mentions: vec![],
+            timestamp: "2026-12-20T05:59:03.000000+00:00".into(), attachments: vec![], mentions: vec![], ..Default::default()
         }
     }
 
@@ -1349,6 +1451,29 @@ mod tests {
         assert_eq!(labels(&s), ["Bob"]);
         s.switcher.as_mut().unwrap().query.text = "zzz".into();
         assert!(labels(&s).is_empty());
+    }
+
+    #[test]
+    fn live_update_and_delete_change_the_list() {
+        let mut s = State::default();
+        let mut tx = Tx::default();
+        s.apply(Event::Message(msg("20", "9")), &mut tx);
+        s.apply(Event::MessageUpdate { channel: "20".into(), id: "1".into(), content: Some("changed".into()), edited: Some("t".into()) }, &mut tx);
+        let m = &s.messages["20"][0];
+        assert_eq!((m.content.as_str(), m.edited_timestamp.as_deref()), ("changed", Some("t")));
+        s.apply(Event::MessageDelete { channel: "20".into(), id: "1".into() }, &mut tx);
+        assert!(s.messages["20"].is_empty());
+    }
+
+    #[test]
+    fn delete_needs_a_second_click() {
+        let (cmds, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let (_ev_tx, events) = std::sync::mpsc::channel();
+        let mut s = State { worker: Some(Handle { cmds, events }), channel: Some("20".into()), ..State::default() };
+        s.delete_message("5");
+        assert!(rx.try_recv().is_err());
+        s.delete_message("5");
+        assert!(matches!(rx.try_recv(), Ok(Cmd::DeleteMessage { id, .. }) if id == "5"));
     }
 
     #[test]
