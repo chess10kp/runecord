@@ -33,13 +33,16 @@ impl Inflater {
             if out.capacity() - out.len() < 4096 {
                 out.reserve(64 * 1024);
             }
-            let before = self.d.total_in();
+            let (in0, out0) = (self.d.total_in(), self.d.total_out());
             self.d
                 .decompress_vec(rest, &mut out, flate2::FlushDecompress::Sync)
                 .map_err(|e| format!("zlib: {e}"))?;
-            let used = (self.d.total_in() - before) as usize;
-            rest = &rest[used..];
-            if (rest.is_empty() && out.capacity() > out.len()) || (used == 0 && out.capacity() > out.len()) {
+            rest = &rest[(self.d.total_in() - in0) as usize..];
+            // Done once all input is used and zlib stopped with room to spare (nothing pending).
+            if rest.is_empty() && out.capacity() > out.len() {
+                break;
+            }
+            if self.d.total_in() == in0 && self.d.total_out() == out0 {
                 break;
             }
         }
@@ -267,6 +270,16 @@ mod tests {
         let cut = fb.len() / 2;
         assert_eq!(inf.push(&fb[..cut]).unwrap(), None);
         assert_eq!(inf.push(&fb[cut..]).unwrap().as_deref(), Some(b));
+    }
+
+    #[test]
+    fn inflates_a_large_multibyte_message() {
+        let mut c = Compress::new(Compression::default(), true);
+        let big = format!(r#"{{"op":0,"d":"{}"}}"#, "héllo wörld ✓ ".repeat(40_000));
+        let mut out = Vec::with_capacity(big.len());
+        c.compress_vec(big.as_bytes(), &mut out, FlushCompress::Sync).unwrap();
+        let mut inf = Inflater::new();
+        assert_eq!(inf.push(&out).unwrap().as_deref(), Some(big.as_str()));
     }
 
     #[test]
