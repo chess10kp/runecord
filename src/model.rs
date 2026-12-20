@@ -375,8 +375,24 @@ impl Embed {
         Some((i.proxy_url.as_deref()?, i.width, i.height))
     }
 
-    pub fn thumb_proxy(&self) -> Option<&str> {
-        self.thumbnail.as_ref()?.proxy_url.as_deref()
+    /// A size-limited Discord media-proxy URL that keeps GIFs animated.
+    pub fn image_preview_url(&self) -> Option<String> {
+        let image = self.image.as_ref()?;
+        let proxy = image.proxy_url.as_deref()?;
+        Some(media_preview_url(
+            proxy,
+            is_gif_url(proxy) || image.url.as_deref().is_some_and(is_gif_url),
+        ))
+    }
+
+    /// A thumbnail proxy URL that preserves animation when its source is a GIF.
+    pub fn thumb_preview_url(&self) -> Option<String> {
+        let media = self.thumbnail.as_ref()?;
+        let proxy = media.proxy_url.as_deref()?;
+        Some(media_preview_url(
+            proxy,
+            is_gif_url(proxy) || media.url.as_deref().is_some_and(is_gif_url),
+        ))
     }
 
     /// Whether there is anything to draw.
@@ -473,13 +489,47 @@ impl Attachment {
 
     /// Discord's media proxy can downscale; this asks for a thumbnail no larger than needed.
     pub fn thumb_url(&self) -> String {
-        let sep = if self.url.contains('?') { '&' } else { '?' };
-        format!(
-            "{}{sep}format=png&width=800&height=600",
-            self.url
-                .replace("cdn.discordapp.com", "media.discordapp.net")
-        )
+        media_preview_url(&self.url, self.is_animated_gif())
     }
+
+    pub fn is_animated_gif(&self) -> bool {
+        self.content_type
+            .as_deref()
+            .is_some_and(|kind| kind.eq_ignore_ascii_case("image/gif"))
+            || is_gif_url(&self.url)
+    }
+}
+
+fn is_gif_url(url: &str) -> bool {
+    url.split(['?', '#'])
+        .next()
+        .unwrap_or(url)
+        .rsplit('/')
+        .next()
+        .unwrap_or(url)
+        .to_ascii_lowercase()
+        .ends_with(".gif")
+}
+
+/// Discord's media proxy supports an explicit `format=gif`; remove a stale/static format before
+/// adding the preview size so an existing `format=png` cannot silently flatten the animation.
+fn media_preview_url(url: &str, animated: bool) -> String {
+    let url = url.replace("cdn.discordapp.com", "media.discordapp.net");
+    let (path, query) = url.split_once('?').unwrap_or((&url, ""));
+    let mut params: Vec<&str> = query
+        .split('&')
+        .filter(|param| {
+            !param.is_empty()
+                && !matches!(
+                    param.split('=').next().unwrap_or(""),
+                    "format" | "width" | "height"
+                )
+        })
+        .collect();
+    params.push(if animated { "format=gif" } else { "format=png" });
+    params.push("width=800");
+    params.push("height=600");
+    format!("{path}?{}", params.join("&"))
 }
 
 impl Message {
@@ -736,6 +786,21 @@ mod tests {
             e.embeds[0].image_proxy().unwrap().0,
             "https://images-ext-1.discordapp.net/external/x/a.png"
         );
+        let gif_embed: Embed = serde_json::from_value(serde_json::json!({
+            "image": {
+                "url": "https://cdn.discordapp.com/attachments/1/2/loop.gif",
+                "proxy_url": "https://media.discordapp.net/attachments/1/2/loop.gif?format=png&width=400",
+                "width": 400,
+                "height": 200
+            }
+        }))
+        .unwrap();
+        assert_eq!(
+            gif_embed.image_preview_url().as_deref(),
+            Some(
+                "https://media.discordapp.net/attachments/1/2/loop.gif?format=gif&width=800&height=600"
+            )
+        );
         assert!(!e.embeds[0].is_empty());
         let e = Emoji {
             id: None,
@@ -766,6 +831,17 @@ mod tests {
         assert!(
             a.thumb_url()
                 .starts_with("https://media.discordapp.net/attachments/1/2/c.png?")
+        );
+        let gif = Attachment {
+            filename: "loop.gif".into(),
+            url: "https://cdn.discordapp.com/attachments/1/2/loop.gif?format=png&ex=3".into(),
+            content_type: Some("image/gif".into()),
+            width: Some(100),
+            height: Some(50),
+        };
+        assert_eq!(
+            gif.thumb_url(),
+            "https://media.discordapp.net/attachments/1/2/loop.gif?ex=3&format=gif&width=800&height=600"
         );
         let u: User = serde_json::from_str(r#"{"id":"7","username":"u","avatar":"abc"}"#).unwrap();
         assert_eq!(

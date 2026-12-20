@@ -10,9 +10,9 @@ use crate::model::{
 use crate::worker::{self, Cmd, Event, FileRequest, Handle, UploadFile};
 use rune::TextStyle;
 use rune::{
-    AppSpec, Color, Cx, El, FileDialogOptions, Image, ImageCache, InlineImage, Key, KeyEvent, Link,
-    ScrollSpec, SecretInput, Span, SurfaceFit, TextEdit, Tx, col, el, rich, row, secret_input,
-    text, text_input,
+    AnimationControl, AppSpec, Color, Cx, El, FileDialogOptions, Image, ImageCache, ImageLimits,
+    InlineImage, Key, KeyEvent, Link, Pixels, ScrollSpec, SecretInput, Span, SurfaceFit, TextEdit,
+    Tx, col, el, rich, row, secret_input, text, text_input,
 };
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -20,6 +20,13 @@ use std::path::PathBuf;
 pub const DMS: &str = "@dms";
 pub const FRIENDS: &str = "@friends";
 const KEEP: usize = 2000;
+const MAX_ANIMATED_GIF_FRAMES: usize = 300;
+const GIF_DECODE_LIMITS: ImageLimits = ImageLimits::new()
+    .with_max_side(2048)
+    .with_max_pixels(4_000_000)
+    .with_max_alloc(16 * 1024 * 1024)
+    .with_max_encoded_bytes(12 * 1024 * 1024)
+    .with_stream_animations_over(4 * 1024 * 1024);
 /// Messages from one author this close together share a header.
 const GROUP_MINUTES: i64 = 7;
 const UNICODE_EMOJI: &[(&str, &str)] = &[
@@ -237,8 +244,12 @@ pub struct State {
     /// A delete waiting for its second click.
     pub confirm_delete: Option<String>,
     pub cache: Option<ImageCache>,
-    /// Decoded avatars and attachment thumbnails by URL.
+    /// Decoded avatars and media previews by URL.
     pub images: HashMap<String, Image>,
+    /// First-frame-only image handles used if a GIF animation fails to decode.
+    pub image_fallbacks: HashMap<String, Image>,
+    /// Playback controls are per image view; Rune wakes the view at each frame boundary.
+    pub animation_controls: HashMap<String, AnimationControl>,
     /// URLs already asked for (also covers failures, so they are not retried every frame).
     pub requested: HashSet<String>,
 }
@@ -1940,9 +1951,14 @@ impl State {
                 let inserted = self.insert_message(m);
                 let blocked = {
                     let cfg = crate::config::get();
-                    cfg.muted.contains(&channel_id) || guild_id.as_ref().is_some_and(|g| cfg.muted.contains(g))
+                    cfg.muted.contains(&channel_id)
+                        || guild_id.as_ref().is_some_and(|g| cfg.muted.contains(g))
                 };
-                if inserted && marked_unread && !blocked && self.notification_mode.includes(is_dm, is_mention) {
+                if inserted
+                    && marked_unread
+                    && !blocked
+                    && self.notification_mode.includes(is_dm, is_mention)
+                {
                     let notification = IncomingNotification {
                         channel_id: channel_id.clone(),
                         guild_id,
@@ -2043,21 +2059,44 @@ impl State {
             }
             Event::Online(on) => self.online = on,
             Event::Image { url, bytes } => {
-                eprintln!(
-                    "image event: {} bytes={:?} cache={}",
-                    url.split('?').next().unwrap_or(""),
-                    bytes.as_ref().map(|b| b.len()),
-                    self.cache.is_some()
-                );
                 if let (Some(bytes), Some(cache)) = (bytes, &self.cache) {
-                    let img = if url.contains("/avatars/") {
-                        cache.load_scaled(bytes, 64.0, 2.0)
+                    let size = if url.contains("/avatars/") {
+                        64.0
                     } else if url.contains("/emojis/") {
-                        cache.load_scaled(bytes, 32.0, 2.0)
+                        32.0
                     } else {
-                        cache.load_scaled(bytes, 400.0, 2.0)
+                        400.0
                     };
-                    self.images.insert(url, img);
+                    if is_gif_media_url(&url) {
+                        let frame_count = gif_frame_count(&bytes);
+                        if frame_count.is_some_and(|n| (2..=MAX_ANIMATED_GIF_FRAMES).contains(&n)) {
+                            let fallback = cache.load_scaled_with_limits(
+                                bytes.clone(),
+                                size,
+                                2.0,
+                                GIF_DECODE_LIMITS.with_first_frame_only(true),
+                            );
+                            let animated =
+                                cache.load_scaled_with_limits(bytes, size, 2.0, GIF_DECODE_LIMITS);
+                            self.image_fallbacks.insert(url.clone(), fallback);
+                            self.animation_controls
+                                .entry(url.clone())
+                                .or_default();
+                            self.images.insert(url, animated);
+                        } else {
+                            // Reject malformed, single-frame, and pathological frame counts as
+                            // animations, but still ask Rune for a bounded first-frame decode.
+                            let static_image = cache.load_scaled_with_limits(
+                                bytes,
+                                size,
+                                2.0,
+                                GIF_DECODE_LIMITS.with_first_frame_only(true),
+                            );
+                            self.images.insert(url, static_image);
+                        }
+                    } else {
+                        self.images.insert(url, cache.load_scaled(bytes, size, 2.0));
+                    }
                 }
             }
             Event::Error(e) => self.notice = Some(e),
@@ -2177,8 +2216,8 @@ impl State {
                         .filter_map(|e| e.image_url()),
                 );
                 for e in &m.embeds {
-                    urls.extend(e.image_proxy().map(|i| i.0.to_owned()));
-                    urls.extend(e.thumb_proxy().map(str::to_owned));
+                    urls.extend(e.image_preview_url());
+                    urls.extend(e.thumb_preview_url());
                 }
             }
         }
@@ -2212,6 +2251,106 @@ impl State {
     fn avatar_image(&self, u: &User) -> Option<&Image> {
         u.avatar_url().and_then(|url| self.images.get(&url))
     }
+}
+
+fn is_gif_media_url(url: &str) -> bool {
+    url.split(['?', '#'])
+        .next()
+        .unwrap_or(url)
+        .rsplit('/')
+        .next()
+        .unwrap_or(url)
+        .to_ascii_lowercase()
+        .ends_with(".gif")
+        || url.split('?').nth(1).is_some_and(|query| {
+            query
+                .split('&')
+                .any(|pair| pair.eq_ignore_ascii_case("format=gif"))
+        })
+}
+
+/// Count GIF image descriptors without decoding them. This bounds animation work before handing
+/// the bytes to Rune; malformed files and animations over the cap use Rune's static first-frame
+/// path instead.
+fn gif_frame_count(bytes: &[u8]) -> Option<usize> {
+    if bytes.len() < 13 || !(bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a")) {
+        return None;
+    }
+    let packed = bytes[10];
+    let mut pos = 13usize;
+    if packed & 0x80 != 0 {
+        pos = pos.checked_add(3usize.checked_shl(u32::from((packed & 0x07) + 1))?)?;
+        if pos > bytes.len() {
+            return None;
+        }
+    }
+    let mut frames = 0usize;
+    while pos < bytes.len() {
+        match bytes[pos] {
+            0x3b => return Some(frames),
+            0x21 => {
+                pos = pos.checked_add(2)?; // extension introducer and label
+                pos = skip_gif_sub_blocks(bytes, pos)?;
+            }
+            0x2c => {
+                let descriptor_end = pos.checked_add(10)?;
+                let descriptor = bytes.get(pos..descriptor_end)?;
+                let image_packed = descriptor[9];
+                pos = descriptor_end;
+                if image_packed & 0x80 != 0 {
+                    pos =
+                        pos.checked_add(3usize.checked_shl(u32::from((image_packed & 0x07) + 1))?)?;
+                    if pos > bytes.len() {
+                        return None;
+                    }
+                }
+                pos = pos.checked_add(1)?; // LZW minimum code size
+                if pos > bytes.len() {
+                    return None;
+                }
+                pos = skip_gif_sub_blocks(bytes, pos)?;
+                frames = frames.saturating_add(1);
+                if frames > MAX_ANIMATED_GIF_FRAMES {
+                    return Some(frames);
+                }
+            }
+            _ => return None,
+        }
+    }
+    None
+}
+
+fn skip_gif_sub_blocks(bytes: &[u8], mut pos: usize) -> Option<usize> {
+    loop {
+        let len = usize::from(*bytes.get(pos)?);
+        pos = pos.checked_add(1)?;
+        if len == 0 {
+            return Some(pos);
+        }
+        pos = pos.checked_add(len)?;
+        if pos > bytes.len() {
+            return None;
+        }
+    }
+}
+
+/// Chooses an animated, explicitly controlled GIF view, or the bounded static fallback if Rune's
+/// animation decode failed. Other images keep the existing zero-overhead pixel path.
+fn image_pixels(s: &State, url: &str) -> Option<Pixels> {
+    let image = s.images.get(url)?;
+    if is_gif_media_url(url) {
+        if (!image.is_ready() || image.error().is_some())
+            && let Some(fallback) = s.image_fallbacks.get(url)
+        {
+            return Some(fallback.pixels().clone());
+        }
+        if image.is_animated()
+            && let Some(control) = s.animation_controls.get(url)
+        {
+            return Some(image.controlled(control));
+        }
+    }
+    Some(image.pixels().clone())
 }
 
 fn notification_preview(m: &Message) -> String {
@@ -3372,7 +3511,7 @@ fn embed_view(s: &State, e: &Embed, p: &Pal) -> El {
                 .child(markdown_el(s, &f.value, &[], p)),
         );
     }
-    if let Some((url, w, h)) = e.image_proxy() {
+    if let (Some(url), Some((_, w, h))) = (e.image_preview_url(), e.image_proxy()) {
         let (w, h) = (
             w.unwrap_or(400).max(1) as f32,
             h.unwrap_or(225).max(1) as f32,
@@ -3383,8 +3522,8 @@ fn embed_view(s: &State, e: &Embed, p: &Pal) -> El {
             .h(sc((h * k).round()))
             .radius(sc(4.0))
             .fill(p.hover);
-        inner = inner.child(match s.images.get(url) {
-            Some(img) => frame.pixels_fit(img.pixels(), SurfaceFit::Fit),
+        inner = inner.child(match image_pixels(s, &url) {
+            Some(pixels) => frame.pixels_fit(&pixels, SurfaceFit::Fit),
             None => frame,
         });
     }
@@ -3397,12 +3536,12 @@ fn embed_view(s: &State, e: &Embed, p: &Pal) -> El {
         .fill(p.rail)
         .child(el().w(sc(4.0)).h_full().fill(embed_color(e, p)))
         .child(inner);
-    if let Some(img) = e.thumb_proxy().and_then(|u| s.images.get(u)) {
+    if let Some(pixels) = e.thumb_preview_url().and_then(|url| image_pixels(s, &url)) {
         card = card.child(
             col().padding(sc(12.0)).child(
                 el().size(sc(72.0), sc(72.0))
                     .radius(sc(4.0))
-                    .pixels_fit(img.pixels(), SurfaceFit::Fit),
+                    .pixels_fit(&pixels, SurfaceFit::Fit),
             ),
         );
     }
@@ -3514,8 +3653,8 @@ fn message_body(s: &State, m: &Message, p: &Pal) -> El {
         if a.is_image() {
             let [w, h] = a.fit(400.0, 300.0);
             let frame = el().w(sc(w)).h(sc(h)).radius(sc(8.0)).fill(p.hover);
-            body = body.child(match s.images.get(&a.thumb_url()) {
-                Some(img) => frame.pixels_fit(img.pixels(), SurfaceFit::Fit),
+            body = body.child(match image_pixels(s, &a.thumb_url()) {
+                Some(pixels) => frame.pixels_fit(&pixels, SurfaceFit::Fit),
                 None => frame,
             });
         } else {
@@ -4615,7 +4754,15 @@ fn main_view(s: &State, dark: bool, layout: ResponsiveLayout) -> El {
         let cfg = crate::config::get();
         let mut targets: Vec<(&'static str, &'static str, String)> = Vec::new();
         if let Some(ch) = s.channel.clone().filter(|_| title.is_some()) {
-            targets.push(("mute-channel", if s.guild.as_deref() == Some(DMS) { "conversation" } else { "channel" }, ch));
+            targets.push((
+                "mute-channel",
+                if s.guild.as_deref() == Some(DMS) {
+                    "conversation"
+                } else {
+                    "channel"
+                },
+                ch,
+            ));
         }
         if let Some(g) = s.guild.clone().filter(|g| g != DMS && g != FRIENDS) {
             targets.push(("mute-server", "server", g));
@@ -4625,17 +4772,28 @@ fn main_view(s: &State, dark: bool, layout: ResponsiveLayout) -> El {
             head = head.child(
                 el().key(key)
                     .role("button")
-                    .label(format!("{} notifications for this {what}", if muted { "Unblock" } else { "Block" }))
+                    .label(format!(
+                        "{} notifications for this {what}",
+                        if muted { "Unblock" } else { "Block" }
+                    ))
                     .h(sc(28.0))
                     .px(sc(10.0))
                     .center()
                     .radius(sc(4.0))
-                    .fill(if muted { p.danger.alpha(0.18) } else { Color::TRANSPARENT })
+                    .fill(if muted {
+                        p.danger.alpha(0.18)
+                    } else {
+                        Color::TRANSPARENT
+                    })
                     .hover(p.hover)
                     .child(
-                        text(if muted { format!("Muted {what}") } else { format!("Mute {what}") })
-                            .font(style(13.0, 600.0))
-                            .color(if muted { p.danger } else { p.muted }),
+                        text(if muted {
+                            format!("Muted {what}")
+                        } else {
+                            format!("Mute {what}")
+                        })
+                        .font(style(13.0, 600.0))
+                        .color(if muted { p.danger } else { p.muted }),
                     )
                     .on_press(move |s: &mut State| {
                         let id = id.clone();
@@ -5844,6 +6002,54 @@ fn scene_embed(s: &mut State) {
     list.drain(..2);
 }
 
+fn demo_gif(frames: usize) -> Vec<u8> {
+    let mut bytes = b"GIF89a\x01\x00\x01\x00\x80\x00\x00\x00\x00\x00\xff\xff\xff".to_vec();
+    for _ in 0..frames {
+        bytes.extend_from_slice(&[0x21, 0xf9, 0x04, 0x00, 0x02, 0x00, 0x00, 0x00]);
+        bytes.extend_from_slice(&[
+            0x2c, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x01, 0x00, 0x00, 0x02, 0x02, 0x44, 0x05,
+            0x00,
+        ]);
+    }
+    bytes.push(0x3b);
+    bytes
+}
+
+fn scene_gif(s: &mut State) {
+    scene_main(s);
+    let url =
+        "https://media.discordapp.net/attachments/1/2/loop.gif?format=gif&width=800&height=600";
+    let cache = s.cache.as_ref().expect("scene image cache");
+    let data = demo_gif(2);
+    let animated = cache.load_scaled_with_limits(data.clone(), 400.0, 2.0, GIF_DECODE_LIMITS);
+    let fallback = cache.load_scaled_with_limits(
+        data,
+        400.0,
+        2.0,
+        GIF_DECODE_LIMITS.with_first_frame_only(true),
+    );
+    s.images.insert(url.into(), animated);
+    s.image_fallbacks.insert(url.into(), fallback);
+    s.animation_controls
+        .insert(url.into(), AnimationControl::new());
+    let list = s.messages.get_mut("20").expect("scene messages");
+    list[4].attachments.push(crate::model::Attachment {
+        filename: "loop.gif".into(),
+        url: url.into(),
+        content_type: Some("image/gif".into()),
+        width: Some(320),
+        height: Some(180),
+    });
+    if let Some(embed) = list[2].embeds.first_mut() {
+        embed.image = Some(crate::model::EmbedMedia {
+            url: Some(url.into()),
+            proxy_url: Some(url.into()),
+            width: Some(320),
+            height: Some(180),
+        });
+    }
+}
+
 fn scene_emoji(s: &mut State) {
     let mut target = scene_emoji_target(s);
     let wave = Emoji {
@@ -6273,6 +6479,7 @@ pub fn spec() -> AppSpec<State> {
             ("notifications", scene_notifications),
             ("switcher", scene_switcher),
             ("embed", scene_embed),
+            ("gif", scene_gif),
             ("friends", scene_friends),
             ("friends-empty", scene_friends_empty),
             ("friends-loading", scene_friends_loading),
@@ -6328,6 +6535,7 @@ pub fn spec() -> AppSpec<State> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::Arc;
 
     fn msg(channel: &str, author: &str) -> Message {
         Message {
@@ -6340,6 +6548,59 @@ mod tests {
             mentions: vec![],
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn gif_preflight_accepts_small_animations_and_caps_frames() {
+        assert_eq!(gif_frame_count(&demo_gif(2)), Some(2));
+        assert_eq!(
+            gif_frame_count(&demo_gif(MAX_ANIMATED_GIF_FRAMES + 1)),
+            Some(MAX_ANIMATED_GIF_FRAMES + 1)
+        );
+        assert_eq!(gif_frame_count(b"GIF89a"), None);
+        assert!(!is_gif_media_url(
+            "https://cdn.discordapp.com/a.png?format=png"
+        ));
+        assert!(is_gif_media_url(
+            "https://cdn.discordapp.com/a.webp?format=gif"
+        ));
+    }
+
+    #[test]
+    fn gif_image_event_keeps_a_first_frame_fallback_and_animation_control() {
+        let url = "https://media.discordapp.net/attachments/1/2/loop.gif?format=gif";
+        let mut s = State {
+            cache: Some(ImageCache::new(Arc::new(|| {}))),
+            ..State::default()
+        };
+        s.apply(
+            Event::Image {
+                url: url.into(),
+                bytes: Some(demo_gif(2).into()),
+            },
+            &mut Tx::default(),
+        );
+        assert!(s.images.contains_key(url));
+        assert!(s.image_fallbacks.contains_key(url));
+        assert!(s.animation_controls.contains_key(url));
+        let image = s.images.get(url).unwrap();
+        assert_eq!(image.wait(), Ok([1, 1]));
+        assert!(image.is_animated());
+        assert_eq!(image.frame_count(), 2);
+        assert_eq!(s.image_fallbacks[url].wait(), Ok([1, 1]));
+        assert!(!s.image_fallbacks[url].is_animated());
+        assert!(image_pixels(&s, url).is_some());
+    }
+
+    #[test]
+    fn gif_headless_scene_uses_only_synthetic_media() {
+        let mut s = State::default();
+        scene_gif(&mut s);
+        let list = &s.messages["20"];
+        assert!(list[4].attachments.iter().any(|a| a.is_animated_gif()));
+        assert!(list[2].embeds[0].image_preview_url().is_some());
+        assert_eq!(s.images.len(), 4); // screenshot, avatar, emoji, and synthetic GIF
+        assert_eq!(s.animation_controls.len(), 1);
     }
 
     #[test]

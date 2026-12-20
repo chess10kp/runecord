@@ -26,5 +26,6 @@ Status of the text-chat feature set. Each item ships as its own commit with test
 | 19 | Narrow message column / Rune layout | done: message width capped, code/prose wrap anywhere, navigation compacts and members hide below breakpoint |
 | 20 | Syntax highlighting in fenced code | done: Rust, Python, JavaScript/TypeScript and JSON token colors; unknown and oversized blocks stay plain |
 | 21 | Threads and forum channels | done (mock-verified): active forum posts, read-only thread history, and live thread lifecycle updates |
+| 22 | Animated GIF attachments and embed images | done: GIF-preserving media proxy URLs, Rune animation playback with a 300-frame/size budget, and first-frame fallback |
 
-Later / out of scope for now: archived-thread browsing, creating forum posts, thread replies, moderation, voice and video (needs voice gateway, UDP, Opus, E2EE).
+Remaining follow-up: live DM channel lifecycle/sorting, archived-thread browsing, thread replies, forum-post creation, DM search, and the #13 verification checklist. Moderation, voice and video remain out of scope (voice needs voice gateway, UDP, Opus, E2EE).
