@@ -537,6 +537,7 @@ fn login_view(s: &State, dark: bool) -> El {
     col().w_full().h_full().center().fill(p.blurple).child(card)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn nav_item(key: String, label: String, glyph: bool, selected: bool, unread: bool, p: &Pal, lead: Option<El>, on: impl Fn(&mut State, &mut Tx) + 'static) -> El {
     let hover = if selected { p.selected } else { p.hover };
     let mut r = el().key(key).role("button").label(label.clone()).w_full().h(sc(34.0)).px(sc(8.0)).gap(sc(8.0)).center_y().radius(sc(4.0))
