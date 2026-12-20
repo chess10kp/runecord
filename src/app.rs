@@ -1148,14 +1148,20 @@ pub fn spec() -> AppSpec<State> {
             ("settings", scene_settings),
         ],
         setup: Some(|s: &mut State, waker| {
-            s.persist_token = true;
+            // RUNECORD_API / RUNECORD_GATEWAY point the app at a test server (see examples/mock_discord.rs);
+            // the keyring is left alone then.
+            let api = std::env::var("RUNECORD_API").ok();
+            let gateway = std::env::var("RUNECORD_GATEWAY").ok();
+            s.persist_token = api.is_none() && gateway.is_none();
             s.cache = Some(ImageCache::new(waker.clone()));
             s.worker = Some(worker::start(
                 waker,
-                crate::api::DEFAULT_BASE.into(),
-                crate::gateway::DEFAULT_URL.into(),
+                api.unwrap_or_else(|| crate::api::DEFAULT_BASE.into()),
+                gateway.unwrap_or_else(|| crate::gateway::DEFAULT_URL.into()),
             ));
-            if let Some(token) = auth::load() {
+            if s.persist_token
+                && let Some(token) = auth::load()
+            {
                 s.login(token);
             }
         }),
