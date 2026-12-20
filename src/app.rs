@@ -3,7 +3,7 @@
 use crate::auth;
 use crate::model::{Channel, Guild, Message, User, snowflake_cmp};
 use crate::worker::{self, Cmd, Event, Handle};
-use rune::tok::{self, type_};
+use rune::TextStyle;
 use rune::{AppSpec, Color, Cx, El, ScrollSpec, SecretInput, TextEdit, Tx, col, el, row, secret_input, text, text_input};
 use std::collections::HashMap;
 
@@ -268,85 +268,141 @@ fn name_hash(id: &str) -> usize {
     id.bytes().fold(7usize, |a, b| a.wrapping_mul(31).wrapping_add(b as usize))
 }
 
+/// Discord's own palette (dark and light).
+struct Pal {
+    rail: Color,
+    side: Color,
+    chat: Color,
+    panel: Color,
+    input: Color,
+    composer: Color,
+    hover: Color,
+    selected: Color,
+    text: Color,
+    body: Color,
+    muted: Color,
+    edge: Color,
+    blurple: Color,
+    blurple_hover: Color,
+    green: Color,
+    danger: Color,
+    link: Color,
+    avatars: [Color; 6],
+}
+
+fn c(h: &str) -> Color {
+    rune::hex(h).unwrap_or(Color::TRANSPARENT)
+}
+
+fn pal(dark: bool) -> Pal {
+    let shared = |p: Pal| p;
+    let avatars = [c("#5865f2"), c("#747f8d"), c("#3ba55d"), c("#faa61a"), c("#ed4245"), c("#eb459e")];
+    if dark {
+        shared(Pal {
+            rail: c("#1e1f22"), side: c("#2b2d31"), chat: c("#313338"), panel: c("#232428"),
+            input: c("#1e1f22"), composer: c("#383a40"), hover: c("#35373c"), selected: c("#404249"),
+            text: c("#f2f3f5"), body: c("#dbdee1"), muted: c("#949ba4"), edge: c("#1f2023"),
+            blurple: c("#5865f2"), blurple_hover: c("#4752c4"), green: c("#23a55a"),
+            danger: c("#fa777c"), link: c("#00a8fc"), avatars,
+        })
+    } else {
+        shared(Pal {
+            rail: c("#e3e5e8"), side: c("#f2f3f5"), chat: c("#ffffff"), panel: c("#ebedef"),
+            input: c("#e3e5e8"), composer: c("#ebedef"), hover: c("#e3e5e8"), selected: c("#d7d9dc"),
+            text: c("#060607"), body: c("#313338"), muted: c("#5c5e66"), edge: c("#e1e2e4"),
+            blurple: c("#5865f2"), blurple_hover: c("#4752c4"), green: c("#23a55a"),
+            danger: c("#d83c3e"), link: c("#006ce7"), avatars,
+        })
+    }
+}
+
+fn style(size: f32, weight: f32) -> TextStyle {
+    TextStyle::new(size, weight)
+}
+
+fn body_style() -> TextStyle {
+    let mut s = TextStyle::new(16.0, 400.0);
+    s.line_height = 22.0;
+    s
+}
+
 /// A round avatar with initials, coloured by the user's id.
-fn avatar(name: &str, id: &str, size: f32, dark: bool) -> El {
-    let t = tok::theme(dark);
-    el().size(size, size).center().radius(size / 2.0).fill(tok::accent(name_hash(id) % 5, dark))
-        .child(text(initials(name)).font(type_::LABEL).color(t.knob))
+fn avatar(name: &str, id: &str, size: f32, p: &Pal) -> El {
+    el().size(size, size).center().radius(size / 2.0).fill(p.avatars[name_hash(id) % 6])
+        .child(text(initials(name)).font(style(size * 0.4, 600.0)).color(Color::WHITE))
 }
 
 fn divider(c: Color) -> El {
     el().w_full().h(1.0).fill(c)
 }
 
-fn boxed(e: El, bg: Color, edge: Color) -> El {
-    e.w_full().h(44.0).padding(12.0).radius(10.0).fill(bg).border(1.0, edge)
+fn divider_v(c: Color) -> El {
+    el().w(1.0).h_full().fill(c)
 }
 
-fn labelled(label: &str, c: Color, e: El) -> El {
-    col().w_full().gap(6.0).child(text(label.to_owned()).font(type_::LABEL).color(c)).child(e)
+fn field_label(label: &str, p: &Pal) -> El {
+    text(label.to_uppercase()).font(style(12.0, 700.0)).color(p.muted)
 }
 
-fn primary_button(key: &str, label: &str, disabled: bool, dark: bool, on: impl Fn(&mut State) + 'static) -> El {
-    let t = tok::theme(dark);
-    let fill = if disabled { tok::accent(0, dark).alpha(0.4) } else { tok::accent(0, dark) };
-    el().key(key.to_owned()).role("button").disabled(disabled).w_full().h(44.0).center().radius(10.0).fill(fill)
-        .hover(tok::accent(0, dark).alpha(0.85))
-        .child(text(label.to_owned()).font(type_::LABEL).color(t.knob))
+fn boxed(e: El, p: &Pal) -> El {
+    e.w_full().h(42.0).padding(12.0).radius(4.0).fill(p.input)
+}
+
+fn labelled(label: &str, p: &Pal, e: El) -> El {
+    col().w_full().gap(8.0).child(field_label(label, p)).child(e)
+}
+
+fn primary_button(key: &str, label: &str, disabled: bool, p: &Pal, on: impl Fn(&mut State) + 'static) -> El {
+    let fill = if disabled { p.blurple.alpha(0.5) } else { p.blurple };
+    el().key(key.to_owned()).role("button").disabled(disabled).w_full().h(44.0).center().radius(4.0).fill(fill)
+        .hover(if disabled { fill } else { p.blurple_hover })
+        .child(text(label.to_owned()).font(style(16.0, 600.0)).color(Color::WHITE))
         .on_press(on)
 }
 
-fn link_button(key: &str, label: &str, dark: bool, on: impl Fn(&mut State) + 'static) -> El {
-    let t = tok::theme(dark);
-    el().key(key.to_owned()).role("button").h(32.0).px(10.0).center().radius(8.0).hover(t.control_off)
-        .child(text(label.to_owned()).font(type_::LABEL).color(tok::accent(0, dark)))
-        .on_press(on)
-}
-
-fn tab(key: &str, label: &str, selected: bool, dark: bool, on: impl Fn(&mut State) + 'static) -> El {
-    let t = tok::theme(dark);
-    el().key(key.to_owned()).role("button").grow(1.0).h(34.0).center().radius(8.0)
-        .fill(if selected { t.card } else { Color::TRANSPARENT })
-        .child(text(label.to_owned()).font(type_::LABEL).color(if selected { t.text } else { t.text_secondary }))
+fn link_button(key: &str, label: &str, p: &Pal, on: impl Fn(&mut State) + 'static) -> El {
+    el().key(key.to_owned()).role("button").h(28.0).center().radius(4.0)
+        .child(text(label.to_owned()).font(style(14.0, 500.0)).color(p.link))
         .on_press(on)
 }
 
 fn login_view(s: &State, dark: bool) -> El {
-    let t = tok::theme(dark);
+    let p = pal(dark);
     let submit = |s: &mut State| s.submit_login();
     let can = s.can_submit_login();
     let busy = s.logging_in;
-    let mut form = col().w_full().gap(16.0);
+    let mut form = col().w_full().gap(20.0);
+    let (title, sub);
 
     if let Some(m) = &s.mfa {
+        title = "Two-factor authentication";
         let (what, hint) = if m.use_sms {
             ("SMS code", if m.sms_sent { "We texted you a code." } else { "Request a code to your phone." })
         } else {
             ("Authenticator code", "Enter the 6-digit code from your authenticator app.")
         };
+        sub = hint;
         form = form
-            .child(text("Two-factor authentication").font(type_::TITLE).color(t.text))
-            .child(text(hint).font(type_::BODY).color(t.text_secondary).w_full().wrap())
-            .child(labelled(what, t.text_secondary, boxed(
-                text_input(&s.mfa_code, type_::BODY).key("mfa-code").label(what)
-                    .placeholder("123456", t.text_secondary).color(t.text)
+            .child(labelled(what, &p, boxed(
+                text_input(&s.mfa_code, body_style()).key("mfa-code").label(what)
+                    .placeholder("6-digit code", p.muted).color(p.text)
                     .on_edit(|s: &mut State| &mut s.mfa_code).on_submit(move |s: &mut State, _: &mut Tx| submit(s)),
-                t.bg, t.edge)))
-            .child(primary_button("verify", if busy { "Verifying…" } else { "Verify" }, !can, dark, submit));
-        let mut links = row().w_full().gap(4.0);
+                &p)))
+            .child(primary_button("verify", if busy { "Verifying…" } else { "Verify" }, !can, &p, submit));
+        let mut links = col().w_full().gap(2.0);
         if m.sms && !m.use_sms {
-            links = links.child(link_button("use-sms", "Use SMS instead", dark, |s: &mut State| {
+            links = links.child(link_button("use-sms", "Use SMS instead", &p, |s: &mut State| {
                 if let Some(m) = &mut s.mfa {
                     m.use_sms = true;
-                    s.mfa_code.clear();
-                    let ticket = m.ticket.clone();
                     m.sms_sent = false;
+                    let ticket = m.ticket.clone();
+                    s.mfa_code.clear();
                     s.cmd(Cmd::SendSms { ticket });
                 }
             }));
         }
         if m.use_sms && !m.sms_sent {
-            links = links.child(link_button("send-sms", "Text me a code", dark, |s: &mut State| {
+            links = links.child(link_button("send-sms", "Text me a code", &p, |s: &mut State| {
                 if let Some(m) = &s.mfa {
                     let ticket = m.ticket.clone();
                     s.cmd(Cmd::SendSms { ticket });
@@ -354,119 +410,117 @@ fn login_view(s: &State, dark: bool) -> El {
             }));
         }
         if m.use_sms && m.totp {
-            links = links.child(link_button("use-totp", "Use authenticator app", dark, |s: &mut State| {
+            links = links.child(link_button("use-totp", "Use authenticator app", &p, |s: &mut State| {
                 if let Some(m) = &mut s.mfa {
                     m.use_sms = false;
                     s.mfa_code.clear();
                 }
             }));
         }
-        links = links.child(el().grow(1.0)).child(link_button("mfa-back", "Back", dark, |s: &mut State| {
+        links = links.child(link_button("mfa-back", "Back to login", &p, |s: &mut State| {
             s.mfa = None;
             s.mfa_code.clear();
             s.login_error = None;
         }));
         form = form.child(links);
     } else {
-        let tabs = row().w_full().padding(3.0).gap(3.0).radius(10.0).fill(t.control_off)
-            .child(tab("tab-email", "Email", s.login_mode == LoginMode::Email, dark, |s: &mut State| {
-                s.login_mode = LoginMode::Email;
-                s.login_error = None;
-            }))
-            .child(tab("tab-token", "Token", s.login_mode == LoginMode::Token, dark, |s: &mut State| {
-                s.login_mode = LoginMode::Token;
-                s.login_error = None;
-            }));
-        form = form.child(tabs);
+        title = "Welcome back!";
+        sub = match s.login_mode {
+            LoginMode::Email => "We're so excited to see you again!",
+            LoginMode::Token => "Paste a token to continue.",
+        };
         match s.login_mode {
             LoginMode::Email => {
                 form = form
-                    .child(labelled("Email or phone", t.text_secondary, boxed(
-                        text_input(&s.email, type_::BODY).key("email").label("Email")
-                            .placeholder("you@example.com", t.text_secondary).color(t.text)
+                    .child(labelled("Email or phone number", &p, boxed(
+                        text_input(&s.email, body_style()).key("email").label("Email")
+                            .placeholder("you@example.com", p.muted).color(p.text)
                             .on_edit(|s: &mut State| &mut s.email).on_submit(move |s: &mut State, _: &mut Tx| submit(s)),
-                        t.bg, t.edge)))
-                    .child(labelled("Password", t.text_secondary, boxed(
-                        secret_input(&s.password, type_::BODY).key("password").label("Password").color(t.text)
+                        &p)))
+                    .child(labelled("Password", &p, boxed(
+                        secret_input(&s.password, body_style()).key("password").label("Password").color(p.text)
                             .on_secret_edit(|s: &mut State| &mut s.password)
                             .on_submit(move |s: &mut State, _: &mut Tx| submit(s)),
-                        t.bg, t.edge)));
+                        &p)));
             }
             LoginMode::Token => {
-                form = form
-                    .child(labelled("Discord token", t.text_secondary, boxed(
-                        text_input(&s.token_input, type_::BODY).key("token").label("Discord token")
-                            .placeholder("Paste your token", t.text_secondary).color(t.text)
-                            .on_edit(|s: &mut State| &mut s.token_input).on_submit(move |s: &mut State, _: &mut Tx| submit(s)),
-                        t.bg, t.edge)))
-                    .child(text("Use this if Discord asks for a captcha when you log in with email.")
-                        .font(type_::LABEL).color(t.text_secondary).w_full().wrap());
+                form = form.child(labelled("Discord token", &p, boxed(
+                    text_input(&s.token_input, body_style()).key("token").label("Discord token")
+                        .placeholder("Paste your token", p.muted).color(p.text)
+                        .on_edit(|s: &mut State| &mut s.token_input).on_submit(move |s: &mut State, _: &mut Tx| submit(s)),
+                    &p)));
             }
         }
-        form = form.child(primary_button("login", if busy { "Logging in…" } else { "Log in" }, !can, dark, submit));
+        form = form.child(primary_button("login", if busy { "Logging in…" } else { "Log in" }, !can, &p, submit));
+        let (label, next) = match s.login_mode {
+            LoginMode::Email => ("Have a token? Paste it instead", LoginMode::Token),
+            LoginMode::Token => ("Log in with email instead", LoginMode::Email),
+        };
+        form = form.child(link_button("switch-mode", label, &p, move |s: &mut State| {
+            s.login_mode = next;
+            s.login_error = None;
+        }));
     }
     if let Some(e) = &s.login_error {
         form = form.child(
-            el().w_full().padding(10.0).radius(8.0).fill(tok::accent(1, dark).alpha(0.14))
-                .child(text(e.clone()).font(type_::LABEL).color(tok::accent(1, dark)).w_full().wrap()),
+            el().w_full().padding(12.0).radius(4.0).fill(p.danger.alpha(0.14))
+                .child(text(e.clone()).font(style(14.0, 500.0)).color(p.danger).w_full().wrap()),
         );
     }
-    form = form.child(text("Your login is kept in the OS keyring.").font(type_::LABEL).color(t.text_secondary));
 
-    let card = col().w(400.0).padding(28.0).gap(20.0).radius(18.0).fill(t.card).border(1.0, t.edge)
-        .shadow(8.0, 28.0, t.knob_shadow)
-        .child(row().gap(12.0).center_y()
-            .child(avatar("runecord", "rc", 40.0, dark))
-            .child(col().gap(2.0)
-                .child(text("runecord").font(type_::TITLE).color(t.text))
-                .child(text("A Discord client on Rune").font(type_::LABEL).color(t.text_secondary))))
+    let card = col().w(480.0).padding(32.0).gap(22.0).radius(8.0).fill(p.chat).shadow(8.0, 40.0, Color::BLACK.alpha(0.35))
+        .child(col().w_full().gap(8.0).items_center()
+            .child(text(title).font(style(24.0, 700.0)).color(p.text))
+            .child(text(sub).font(style(16.0, 400.0)).color(p.muted)))
         .child(form);
-    col().w_full().h_full().center().fill(t.bg).child(card)
+    let backdrop = if dark { p.blurple } else { p.blurple };
+    col().w_full().h_full().center().fill(backdrop).child(card)
 }
 
-fn nav_item(key: String, label: String, selected: bool, dark: bool, on: impl Fn(&mut State, &mut Tx) + 'static) -> El {
-    let t = tok::theme(dark);
-    el().key(key).role("button").label(label.clone()).w_full().h(34.0).px(10.0).center_y().radius(8.0)
-        .fill(if selected { tok::accent(0, dark).alpha(0.2) } else { Color::TRANSPARENT })
-        .hover(if selected { tok::accent(0, dark).alpha(0.26) } else { t.control_off })
-        .child(text(label).font(type_::BODY).color(if selected { t.text } else { t.text_secondary }))
-        .on_press(on)
+fn nav_item(key: String, label: String, glyph: bool, selected: bool, p: &Pal, lead: Option<El>, on: impl Fn(&mut State, &mut Tx) + 'static) -> El {
+    let hover = if selected { p.selected } else { p.hover };
+    let mut r = el().key(key).role("button").label(label.clone()).w_full().h(34.0).px(8.0).gap(8.0).center_y().radius(4.0)
+        .fill(if selected { p.selected } else { Color::TRANSPARENT })
+        .hover(hover);
+    if let Some(l) = lead {
+        r = r.child(l);
+    } else if glyph {
+        r = r.child(text("#").font(style(22.0, 500.0)).color(p.muted));
+    }
+    r.child(text(label).font(style(16.0, 500.0)).color(if selected { p.text } else { p.muted })).on_press(on)
 }
 
-fn status_pill(online: bool, dark: bool) -> El {
-    let t = tok::theme(dark);
-    row().gap(6.0).center_y()
-        .child(el().size(8.0, 8.0).radius(4.0).fill(if online { tok::accent(4, dark) } else { t.control_off }))
-        .child(text(if online { "online" } else { "offline" }).font(type_::LABEL).color(t.text_secondary))
+fn status_dot(online: bool, p: &Pal) -> El {
+    el().size(10.0, 10.0).radius(5.0).fill(if online { p.green } else { p.muted })
 }
 
-fn rail_view(s: &State, dark: bool) -> El {
-    let t = tok::theme(dark);
+fn rail_view(s: &State, p: &Pal) -> El {
     let btn = |id: String, label: &str, selected: bool| {
         let key = format!("guild-{id}");
         let initial = if id == DMS { "DM".to_owned() } else { initials(label) };
         let picked = id.clone();
-        let mark = el().w(4.0).h(if selected { 28.0 } else { 0.0 }).radius(2.0).fill(t.text);
-        row().w_full().center_y().gap(4.0)
+        let is_dm = id == DMS;
+        let idle = p.chat;
+        let mark = el().w(4.0).h(if selected { 40.0 } else { 0.0 }).radius(2.0).fill(p.text);
+        row().w_full().center_y().gap(8.0)
             .child(mark)
-            .child(el().key(key).role("button").label(label.to_owned()).size(44.0, 44.0).center()
-                .radius(if selected { 14.0 } else { 22.0 })
-                .fill(if selected { tok::accent(0, dark) } else { t.control_off })
-                .hover(if selected { tok::accent(0, dark) } else { tok::accent(0, dark).alpha(0.5) })
-                .child(text(initial).font(type_::LABEL).color(if selected { t.knob } else { t.text }))
+            .child(el().key(key).role("button").label(label.to_owned()).size(48.0, 48.0).center()
+                .radius(if selected { 16.0 } else { 24.0 })
+                .fill(if selected || is_dm && selected { p.blurple } else { idle })
+                .hover(p.blurple)
+                .child(text(initial).font(style(if is_dm { 16.0 } else { 18.0 }, 600.0)).color(if selected { Color::WHITE } else { p.text }))
                 .on_press(move |s: &mut State| s.open_guild(&picked)))
     };
-    let mut rail = col().w(72.0).h_full().py(12.0).gap(8.0).fill(t.card).scroll(ScrollSpec::default());
+    let mut rail = col().w(72.0).h_full().py(12.0).gap(8.0).fill(p.rail).scroll(ScrollSpec::default());
     rail = rail.child(btn(DMS.into(), "Direct Messages", s.guild.as_deref() == Some(DMS)));
-    rail = rail.child(row().w_full().center().child(el().w(32.0).h(2.0).radius(1.0).fill(t.edge)));
+    rail = rail.child(row().w_full().center().child(el().w(32.0).h(2.0).radius(1.0).fill(p.hover)));
     for g in &s.guilds {
         rail = rail.child(btn(g.id.clone(), &g.name, s.guild.as_deref() == Some(g.id.as_str())));
     }
     rail
 }
 
-fn sidebar_view(s: &State, dark: bool) -> El {
-    let t = tok::theme(dark);
+fn sidebar_view(s: &State, p: &Pal) -> El {
     let (heading, chans): (String, &[Channel]) = match s.guild.as_deref() {
         Some(DMS) | None => ("Direct Messages".into(), &s.dms[..]),
         Some(id) => (
@@ -476,55 +530,53 @@ fn sidebar_view(s: &State, dark: bool) -> El {
     };
     let mut list = col().w_full().gap(2.0).padding(8.0);
     if chans.is_empty() {
-        list = list.child(text("Nothing here yet.").font(type_::LABEL).color(t.text_secondary).padding(8.0));
+        list = list.child(text("Nothing here yet.").font(style(14.0, 400.0)).color(p.muted).padding(8.0));
     }
-    for c in chans {
-        let id = c.id.clone();
-        let label = if c.is_dm() { c.title() } else { format!("#  {}", c.title()) };
-        list = list.child(nav_item(format!("chan-{}", c.id), label, s.channel.as_deref() == Some(c.id.as_str()), dark,
+    for ch in chans {
+        let id = ch.id.clone();
+        let lead = ch.is_dm().then(|| avatar(&ch.title(), &ch.id, 28.0, p));
+        list = list.child(nav_item(format!("chan-{}", ch.id), ch.title(), !ch.is_dm(), s.channel.as_deref() == Some(ch.id.as_str()), p, lead,
             move |s: &mut State, tx: &mut Tx| s.open_channel(&id, tx)));
     }
     let (me, me_id) = s.me.as_ref().map(|u| (u.display().to_owned(), u.id.clone())).unwrap_or_default();
-    let panel = row().w_full().h(56.0).px(10.0).gap(10.0).center_y().fill(t.card)
-        .child(avatar(&me, &me_id, 32.0, dark))
+    let panel = row().w_full().h(54.0).px(8.0).gap(8.0).center_y().fill(p.panel)
+        .child(avatar(&me, &me_id, 34.0, p))
         .child(col().grow(1.0).gap(1.0)
-            .child(text(me).font(type_::LABEL).color(t.text))
-            .child(status_pill(s.online, dark)))
-        .child(el().key("logout").role("button").label("Log out").h(30.0).px(10.0).center().radius(8.0).hover(t.control_off)
-            .child(text("Log out").font(type_::LABEL).color(t.text_secondary)).on_press(|s: &mut State| s.logout()));
-    col().w(248.0).h_full().fill(t.bg)
-        .child(row().w_full().h(52.0).px(14.0).center_y().child(text(heading).font(type_::TITLE).color(t.text)))
-        .child(divider(t.edge))
+            .child(text(me).font(style(14.0, 600.0)).color(p.text))
+            .child(row().gap(6.0).center_y().child(status_dot(s.online, p))
+                .child(text(if s.online { "Online" } else { "Connecting…" }).font(style(12.0, 400.0)).color(p.muted))))
+        .child(el().key("logout").role("button").label("Log out").h(30.0).px(10.0).center().radius(4.0).hover(p.hover)
+            .child(text("Log out").font(style(13.0, 500.0)).color(p.muted)).on_press(|s: &mut State| s.logout()));
+    col().w(240.0).h_full().fill(p.side)
+        .child(row().w_full().h(48.0).px(16.0).center_y().child(text(heading).font(style(16.0, 700.0)).color(p.text)))
+        .child(divider(p.edge))
         .child(col().w_full().grow(1.0).shrink().scroll(ScrollSpec::default()).child(list))
-        .child(divider(t.edge))
         .child(panel)
 }
 
-fn messages_view(s: &State, dark: bool) -> El {
-    let t = tok::theme(dark);
-    let mut msgs = col().w_full().padding(12.0).gap(2.0);
+fn messages_view(s: &State, p: &Pal) -> El {
+    let mut msgs = col().w_full().py(16.0).gap(0.0);
     let list = s.channel.as_ref().and_then(|c| s.messages.get(c));
     if list.is_none_or(|l| l.is_empty()) {
-        msgs = msgs.child(text("No messages yet. Say hi!").font(type_::BODY).color(t.text_secondary).padding(8.0));
+        msgs = msgs.child(text("No messages yet. Say hi!").font(style(16.0, 400.0)).color(p.muted).padding(16.0));
     }
     let mut prev: Option<&str> = None;
     for m in list.into_iter().flatten() {
         let first = prev != Some(m.author.id.as_str());
         prev = Some(m.author.id.as_str());
-        let body = text(m.body()).font(type_::BODY).color(t.text).w_full().wrap();
+        let body = text(m.body()).font(body_style()).color(p.body).w_full().wrap();
         let line = if first {
-            msgs = msgs.child(el().h(10.0));
-            row().key(format!("msg-{}", m.id)).w_full().gap(12.0).px(6.0).py(2.0).radius(8.0).hover(t.card.alpha(0.6))
-                .child(avatar(m.author.display(), &m.author.id, 38.0, dark))
+            msgs = msgs.child(el().h(16.0));
+            row().key(format!("msg-{}", m.id)).w_full().gap(16.0).px(16.0).py(2.0).hover(p.hover.alpha(0.5))
+                .child(avatar(m.author.display(), &m.author.id, 40.0, p))
                 .child(col().grow(1.0).gap(2.0)
                     .child(row().gap(8.0).center_y()
-                        .child(text(m.author.display().to_owned()).font(type_::LABEL)
-                            .color(tok::accent(name_hash(&m.author.id) % 5, dark)))
-                        .child(text(m.clock().to_owned()).font(type_::LABEL).color(t.text_secondary)))
+                        .child(text(m.author.display().to_owned()).font(style(16.0, 600.0)).color(p.text))
+                        .child(text(m.clock().to_owned()).font(style(12.0, 400.0)).color(p.muted)))
                     .child(body))
         } else {
-            row().key(format!("msg-{}", m.id)).w_full().gap(12.0).px(6.0).py(1.0).radius(8.0).hover(t.card.alpha(0.6))
-                .child(el().w(38.0))
+            row().key(format!("msg-{}", m.id)).w_full().gap(16.0).px(16.0).py(1.0).hover(p.hover.alpha(0.5))
+                .child(el().w(40.0))
                 .child(col().grow(1.0).child(body))
         };
         msgs = msgs.child(line);
@@ -534,51 +586,56 @@ fn messages_view(s: &State, dark: bool) -> El {
 }
 
 fn main_view(s: &State, dark: bool) -> El {
-    let t = tok::theme(dark);
-    let title = s.current_channel().map(|c| {
-        if c.is_dm() { c.title() } else { format!("#  {}", c.title()) }
-    });
-    let header = row().w_full().h(52.0).px(16.0).center_y()
-        .child(text(title.clone().unwrap_or_else(|| "runecord".into())).font(type_::TITLE).color(t.text).grow(1.0))
-        .child(status_pill(s.online, dark));
-
-    let mut main = col().grow(1.0).h_full().fill(t.bg).child(header).child(divider(t.edge));
-    if title.is_none() {
-        main = main.child(col().w_full().grow(1.0).center().gap(6.0)
-            .child(text("Pick a conversation").font(type_::TITLE).color(t.text))
-            .child(text("Choose a server and channel, or open a direct message.").font(type_::BODY).color(t.text_secondary)));
-    } else {
-        main = main.child(messages_view(s, dark));
+    let p = pal(dark);
+    let cur = s.current_channel();
+    let title = cur.map(|c| c.title());
+    let is_dm = cur.is_some_and(|c| c.is_dm());
+    let mut head = row().w_full().h(48.0).px(16.0).gap(8.0).center_y();
+    if title.is_some() && !is_dm {
+        head = head.child(text("#").font(style(24.0, 500.0)).color(p.muted));
     }
-    let mut footer = col().w_full().padding(12.0).gap(8.0);
+    head = head
+        .child(text(title.clone().unwrap_or_else(|| "runecord".into())).font(style(16.0, 700.0)).color(p.text).grow(1.0))
+        .child(row().gap(6.0).center_y().child(status_dot(s.online, &p))
+            .child(text(if s.online { "Online" } else { "Offline" }).font(style(13.0, 500.0)).color(p.muted)));
+
+    let mut main = col().grow(1.0).h_full().fill(p.chat).child(head).child(divider(p.edge));
+    if title.is_none() {
+        main = main.child(col().w_full().grow(1.0).center().gap(8.0)
+            .child(text("Pick a conversation").font(style(24.0, 700.0)).color(p.text))
+            .child(text("Choose a server and channel, or open a direct message.").font(style(16.0, 400.0)).color(p.muted)));
+    } else {
+        main = main.child(messages_view(s, &p));
+    }
+    let mut footer = col().w_full().px(16.0).gap(8.0);
     if let Some(n) = &s.notice {
         footer = footer.child(
-            el().key("notice").role("button").label("Dismiss").w_full().padding(10.0).radius(8.0)
-                .fill(tok::accent(1, dark).alpha(0.14)).hover(tok::accent(1, dark).alpha(0.22))
-                .child(text(format!("{n}  (click to dismiss)")).font(type_::LABEL).color(tok::accent(1, dark)).w_full().wrap())
+            el().key("notice").role("button").label("Dismiss").w_full().padding(12.0).radius(4.0)
+                .fill(p.danger.alpha(0.14)).hover(p.danger.alpha(0.22))
+                .child(text(format!("{n}  (click to dismiss)")).font(style(14.0, 500.0)).color(p.danger).w_full().wrap())
                 .on_press(|s: &mut State| s.notice = None),
         );
     }
     let can_send = s.channel.is_some() && !s.draft.text.trim().is_empty();
-    let placeholder = if s.channel.is_some() { "Message" } else { "Select a channel to chat" };
-    let composer = text_input(&s.draft, type_::BODY).key("composer").label("Message")
-        .placeholder(placeholder, t.text_secondary).color(t.text).grow(1.0).h(40.0).padding(10.0)
+    let placeholder = match (&title, is_dm) {
+        (Some(t), true) => format!("Message @{t}"),
+        (Some(t), false) => format!("Message #{t}"),
+        _ => "Select a channel to chat".into(),
+    };
+    let composer = text_input(&s.draft, body_style()).key("composer").label("Message")
+        .placeholder(placeholder, p.muted).color(p.text).grow(1.0).h(44.0).padding(12.0)
         .on_edit(|s: &mut State| &mut s.draft).on_submit(|s: &mut State, tx: &mut Tx| s.send_draft(tx));
-    let send = el().key("send").role("button").label("Send").disabled(!can_send)
-        .h(36.0).px(16.0).center().radius(9.0)
-        .fill(if can_send { tok::accent(0, dark) } else { t.control_off })
-        .child(text("Send").font(type_::LABEL).color(if can_send { t.knob } else { t.text_secondary }))
-        .on_press(|s: &mut State, tx: &mut Tx| s.send_draft(tx));
-    footer = footer.child(row().w_full().h(48.0).px(6.0).gap(6.0).center_y().radius(12.0).fill(t.card).border(1.0, t.edge)
-        .child(composer).child(send));
-    main = main.child(footer);
+    let mut bar = row().w_full().h(44.0).gap(6.0).center_y().radius(8.0).fill(p.composer).child(composer);
+    if can_send {
+        bar = bar.child(el().key("send").role("button").label("Send").h(32.0).px(14.0).mr(6.0).center().radius(4.0)
+            .fill(p.blurple).hover(p.blurple_hover)
+            .child(text("Send").font(style(14.0, 600.0)).color(Color::WHITE))
+            .on_press(|s: &mut State, tx: &mut Tx| s.send_draft(tx)));
+    }
+    main = main.child(footer.child(bar)).child(el().h(20.0));
 
-    row().w_full().h_full().fill(t.bg)
-        .child(rail_view(s, dark)).child(divider_v(t.edge)).child(sidebar_view(s, dark)).child(divider_v(t.edge)).child(main)
-}
-
-fn divider_v(c: Color) -> El {
-    el().w(1.0).h_full().fill(c)
+    row().w_full().h_full().fill(p.chat)
+        .child(rail_view(s, &p)).child(sidebar_view(s, &p)).child(divider_v(p.edge)).child(main)
 }
 
 pub fn view(s: &State, cx: &mut Cx<State>) -> El {
