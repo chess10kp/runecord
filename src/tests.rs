@@ -8,6 +8,7 @@ use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 use tokio_tungstenite::tungstenite::Message as Ws;
+use flate2::{Compress, Compression, FlushCompress};
 
 type Log = Arc<Mutex<Vec<String>>>;
 
@@ -37,6 +38,13 @@ async fn mock_http(log: Log) -> String {
                     .find_map(|l| l.strip_prefix("authorization: ").or_else(|| l.strip_prefix("Authorization: ")))
                     .unwrap_or("-");
                 log.lock().unwrap().push(format!("{method} {path} {auth}"));
+                let lower = req.to_lowercase();
+                let ok = lower.contains("electron/") && lower.contains("discord/")
+                    && lower.contains("x-super-properties: ") && lower.contains("priority: u=1")
+                    && lower.contains("sec-fetch-mode: cors") && lower.contains("content-type: application/json");
+                if !ok {
+                    log.lock().unwrap().push(format!("BADHEADERS {method} {path}"));
+                }
                 let (status, body) = match (method, path.split('?').next().unwrap()) {
                     ("GET", "/users/@me") if auth == "good-token" => (200, json!({"id": "1", "username": "ann", "global_name": "Ann"})),
                     ("GET", "/users/@me") => (401, json!({"message": "401: Unauthorized"})),
@@ -64,41 +72,58 @@ async fn mock_http(log: Log) -> String {
     format!("http://{addr}")
 }
 
-/// Mock gateway. Connection 1: identify, READY, a message, then drop. Connection 2: expects resume.
+/// Sends `v` as one frame of a zlib-stream (shared compressor, sync flush).
+async fn zsend<S>(ws: &mut tokio_tungstenite::WebSocketStream<S>, c: &mut Compress, v: Value)
+where
+    S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
+{
+    let s = v.to_string();
+    let mut out = Vec::with_capacity(s.len() * 2 + 256);
+    c.compress_vec(s.as_bytes(), &mut out, FlushCompress::Sync).unwrap();
+    ws.send(Ws::binary(out)).await.unwrap();
+}
+
+/// Mock gateway (zlib-stream). Connection 1: identify, READY, a message, then drop. Connection 2: expects resume.
 async fn mock_gateway(log: Log) -> String {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = listener.local_addr().unwrap().port();
     tokio::spawn(async move {
         for conn in 0..2 {
             let (sock, _) = listener.accept().await.unwrap();
-            let mut ws = tokio_tungstenite::accept_async(sock).await.unwrap();
-            ws.send(Ws::text(json!({"op": 10, "d": {"heartbeat_interval": 50}}).to_string())).await.unwrap();
+            let ua = Arc::new(Mutex::new(String::new()));
+            let ua2 = ua.clone();
+            let mut ws = tokio_tungstenite::accept_hdr_async(sock, move |req: &tokio_tungstenite::tungstenite::handshake::server::Request, resp| {
+                *ua2.lock().unwrap() = req.headers().get("user-agent").and_then(|v| v.to_str().ok()).unwrap_or("").to_owned()
+                    + &format!(" | {}", req.uri());
+                Ok(resp)
+            }).await.unwrap();
+            let mut comp = Compress::new(Compression::default(), true);
+            zsend(&mut ws, &mut comp, json!({"op": 10, "d": {"heartbeat_interval": 50}})).await;
             let first: Value = serde_json::from_str(ws.next().await.unwrap().unwrap().to_text().unwrap()).unwrap();
             log.lock().unwrap().push(format!("conn{conn} op{} {}", first["op"], first["d"]));
+            log.lock().unwrap().push(format!("conn{conn} ua={}", ua.lock().unwrap().clone()));
             if conn == 0 {
                 let ready = json!({"op": 0, "t": "READY", "s": 1, "d": {"session_id": "sess", "resume_gateway_url": format!("ws://127.0.0.1:{port}")}});
-                ws.send(Ws::text(ready.to_string())).await.unwrap();
-                let m = json!({"op": 0, "t": "MESSAGE_CREATE", "s": 2, "d": msg("14", "20", "live")});
-                ws.send(Ws::text(m.to_string())).await.unwrap();
+                zsend(&mut ws, &mut comp, ready).await;
+                zsend(&mut ws, &mut comp, json!({"op": 0, "t": "MESSAGE_CREATE", "s": 2, "d": msg("14", "20", "live")})).await;
                 // Ack a few heartbeats, then drop the connection without a close frame.
                 let mut beats = 0;
                 while beats < 2 {
                     let f: Value = serde_json::from_str(ws.next().await.unwrap().unwrap().to_text().unwrap()).unwrap();
                     if f["op"] == 1 {
                         beats += 1;
-                        ws.send(Ws::text(json!({"op": 11}).to_string())).await.unwrap();
+                        zsend(&mut ws, &mut comp, json!({"op": 11})).await;
                     }
                 }
                 drop(ws);
             } else {
-                ws.send(Ws::text(json!({"op": 0, "t": "RESUMED", "s": 3, "d": {}}).to_string())).await.unwrap();
-                let m = json!({"op": 0, "t": "MESSAGE_CREATE", "s": 4, "d": msg("15", "20", "after resume")});
-                ws.send(Ws::text(m.to_string())).await.unwrap();
+                zsend(&mut ws, &mut comp, json!({"op": 0, "t": "RESUMED", "s": 3, "d": {}})).await;
+                zsend(&mut ws, &mut comp, json!({"op": 0, "t": "MESSAGE_CREATE", "s": 4, "d": msg("15", "20", "after resume")})).await;
                 tokio::time::sleep(Duration::from_millis(500)).await;
             }
         }
     });
-    format!("ws://127.0.0.1:{port}/?v=9&encoding=json")
+    format!("ws://127.0.0.1:{port}/?v=9&encoding=json&compress=zlib-stream")
 }
 
 fn recv_until(h: &worker::Handle, mut want: impl FnMut(&Event) -> bool) -> Vec<Event> {
@@ -170,11 +195,21 @@ fn full_session_login_history_send_live_and_resume() {
     assert!(seen.iter().any(|e| *e == Event::Online(false)), "drop is reported: {seen:#?}");
 
     let gw = gw_log.lock().unwrap().clone();
-    assert!(gw[0].starts_with("conn0 op2") && gw[0].contains("good-token"), "{gw:?}");
-    assert!(gw[1].starts_with("conn1 op6") && gw[1].contains("\"session_id\":\"sess\"") && gw[1].contains("\"seq\":2"), "{gw:?}");
+    let find = |p: &str| gw.iter().find(|l| l.starts_with(p)).cloned().unwrap_or_else(|| panic!("no {p} in {gw:?}"));
+    let identify = find("conn0 op2");
+    assert!(identify.contains("good-token"), "{gw:?}");
+    let resume = find("conn1 op6");
+    assert!(resume.contains("\"session_id\":\"sess\"") && resume.contains("\"seq\":2"), "{gw:?}");
+
+    for conn in 0..2 {
+        let line = gw.iter().find(|l| l.starts_with(&format!("conn{conn} ua="))).expect("ua logged");
+        assert!(line.contains("Electron/") && line.contains("compress=zlib-stream"), "{line}");
+    }
+    assert!(identify.contains("\"capabilities\":30717") && identify.contains("Discord Client"), "{gw:?}");
 
     let http = http_log.lock().unwrap().clone();
-    assert!(http.iter().all(|l| l.ends_with("good-token")), "token sent raw as Authorization: {http:?}");
+    assert!(!http.iter().any(|l| l.starts_with("BADHEADERS")), "{http:?}");
+    assert!(http.iter().filter(|l| !l.starts_with("BADHEADERS")).all(|l| l.ends_with("good-token")), "token sent raw as Authorization: {http:?}");
     assert!(http.iter().any(|l| l.starts_with("POST /channels/20/messages")));
 }
 

@@ -5,7 +5,6 @@ use serde::de::DeserializeOwned;
 use std::time::Duration;
 
 pub const DEFAULT_BASE: &str = "https://discord.com/api/v9";
-const USER_AGENT: &str = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36";
 
 #[derive(Clone)]
 pub struct Api {
@@ -33,8 +32,20 @@ impl std::fmt::Display for ApiError {
 
 impl Api {
     pub fn new(base: impl Into<String>, token: impl Into<String>) -> Self {
+        use reqwest::header::{ACCEPT, CONTENT_TYPE, HeaderMap, HeaderValue};
+        let mut headers = HeaderMap::new();
+        headers.insert(ACCEPT, HeaderValue::from_static("*/*"));
+        headers.insert(CONTENT_TYPE, HeaderValue::from_static("application/json"));
+        headers.insert("priority", HeaderValue::from_static("u=1"));
+        headers.insert("sec-fetch-dest", HeaderValue::from_static("empty"));
+        headers.insert("sec-fetch-mode", HeaderValue::from_static("cors"));
+        headers.insert("sec-fetch-site", HeaderValue::from_static("cross-site"));
+        if let Ok(v) = HeaderValue::from_str(&crate::client::super_properties()) {
+            headers.insert("x-super-properties", v);
+        }
         let http = reqwest::Client::builder()
-            .user_agent(USER_AGENT)
+            .user_agent(crate::client::user_agent())
+            .default_headers(headers)
             .timeout(Duration::from_secs(30))
             .build()
             .expect("static reqwest config");

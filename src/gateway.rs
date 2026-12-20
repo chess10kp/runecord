@@ -6,8 +6,48 @@ use serde_json::{Value, json};
 use std::time::Duration;
 use tokio::sync::mpsc::UnboundedSender;
 use tokio_tungstenite::tungstenite::Message as Ws;
+use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 
-pub const DEFAULT_URL: &str = "wss://gateway.discord.gg/?v=9&encoding=json";
+/// Inflates a `compress=zlib-stream` gateway: one zlib stream for the whole connection, with each
+/// message ending in a `00 00 ff ff` sync-flush marker and possibly split over several frames.
+pub struct Inflater {
+    d: flate2::Decompress,
+    buf: Vec<u8>,
+}
+
+impl Inflater {
+    pub fn new() -> Self {
+        Self { d: flate2::Decompress::new(true), buf: Vec::new() }
+    }
+
+    /// Feeds one binary frame. Returns the full message once its marker arrives.
+    pub fn push(&mut self, data: &[u8]) -> Result<Option<String>, String> {
+        self.buf.extend_from_slice(data);
+        if !self.buf.ends_with(&[0x00, 0x00, 0xff, 0xff]) {
+            return Ok(None);
+        }
+        let input = std::mem::take(&mut self.buf);
+        let mut rest = &input[..];
+        let mut out = Vec::with_capacity(input.len() * 4);
+        loop {
+            if out.capacity() - out.len() < 4096 {
+                out.reserve(64 * 1024);
+            }
+            let before = self.d.total_in();
+            self.d
+                .decompress_vec(rest, &mut out, flate2::FlushDecompress::Sync)
+                .map_err(|e| format!("zlib: {e}"))?;
+            let used = (self.d.total_in() - before) as usize;
+            rest = &rest[used..];
+            if (rest.is_empty() && out.capacity() > out.len()) || (used == 0 && out.capacity() > out.len()) {
+                break;
+            }
+        }
+        String::from_utf8(out).map(Some).map_err(|e| format!("utf8: {e}"))
+    }
+}
+
+pub const DEFAULT_URL: &str = "wss://gateway.discord.gg/?v=9&encoding=json&compress=zlib-stream";
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum GatewayEvent {
@@ -36,10 +76,12 @@ enum Exit {
 
 pub async fn run(token: String, url: String, events: UnboundedSender<GatewayEvent>) {
     let mut session = Session::default();
+    let mut first_connect = true;
     let mut backoff = Duration::from_secs(1);
     loop {
         let target = session.resume_url.clone().unwrap_or_else(|| url.clone());
-        match connect_once(&token, &target, &mut session, &events, &mut backoff).await {
+        let first = std::mem::replace(&mut first_connect, false);
+        match connect_once(&token, &target, first, &mut session, &events, &mut backoff).await {
             Exit::AuthFailed => {
                 let _ = events.send(GatewayEvent::AuthFailed);
                 return;
@@ -60,15 +102,16 @@ pub async fn run(token: String, url: String, events: UnboundedSender<GatewayEven
     }
 }
 
-fn identify(token: &str) -> Value {
+fn identify(token: &str, first_connect: bool) -> Value {
     json!({
         "op": 2,
         "d": {
             "token": token,
-            "capabilities": 0,
-            "properties": { "os": "Linux", "browser": "Chrome", "device": "" },
-            "presence": { "status": "online", "since": 0, "activities": [], "afk": false },
+            "capabilities": crate::client::CAPABILITIES,
+            "properties": crate::client::gateway_properties(first_connect),
+            "presence": { "activities": [], "status": "online", "since": 0, "afk": false },
             "compress": false,
+            "client_state": { "guild_versions": {} },
         }
     })
 }
@@ -76,14 +119,23 @@ fn identify(token: &str) -> Value {
 async fn connect_once(
     token: &str,
     url: &str,
+    first_connect: bool,
     session: &mut Session,
     events: &UnboundedSender<GatewayEvent>,
     backoff: &mut Duration,
 ) -> Exit {
-    let (mut ws, _) = match tokio_tungstenite::connect_async(url).await {
+    let mut request = match url.into_client_request() {
+        Ok(r) => r,
+        Err(e) => return Exit::Resume(format!("bad gateway url: {e}")),
+    };
+    if let Ok(ua) = crate::client::user_agent().parse() {
+        request.headers_mut().insert("user-agent", ua);
+    }
+    let (mut ws, _) = match tokio_tungstenite::connect_async(request).await {
         Ok(ok) => ok,
         Err(e) => return Exit::Resume(format!("connect failed: {e}")),
     };
+    let mut inflater = Inflater::new();
     let mut interval: Option<tokio::time::Interval> = None;
     let mut acked = true;
 
@@ -109,8 +161,13 @@ async fn connect_once(
                 }
             }
             frame = ws.next() => {
-                let text = match frame {
-                    Some(Ok(Ws::Text(t))) => t,
+                let text: String = match frame {
+                    Some(Ok(Ws::Text(t))) => t.as_str().to_owned(),
+                    Some(Ok(Ws::Binary(b))) => match inflater.push(&b) {
+                        Ok(Some(t)) => t,
+                        Ok(None) => continue,
+                        Err(e) => return Exit::Resume(e),
+                    },
                     Some(Ok(Ws::Close(c))) => {
                         let code = c.as_ref().map(|c| u16::from(c.code)).unwrap_or(0);
                         return match code {
@@ -123,7 +180,7 @@ async fn connect_once(
                     Some(Err(e)) => return Exit::Resume(format!("read error: {e}")),
                     None => return Exit::Resume("stream ended".into()),
                 };
-                let Ok(v) = serde_json::from_str::<Value>(text.as_str()) else { continue };
+                let Ok(v) = serde_json::from_str::<Value>(&text) else { continue };
                 if let Some(s) = v["s"].as_u64() {
                     session.seq = Some(s);
                 }
@@ -141,7 +198,7 @@ async fn connect_once(
                                 "op": 6,
                                 "d": { "token": token, "session_id": id, "seq": seq }
                             }),
-                            _ => identify(token),
+                            _ => identify(token, first_connect),
                         };
                         if ws.send(Ws::text(first.to_string())).await.is_err() {
                             return Exit::Resume("send failed".into());
@@ -166,7 +223,7 @@ async fn connect_once(
                             session.id = v["d"]["session_id"].as_str().map(str::to_owned);
                             session.resume_url = v["d"]["resume_gateway_url"]
                                 .as_str()
-                                .map(|u| format!("{u}/?v=9&encoding=json"));
+                                .map(|u| format!("{u}/?v=9&encoding=json&compress=zlib-stream"));
                             *backoff = Duration::from_secs(1);
                             let _ = events.send(GatewayEvent::Connected);
                         }
@@ -185,5 +242,40 @@ async fn connect_once(
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use flate2::{Compress, Compression, FlushCompress};
+
+    fn frame(c: &mut Compress, s: &str) -> Vec<u8> {
+        let mut out = Vec::with_capacity(s.len() * 2 + 256);
+        c.compress_vec(s.as_bytes(), &mut out, FlushCompress::Sync).unwrap();
+        out
+    }
+
+    #[test]
+    fn inflates_a_shared_stream_across_split_frames() {
+        let mut c = Compress::new(Compression::default(), true);
+        let (a, b) = (r#"{"op":10,"d":{"heartbeat_interval":41250}}"#, r#"{"op":0,"t":"READY","s":1,"d":{"x":"héllo"}}"#);
+        let (fa, fb) = (frame(&mut c, a), frame(&mut c, b));
+        let mut inf = Inflater::new();
+        assert_eq!(inf.push(&fa).unwrap().as_deref(), Some(a));
+        // The second message arrives in two frames; only the last carries the marker.
+        let cut = fb.len() / 2;
+        assert_eq!(inf.push(&fb[..cut]).unwrap(), None);
+        assert_eq!(inf.push(&fb[cut..]).unwrap().as_deref(), Some(b));
+    }
+
+    #[test]
+    fn identify_matches_the_desktop_client_shape() {
+        let v = identify("tok", true);
+        assert_eq!(v["d"]["capabilities"], 30717);
+        assert_eq!(v["d"]["properties"]["browser"], "Discord Client");
+        assert_eq!(v["d"]["properties"]["is_fast_connect"], true);
+        assert_eq!(v["d"]["client_state"]["guild_versions"], json!({}));
+        assert_eq!(v["d"]["compress"], false);
     }
 }
