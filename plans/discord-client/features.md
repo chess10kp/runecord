@@ -14,14 +14,16 @@ Status of the text-chat feature set. Each item ships as its own commit with test
 | 7 | Date separators and 7-minute message grouping | done |
 | 8 | Custom emoji images | done: static/animated inline tokens render cached CDN images with text fallback; reactions use the correct image format |
 | 9 | Channel topic in the header | done |
-| 10 | Guild message search (#3) | done (mock-verified; explicit searches, results jump to nearby history; no DM search) |
-| 11 | Pinned messages (#4) | done (mock-verified; read-only list and jump to nearby history) |
-| 12 | Notifications (issue #7): desktop/in-app alerts, mention/DM-priority unread badges, and local controls | done |
-| 13 | File upload (composer attach, multipart send, previews, size limits) | done |
-| 14 | #8 Real unread state seeded from READY, advanced by messages and acknowledged after history loads | done |
-| 15 | Unicode emoji reaction verification and picker | done: mock-verified unicode add/remove and targeted searchable picker for unicode, guild custom emoji, and DM-visible custom emoji |
-| 16 | Hover-only message actions | done: reply/edit/delete reveal on hover or keyboard focus; reserved action space; delete confirmation retained |
-| 17 | Narrow message column / Rune layout | done: message width capped, code/prose wrap anywhere, navigation compacts and members hide below breakpoint |
-| 18 | Syntax highlighting in fenced code | done: Rust, Python, JavaScript/TypeScript and JSON token colors; unknown and oversized blocks stay plain |
+| 10 | Friends list, live relationship updates, and DM creation (#5) | done |
+| 11 | User profiles from friends, members, and message authors (#6) | done |
+| 12 | Guild message search (#3) | done (mock-verified; explicit searches, results jump to nearby history; no DM search) |
+| 13 | Pinned messages (#4) | done (mock-verified; read-only list and jump to nearby history) |
+| 14 | Notifications (issue #7): desktop/in-app alerts, mention/DM-priority unread badges, and local controls | done |
+| 15 | File upload (composer attach, multipart send, previews, size limits) | done |
+| 16 | #8 Real unread state seeded from READY, advanced by messages and acknowledged after history loads | done |
+| 17 | Unicode emoji reaction verification and picker | done: mock-verified unicode add/remove and targeted searchable picker for unicode, guild custom emoji, and DM-visible custom emoji |
+| 18 | Hover-only message actions | done: reply/edit/delete reveal on hover or keyboard focus; reserved action space; delete confirmation retained |
+| 19 | Narrow message column / Rune layout | done: message width capped, code/prose wrap anywhere, navigation compacts and members hide below breakpoint |
+| 20 | Syntax highlighting in fenced code | done: Rust, Python, JavaScript/TypeScript and JSON token colors; unknown and oversized blocks stay plain |
 
-Later / out of scope for now: threads and forums, friends and DM creation, profiles, voice and video (needs voice gateway, UDP, Opus, E2EE).
+Later / out of scope for now: threads and forums, voice and video (needs voice gateway, UDP, Opus, E2EE).

@@ -11,17 +11,64 @@ pub struct User {
     pub global_name: Option<String>,
     #[serde(default)]
     pub avatar: Option<String>,
+    #[serde(default)]
+    pub discriminator: Option<String>,
+    #[serde(default)]
+    pub banner: Option<String>,
+    #[serde(default)]
+    pub bio: Option<String>,
+    #[serde(default)]
+    pub accent_color: Option<u32>,
 }
 
 impl User {
     /// CDN URL of the user's avatar, if they set one.
     pub fn avatar_url(&self) -> Option<String> {
         let hash = self.avatar.as_deref().filter(|h| !h.is_empty())?;
-        Some(format!("https://cdn.discordapp.com/avatars/{}/{hash}.png?size=64", self.id))
+        Some(format!(
+            "https://cdn.discordapp.com/avatars/{}/{hash}.png?size=64",
+            self.id
+        ))
+    }
+
+    /// CDN URL for a profile banner, if one is set.
+    pub fn banner_url(&self) -> Option<String> {
+        let hash = self.banner.as_deref().filter(|h| !h.is_empty())?;
+        let ext = if hash.starts_with("a_") { "gif" } else { "png" };
+        Some(format!(
+            "https://cdn.discordapp.com/banners/{}/{hash}.{ext}?size=512",
+            self.id
+        ))
     }
 
     pub fn display(&self) -> &str {
-        self.global_name.as_deref().filter(|n| !n.is_empty()).unwrap_or(&self.username)
+        self.global_name
+            .as_deref()
+            .filter(|n| !n.is_empty())
+            .unwrap_or(&self.username)
+    }
+}
+
+/// A Discord relationship. Type 1 is a friend; other types can remove a user from the friends UI.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+pub struct Relationship {
+    #[serde(default)]
+    pub id: String,
+    #[serde(rename = "type", default)]
+    pub kind: u8,
+    #[serde(default)]
+    pub user: Option<User>,
+}
+
+impl Relationship {
+    pub fn friend_id(&self) -> &str {
+        self.user.as_ref().map_or(self.id.as_str(), |u| {
+            if u.id.is_empty() {
+                self.id.as_str()
+            } else {
+                u.id.as_str()
+            }
+        })
     }
 }
 
@@ -71,13 +118,18 @@ pub struct ReadState {
 
 impl ReadState {
     pub fn marker(&self) -> Option<&str> {
-        self.last_read_id.as_deref().or(self.last_message_id.as_deref())
-}
+        self.last_read_id
+            .as_deref()
+            .or(self.last_message_id.as_deref())
+    }
 }
 
 /// A guild channel list in Discord's order: loose channels first, then each category with its
 /// children (text before voice, then by position). Collapsed categories hide their children.
-pub fn sidebar_order<'a>(chans: &'a [Channel], collapsed: &std::collections::HashSet<String>) -> Vec<&'a Channel> {
+pub fn sidebar_order<'a>(
+    chans: &'a [Channel],
+    collapsed: &std::collections::HashSet<String>,
+) -> Vec<&'a Channel> {
     let key = |c: &&Channel| (c.is_voice(), c.position, c.id.clone());
     let is_child_of = |c: &Channel, cat: &Channel| c.parent_id.as_deref() == Some(cat.id.as_str());
     let cats: Vec<&Channel> = {
@@ -86,7 +138,10 @@ pub fn sidebar_order<'a>(chans: &'a [Channel], collapsed: &std::collections::Has
         v
     };
     let mut out: Vec<&Channel> = Vec::new();
-    let mut loose: Vec<&Channel> = chans.iter().filter(|c| !c.is_category() && !cats.iter().any(|cat| is_child_of(c, cat))).collect();
+    let mut loose: Vec<&Channel> = chans
+        .iter()
+        .filter(|c| !c.is_category() && !cats.iter().any(|cat| is_child_of(c, cat)))
+        .collect();
     loose.sort_by_key(key);
     out.extend(loose);
     for cat in cats {
@@ -124,7 +179,11 @@ impl Channel {
             return name.to_owned();
         }
         let names: Vec<&str> = self.recipients.iter().map(User::display).collect();
-        if names.is_empty() { "Unknown".into() } else { names.join(", ") }
+        if names.is_empty() {
+            "Unknown".into()
+        } else {
+            names.join(", ")
+        }
     }
 }
 
@@ -253,7 +312,12 @@ impl Embed {
 
     /// Whether there is anything to draw.
     pub fn is_empty(&self) -> bool {
-        self.title.is_none() && self.description.is_none() && self.fields.is_empty() && self.image.is_none() && self.thumbnail.is_none() && self.author.is_none()
+        self.title.is_none()
+            && self.description.is_none()
+            && self.fields.is_empty()
+            && self.image.is_none()
+            && self.thumbnail.is_none()
+            && self.author.is_none()
     }
 }
 
@@ -321,14 +385,19 @@ pub struct Attachment {
 
 impl Attachment {
     pub fn is_image(&self) -> bool {
-        self.content_type.as_deref().is_some_and(|t| t.starts_with("image/") && !t.contains("svg"))
+        self.content_type
+            .as_deref()
+            .is_some_and(|t| t.starts_with("image/") && !t.contains("svg"))
             && self.width.is_some()
             && !self.url.is_empty()
     }
 
     /// Size in points that fits within `max` and keeps the aspect ratio (never upscales).
     pub fn fit(&self, max_w: f32, max_h: f32) -> [f32; 2] {
-        let (w, h) = (self.width.unwrap_or(1).max(1) as f32, self.height.unwrap_or(1).max(1) as f32);
+        let (w, h) = (
+            self.width.unwrap_or(1).max(1) as f32,
+            self.height.unwrap_or(1).max(1) as f32,
+        );
         let k = (max_w / w).min(max_h / h).min(1.0);
         [(w * k).round().max(1.0), (h * k).round().max(1.0)]
     }
@@ -336,7 +405,11 @@ impl Attachment {
     /// Discord's media proxy can downscale; this asks for a thumbnail no larger than needed.
     pub fn thumb_url(&self) -> String {
         let sep = if self.url.contains('?') { '&' } else { '?' };
-        format!("{}{sep}format=png&width=800&height=600", self.url.replace("cdn.discordapp.com", "media.discordapp.net"))
+        format!(
+            "{}{sep}format=png&width=800&height=600",
+            self.url
+                .replace("cdn.discordapp.com", "media.discordapp.net")
+        )
     }
 }
 
@@ -344,8 +417,15 @@ impl Message {
     /// Minutes since the Unix epoch (UTC) from the ISO timestamp, for grouping.
     pub fn epoch_minutes(&self) -> Option<i64> {
         let t = &self.timestamp;
-        let (y, mo, d) = (t.get(0..4)?.parse::<i64>().ok()?, t.get(5..7)?.parse::<i64>().ok()?, t.get(8..10)?.parse::<i64>().ok()?);
-        let (h, mi) = (t.get(11..13)?.parse::<i64>().ok()?, t.get(14..16)?.parse::<i64>().ok()?);
+        let (y, mo, d) = (
+            t.get(0..4)?.parse::<i64>().ok()?,
+            t.get(5..7)?.parse::<i64>().ok()?,
+            t.get(8..10)?.parse::<i64>().ok()?,
+        );
+        let (h, mi) = (
+            t.get(11..13)?.parse::<i64>().ok()?,
+            t.get(14..16)?.parse::<i64>().ok()?,
+        );
         Some(days_from_civil(y, mo, d) * 1440 + h * 60 + mi)
     }
 
@@ -355,7 +435,10 @@ impl Message {
         prev.is_none_or(|p| {
             p.author.id != self.author.id
                 || self.referenced_message.is_some()
-                || self.epoch_minutes().zip(p.epoch_minutes()).is_some_and(|(a, b)| a - b > gap)
+                || self
+                    .epoch_minutes()
+                    .zip(p.epoch_minutes())
+                    .is_some_and(|(a, b)| a - b > gap)
         })
     }
 
@@ -368,17 +451,23 @@ impl Message {
 
     /// "December 20, 2026" for the date separator, in local time.
     pub fn date_label(&self) -> String {
-        self.local().map(|t| t.format("%B %-d, %Y").to_string()).unwrap_or_default()
+        self.local()
+            .map(|t| t.format("%B %-d, %Y").to_string())
+            .unwrap_or_default()
     }
 
     /// `YYYY-MM-DD` in local time, to spot day changes.
     pub fn date_key(&self) -> String {
-        self.local().map(|t| t.format("%Y-%m-%d").to_string()).unwrap_or_default()
+        self.local()
+            .map(|t| t.format("%Y-%m-%d").to_string())
+            .unwrap_or_default()
     }
 
     /// `HH:MM` in local time.
     pub fn clock(&self) -> String {
-        self.local().map(|t| t.format("%H:%M").to_string()).unwrap_or_default()
+        self.local()
+            .map(|t| t.format("%H:%M").to_string())
+            .unwrap_or_default()
     }
 }
 
@@ -392,7 +481,10 @@ pub enum MemberItem {
 impl MemberItem {
     pub fn parse(v: &serde_json::Value) -> Option<Self> {
         if let Some(g) = v.get("group") {
-            return Some(Self::Group { id: g["id"].as_str()?.to_owned(), count: g["count"].as_u64().unwrap_or(0) });
+            return Some(Self::Group {
+                id: g["id"].as_str()?.to_owned(),
+                count: g["count"].as_u64().unwrap_or(0),
+            });
         }
         let m = v.get("member")?;
         let mut user: User = serde_json::from_value(m["user"].clone()).ok()?;
@@ -400,7 +492,10 @@ impl MemberItem {
         if let Some(nick) = m["nick"].as_str().filter(|n| !n.is_empty()) {
             user.global_name = Some(nick.to_owned());
         }
-        let status = m["presence"]["status"].as_str().unwrap_or("offline").to_owned();
+        let status = m["presence"]["status"]
+            .as_str()
+            .unwrap_or("offline")
+            .to_owned();
         Some(Self::Member { user, status })
     }
 }
@@ -412,7 +507,13 @@ pub fn apply_member_ops(list: &mut Vec<MemberItem>, ops: &[serde_json::Value]) {
             Some("SYNC") => {
                 let start = op["range"][0].as_u64().unwrap_or(0) as usize;
                 list.truncate(start);
-                list.extend(op["items"].as_array().into_iter().flatten().filter_map(MemberItem::parse));
+                list.extend(
+                    op["items"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .filter_map(MemberItem::parse),
+                );
             }
             Some("INSERT") => {
                 let i = op["index"].as_u64().unwrap_or(0) as usize;
@@ -465,7 +566,9 @@ mod tests {
             {"member":{"user":{"id":"2","username":"bob"},"nick":"Bobby","presence":{"status":"idle"}}}]}]);
         apply_member_ops(&mut l, sync.as_array().unwrap());
         assert_eq!(l.len(), 3);
-        assert!(matches!(&l[2], MemberItem::Member { user, status } if user.display() == "Bobby" && status == "idle"));
+        assert!(
+            matches!(&l[2], MemberItem::Member { user, status } if user.display() == "Bobby" && status == "idle")
+        );
         let ops = serde_json::json!([
             {"op":"INSERT","index":1,"item":{"member":{"user":{"id":"3","username":"cy"},"presence":{"status":"online"}}}},
             {"op":"DELETE","index":3},
@@ -476,22 +579,44 @@ mod tests {
         assert!(matches!(&l[1], MemberItem::Member { user, .. } if user.id == "3"));
     }
 
-    
-
     fn later_same(m: &Message, minutes: i64) -> Message {
         let t = 59 + minutes;
-        Message { timestamp: format!("2026-12-20T{:02}:{:02}:03.000000+00:00", 5 + t / 60, t % 60), ..m.clone() }
+        Message {
+            timestamp: format!("2026-12-20T{:02}:{:02}:03.000000+00:00", 5 + t / 60, t % 60),
+            ..m.clone()
+        }
     }
 
     #[test]
     fn sidebar_groups_categories_and_hides_collapsed_children() {
-        let ch = |id: &str, kind: u8, pos: i32, parent: Option<&str>| Channel { id: id.into(), kind, name: Some(id.into()), position: pos, parent_id: parent.map(str::to_owned), ..Default::default() };
-        let all = vec![ch("voice1", 2, 0, Some("catA")), ch("text2", 0, 2, Some("catA")), ch("catB", 4, 5, None), ch("catA", 4, 1, None), ch("text1", 0, 1, Some("catA")), ch("loose", 0, 9, None), ch("b1", 0, 0, Some("catB"))];
+        let ch = |id: &str, kind: u8, pos: i32, parent: Option<&str>| Channel {
+            id: id.into(),
+            kind,
+            name: Some(id.into()),
+            position: pos,
+            parent_id: parent.map(str::to_owned),
+            ..Default::default()
+        };
+        let all = vec![
+            ch("voice1", 2, 0, Some("catA")),
+            ch("text2", 0, 2, Some("catA")),
+            ch("catB", 4, 5, None),
+            ch("catA", 4, 1, None),
+            ch("text1", 0, 1, Some("catA")),
+            ch("loose", 0, 9, None),
+            ch("b1", 0, 0, Some("catB")),
+        ];
         let ids = |v: Vec<&Channel>| v.into_iter().map(|c| c.id.clone()).collect::<Vec<_>>();
         let none = std::collections::HashSet::new();
-        assert_eq!(ids(sidebar_order(&all, &none)), ["loose", "catA", "text1", "text2", "voice1", "catB", "b1"]);
+        assert_eq!(
+            ids(sidebar_order(&all, &none)),
+            ["loose", "catA", "text1", "text2", "voice1", "catB", "b1"]
+        );
         let hide: std::collections::HashSet<String> = ["catA".to_owned()].into();
-        assert_eq!(ids(sidebar_order(&all, &hide)), ["loose", "catA", "catB", "b1"]);
+        assert_eq!(
+            ids(sidebar_order(&all, &hide)),
+            ["loose", "catA", "catB", "b1"]
+        );
     }
 
     #[test]
@@ -502,7 +627,9 @@ mod tests {
         )
         .unwrap();
         assert_eq!(m.author.display(), "Ann");
-        let local = chrono::DateTime::parse_from_rfc3339(&m.timestamp).unwrap().with_timezone(&chrono::Local);
+        let local = chrono::DateTime::parse_from_rfc3339(&m.timestamp)
+            .unwrap()
+            .with_timezone(&chrono::Local);
         assert_eq!(m.clock(), local.format("%H:%M").to_string());
         assert_eq!(m.attachments[0].filename, "x.png");
         assert!(m.starts_group_after(None, 7));
@@ -510,22 +637,56 @@ mod tests {
         assert!(later_same(&m, 8).starts_group_after(Some(&m), 7));
         assert_eq!(m.date_key(), local.format("%Y-%m-%d").to_string());
         assert_eq!(m.date_label(), local.format("%B %-d, %Y").to_string());
-        let later = Message { timestamp: "2026-12-20T06:01:03.000000+00:00".into(), ..m.clone() };
-        assert_eq!(later.epoch_minutes().unwrap() - m.epoch_minutes().unwrap(), 2);
-        let next_day = Message { timestamp: "2026-12-21T05:59:03.000000+00:00".into(), ..m.clone() };
-        assert_eq!(next_day.epoch_minutes().unwrap() - m.epoch_minutes().unwrap(), 1440);
-        assert_eq!(Message { timestamp: "1970-01-02T00:00:00.000000+00:00".into(), ..m.clone() }.epoch_minutes(), Some(1440));
+        let later = Message {
+            timestamp: "2026-12-20T06:01:03.000000+00:00".into(),
+            ..m.clone()
+        };
+        assert_eq!(
+            later.epoch_minutes().unwrap() - m.epoch_minutes().unwrap(),
+            2
+        );
+        let next_day = Message {
+            timestamp: "2026-12-21T05:59:03.000000+00:00".into(),
+            ..m.clone()
+        };
+        assert_eq!(
+            next_day.epoch_minutes().unwrap() - m.epoch_minutes().unwrap(),
+            1440
+        );
+        assert_eq!(
+            Message {
+                timestamp: "1970-01-02T00:00:00.000000+00:00".into(),
+                ..m.clone()
+            }
+            .epoch_minutes(),
+            Some(1440)
+        );
         let e: Message = serde_json::from_str(r#"{"id":"3","channel_id":"5","author":{"id":"1","username":"a"},"embeds":[{"title":"T","description":"D","color":5814783,"fields":[{"name":"n","value":"v","inline":true}],"image":{"url":"https://example.com/a.png","proxy_url":"https://images-ext-1.discordapp.net/external/x/a.png","width":640,"height":360}}]}"#).unwrap();
         assert_eq!(e.embeds[0].color, Some(5814783));
-        assert_eq!(e.embeds[0].image_proxy().unwrap().0, "https://images-ext-1.discordapp.net/external/x/a.png");
+        assert_eq!(
+            e.embeds[0].image_proxy().unwrap().0,
+            "https://images-ext-1.discordapp.net/external/x/a.png"
+        );
         assert!(!e.embeds[0].is_empty());
-        let e = Emoji { id: None, name: Some("👍".into()), animated: false };
+        let e = Emoji {
+            id: None,
+            name: Some("👍".into()),
+            animated: false,
+        };
         assert_eq!(e.api_key(), "%F0%9F%91%8D");
-        let c = Emoji { id: Some("5".into()), name: Some("wave".into()), animated: false };
+        let c = Emoji {
+            id: Some("5".into()),
+            name: Some("wave".into()),
+            animated: false,
+        };
         assert_eq!(c.api_key(), "wave:5");
         assert_eq!(c.label(), ":wave:");
         assert!(c.image_url().unwrap().contains("/emojis/5.png"));
-        let animated = Emoji { id: Some("6".into()), name: Some("party".into()), animated: true };
+        let animated = Emoji {
+            id: Some("6".into()),
+            name: Some("party".into()),
+            animated: true,
+        };
         assert!(animated.image_url().unwrap().contains("/emojis/6.gif"));
         let r: Message = serde_json::from_str(r#"{"id":"11","channel_id":"5","content":"re","author":{"id":"2","username":"b"},"referenced_message":{"id":"10","channel_id":"5","content":"orig","author":{"id":"1","username":"a"}}}"#).unwrap();
         assert_eq!(r.referenced_message.unwrap().content, "orig");
@@ -533,9 +694,29 @@ mod tests {
         let a: Attachment = serde_json::from_str(r#"{"filename":"c.png","url":"https://cdn.discordapp.com/attachments/1/2/c.png","content_type":"image/png","width":1600,"height":800}"#).unwrap();
         assert!(a.is_image());
         assert_eq!(a.fit(400.0, 300.0), [400.0, 200.0]);
-        assert!(a.thumb_url().starts_with("https://media.discordapp.net/attachments/1/2/c.png?"));
+        assert!(
+            a.thumb_url()
+                .starts_with("https://media.discordapp.net/attachments/1/2/c.png?")
+        );
         let u: User = serde_json::from_str(r#"{"id":"7","username":"u","avatar":"abc"}"#).unwrap();
-        assert_eq!(u.avatar_url().unwrap(), "https://cdn.discordapp.com/avatars/7/abc.png?size=64");
+        assert_eq!(
+            u.avatar_url().unwrap(),
+            "https://cdn.discordapp.com/avatars/7/abc.png?size=64"
+        );
+        let profile: User = serde_json::from_str(
+            r#"{"id":"8","username":"b","banner":"a_banner","bio":"hello","accent_color":5814783}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            profile.banner_url().unwrap(),
+            "https://cdn.discordapp.com/banners/8/a_banner.gif?size=512"
+        );
+        assert_eq!(profile.bio.as_deref(), Some("hello"));
+        assert_eq!(profile.accent_color, Some(5814783));
+        let rel: Relationship =
+            serde_json::from_str(r#"{"id":"8","type":1,"user":{"id":"8","username":"b"}}"#)
+                .unwrap();
+        assert_eq!(rel.friend_id(), "8");
         assert_eq!(snowflake_cmp("9", "10"), std::cmp::Ordering::Less);
     }
 
@@ -551,14 +732,18 @@ mod tests {
 
     #[test]
     fn ready_read_state_fields_are_tolerant_and_accept_aliases() {
-        let state: ReadState = serde_json::from_str(r#"{"id":"20","last_acked_id":"100","badge_count":2,"ignored":true}"#).unwrap();
+        let state: ReadState = serde_json::from_str(
+            r#"{"id":"20","last_acked_id":"100","badge_count":2,"ignored":true}"#,
+        )
+        .unwrap();
         assert_eq!(state.channel_id, "20");
         assert_eq!(state.marker(), Some("100"));
         assert_eq!(state.mention_count, Some(2));
         let partial: ReadState = serde_json::from_str(r#"{"channel_id":"21"}"#).unwrap();
         assert_eq!(partial.marker(), None);
         assert_eq!(partial.mention_count, None);
-        let channel: Channel = serde_json::from_str(r#"{"id":"22","type":1,"last_message_id":"101"}"#).unwrap();
+        let channel: Channel =
+            serde_json::from_str(r#"{"id":"22","type":1,"last_message_id":"101"}"#).unwrap();
         assert_eq!(channel.last_message_id.as_deref(), Some("101"));
     }
 }

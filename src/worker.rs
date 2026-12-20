@@ -3,9 +3,9 @@
 
 use crate::api::{Api, ApiError, LoginStep, UploadLimits};
 use crate::gateway::{self, GatewayEvent, GwCmd};
-use crate::model::{Channel, Emoji, Guild, MemberItem, Message, ReadState, User};
-use std::sync::Arc;
+use crate::model::{Channel, Emoji, Guild, MemberItem, Message, ReadState, Relationship, User};
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
 
@@ -39,20 +39,50 @@ pub struct UploadFile {
 
 pub enum Cmd {
     Login(String),
-    PasswordLogin { email: String, password: String },
+    PasswordLogin {
+        email: String,
+        password: String,
+    },
     /// `kind` is "totp" or "sms".
-    Mfa { kind: String, ticket: String, code: String },
-    SendSms { ticket: String },
+    Mfa {
+        kind: String,
+        ticket: String,
+        code: String,
+    },
+    SendSms {
+        ticket: String,
+    },
     OpenGuild(String),
-    FetchGuildEmojis { guild: String },
+    FetchGuildEmojis {
+        guild: String,
+    },
     OpenChannel(String),
     /// Mark the newest visible message as read after channel history loaded.
-    Ack { channel: String, message: String },
+    Ack {
+        channel: String,
+        message: String,
+    },
+    LoadFriends,
+    Profile {
+        user_id: String,
+    },
+    CreateDm {
+        user_id: String,
+    },
     /// Watch a guild's member list (via one of its channels).
-    Members { guild: String, channel: String },
+    Members {
+        guild: String,
+        channel: String,
+    },
     /// Fetch a page of messages older than `before`.
-    LoadOlder { channel: String, before: String },
-    InspectFiles { files: Vec<FileRequest>, max_file_bytes: u64 },
+    LoadOlder {
+        channel: String,
+        before: String,
+    },
+    InspectFiles {
+        files: Vec<FileRequest>,
+        max_file_bytes: u64,
+    },
     Send {
         channel: String,
         content: String,
@@ -63,58 +93,192 @@ pub enum Cmd {
         max_total_bytes: u64,
     },
     /// Search a guild's messages for an explicit query.
-    Search { guild: String, query: String, request: u64 },
+    Search {
+        guild: String,
+        query: String,
+        request: u64,
+    },
     /// Fetch the pinned messages for a channel.
-    Pins { channel: String, request: u64 },
+    Pins {
+        channel: String,
+        request: u64,
+    },
     /// Load history around a search result or pinned message.
-    OpenAround { channel: String, message: String, request: u64 },
-    EditMessage { channel: String, id: String, content: String },
-    DeleteMessage { channel: String, id: String },
+    OpenAround {
+        channel: String,
+        message: String,
+        request: u64,
+    },
+    EditMessage {
+        channel: String,
+        id: String,
+        content: String,
+    },
+    DeleteMessage {
+        channel: String,
+        id: String,
+    },
     /// Add or remove our reaction; the gateway echoes the change back.
     /// We are typing in `channel`.
-    Typing { channel: String },
-    React { channel: String, message: String, emoji_key: String, add: bool },
+    Typing {
+        channel: String,
+    },
+    React {
+        channel: String,
+        message: String,
+        emoji_key: String,
+        add: bool,
+    },
     /// Download an avatar or attachment image from Discord's CDN.
-    FetchImage { url: String },
+    FetchImage {
+        url: String,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Event {
-    LoggedIn { user: User, token: String },
+    LoggedIn {
+        user: User,
+        token: String,
+    },
     LoginFailed(String),
     /// Email/password were right but a second factor is needed.
-    MfaRequired { ticket: String, totp: bool, sms: bool },
+    MfaRequired {
+        ticket: String,
+        totp: bool,
+        sms: bool,
+    },
     SmsSent,
     /// The gateway said the stored token is no longer valid.
     LoggedOut,
     Guilds(Vec<Guild>),
     Dms(Vec<Channel>),
-    GuildChannels { guild: String, channels: Vec<Channel> },
-    Ready { private_channels: Vec<Channel>, read_states: Vec<ReadState> },
-    GuildEmojis { guild: String, result: Result<Vec<Emoji>, String> },
-    History { channel: String, messages: Vec<Message> },
-    Acked { channel: String, message: String },
-    AckFailed { channel: String, message: String, error: String },
+    Friends(Vec<Relationship>),
+    FriendsFailed(String),
+    Profile {
+        user_id: String,
+        user: User,
+    },
+    ProfileFailed {
+        user_id: String,
+        error: String,
+    },
+    DmCreated {
+        user_id: String,
+        channel: Channel,
+    },
+    DmFailed {
+        user_id: String,
+        error: String,
+    },
+    GuildChannels {
+        guild: String,
+        channels: Vec<Channel>,
+    },
+    Ready {
+        private_channels: Vec<Channel>,
+        read_states: Vec<ReadState>,
+    },
+    GuildEmojis {
+        guild: String,
+        result: Result<Vec<Emoji>, String>,
+    },
+    History {
+        channel: String,
+        messages: Vec<Message>,
+    },
+    Acked {
+        channel: String,
+        message: String,
+    },
+    AckFailed {
+        channel: String,
+        message: String,
+        error: String,
+    },
     /// An older page; `done` means there is nothing earlier.
-    Older { channel: String, messages: Vec<Message>, done: bool },
-    SearchResults { guild: String, request: u64, messages: Vec<Message> },
-    SearchFailed { guild: String, request: u64, error: String },
-    Pins { channel: String, request: u64, messages: Vec<Message> },
-    PinsFailed { channel: String, request: u64, error: String },
-    Around { channel: String, message: String, request: u64, messages: Vec<Message> },
-    AroundFailed { channel: String, message: String, request: u64, error: String },
+    Older {
+        channel: String,
+        messages: Vec<Message>,
+        done: bool,
+    },
+    SearchResults {
+        guild: String,
+        request: u64,
+        messages: Vec<Message>,
+    },
+    SearchFailed {
+        guild: String,
+        request: u64,
+        error: String,
+    },
+    Pins {
+        channel: String,
+        request: u64,
+        messages: Vec<Message>,
+    },
+    PinsFailed {
+        channel: String,
+        request: u64,
+        error: String,
+    },
+    Around {
+        channel: String,
+        message: String,
+        request: u64,
+        messages: Vec<Message>,
+    },
+    AroundFailed {
+        channel: String,
+        message: String,
+        request: u64,
+        error: String,
+    },
     Message(Message),
-    Members { guild: String, items: Vec<MemberItem> },
+    Members {
+        guild: String,
+        items: Vec<MemberItem>,
+    },
     FilesInspected(Vec<InspectedFile>),
-    SendFailed { nonce: String, error: String },
-    Sent { nonce: String, message: Message },
-    MessageUpdate { channel: String, id: String, content: Option<String>, edited: Option<String> },
-    MessageDelete { channel: String, id: String },
-    Reaction { channel: String, message: String, emoji: crate::model::Emoji, user: String, add: bool },
-    Typing { channel: String, user: String, name: Option<String> },
+    SendFailed {
+        nonce: String,
+        error: String,
+    },
+    Sent {
+        nonce: String,
+        message: Message,
+    },
+    MessageUpdate {
+        channel: String,
+        id: String,
+        content: Option<String>,
+        edited: Option<String>,
+    },
+    MessageDelete {
+        channel: String,
+        id: String,
+    },
+    Reaction {
+        channel: String,
+        message: String,
+        emoji: crate::model::Emoji,
+        user: String,
+        add: bool,
+    },
+    Typing {
+        channel: String,
+        user: String,
+        name: Option<String>,
+    },
+    RelationshipAdd(Relationship),
+    RelationshipUpdate(Relationship),
+    RelationshipRemove(String),
     Online(bool),
     /// Raw bytes of an image, or None when it could not be fetched.
-    Image { url: String, bytes: Option<Arc<[u8]>> },
+    Image {
+        url: String,
+        bytes: Option<Arc<[u8]>>,
+    },
     Error(String),
     /// config.toml changed on disk.
     ConfigChanged,
@@ -177,7 +341,8 @@ pub fn start(wake: Waker, api_base: String, gateway_url: String) -> Handle {
                             tokio::spawn(login(a, gateway_url.clone(), out.clone(), gw_rx));
                         }
                         Cmd::PasswordLogin { email, password } => {
-                            let (a, out, back) = (Api::new(api_base.clone(), ""), out.clone(), self_tx.clone());
+                            let (a, out, back) =
+                                (Api::new(api_base.clone(), ""), out.clone(), self_tx.clone());
                             tokio::spawn(async move {
                                 match a.password_login(email.trim(), &password).await {
                                     Ok(LoginStep::Token(t)) => {
@@ -191,7 +356,8 @@ pub fn start(wake: Waker, api_base: String, gateway_url: String) -> Handle {
                             });
                         }
                         Cmd::Mfa { kind, ticket, code } => {
-                            let (a, out, back) = (Api::new(api_base.clone(), ""), out.clone(), self_tx.clone());
+                            let (a, out, back) =
+                                (Api::new(api_base.clone(), ""), out.clone(), self_tx.clone());
                             tokio::spawn(async move {
                                 match a.mfa_login(&kind, &ticket, code.trim()).await {
                                     Ok(t) => {
@@ -224,29 +390,53 @@ pub fn start(wake: Waker, api_base: String, gateway_url: String) -> Handle {
             });
         })
         .expect("spawn worker thread");
-    Handle { cmds: cmd_tx, events: ev_rx }
+    Handle {
+        cmds: cmd_tx,
+        events: ev_rx,
+    }
 }
 
 fn report(out: &Out, e: ApiError) {
     out.send(Event::Error(e.to_string()));
 }
 
-async fn login(api: Api, gateway_url: String, out: Out, gw_cmds: tokio::sync::mpsc::UnboundedReceiver<GwCmd>) {
+async fn login(
+    api: Api,
+    gateway_url: String,
+    out: Out,
+    gw_cmds: tokio::sync::mpsc::UnboundedReceiver<GwCmd>,
+) {
     let user = match api.me().await {
         Ok(u) => u,
-        Err(ApiError::Unauthorized) => return out.send(Event::LoginFailed("Discord rejected that token.".into())),
+        Err(ApiError::Unauthorized) => {
+            return out.send(Event::LoginFailed("Discord rejected that token.".into()));
+        }
         Err(e) => return out.send(Event::LoginFailed(e.to_string())),
     };
-    out.send(Event::LoggedIn { user, token: api.token().to_owned() });
+    out.send(Event::LoggedIn {
+        user,
+        token: api.token().to_owned(),
+    });
 
     let (gw_tx, mut gw_rx) = unbounded_channel();
-    tokio::spawn(gateway::run(api.token().to_owned(), gateway_url, gw_tx, gw_cmds));
+    tokio::spawn(gateway::run(
+        api.token().to_owned(),
+        gateway_url,
+        gw_tx,
+        gw_cmds,
+    ));
     let fwd = out.clone();
     tokio::spawn(async move {
         while let Some(ev) = gw_rx.recv().await {
             match ev {
                 GatewayEvent::Connected => fwd.send(Event::Online(true)),
-                GatewayEvent::Ready { private_channels, read_states } => fwd.send(Event::Ready { private_channels, read_states }),
+                GatewayEvent::Ready {
+                    private_channels,
+                    read_states,
+                } => fwd.send(Event::Ready {
+                    private_channels,
+                    read_states,
+                }),
                 GatewayEvent::Disconnected(why) => {
                     if std::env::var_os("RUNECORD_DEBUG").is_some() {
                         eprintln!("gateway disconnected: {why}");
@@ -254,11 +444,46 @@ async fn login(api: Api, gateway_url: String, out: Out, gw_cmds: tokio::sync::mp
                     fwd.send(Event::Online(false))
                 }
                 GatewayEvent::MessageCreate(m) => fwd.send(Event::Message(*m)),
-                GatewayEvent::MessageUpdate { channel, id, content, edited } => fwd.send(Event::MessageUpdate { channel, id, content, edited }),
-                GatewayEvent::MessageDelete { channel, id } => fwd.send(Event::MessageDelete { channel, id }),
-                GatewayEvent::Typing { channel, user, name } => fwd.send(Event::Typing { channel, user, name }),
-                GatewayEvent::Reaction { channel, message, emoji, user, add } => fwd.send(Event::Reaction { channel, message, emoji, user, add }),
+                GatewayEvent::MessageUpdate {
+                    channel,
+                    id,
+                    content,
+                    edited,
+                } => fwd.send(Event::MessageUpdate {
+                    channel,
+                    id,
+                    content,
+                    edited,
+                }),
+                GatewayEvent::MessageDelete { channel, id } => {
+                    fwd.send(Event::MessageDelete { channel, id })
+                }
+                GatewayEvent::Typing {
+                    channel,
+                    user,
+                    name,
+                } => fwd.send(Event::Typing {
+                    channel,
+                    user,
+                    name,
+                }),
+                GatewayEvent::Reaction {
+                    channel,
+                    message,
+                    emoji,
+                    user,
+                    add,
+                } => fwd.send(Event::Reaction {
+                    channel,
+                    message,
+                    emoji,
+                    user,
+                    add,
+                }),
                 GatewayEvent::Members { guild, items } => fwd.send(Event::Members { guild, items }),
+                GatewayEvent::RelationshipAdd(r) => fwd.send(Event::RelationshipAdd(r)),
+                GatewayEvent::RelationshipUpdate(r) => fwd.send(Event::RelationshipUpdate(r)),
+                GatewayEvent::RelationshipRemove(id) => fwd.send(Event::RelationshipRemove(id)),
                 GatewayEvent::AuthFailed => fwd.send(Event::LoggedOut),
             }
         }
@@ -271,20 +496,52 @@ async fn login(api: Api, gateway_url: String, out: Out, gw_cmds: tokio::sync::mp
     match api.dm_channels().await {
         Ok(c) => {
             let by_kind = |k: u8| c.iter().filter(|x| x.kind == k).count();
-            eprintln!("dm channels: {} total, {} one-to-one, {} group, {} without recipients", c.len(), by_kind(1), by_kind(3), c.iter().filter(|x| x.recipients.is_empty()).count());
+            eprintln!(
+                "dm channels: {} total, {} one-to-one, {} group, {} without recipients",
+                c.len(),
+                by_kind(1),
+                by_kind(3),
+                c.iter().filter(|x| x.recipients.is_empty()).count()
+            );
             out.send(Event::Dms(c))
         }
         Err(e) => report(&out, e),
+    }
+    match api.relationships().await {
+        Ok(r) => out.send(Event::Friends(r)),
+        Err(e) => out.send(Event::FriendsFailed(e.to_string())),
     }
 }
 
 async fn handle(api: Api, cmd: Cmd, out: Out) {
     match cmd {
-        Cmd::Login(_) | Cmd::Members { .. } | Cmd::PasswordLogin { .. } | Cmd::Mfa { .. } | Cmd::SendSms { .. } => {}
+        Cmd::Login(_)
+        | Cmd::Members { .. }
+        | Cmd::PasswordLogin { .. }
+        | Cmd::Mfa { .. }
+        | Cmd::SendSms { .. } => {}
         Cmd::FetchGuildEmojis { guild } => {
             let result = api.guild_emojis(&guild).await.map_err(|e| e.to_string());
             out.send(Event::GuildEmojis { guild, result });
         }
+        Cmd::LoadFriends => match api.relationships().await {
+            Ok(r) => out.send(Event::Friends(r)),
+            Err(e) => out.send(Event::FriendsFailed(e.to_string())),
+        },
+        Cmd::Profile { user_id } => match api.profile(&user_id).await {
+            Ok(user) => out.send(Event::Profile { user_id, user }),
+            Err(e) => out.send(Event::ProfileFailed {
+                user_id,
+                error: e.to_string(),
+            }),
+        },
+        Cmd::CreateDm { user_id } => match api.create_dm(&user_id).await {
+            Ok(channel) => out.send(Event::DmCreated { user_id, channel }),
+            Err(e) => out.send(Event::DmFailed {
+                user_id,
+                error: e.to_string(),
+            }),
+        },
         Cmd::OpenGuild(guild) => match api.guild_channels(&guild).await {
             Ok(channels) => out.send(Event::GuildChannels { guild, channels }),
             Err(e) => report(&out, e),
@@ -295,38 +552,98 @@ async fn handle(api: Api, cmd: Cmd, out: Out) {
         },
         Cmd::Ack { channel, message } => match api.ack_message(&channel, &message).await {
             Ok(()) => out.send(Event::Acked { channel, message }),
-            Err(e) => out.send(Event::AckFailed { channel, message, error: e.to_string() }),
+            Err(e) => out.send(Event::AckFailed {
+                channel,
+                message,
+                error: e.to_string(),
+            }),
         },
-        Cmd::LoadOlder { channel, before } => match api.messages_before(&channel, &before, OLDER_PAGE).await {
-            Ok(messages) => {
-                let done = (messages.len() as u32) < OLDER_PAGE;
-                out.send(Event::Older { channel, messages, done })
+        Cmd::LoadOlder { channel, before } => {
+            match api.messages_before(&channel, &before, OLDER_PAGE).await {
+                Ok(messages) => {
+                    let done = (messages.len() as u32) < OLDER_PAGE;
+                    out.send(Event::Older {
+                        channel,
+                        messages,
+                        done,
+                    })
+                }
+                Err(e) => report(&out, e),
             }
-            Err(e) => report(&out, e),
-        },
-        Cmd::InspectFiles { files, max_file_bytes } => {
+        }
+        Cmd::InspectFiles {
+            files,
+            max_file_bytes,
+        } => {
             let inspected = tokio::task::spawn_blocking(move || {
-                files.into_iter().map(|file| inspect_file(file, max_file_bytes)).collect()
-            }).await;
+                files
+                    .into_iter()
+                    .map(|file| inspect_file(file, max_file_bytes))
+                    .collect()
+            })
+            .await;
             match inspected {
                 Ok(files) => out.send(Event::FilesInspected(files)),
                 Err(e) => out.send(Event::Error(format!("Could not inspect attachments: {e}"))),
             }
         }
-        Cmd::Search { guild, query, request } => match api.search_messages(&guild, &query).await {
-            Ok(results) => out.send(Event::SearchResults { guild, request, messages: results.into_messages() }),
-            Err(e) => out.send(Event::SearchFailed { guild, request, error: e.to_string() }),
+        Cmd::Search {
+            guild,
+            query,
+            request,
+        } => match api.search_messages(&guild, &query).await {
+            Ok(results) => out.send(Event::SearchResults {
+                guild,
+                request,
+                messages: results.into_messages(),
+            }),
+            Err(e) => out.send(Event::SearchFailed {
+                guild,
+                request,
+                error: e.to_string(),
+            }),
         },
         Cmd::Pins { channel, request } => match api.pins(&channel).await {
-            Ok(messages) => out.send(Event::Pins { channel, request, messages }),
-            Err(e) => out.send(Event::PinsFailed { channel, request, error: e.to_string() }),
+            Ok(messages) => out.send(Event::Pins {
+                channel,
+                request,
+                messages,
+            }),
+            Err(e) => out.send(Event::PinsFailed {
+                channel,
+                request,
+                error: e.to_string(),
+            }),
         },
-        Cmd::OpenAround { channel, message, request } => match api.messages_around(&channel, &message, 50).await {
-            Ok(messages) => out.send(Event::Around { channel, message, request, messages }),
-            Err(e) => out.send(Event::AroundFailed { channel, message, request, error: e.to_string() }),
+        Cmd::OpenAround {
+            channel,
+            message,
+            request,
+        } => match api.messages_around(&channel, &message, 50).await {
+            Ok(messages) => out.send(Event::Around {
+                channel,
+                message,
+                request,
+                messages,
+            }),
+            Err(e) => out.send(Event::AroundFailed {
+                channel,
+                message,
+                request,
+                error: e.to_string(),
+            }),
         },
-        Cmd::EditMessage { channel, id, content } => match api.edit_message(&channel, &id, &content).await {
-            Ok(m) => out.send(Event::MessageUpdate { channel, id, content: Some(m.content), edited: m.edited_timestamp }),
+        Cmd::EditMessage {
+            channel,
+            id,
+            content,
+        } => match api.edit_message(&channel, &id, &content).await {
+            Ok(m) => out.send(Event::MessageUpdate {
+                channel,
+                id,
+                content: Some(m.content),
+                edited: m.edited_timestamp,
+            }),
             Err(e) => out.send(Event::Error(format!("Edit failed: {e}"))),
         },
         Cmd::DeleteMessage { channel, id } => match api.delete_message(&channel, &id).await {
@@ -336,34 +653,74 @@ async fn handle(api: Api, cmd: Cmd, out: Out) {
         Cmd::Typing { channel } => {
             let _ = api.typing(&channel).await;
         }
-        Cmd::React { channel, message, emoji_key, add } => {
+        Cmd::React {
+            channel,
+            message,
+            emoji_key,
+            add,
+        } => {
             if let Err(e) = api.set_reaction(&channel, &message, &emoji_key, add).await {
                 out.send(Event::Error(format!("Reaction failed: {e}")))
             }
         }
         Cmd::FetchImage { url } => {
-            let bytes = if is_cdn(&url) { fetch_bytes(&url).await } else { None };
+            let bytes = if is_cdn(&url) {
+                fetch_bytes(&url).await
+            } else {
+                None
+            };
             out.send(Event::Image { url, bytes })
         }
-        Cmd::Send { channel, content, nonce, reply_to, files, max_file_bytes, max_total_bytes } => {
+        Cmd::Send {
+            channel,
+            content,
+            nonce,
+            reply_to,
+            files,
+            max_file_bytes,
+            max_total_bytes,
+        } => {
             let result = if files.is_empty() {
-                api.send_message(&channel, &content, &nonce, reply_to.as_deref()).await
+                api.send_message(&channel, &content, &nonce, reply_to.as_deref())
+                    .await
             } else {
                 match read_upload_files(files, max_file_bytes, max_total_bytes).await {
-                    Ok(parts) => api.upload_message(&channel, &content, &nonce, reply_to.as_deref(), parts, UploadLimits { per_file_bytes: max_file_bytes, total_bytes: max_total_bytes }).await,
+                    Ok(parts) => {
+                        api.upload_message(
+                            &channel,
+                            &content,
+                            &nonce,
+                            reply_to.as_deref(),
+                            parts,
+                            UploadLimits {
+                                per_file_bytes: max_file_bytes,
+                                total_bytes: max_total_bytes,
+                            },
+                        )
+                        .await
+                    }
                     Err(e) => Err(e),
                 }
             };
             match result {
                 Ok(message) => out.send(Event::Sent { nonce, message }),
-                Err(e) => out.send(Event::SendFailed { nonce, error: e.to_string() }),
+                Err(e) => out.send(Event::SendFailed {
+                    nonce,
+                    error: e.to_string(),
+                }),
             }
         }
     }
 }
 
 fn content_type_for(path: &std::path::Path) -> &'static str {
-    match path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase().as_str() {
+    match path
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase()
+        .as_str()
+    {
         "png" => "image/png",
         "jpg" | "jpeg" => "image/jpeg",
         "gif" => "image/gif",
@@ -382,9 +739,21 @@ fn content_type_for(path: &std::path::Path) -> &'static str {
 
 fn inspect_file(file: FileRequest, max_file_bytes: u64) -> InspectedFile {
     use std::io::Read;
-    let name = file.path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "file".into());
+    let name = file
+        .path
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "file".into());
     let content_type = content_type_for(&file.path).to_owned();
-    let mut info = InspectedFile { id: file.id, path: file.path, name, size: None, content_type, preview: None, error: None };
+    let mut info = InspectedFile {
+        id: file.id,
+        path: file.path,
+        name,
+        size: None,
+        content_type,
+        preview: None,
+        error: None,
+    };
     let metadata = match std::fs::metadata(&info.path) {
         Ok(meta) => meta,
         Err(e) => {
@@ -394,55 +763,104 @@ fn inspect_file(file: FileRequest, max_file_bytes: u64) -> InspectedFile {
     };
     info.size = Some(metadata.len());
     if metadata.len() > max_file_bytes {
-        info.error = Some(format!("File is larger than the {} MiB per-file client limit.", max_file_bytes.div_ceil(1024 * 1024)));
+        info.error = Some(format!(
+            "File is larger than the {} MiB per-file client limit.",
+            max_file_bytes.div_ceil(1024 * 1024)
+        ));
         return info;
     }
     if info.content_type.starts_with("image/") {
         match std::fs::File::open(&info.path).and_then(|file| {
             let mut bytes = Vec::new();
-            file.take(max_file_bytes.saturating_add(1)).read_to_end(&mut bytes)?;
+            file.take(max_file_bytes.saturating_add(1))
+                .read_to_end(&mut bytes)?;
             Ok(bytes)
         }) {
             Ok(bytes) if bytes.len() as u64 <= max_file_bytes => info.preview = Some(bytes.into()),
-            Ok(_) => info.error = Some(format!("File is larger than the {} MiB per-file client limit.", max_file_bytes.div_ceil(1024 * 1024))),
+            Ok(_) => {
+                info.error = Some(format!(
+                    "File is larger than the {} MiB per-file client limit.",
+                    max_file_bytes.div_ceil(1024 * 1024)
+                ))
+            }
             Err(e) => info.error = Some(format!("Could not read image preview: {e}")),
         }
     }
     info
 }
 
-async fn read_upload_files(files: Vec<UploadFile>, max_file_bytes: u64, max_total_bytes: u64) -> Result<Vec<crate::api::UploadPart>, ApiError> {
+async fn read_upload_files(
+    files: Vec<UploadFile>,
+    max_file_bytes: u64,
+    max_total_bytes: u64,
+) -> Result<Vec<crate::api::UploadPart>, ApiError> {
     tokio::task::spawn_blocking(move || {
         use std::io::Read;
         let mut total = 0u64;
         let mut parts = Vec::with_capacity(files.len());
         for file in files {
-            let metadata = std::fs::metadata(&file.path).map_err(|e| ApiError::UploadLimit(format!("{} could not be read: {e}", file.filename)))?;
+            let metadata = std::fs::metadata(&file.path).map_err(|e| {
+                ApiError::UploadLimit(format!("{} could not be read: {e}", file.filename))
+            })?;
             if metadata.len() > max_file_bytes {
-                return Err(ApiError::UploadLimit(format!("{} is larger than the {} MiB per-file limit.", file.filename, max_file_bytes.div_ceil(1024 * 1024))));
+                return Err(ApiError::UploadLimit(format!(
+                    "{} is larger than the {} MiB per-file limit.",
+                    file.filename,
+                    max_file_bytes.div_ceil(1024 * 1024)
+                )));
             }
-            total = total.checked_add(metadata.len()).ok_or_else(|| ApiError::UploadLimit("Combined attachment size overflowed.".into()))?;
+            total = total.checked_add(metadata.len()).ok_or_else(|| {
+                ApiError::UploadLimit("Combined attachment size overflowed.".into())
+            })?;
             if total > max_total_bytes {
-                return Err(ApiError::UploadLimit(format!("Attachments exceed the {} MiB combined limit.", max_total_bytes.div_ceil(1024 * 1024))));
+                return Err(ApiError::UploadLimit(format!(
+                    "Attachments exceed the {} MiB combined limit.",
+                    max_total_bytes.div_ceil(1024 * 1024)
+                )));
             }
             let mut bytes = Vec::new();
-            std::fs::File::open(&file.path).map_err(|e| ApiError::UploadLimit(format!("{} could not be opened: {e}", file.filename)))?
-                .take(max_file_bytes.saturating_add(1)).read_to_end(&mut bytes)
-                .map_err(|e| ApiError::UploadLimit(format!("{} could not be read: {e}", file.filename)))?;
+            std::fs::File::open(&file.path)
+                .map_err(|e| {
+                    ApiError::UploadLimit(format!("{} could not be opened: {e}", file.filename))
+                })?
+                .take(max_file_bytes.saturating_add(1))
+                .read_to_end(&mut bytes)
+                .map_err(|e| {
+                    ApiError::UploadLimit(format!("{} could not be read: {e}", file.filename))
+                })?;
             if bytes.len() as u64 > max_file_bytes {
-                return Err(ApiError::UploadLimit(format!("{} grew beyond the {} MiB per-file limit.", file.filename, max_file_bytes.div_ceil(1024 * 1024))));
+                return Err(ApiError::UploadLimit(format!(
+                    "{} grew beyond the {} MiB per-file limit.",
+                    file.filename,
+                    max_file_bytes.div_ceil(1024 * 1024)
+                )));
             }
-            parts.push(crate::api::UploadPart { filename: file.filename, content_type: file.content_type, bytes });
+            parts.push(crate::api::UploadPart {
+                filename: file.filename,
+                content_type: file.content_type,
+                bytes,
+            });
         }
         Ok(parts)
-    }).await.map_err(|e| ApiError::Net(format!("file reader failed: {e}")))?
+    })
+    .await
+    .map_err(|e| ApiError::Net(format!("file reader failed: {e}")))?
 }
 
 /// Only Discord's own CDN hosts are fetched, over https.
 pub fn is_cdn(url: &str) -> bool {
-    let Some(rest) = url.strip_prefix("https://") else { return false };
+    let Some(rest) = url.strip_prefix("https://") else {
+        return false;
+    };
     let host = rest.split(['/', '?', '#']).next().unwrap_or("");
-    !host.contains(['@', ':']) && matches!(host, "cdn.discordapp.com" | "media.discordapp.net" | "images-ext-1.discordapp.net" | "images-ext-2.discordapp.net")
+    !host.contains(['@', ':'])
+        && matches!(
+            host,
+            "cdn.discordapp.com"
+                | "media.discordapp.net"
+                | "images-ext-1.discordapp.net"
+                | "images-ext-2.discordapp.net"
+        )
 }
 
 const MAX_IMAGE_BYTES: usize = 12 * 1024 * 1024;
@@ -451,7 +869,11 @@ const MAX_IMAGE_BYTES: usize = 12 * 1024 * 1024;
 pub async fn fetch_bytes(url: &str) -> Option<Arc<[u8]>> {
     static HTTP: std::sync::OnceLock<reqwest::Client> = std::sync::OnceLock::new();
     let http = HTTP.get_or_init(|| {
-        reqwest::Client::builder().timeout(std::time::Duration::from_secs(20)).redirect(reqwest::redirect::Policy::none()).build().expect("http client")
+        reqwest::Client::builder()
+            .timeout(std::time::Duration::from_secs(20))
+            .redirect(reqwest::redirect::Policy::none())
+            .build()
+            .expect("http client")
     });
     let host_path = url.split('?').next().unwrap_or("");
     let resp = match http.get(url).send().await {
@@ -466,7 +888,10 @@ pub async fn fetch_bytes(url: &str) -> Option<Arc<[u8]>> {
         return None;
     }
     let mut resp = resp;
-    if resp.content_length().is_some_and(|n| n as usize > MAX_IMAGE_BYTES) {
+    if resp
+        .content_length()
+        .is_some_and(|n| n as usize > MAX_IMAGE_BYTES)
+    {
         return None;
     }
     let mut buf = Vec::new();

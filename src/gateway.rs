@@ -1,9 +1,9 @@
 //! Gateway connection: hello, heartbeat, identify/resume, dispatch, reconnect with backoff.
 
-use crate::model::{Channel, MemberItem, Message, ReadState, apply_member_ops};
-use std::collections::HashMap;
+use crate::model::{Channel, MemberItem, Message, ReadState, Relationship, apply_member_ops};
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{Value, json};
+use std::collections::HashMap;
 use std::time::Duration;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
 use tokio_tungstenite::tungstenite::Message as Ws;
@@ -18,7 +18,10 @@ pub struct Inflater {
 
 impl Inflater {
     pub fn new() -> Self {
-        Self { d: flate2::Decompress::new(true), buf: Vec::new() }
+        Self {
+            d: flate2::Decompress::new(true),
+            buf: Vec::new(),
+        }
     }
 
     /// Feeds one binary frame. Returns the full message once its marker arrives.
@@ -47,7 +50,9 @@ impl Inflater {
                 break;
             }
         }
-        String::from_utf8(out).map(Some).map_err(|e| format!("utf8: {e}"))
+        String::from_utf8(out)
+            .map(Some)
+            .map_err(|e| format!("utf8: {e}"))
     }
 }
 
@@ -57,14 +62,41 @@ pub const DEFAULT_URL: &str = "wss://gateway.discord.gg/?v=9&encoding=json&compr
 pub enum GatewayEvent {
     Connected,
     Disconnected(String),
-    Ready { private_channels: Vec<Channel>, read_states: Vec<ReadState> },
+    Ready {
+        private_channels: Vec<Channel>,
+        read_states: Vec<ReadState>,
+    },
     MessageCreate(Box<Message>),
     /// Partial update: only the fields Discord sent are Some.
-    MessageUpdate { channel: String, id: String, content: Option<String>, edited: Option<String> },
-    MessageDelete { channel: String, id: String },
-    Reaction { channel: String, message: String, emoji: crate::model::Emoji, user: String, add: bool },
-    Typing { channel: String, user: String, name: Option<String> },
-    Members { guild: String, items: Vec<MemberItem> },
+    MessageUpdate {
+        channel: String,
+        id: String,
+        content: Option<String>,
+        edited: Option<String>,
+    },
+    MessageDelete {
+        channel: String,
+        id: String,
+    },
+    Reaction {
+        channel: String,
+        message: String,
+        emoji: crate::model::Emoji,
+        user: String,
+        add: bool,
+    },
+    Typing {
+        channel: String,
+        user: String,
+        name: Option<String>,
+    },
+    Members {
+        guild: String,
+        items: Vec<MemberItem>,
+    },
+    RelationshipAdd(Relationship),
+    RelationshipUpdate(Relationship),
+    RelationshipRemove(String),
     /// The token was rejected (close 4004).
     AuthFailed,
 }
@@ -92,13 +124,43 @@ fn subscribe_payload(guild: &str, channel: &str) -> Value {
 
 /// READY fields vary between client/API versions; keep valid entries and ignore partial ones.
 fn parse_ready(data: &Value) -> (Vec<Channel>, Vec<ReadState>) {
-    let private_channels = data["private_channels"].as_array().into_iter().flatten()
+    let private_channels = data["private_channels"]
+        .as_array()
+        .into_iter()
+        .flatten()
         .filter_map(|v| serde_json::from_value::<Channel>(v.clone()).ok())
-        .filter(|c| !c.id.is_empty()).collect();
-    let read_states = data["read_state"]["entries"].as_array().into_iter().flatten()
+        .filter(|c| !c.id.is_empty())
+        .collect();
+    let read_states = data["read_state"]["entries"]
+        .as_array()
+        .into_iter()
+        .flatten()
         .filter_map(|v| serde_json::from_value::<ReadState>(v.clone()).ok())
-        .filter(|r| !r.channel_id.is_empty()).collect();
+        .filter(|r| !r.channel_id.is_empty())
+        .collect();
     (private_channels, read_states)
+}
+
+fn relationship_event(kind: &str, data: &Value) -> Option<GatewayEvent> {
+    match kind {
+        "RELATIONSHIP_ADD" | "RELATIONSHIP_UPDATE" => {
+            data["id"].as_str().filter(|id| !id.is_empty())?;
+            data["type"]
+                .as_u64()
+                .filter(|kind| *kind <= u8::MAX as u64)?;
+            let relationship: Relationship = serde_json::from_value(data.clone()).ok()?;
+            if kind == "RELATIONSHIP_ADD" {
+                Some(GatewayEvent::RelationshipAdd(relationship))
+            } else {
+                Some(GatewayEvent::RelationshipUpdate(relationship))
+            }
+        }
+        "RELATIONSHIP_REMOVE" => data["id"]
+            .as_str()
+            .filter(|id| !id.is_empty())
+            .map(|id| GatewayEvent::RelationshipRemove(id.to_owned())),
+        _ => None,
+    }
 }
 
 /// Resume state kept across reconnects.
@@ -132,7 +194,18 @@ pub async fn run(
     loop {
         let target = session.resume_url.clone().unwrap_or_else(|| url.clone());
         let first = std::mem::replace(&mut first_connect, false);
-        match connect_once(&token, &target, first, &mut session, &events, &mut backoff, &mut cmds, &mut wanted).await {
+        match connect_once(
+            &token,
+            &target,
+            first,
+            &mut session,
+            &events,
+            &mut backoff,
+            &mut cmds,
+            &mut wanted,
+        )
+        .await
+        {
             Exit::AuthFailed => {
                 let _ = events.send(GatewayEvent::AuthFailed);
                 return;
@@ -316,6 +389,11 @@ async fn connect_once(
                                 let _ = events.send(GatewayEvent::Members { guild: guild.to_owned(), items: list.clone() });
                             }
                         }
+                        Some(kind @ ("RELATIONSHIP_ADD" | "RELATIONSHIP_UPDATE" | "RELATIONSHIP_REMOVE")) => {
+                            if let Some(ev) = relationship_event(kind, &v["d"]) {
+                                let _ = events.send(ev);
+                            }
+                        }
                         Some("MESSAGE_UPDATE") => {
                             let d = &v["d"];
                             if let (Some(channel), Some(id)) = (d["channel_id"].as_str(), d["id"].as_str()) {
@@ -379,14 +457,18 @@ mod tests {
 
     fn frame(c: &mut Compress, s: &str) -> Vec<u8> {
         let mut out = Vec::with_capacity(s.len() * 2 + 256);
-        c.compress_vec(s.as_bytes(), &mut out, FlushCompress::Sync).unwrap();
+        c.compress_vec(s.as_bytes(), &mut out, FlushCompress::Sync)
+            .unwrap();
         out
     }
 
     #[test]
     fn inflates_a_shared_stream_across_split_frames() {
         let mut c = Compress::new(Compression::default(), true);
-        let (a, b) = (r#"{"op":10,"d":{"heartbeat_interval":41250}}"#, r#"{"op":0,"t":"READY","s":1,"d":{"x":"héllo"}}"#);
+        let (a, b) = (
+            r#"{"op":10,"d":{"heartbeat_interval":41250}}"#,
+            r#"{"op":0,"t":"READY","s":1,"d":{"x":"héllo"}}"#,
+        );
         let (fa, fb) = (frame(&mut c, a), frame(&mut c, b));
         let mut inf = Inflater::new();
         assert_eq!(inf.push(&fa).unwrap().as_deref(), Some(a));
@@ -401,7 +483,8 @@ mod tests {
         let mut c = Compress::new(Compression::default(), true);
         let big = format!(r#"{{"op":0,"d":"{}"}}"#, "héllo wörld ✓ ".repeat(40_000));
         let mut out = Vec::with_capacity(big.len());
-        c.compress_vec(big.as_bytes(), &mut out, FlushCompress::Sync).unwrap();
+        c.compress_vec(big.as_bytes(), &mut out, FlushCompress::Sync)
+            .unwrap();
         let mut inf = Inflater::new();
         assert_eq!(inf.push(&out).unwrap().as_deref(), Some(big.as_str()));
     }
@@ -430,9 +513,43 @@ mod tests {
         assert_eq!(channels.len(), 2);
         assert_eq!(channels[0].last_message_id.as_deref(), Some("105"));
         assert_eq!(reads.len(), 3);
-        assert_eq!((reads[0].channel_id.as_str(), reads[0].marker()), ("20", Some("100")));
-        assert_eq!((reads[1].channel_id.as_str(), reads[1].marker(), reads[1].mention_count), ("21", Some("99"), Some(1)));
+        assert_eq!(
+            (reads[0].channel_id.as_str(), reads[0].marker()),
+            ("20", Some("100"))
+        );
+        assert_eq!(
+            (
+                reads[1].channel_id.as_str(),
+                reads[1].marker(),
+                reads[1].mention_count
+            ),
+            ("21", Some("99"), Some(1))
+        );
         let (channels, reads) = parse_ready(&json!({}));
         assert!(channels.is_empty() && reads.is_empty());
+    }
+
+    #[test]
+    fn relationship_dispatches_decode_and_ignore_malformed_data() {
+        let add = relationship_event(
+            "RELATIONSHIP_ADD",
+            &json!({"id":"2","type":1,"user":{"id":"2","username":"bob"}}),
+        );
+        assert!(
+            matches!(add, Some(GatewayEvent::RelationshipAdd(r)) if r.friend_id() == "2" && r.kind == 1)
+        );
+        let update = relationship_event(
+            "RELATIONSHIP_UPDATE",
+            &json!({"id":"2","type":2,"user":{"id":"2","username":"bob"}}),
+        );
+        assert!(matches!(update, Some(GatewayEvent::RelationshipUpdate(r)) if r.kind == 2));
+        assert_eq!(
+            relationship_event("RELATIONSHIP_REMOVE", &json!({"id":"2"})),
+            Some(GatewayEvent::RelationshipRemove("2".into()))
+        );
+        assert!(relationship_event("RELATIONSHIP_REMOVE", &json!({"id":null})).is_none());
+        assert!(relationship_event("RELATIONSHIP_ADD", &json!({"id":2,"type":"friend"})).is_none());
+        assert!(relationship_event("RELATIONSHIP_UPDATE", &json!({"id":"2"})).is_none());
+        assert!(relationship_event("MESSAGE_CREATE", &json!({})).is_none());
     }
 }

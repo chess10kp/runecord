@@ -1,6 +1,8 @@
 //! REST client. The base URL is injectable so tests can point it at a local mock.
 
-use crate::model::{Channel, Emoji, Guild, Message, SearchResponse, User};
+use crate::model::{
+    Channel, Emoji, Guild, Message, Relationship, SearchResponse, User, percent_encode,
+};
 use serde::de::DeserializeOwned;
 use std::sync::Arc;
 use std::time::Duration;
@@ -35,7 +37,10 @@ impl std::fmt::Display for ApiError {
             Self::Http(code, body) => write!(f, "HTTP {code}: {body}"),
             Self::Net(e) => write!(f, "network error: {e}"),
             Self::UploadLimit(e) => write!(f, "{e}"),
-            Self::Captcha => write!(f, "Discord wants a captcha. Log in elsewhere and paste a token instead"),
+            Self::Captcha => write!(
+                f,
+                "Discord wants a captcha. Log in elsewhere and paste a token instead"
+            ),
         }
     }
 }
@@ -57,18 +62,26 @@ pub struct UploadLimits {
 #[derive(Debug, PartialEq)]
 pub enum LoginStep {
     Token(String),
-    Mfa { ticket: String, totp: bool, sms: bool },
+    Mfa {
+        ticket: String,
+        totp: bool,
+        sms: bool,
+    },
 }
 
 /// Pulls a human message out of a Discord error body.
 fn error_message(body: &str) -> String {
     let v: serde_json::Value = serde_json::from_str(body).unwrap_or_default();
     if let Some(m) = v["errors"].as_object().and_then(|o| {
-        o.values().find_map(|f| f["_errors"][0]["message"].as_str().map(str::to_owned))
+        o.values()
+            .find_map(|f| f["_errors"][0]["message"].as_str().map(str::to_owned))
     }) {
         return m;
     }
-    v["message"].as_str().map(str::to_owned).unwrap_or_else(|| "Login failed.".into())
+    v["message"]
+        .as_str()
+        .map(str::to_owned)
+        .unwrap_or_else(|| "Login failed.".into())
 }
 
 impl Api {
@@ -90,7 +103,12 @@ impl Api {
             .timeout(Duration::from_secs(30))
             .build()
             .expect("static reqwest config");
-        Self { http, base: base.into(), token: token.into(), ack_token: Arc::new(Mutex::new(None)) }
+        Self {
+            http,
+            base: base.into(),
+            token: token.into(),
+            ack_token: Arc::new(Mutex::new(None)),
+        }
     }
 
     pub fn token(&self) -> &str {
@@ -106,7 +124,10 @@ impl Api {
                 .await
                 .map_err(|e| ApiError::Net(e.to_string()))?;
             let status = resp.status().as_u16();
-            let body = resp.text().await.map_err(|e| ApiError::Net(e.to_string()))?;
+            let body = resp
+                .text()
+                .await
+                .map_err(|e| ApiError::Net(e.to_string()))?;
             match status {
                 200..=299 => return Ok(body),
                 401 => return Err(ApiError::Unauthorized),
@@ -130,12 +151,35 @@ impl Api {
         serde_json::from_str(&body).map_err(|e| ApiError::Net(format!("decode {path}: {e}")))
     }
 
-    /// POST without credentials (the login endpoints). Returns the status and body.
-    async fn post_anon(&self, path: &str, payload: &serde_json::Value) -> Result<(u16, String), ApiError> {
+    async fn post<T: DeserializeOwned>(
+        &self,
+        path: &str,
+        payload: &serde_json::Value,
+    ) -> Result<T, ApiError> {
         let url = format!("{}{}", self.base, path);
-        let resp = self.http.post(&url).json(payload).send().await.map_err(|e| ApiError::Net(e.to_string()))?;
+        let body = self.send(|| self.http.post(&url).json(payload)).await?;
+        serde_json::from_str(&body).map_err(|e| ApiError::Net(format!("decode {path}: {e}")))
+    }
+
+    /// POST without credentials (the login endpoints). Returns the status and body.
+    async fn post_anon(
+        &self,
+        path: &str,
+        payload: &serde_json::Value,
+    ) -> Result<(u16, String), ApiError> {
+        let url = format!("{}{}", self.base, path);
+        let resp = self
+            .http
+            .post(&url)
+            .json(payload)
+            .send()
+            .await
+            .map_err(|e| ApiError::Net(e.to_string()))?;
         let status = resp.status().as_u16();
-        let body = resp.text().await.map_err(|e| ApiError::Net(e.to_string()))?;
+        let body = resp
+            .text()
+            .await
+            .map_err(|e| ApiError::Net(e.to_string()))?;
         Ok((status, body))
     }
 
@@ -166,11 +210,18 @@ impl Api {
     }
 
     /// `kind` is "totp" or "sms".
-    pub async fn mfa_login(&self, kind: &str, ticket: &str, code: &str) -> Result<String, ApiError> {
+    pub async fn mfa_login(
+        &self,
+        kind: &str,
+        ticket: &str,
+        code: &str,
+    ) -> Result<String, ApiError> {
         let payload = serde_json::json!({
             "code": code, "ticket": ticket, "login_source": null, "gift_code_sku_id": null,
         });
-        let (status, body) = self.post_anon(&format!("/auth/mfa/{kind}"), &payload).await?;
+        let (status, body) = self
+            .post_anon(&format!("/auth/mfa/{kind}"), &payload)
+            .await?;
         match status {
             200..=299 => Self::token_from(&body),
             _ => Err(ApiError::Http(status, error_message(&body))),
@@ -178,7 +229,12 @@ impl Api {
     }
 
     pub async fn mfa_send_sms(&self, ticket: &str) -> Result<(), ApiError> {
-        let (status, body) = self.post_anon("/auth/mfa/sms/send", &serde_json::json!({ "ticket": ticket })).await?;
+        let (status, body) = self
+            .post_anon(
+                "/auth/mfa/sms/send",
+                &serde_json::json!({ "ticket": ticket }),
+            )
+            .await?;
         match status {
             200..=299 => Ok(()),
             _ => Err(ApiError::Http(status, error_message(&body))),
@@ -214,32 +270,101 @@ impl Api {
         Ok(chans)
     }
 
+    pub async fn relationships(&self) -> Result<Vec<Relationship>, ApiError> {
+        self.get("/users/@me/relationships").await
+    }
+
+    /// Profile responses wrap user details in `user` and optional fields in `user_profile`.
+    /// Accept the flat variant too, as the private endpoint has changed shape before.
+    pub async fn profile(&self, user_id: &str) -> Result<User, ApiError> {
+        let id = percent_encode(user_id);
+        let value: serde_json::Value = self.get(&format!("/users/{id}/profile")).await?;
+        let user_value = value.get("user").cloned().unwrap_or_else(|| value.clone());
+        let mut user: User = serde_json::from_value(user_value.clone())
+            .map_err(|e| ApiError::Net(format!("decode profile user: {e}")))?;
+        let details = value
+            .get("user_profile")
+            .or_else(|| value.get("profile"))
+            .unwrap_or(&value);
+        user.bio = details
+            .get("bio")
+            .and_then(serde_json::Value::as_str)
+            .map(str::to_owned)
+            .or(user.bio);
+        user.banner = details
+            .get("banner")
+            .and_then(serde_json::Value::as_str)
+            .map(str::to_owned)
+            .or(user.banner);
+        user.accent_color = details
+            .get("accent_color")
+            .and_then(serde_json::Value::as_u64)
+            .map(|c| c as u32)
+            .or(user.accent_color);
+        Ok(user)
+    }
+
+    /// Creates (or reopens) a one-to-one DM with the given user.
+    pub async fn create_dm(&self, user_id: &str) -> Result<Channel, ApiError> {
+        self.post(
+            "/users/@me/channels",
+            &serde_json::json!({ "recipient_id": user_id }),
+        )
+        .await
+    }
+
     /// Oldest first.
     pub async fn messages(&self, channel: &str, limit: u32) -> Result<Vec<Message>, ApiError> {
-        let mut msgs: Vec<Message> =
-            self.get(&format!("/channels/{channel}/messages?limit={limit}")).await?;
+        let mut msgs: Vec<Message> = self
+            .get(&format!("/channels/{channel}/messages?limit={limit}"))
+            .await?;
         msgs.sort_by(|a, b| crate::model::snowflake_cmp(&a.id, &b.id));
         Ok(msgs)
     }
 
     /// Messages older than `before`, oldest first.
-    pub async fn messages_before(&self, channel: &str, before: &str, limit: u32) -> Result<Vec<Message>, ApiError> {
-        let mut msgs: Vec<Message> =
-            self.get(&format!("/channels/{channel}/messages?limit={limit}&before={before}")).await?;
+    pub async fn messages_before(
+        &self,
+        channel: &str,
+        before: &str,
+        limit: u32,
+    ) -> Result<Vec<Message>, ApiError> {
+        let mut msgs: Vec<Message> = self
+            .get(&format!(
+                "/channels/{channel}/messages?limit={limit}&before={before}"
+            ))
+            .await?;
         msgs.sort_by(|a, b| crate::model::snowflake_cmp(&a.id, &b.id));
         Ok(msgs)
     }
 
     /// Messages surrounding a search result or pin, oldest first.
-    pub async fn messages_around(&self, channel: &str, message: &str, limit: u32) -> Result<Vec<Message>, ApiError> {
-        let mut msgs: Vec<Message> = self.get(&format!("/channels/{channel}/messages?around={message}&limit={limit}")).await?;
+    pub async fn messages_around(
+        &self,
+        channel: &str,
+        message: &str,
+        limit: u32,
+    ) -> Result<Vec<Message>, ApiError> {
+        let mut msgs: Vec<Message> = self
+            .get(&format!(
+                "/channels/{channel}/messages?around={message}&limit={limit}"
+            ))
+            .await?;
         msgs.sort_by(|a, b| crate::model::snowflake_cmp(&a.id, &b.id));
         Ok(msgs)
     }
 
     /// Search messages in one guild. Discord returns a channel-grouped envelope.
-    pub async fn search_messages(&self, guild: &str, query: &str) -> Result<SearchResponse, ApiError> {
-        self.get(&format!("/guilds/{guild}/messages/search?content={}", crate::model::percent_encode(query))).await
+    pub async fn search_messages(
+        &self,
+        guild: &str,
+        query: &str,
+    ) -> Result<SearchResponse, ApiError> {
+        self.get(&format!(
+            "/guilds/{guild}/messages/search?content={}",
+            crate::model::percent_encode(query)
+        ))
+        .await
     }
 
     /// Read the pinned messages in a channel.
@@ -247,7 +372,13 @@ impl Api {
         self.get(&format!("/channels/{channel}/pins")).await
     }
 
-    pub async fn send_message(&self, channel: &str, content: &str, nonce: &str, reply_to: Option<&str>) -> Result<Message, ApiError> {
+    pub async fn send_message(
+        &self,
+        channel: &str,
+        content: &str,
+        nonce: &str,
+        reply_to: Option<&str>,
+    ) -> Result<Message, ApiError> {
         let url = format!("{}/channels/{channel}/messages", self.base);
         let mut payload = serde_json::json!({ "content": content, "nonce": nonce, "tts": false });
         if let Some(id) = reply_to {
@@ -269,21 +400,28 @@ impl Api {
         limits: UploadLimits,
     ) -> Result<Message, ApiError> {
         if files.is_empty() {
-            return Err(ApiError::UploadLimit("Choose at least one file to upload.".into()));
+            return Err(ApiError::UploadLimit(
+                "Choose at least one file to upload.".into(),
+            ));
         }
         let mut total = 0u64;
         for file in &files {
             let size = file.bytes.len() as u64;
             if size > limits.per_file_bytes {
                 return Err(ApiError::UploadLimit(format!(
-                    "{} is larger than the {} MiB per-file limit.", file.filename, limits.per_file_bytes.div_ceil(1024 * 1024)
+                    "{} is larger than the {} MiB per-file limit.",
+                    file.filename,
+                    limits.per_file_bytes.div_ceil(1024 * 1024)
                 )));
             }
-            total = total.checked_add(size).ok_or_else(|| ApiError::UploadLimit("Combined attachment size overflowed.".into()))?;
+            total = total.checked_add(size).ok_or_else(|| {
+                ApiError::UploadLimit("Combined attachment size overflowed.".into())
+            })?;
         }
         if total > limits.total_bytes {
             return Err(ApiError::UploadLimit(format!(
-                "Attachments exceed the {} MiB combined limit.", limits.total_bytes.div_ceil(1024 * 1024)
+                "Attachments exceed the {} MiB combined limit.",
+                limits.total_bytes.div_ceil(1024 * 1024)
             )));
         }
 
@@ -292,9 +430,13 @@ impl Api {
         if let Some(id) = reply_to {
             payload["message_reference"] = serde_json::json!({ "message_id": id, "channel_id": channel, "fail_if_not_exists": false });
         }
-        payload["attachments"] = serde_json::Value::Array(files.iter().enumerate().map(|(id, file)| {
-            serde_json::json!({ "id": id, "filename": file.filename })
-        }).collect());
+        payload["attachments"] = serde_json::Value::Array(
+            files
+                .iter()
+                .enumerate()
+                .map(|(id, file)| serde_json::json!({ "id": id, "filename": file.filename }))
+                .collect(),
+        );
 
         let mut form = reqwest::multipart::Form::new().part(
             "payload_json",
@@ -309,22 +451,33 @@ impl Api {
                 .map_err(|e| ApiError::Net(e.to_string()))?;
             form = form.part(format!("files[{id}]"), part);
         }
-        let resp = self.http.post(&url)
+        let resp = self
+            .http
+            .post(&url)
             .header("Authorization", &self.token)
             .multipart(form)
             .send()
             .await
             .map_err(|e| ApiError::Net(e.to_string()))?;
         let status = resp.status().as_u16();
-        let body = resp.text().await.map_err(|e| ApiError::Net(e.to_string()))?;
+        let body = resp
+            .text()
+            .await
+            .map_err(|e| ApiError::Net(e.to_string()))?;
         match status {
-            200..=299 => serde_json::from_str(&body).map_err(|e| ApiError::Net(format!("decode upload: {e}"))),
+            200..=299 => serde_json::from_str(&body)
+                .map_err(|e| ApiError::Net(format!("decode upload: {e}"))),
             401 => Err(ApiError::Unauthorized),
             _ => Err(ApiError::Http(status, body.chars().take(200).collect())),
         }
     }
 
-    pub async fn edit_message(&self, channel: &str, id: &str, content: &str) -> Result<Message, ApiError> {
+    pub async fn edit_message(
+        &self,
+        channel: &str,
+        id: &str,
+        content: &str,
+    ) -> Result<Message, ApiError> {
         let url = format!("{}/channels/{channel}/messages/{id}", self.base);
         let payload = serde_json::json!({ "content": content });
         let body = self.send(|| self.http.patch(&url).json(&payload)).await?;
@@ -337,14 +490,33 @@ impl Api {
     }
 
     /// Adds (or with `add == false` removes) our reaction.
-    pub async fn set_reaction(&self, channel: &str, message: &str, emoji_key: &str, add: bool) -> Result<(), ApiError> {
-        let url = format!("{}/channels/{channel}/messages/{message}/reactions/{emoji_key}/@me", self.base);
-        self.send(|| if add { self.http.put(&url).header("content-length", "0") } else { self.http.delete(&url) }).await.map(|_| ())
+    pub async fn set_reaction(
+        &self,
+        channel: &str,
+        message: &str,
+        emoji_key: &str,
+        add: bool,
+    ) -> Result<(), ApiError> {
+        let url = format!(
+            "{}/channels/{channel}/messages/{message}/reactions/{emoji_key}/@me",
+            self.base
+        );
+        self.send(|| {
+            if add {
+                self.http.put(&url).header("content-length", "0")
+            } else {
+                self.http.delete(&url)
+            }
+        })
+        .await
+        .map(|_| ())
     }
 
     pub async fn typing(&self, channel: &str) -> Result<(), ApiError> {
         let url = format!("{}/channels/{channel}/typing", self.base);
-        self.send(|| self.http.post(&url).header("content-length", "0")).await.map(|_| ())
+        self.send(|| self.http.post(&url).header("content-length", "0"))
+            .await
+            .map(|_| ())
     }
 
     /// Acknowledges the latest message visible in a channel. Discord's undocumented ack route
@@ -355,9 +527,10 @@ impl Api {
         let payload = serde_json::json!({ "token": ack_token.clone() });
         let body = self.send(|| self.http.post(&url).json(&payload)).await?;
         if let Ok(response) = serde_json::from_str::<serde_json::Value>(&body)
-            && let Some(next) = response["token"].as_str() {
-                *ack_token = Some(next.to_owned());
-            }
+            && let Some(next) = response["token"].as_str()
+        {
+            *ack_token = Some(next.to_owned());
+        }
         Ok(())
     }
 }
@@ -369,7 +542,9 @@ mod tests {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::TcpListener;
 
-    async fn ack_server(responses: Vec<(u16, &'static str)>) -> (String, Arc<StdMutex<Vec<String>>>) {
+    async fn ack_server(
+        responses: Vec<(u16, &'static str)>,
+    ) -> (String, Arc<StdMutex<Vec<String>>>) {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
         let requests = Arc::new(StdMutex::new(Vec::new()));
@@ -386,9 +561,14 @@ mod tests {
                     let text = String::from_utf8_lossy(&bytes);
                     if let Some(end) = text.find("\r\n\r\n") {
                         let headers = text[..end].to_ascii_lowercase();
-                        let length = headers.lines().find_map(|line| line.strip_prefix("content-length: "))
-                            .and_then(|n| n.parse::<usize>().ok()).unwrap_or(0);
-                        if bytes.len() >= end + 4 + length { break (end, length); }
+                        let length = headers
+                            .lines()
+                            .find_map(|line| line.strip_prefix("content-length: "))
+                            .and_then(|n| n.parse::<usize>().ok())
+                            .unwrap_or(0);
+                        if bytes.len() >= end + 4 + length {
+                            break (end, length);
+                        }
                     }
                 };
                 let request = String::from_utf8_lossy(&bytes).to_string();
@@ -396,8 +576,15 @@ mod tests {
                 let body_start = header_end + 4;
                 let req_body = &request[body_start..body_start + body_len];
                 seen.lock().unwrap().push(format!("{first}\n{req_body}"));
-                let phrase = match status { 204 => "No Content", 429 => "Too Many Requests", _ => "Forbidden" };
-                let response = format!("HTTP/1.1 {status} {phrase}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
+                let phrase = match status {
+                    204 => "No Content",
+                    429 => "Too Many Requests",
+                    _ => "Forbidden",
+                };
+                let response = format!(
+                    "HTTP/1.1 {status} {phrase}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
                 sock.write_all(response.as_bytes()).await.unwrap();
             }
         });
@@ -420,9 +607,15 @@ mod tests {
     #[tokio::test]
     async fn ack_retries_rate_limit_and_reports_failure() {
         let (base, requests) = ack_server(vec![(429, r#"{"retry_after":0}"#), (204, "")]).await;
-        Api::new(base, "mock-auth").ack_message("20", "105").await.unwrap();
+        Api::new(base, "mock-auth")
+            .ack_message("20", "105")
+            .await
+            .unwrap();
         assert_eq!(requests.lock().unwrap().len(), 2);
         let (base, _) = ack_server(vec![(403, r#"{"message":"denied"}"#)]).await;
-        assert!(matches!(Api::new(base, "mock-auth").ack_message("20", "105").await, Err(ApiError::Http(403, _))));
+        assert!(matches!(
+            Api::new(base, "mock-auth").ack_message("20", "105").await,
+            Err(ApiError::Http(403, _))
+        ));
     }
 }
