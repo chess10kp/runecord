@@ -106,7 +106,12 @@ async fn login(api: Api, gateway_url: String, out: Out) {
         while let Some(ev) = gw_rx.recv().await {
             match ev {
                 GatewayEvent::Connected => fwd.send(Event::Online(true)),
-                GatewayEvent::Disconnected(_) => fwd.send(Event::Online(false)),
+                GatewayEvent::Disconnected(why) => {
+                    if std::env::var_os("RUNECORD_DEBUG").is_some() {
+                        eprintln!("gateway disconnected: {why}");
+                    }
+                    fwd.send(Event::Online(false))
+                }
                 GatewayEvent::MessageCreate(m) => fwd.send(Event::Message(m)),
                 GatewayEvent::AuthFailed => fwd.send(Event::LoggedOut),
             }

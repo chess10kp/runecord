@@ -177,3 +177,65 @@ fn full_session_login_history_send_live_and_resume() {
     assert!(http.iter().all(|l| l.ends_with("good-token")), "token sent raw as Authorization: {http:?}");
     assert!(http.iter().any(|l| l.starts_with("POST /channels/20/messages")));
 }
+
+/// Read-only smoke test against real Discord. Run with:
+/// `DISCORD_TOKEN=... cargo test live_smoke -- --ignored --nocapture`
+/// Prints counts only, never message content or the token. Sends nothing.
+#[test]
+#[ignore]
+fn live_smoke() {
+    let token = std::env::var("DISCORD_TOKEN").expect("DISCORD_TOKEN");
+    let h = worker::start(Arc::new(|| {}), crate::api::DEFAULT_BASE.into(), crate::gateway::DEFAULT_URL.into());
+    h.cmds.send(Cmd::Login(token)).unwrap();
+    let mut guild = None;
+    let mut dm = None;
+    let mut online = false;
+    let mut channel_loaded = false;
+    let mut history = None;
+    let mut asked_channels = false;
+    let deadline = std::time::Instant::now() + Duration::from_secs(30);
+    while std::time::Instant::now() < deadline && !(online && history.is_some()) {
+        let Ok(ev) = h.events.recv_timeout(Duration::from_millis(200)) else { continue };
+        match ev {
+            Event::LoggedIn { .. } => println!("login: ok"),
+            Event::LoginFailed(e) => panic!("login failed: {e}"),
+            Event::Guilds(g) => {
+                println!("guilds: {}", g.len());
+                guild = g.first().map(|g| g.id.clone());
+            }
+            Event::Dms(d) => {
+                println!("dms: {}", d.len());
+                dm = d.first().map(|c| c.id.clone());
+            }
+            Event::GuildChannels { channels, .. } => {
+                println!("first guild text channels: {}", channels.len());
+                channel_loaded = true;
+                if history.is_none() {
+                    if let Some(c) = channels.first() {
+                        h.cmds.send(Cmd::OpenChannel(c.id.clone())).unwrap();
+                    }
+                }
+            }
+            Event::History { messages, .. } => {
+                println!("history messages: {}", messages.len());
+                history = Some(messages.len());
+            }
+            Event::Online(on) => {
+                println!("gateway online: {on}");
+                online |= on;
+            }
+            Event::Error(e) => println!("error: {e}"),
+            Event::LoggedOut => panic!("gateway rejected the token"),
+            _ => {}
+        }
+        if !asked_channels {
+            if let Some(g) = &guild {
+                h.cmds.send(Cmd::OpenGuild(g.clone())).unwrap();
+                asked_channels = true;
+            }
+        }
+    }
+    let _ = (dm, channel_loaded);
+    assert!(online, "gateway never reported online");
+    assert!(history.is_some(), "no history loaded");
+}
