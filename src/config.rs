@@ -253,6 +253,7 @@ mod tests {
         let c = parse(DEFAULT_FILE).unwrap();
         assert_eq!(c.theme, Mode::Auto);
         assert_eq!(c.font_size, 16.0);
+        assert_eq!((c.upload_file_limit_mb, c.upload_total_limit_mb), (8, 25));
         assert!(c.dark.rail.is_none());
     }
 
