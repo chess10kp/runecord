@@ -30,6 +30,43 @@ type Setter = fn(&mut Flags);
 /// Resolves \`<@id>\`-style tokens. \`kind\` is '@' (user), '&' (role) or '#' (channel).
 pub type Resolve<'a> = &'a dyn Fn(char, &str) -> Option<String>;
 
+/// A message is prose interleaved with fenced code blocks.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Block {
+    Text(String),
+    Code { lang: Option<String>, body: String },
+}
+
+/// Splits out fenced code blocks (an unclosed fence stays text).
+pub fn blocks(src: &str) -> Vec<Block> {
+    let mut out = Vec::new();
+    let mut rest = src;
+    while let Some(open) = rest.find("```") {
+        let after = &rest[open + 3..];
+        let Some(end) = after.find("```") else { break };
+        let mut inner = &after[..end];
+        let mut lang = None;
+        if let Some((first, body)) = inner.split_once('\n')
+            && !first.is_empty()
+            && first.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '#' | '_'))
+        {
+            lang = Some(first.to_owned());
+            inner = body;
+        }
+        let before = rest[..open].trim_matches('\n');
+        if !before.is_empty() {
+            out.push(Block::Text(before.to_owned()));
+        }
+        out.push(Block::Code { lang, body: inner.trim_matches('\n').to_owned() });
+        rest = &after[end + 3..];
+    }
+    let tail = rest.trim_matches('\n');
+    if !tail.is_empty() || out.is_empty() {
+        out.push(Block::Text(tail.to_owned()));
+    }
+    out
+}
+
 pub fn parse(src: &str, resolve: Resolve) -> (String, Vec<Run>) {
     let mut out = String::new();
     let mut runs = Vec::new();
@@ -234,6 +271,19 @@ mod tests {
         let (t, r) = p("```rust\nlet a = *b*;\n```");
         assert_eq!(t, "let a = *b*;");
         assert!(r[0].1.code);
+    }
+
+    #[test]
+    fn splits_fenced_blocks() {
+        let b = blocks("before\n```rust\nfn a() {}\n```\nafter ```x");
+        assert_eq!(b, vec![
+            Block::Text("before".into()),
+            Block::Code { lang: Some("rust".into()), body: "fn a() {}".into() },
+            Block::Text("after ```x".into()),
+        ]);
+        assert_eq!(blocks("```\nplain code\n```"), vec![Block::Code { lang: None, body: "plain code".into() }]);
+        assert_eq!(blocks("just text"), vec![Block::Text("just text".into())]);
+        assert_eq!(blocks(""), vec![Block::Text(String::new())]);
     }
 
     #[test]

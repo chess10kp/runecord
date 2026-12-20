@@ -705,15 +705,35 @@ fn sidebar_view(s: &State, p: &Pal) -> El {
         .child(panel)
 }
 
+fn cfg_code_size() -> f32 {
+    let cfg = crate::config::get();
+    (cfg.font_size - 1.0).max(10.0) * cfg.scale
+}
+
 /// Message text (Discord markdown) followed by its attachments.
 fn message_body(s: &State, m: &Message, p: &Pal) -> El {
     let mut body = col().w_full().gap(sc(4.0));
-    if !m.content.is_empty() {
+    for block in markdown::blocks(&m.content) {
+        let src = match block {
+            markdown::Block::Code { lang, body: code } => {
+                let mut card = col().w_full().gap(sc(4.0)).padding(sc(10.0)).radius(sc(6.0)).fill(p.rail).border(1.0, p.hover);
+                if let Some(l) = lang {
+                    card = card.child(text(l).font(style(11.0, 600.0)).color(p.muted));
+                }
+                let mut code_style = style(cfg_code_size(), 400.0);
+                code_style.line_height = code_style.size * 1.4;
+                let len = code.len();
+                body = body.child(card.child(rich(code, vec![Span::new(0, len).mono()]).font(code_style).color(p.body).w_full()));
+                continue;
+            }
+            markdown::Block::Text(t) if t.is_empty() => continue,
+            markdown::Block::Text(t) => t,
+        };
         let resolve = |kind: char, id: &str| match kind {
             '@' => m.mentions.iter().find(|u| u.id == id).map(|u| u.display().to_owned()),
             _ => None,
         };
-        let (shown, runs) = markdown::parse(&m.content, &resolve);
+        let (shown, runs) = markdown::parse(&src, &resolve);
         let mut spans = Vec::new();
         let mut strikes = Vec::new();
         for r in &runs {
@@ -729,7 +749,7 @@ fn message_body(s: &State, m: &Message, p: &Pal) -> El {
                 sp = sp.underline(p.body);
             }
             if f.code {
-                sp = sp.mono().bg(p.hover, 2.0);
+                sp = sp.mono().bg(p.rail, 3.0);
             }
             if f.link {
                 sp = sp.color(p.link).underline(p.link);
@@ -1093,6 +1113,7 @@ fn scene_main(s: &mut State) {
         height: Some(700),
     }];
     let thumb = list[4].attachments[0].thumb_url();
+    list[3].content = "Here is the loop:\n```rust\nfn main() {\n    for i in 0..3 {\n        println!(\"hello {i}\");\n    }\n}\n```\nand `inline` too.".into();
     s.images.insert(thumb, cache.load(demo_png(480, 280, [40, 60, 200])));
     s.images.insert(bob.avatar_url().expect("avatar"), cache.load(demo_png(64, 64, [200, 80, 60])));
     s.cache = Some(cache);
