@@ -4328,6 +4328,22 @@ fn message_body(s: &State, m: &Message, p: &Pal) -> El {
                 );
                 continue;
             }
+            markdown::Block::Quote(quote) => {
+                body = body.child(
+                    row()
+                        .role("blockquote")
+                        .w_full()
+                        .gap(sc(10.0))
+                        .child(el().w(sc(4.0)).h_full().radius(sc(2.0)).fill(p.muted))
+                        .child(
+                            col()
+                                .grow(1.0)
+                                .shrink()
+                                .child(markdown_el(s, &quote, &m.mentions, p)),
+                        ),
+                );
+                continue;
+            }
             markdown::Block::Text(t) if t.is_empty() => continue,
             markdown::Block::Text(t) => t,
         };
@@ -7283,6 +7299,15 @@ fn scene_code(s: &mut State) {
     s.replying = None;
 }
 
+fn scene_quote(s: &mut State) {
+    scene_code(s);
+    let list = s.messages.get_mut("20").expect("scene messages");
+    list.first_mut().expect("quote scene message").content =
+        "Before the quote\n> first **bold** line\n> second [link](https://example.com)\n1 > 0 stays ordinary\n\
+         > ```\n> quoted > code\n> ```"
+            .into();
+}
+
 fn scene_narrow(s: &mut State) {
     scene_code(s);
     crate::config::set(Config {
@@ -7716,6 +7741,7 @@ pub fn spec() -> AppSpec<State> {
             ("emoji-empty", scene_emoji_empty),
             ("emoji-error", scene_emoji_error),
             ("code", scene_code),
+            ("quote", scene_quote),
             ("narrow", scene_narrow),
             ("normal", scene_normal),
             ("hover-actions", scene_hover_actions),
