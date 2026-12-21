@@ -4338,12 +4338,12 @@ fn message_body(s: &State, m: &Message, p: &Pal) -> El {
                         .w_full()
                         .gap(sc(10.0))
                         .child(el().w(sc(4.0)).h_full().radius(sc(2.0)).fill(p.muted))
-                        .child(
-                            col()
-                                .grow(1.0)
-                                .shrink()
-                                .child(markdown_el(s, &quote, &m.mentions, p)),
-                        ),
+                        .child(col().grow(1.0).shrink().child(markdown_el(
+                            s,
+                            &quote,
+                            &m.mentions,
+                            p,
+                        ))),
                 );
                 continue;
             }
@@ -8172,7 +8172,10 @@ mod tests {
                 }
                 let r = rect(rt, key);
                 assert!(r[2] > 0.0 && r[1] >= bar[1] && r[1] + r[3] <= bar[1] + bar[3]);
-                assert!(r[0] >= bar[0] && r[0] + r[2] <= bar[0] + bar[2] + 0.5, "{key} {r:?}");
+                assert!(
+                    r[0] >= bar[0] && r[0] + r[2] <= bar[0] + bar[2] + 0.5,
+                    "{key} {r:?}"
+                );
             }
             assert!(bar[1] + bar[3] <= SIZE.1, "bar leaves the window: {bar:?}");
             (bar, rect(rt, "composer"))
@@ -8198,7 +8201,10 @@ mod tests {
         assert!(field[3] > bar[3], "overflow scrolls inside the viewport");
         // The last line ends one padding above the field's bottom edge.
         let below = field[1] + field[3] - (bar[1] + bar[3]);
-        assert!(below > -0.5 && below < sc(12.0) + 0.5, "caret at end: {field:?}");
+        assert!(
+            below > -0.5 && below < sc(12.0) + 0.5,
+            "caret at end: {field:?}"
+        );
         rt.key(KeyEvent {
             key: Key::Home,
             mods: rune::Mods {
@@ -8209,7 +8215,10 @@ mod tests {
         settle(&mut rt);
         assert_eq!(rt.state.draft.focus, 0);
         let field = rect(&rt, "composer");
-        assert!((field[1] - bar[1]).abs() < sc(12.0) + 0.5, "caret at start: {field:?}");
+        assert!(
+            (field[1] - bar[1]).abs() < sc(12.0) + 0.5,
+            "caret at start: {field:?}"
+        );
 
         let shrunk = height(&mut rt, "hello");
         assert!((shrunk - short).abs() < 0.5);

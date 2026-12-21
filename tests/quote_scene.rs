@@ -16,14 +16,26 @@ fn quote_scene_renders_grouped_blockquotes_and_plain_comparisons() {
         .env("XDG_CONFIG_HOME", &dir)
         .output()
         .unwrap();
-    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
     let json: Value = serde_json::from_slice(&std::fs::read(&tree).unwrap()).unwrap();
     std::fs::remove_dir_all(&dir).unwrap();
 
     let elements = json["elements"].as_array().unwrap();
     let path = |e: &Value| e["path"].as_str().unwrap().to_owned();
-    let quotes: Vec<String> = elements.iter().filter(|e| e["role"] == "blockquote").map(path).collect();
-    assert_eq!(quotes.len(), 2, "adjacent quoted lines group into one block");
+    let quotes: Vec<String> = elements
+        .iter()
+        .filter(|e| e["role"] == "blockquote")
+        .map(path)
+        .collect();
+    assert_eq!(
+        quotes.len(),
+        2,
+        "adjacent quoted lines group into one block"
+    );
     let texts = |quoted: bool| -> Vec<&str> {
         elements
             .iter()
@@ -33,6 +45,9 @@ fn quote_scene_renders_grouped_blockquotes_and_plain_comparisons() {
     };
     // Markers are consumed and inline Markdown is applied inside the quote.
     // The trailing "link" is the link's own accessibility node.
-    assert_eq!(texts(true), ["first bold line\nsecond link", "quoted > code", "link"]);
+    assert_eq!(
+        texts(true),
+        ["first bold line\nsecond link", "quoted > code", "link"]
+    );
     assert!(texts(false).contains(&"1 > 0 stays ordinary"));
 }

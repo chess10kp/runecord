@@ -255,7 +255,11 @@ pub fn highlight_code(lang: Option<&str>, src: &str) -> Vec<CodeRun> {
 
 /// The body of a quoted line: `>` followed by a space, or alone on its line.
 fn quoted(line: &str) -> Option<&str> {
-    if line == ">" { Some("") } else { line.strip_prefix("> ") }
+    if line == ">" {
+        Some("")
+    } else {
+        line.strip_prefix("> ")
+    }
 }
 
 /// Splits prose into text and quote blocks, grouping adjacent quoted lines. `line_start` is false
@@ -265,7 +269,13 @@ fn push_prose(out: &mut Vec<Block>, src: &str, line_start: bool) {
         return;
     }
     let mut group: Option<(bool, String)> = None;
-    let block = |(quote, body): (bool, String)| if quote { Block::Quote(body) } else { Block::Text(body) };
+    let block = |(quote, body): (bool, String)| {
+        if quote {
+            Block::Quote(body)
+        } else {
+            Block::Text(body)
+        }
+    };
     for (n, line) in src.split('\n').enumerate() {
         let body = quoted(line).filter(|_| n > 0 || line_start);
         let (quote, line) = (body.is_some(), body.unwrap_or(line));
@@ -300,18 +310,27 @@ pub fn blocks(src: &str) -> Vec<Block> {
         let mut lang = None;
         if let Some((first, body)) = inner.split_once('\n')
             && !first.is_empty()
-            && first.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '#' | '_'))
+            && first
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '#' | '_'))
         {
             lang = Some(first.to_owned());
             inner = body;
         }
         push_prose(&mut out, rest[..open].trim_matches('\n'), line_start);
-        out.push(Block::Code { lang, body: inner.trim_matches('\n').to_owned() });
+        out.push(Block::Code {
+            lang,
+            body: inner.trim_matches('\n').to_owned(),
+        });
         rest = &after[end + 3..];
         from = 0;
     }
     let tail = rest.trim_matches('\n');
-    push_prose(&mut out, tail, rest.len() == src.len() || rest.starts_with('\n'));
+    push_prose(
+        &mut out,
+        tail,
+        rest.len() == src.len() || rest.starts_with('\n'),
+    );
     if out.is_empty() {
         out.push(Block::Text(String::new()));
     }
@@ -584,49 +603,96 @@ mod tests {
 
     #[test]
     fn groups_adjacent_quote_lines_between_prose() {
-        assert_eq!(blocks("before\n> one **bold**\n> two\n>\n> four\nafter"), vec![
-            Block::Text("before".into()),
-            Block::Quote("one **bold**\ntwo\n\nfour".into()),
-            Block::Text("after".into()),
-        ]);
-        assert_eq!(blocks("> a\n\n> b"), vec![
-            Block::Quote("a".into()),
-            Block::Text(String::new()),
-            Block::Quote("b".into()),
-        ]);
+        assert_eq!(
+            blocks("before\n> one **bold**\n> two\n>\n> four\nafter"),
+            vec![
+                Block::Text("before".into()),
+                Block::Quote("one **bold**\ntwo\n\nfour".into()),
+                Block::Text("after".into()),
+            ]
+        );
+        assert_eq!(
+            blocks("> a\n\n> b"),
+            vec![
+                Block::Quote("a".into()),
+                Block::Text(String::new()),
+                Block::Quote("b".into()),
+            ]
+        );
     }
 
     #[test]
     fn ordinary_greater_than_is_not_a_quote() {
-        for src in ["1 > 0", "a -> b", ">=1", ">_<", ">no space", " > indented", "\\> escaped"] {
+        for src in [
+            "1 > 0",
+            "a -> b",
+            ">=1",
+            ">_<",
+            ">no space",
+            " > indented",
+            "\\> escaped",
+        ] {
             assert_eq!(blocks(src), vec![Block::Text(src.into())], "{src}");
         }
     }
 
     #[test]
     fn quotes_and_code_fences_stay_separate() {
-        let code = |body: &str| Block::Code { lang: None, body: body.into() };
-        assert_eq!(blocks("> q\n```\n> literal\n```\n> r"), vec![
-            Block::Quote("q".into()),
-            code("> literal"),
-            Block::Quote("r".into()),
-        ]);
+        let code = |body: &str| Block::Code {
+            lang: None,
+            body: body.into(),
+        };
+        assert_eq!(
+            blocks("> q\n```\n> literal\n```\n> r"),
+            vec![
+                Block::Quote("q".into()),
+                code("> literal"),
+                Block::Quote("r".into()),
+            ]
+        );
         // Text on the closing fence's line does not start a line.
-        assert_eq!(blocks("```x``` > 0"), vec![code("x"), Block::Text(" > 0".into())]);
+        assert_eq!(
+            blocks("```x``` > 0"),
+            vec![code("x"), Block::Text(" > 0".into())]
+        );
     }
 
     #[test]
     fn fences_on_quoted_lines_stay_inside_the_quote() {
         let src = "> ```\n> a > 0\n> ```\nafter";
         let quote = "```\na > 0\n```";
-        assert_eq!(blocks(src), vec![Block::Quote(quote.into()), Block::Text("after".into())]);
-        assert_eq!(p(quote), ("a > 0".into(), vec![("a > 0".into(), Flags { code: true, ..Default::default() })]));
-        assert_eq!(blocks("> see ```x``` here"), vec![Block::Quote("see ```x``` here".into())]);
+        assert_eq!(
+            blocks(src),
+            vec![Block::Quote(quote.into()), Block::Text("after".into())]
+        );
+        assert_eq!(
+            p(quote),
+            (
+                "a > 0".into(),
+                vec![(
+                    "a > 0".into(),
+                    Flags {
+                        code: true,
+                        ..Default::default()
+                    }
+                )]
+            )
+        );
+        assert_eq!(
+            blocks("> see ```x``` here"),
+            vec![Block::Quote("see ```x``` here".into())]
+        );
         // A later unquoted fence still splits out.
-        assert_eq!(blocks("> stray ```\n```\ny\n```"), vec![
-            Block::Quote("stray ```".into()),
-            Block::Code { lang: None, body: "y".into() },
-        ]);
+        assert_eq!(
+            blocks("> stray ```\n```\ny\n```"),
+            vec![
+                Block::Quote("stray ```".into()),
+                Block::Code {
+                    lang: None,
+                    body: "y".into()
+                },
+            ]
+        );
     }
 
     #[test]
