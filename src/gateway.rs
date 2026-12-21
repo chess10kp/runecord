@@ -73,6 +73,10 @@ pub enum GatewayEvent {
         id: String,
         content: Option<String>,
         edited: Option<String>,
+        pinned: Option<bool>,
+    },
+    PinsChanged {
+        channel: String,
     },
     MessageDelete {
         channel: String,
@@ -494,6 +498,14 @@ async fn connect_once(
                                     id: id.to_owned(),
                                     content: d["content"].as_str().map(str::to_owned),
                                     edited: d["edited_timestamp"].as_str().map(str::to_owned),
+                                    pinned: d["pinned"].as_bool(),
+                                });
+                            }
+                        }
+                        Some("CHANNEL_PINS_UPDATE") => {
+                            if let Some(channel) = v["d"]["channel_id"].as_str() {
+                                let _ = events.send(GatewayEvent::PinsChanged {
+                                    channel: channel.to_owned(),
                                 });
                             }
                         }

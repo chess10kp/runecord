@@ -202,6 +202,7 @@ pub struct State {
     pub search_error: Option<String>,
     pub search_request: u64,
     pub pins: Vec<Message>,
+    pub pinned_messages: HashSet<(String, String)>,
     pub pins_loaded: bool,
     pub pins_loading: bool,
     pub pins_error: Option<String>,
@@ -1071,6 +1072,7 @@ impl State {
     }
 
     pub fn open_channel(&mut self, id: &str, tx: &mut Tx) {
+        let channel_changed = self.channel.as_deref() != Some(id);
         if self
             .notification
             .as_ref()
@@ -1079,6 +1081,9 @@ impl State {
             self.notification = None;
         }
         self.close_panel();
+        if channel_changed {
+            self.pins_request = self.pins_request.wrapping_add(1);
+        }
         self.jump_request = self.jump_request.wrapping_add(1);
         self.replying = None;
         self.emoji_picker = None;
@@ -1127,7 +1132,6 @@ impl State {
     pub fn close_panel(&mut self) {
         self.panel = None;
         self.search_request = self.search_request.wrapping_add(1);
-        self.pins_request = self.pins_request.wrapping_add(1);
     }
 
     fn current_search_target(&self) -> Option<worker::SearchTarget> {
@@ -1179,8 +1183,13 @@ impl State {
         let Some(channel) = self.channel.clone() else {
             return;
         };
-        self.pins_request = self.pins_request.wrapping_add(1);
         self.panel = Some(ChannelPanel::Pins);
+        self.load_pins(channel);
+        tx.focus_when_shown("pins-close", false);
+    }
+
+    fn load_pins(&mut self, channel: String) {
+        self.pins_request = self.pins_request.wrapping_add(1);
         self.pins.clear();
         self.pins_loaded = false;
         self.pins_loading = true;
@@ -1189,7 +1198,6 @@ impl State {
             channel,
             request: self.pins_request,
         });
-        tx.focus_when_shown("pins-close", false);
     }
 
     pub fn set_message_pin(&mut self, channel: &str, message: &str, pinned: bool) {
@@ -1887,6 +1895,7 @@ impl State {
         id: &str,
         content: Option<String>,
         edited: Option<String>,
+        pinned: Option<bool>,
     ) {
         if let Some(m) = self
             .messages
@@ -1898,6 +1907,42 @@ impl State {
             }
             if edited.is_some() {
                 m.edited_timestamp = edited;
+            }
+        }
+        if let Some(pinned) = pinned {
+            self.set_pin_state(channel, id, pinned);
+        }
+    }
+
+    fn set_pin_state(&mut self, channel: &str, id: &str, pinned: bool) {
+        let key = (channel.to_owned(), id.to_owned());
+        if pinned {
+            self.pinned_messages.insert(key);
+        } else {
+            self.pinned_messages.remove(&key);
+        }
+        if let Some(message) = self
+            .messages
+            .get_mut(channel)
+            .and_then(|items| items.iter_mut().find(|item| item.id == id))
+        {
+            message.pinned = Some(pinned);
+        }
+        if self.panel == Some(ChannelPanel::Pins)
+            && self.channel.as_deref() == Some(channel)
+        {
+            if pinned {
+                if !self.pins.iter().any(|item| item.id == id)
+                    && let Some(message) = self
+                        .messages
+                        .get(channel)
+                        .and_then(|items| items.iter().find(|item| item.id == id))
+                        .cloned()
+                {
+                    self.pins.push(message);
+                }
+            } else {
+                self.pins.retain(|item| item.id != id);
             }
         }
     }
@@ -1922,6 +1967,9 @@ impl State {
 
     fn insert_message(&mut self, m: Message) -> bool {
         self.observe_latest(&m.channel_id, &m.id);
+        if let Some(pinned) = m.pinned {
+            self.set_pin_state(&m.channel_id, &m.id, pinned);
+        }
         let list = self.messages.entry(m.channel_id.clone()).or_default();
         if list.iter().any(|x| x.id == m.id) {
             return false;
@@ -2288,16 +2336,42 @@ impl State {
             Event::Pins {
                 channel,
                 request,
-                messages,
+                mut messages,
             } => {
-                if self.panel == Some(ChannelPanel::Pins)
-                    && self.pins_request == request
+                if self.pins_request == request
                     && self.channel.as_deref() == Some(channel.as_str())
                 {
+                    self.pinned_messages
+                        .retain(|(pinned_channel, _)| pinned_channel != &channel);
+                    for message in &mut messages {
+                        message.pinned = Some(true);
+                        self.pinned_messages
+                            .insert((channel.clone(), message.id.clone()));
+                    }
+                    let pinned_ids: HashSet<_> =
+                        messages.iter().map(|message| message.id.as_str()).collect();
+                    if let Some(cached) = self.messages.get_mut(&channel) {
+                        for message in cached {
+                            message.pinned = Some(pinned_ids.contains(message.id.as_str()));
+                        }
+                    }
                     self.pins_loading = false;
                     self.pins_loaded = true;
                     self.pins_error = None;
                     self.pins = messages;
+                }
+            }
+            Event::PinsChanged(channel) => {
+                if self.channel.as_deref() == Some(channel.as_str()) {
+                    if self.panel == Some(ChannelPanel::Pins) {
+                        self.load_pins(channel);
+                    } else {
+                        self.pins_request = self.pins_request.wrapping_add(1);
+                        self.cmd(Cmd::Pins {
+                            channel,
+                            request: self.pins_request,
+                        });
+                    }
                 }
             }
             Event::PinsFailed {
@@ -2305,8 +2379,7 @@ impl State {
                 request,
                 error,
             } => {
-                if self.panel == Some(ChannelPanel::Pins)
-                    && self.pins_request == request
+                if self.pins_request == request
                     && self.channel.as_deref() == Some(channel.as_str())
                 {
                     self.pins_loading = false;
@@ -2319,11 +2392,22 @@ impl State {
                 message,
                 pinned,
             } => {
-                if !pinned
-                    && self.panel == Some(ChannelPanel::Pins)
-                    && self.channel.as_deref() == Some(channel.as_str())
-                {
-                    self.pins.retain(|item| item.id != message);
+                self.set_pin_state(&channel, &message, pinned);
+                self.notice = Some(if pinned {
+                    "Message pinned".into()
+                } else {
+                    "Message unpinned".into()
+                });
+                if self.channel.as_deref() == Some(channel.as_str()) {
+                    if self.panel == Some(ChannelPanel::Pins) {
+                        self.load_pins(channel);
+                    } else {
+                        self.pins_request = self.pins_request.wrapping_add(1);
+                        self.cmd(Cmd::Pins {
+                            channel,
+                            request: self.pins_request,
+                        });
+                    }
                 }
             }
             Event::Around {
@@ -2485,7 +2569,8 @@ impl State {
                 id,
                 content,
                 edited,
-            } => self.apply_update(&channel, &id, content, edited),
+                pinned,
+            } => self.apply_update(&channel, &id, content, edited, pinned),
             Event::MessageDelete { channel, id } => {
                 if let Some(l) = self.messages.get_mut(&channel) {
                     l.retain(|m| m.id != id);
@@ -4421,18 +4506,30 @@ fn actions(s: &State, m: &Message, p: &Pal) -> Option<El> {
     let pin_id = m.id.clone();
     let pin_channel = m.channel_id.clone();
     if pin_action_available(s, m) {
+        let pinned = s
+            .pinned_messages
+            .contains(&(m.channel_id.clone(), m.id.clone()));
+        let pinned = m.pinned.unwrap_or(pinned);
         r = r.child(
             el().key(format!("pin-{}", m.id))
                 .role("button")
-                .label("Pin message")
+                .label(if pinned {
+                    "Unpin message"
+                } else {
+                    "Pin message"
+                })
                 .focusable(true)
                 .h(sc(24.0))
                 .px(sc(6.0))
                 .center()
                 .radius(sc(4.0))
                 .hover(p.selected)
-                .child(text("📌").font(style(13.0, 500.0)).color(p.muted))
-                .on_press(move |s: &mut State| s.set_message_pin(&pin_channel, &pin_id, true)),
+                .child(
+                    text(if pinned { "Unpin" } else { "📌" })
+                        .font(style(13.0, 500.0))
+                        .color(p.muted),
+                )
+                .on_press(move |s: &mut State| s.set_message_pin(&pin_channel, &pin_id, !pinned)),
         );
     }
     let picker_id = m.id.clone();
@@ -4491,8 +4588,10 @@ fn actions(s: &State, m: &Message, p: &Pal) -> Option<El> {
 }
 
 /// Anyone may attempt to pin; Discord enforces channel permissions on the request.
-fn pin_action_available(_s: &State, _m: &Message) -> bool {
-    true
+fn pin_action_available(s: &State, m: &Message) -> bool {
+    !m.id.is_empty()
+        && !m.channel_id.is_empty()
+        && s.channel.as_deref() == Some(m.channel_id.as_str())
 }
 
 /// The "replying to" line above a reply.
@@ -7654,6 +7753,185 @@ mod tests {
         let other = s.messages["20"].iter().find(|m| m.id == "11").unwrap();
         assert!(!s.is_mine(other));
         assert!(pin_action_available(&s, other));
+        let mut stale = other.clone();
+        stale.channel_id = "21".into();
+        assert!(!pin_action_available(&s, &stale));
+    }
+
+    #[test]
+    fn successful_unpin_removes_list_item_but_error_preserves_it() {
+        let mut s = State {
+            channel: Some("20".into()),
+            panel: Some(ChannelPanel::Pins),
+            pinned_messages: HashSet::from([("20".into(), "12".into())]),
+            pins: vec![Message {
+                id: "12".into(),
+                channel_id: "20".into(),
+                ..Default::default()
+            }],
+            ..State::default()
+        };
+        let mut tx = Tx::default();
+        s.apply(
+            Event::Error("Unpin failed: Missing permissions".into()),
+            &mut tx,
+        );
+        assert_eq!(s.pins.len(), 1);
+        assert!(s.pinned_messages.contains(&("20".into(), "12".into())));
+
+        s.apply(
+            Event::PinUpdated {
+                channel: "20".into(),
+                message: "12".into(),
+                pinned: false,
+            },
+            &mut tx,
+        );
+        assert!(s.pins.is_empty());
+        assert!(!s.pinned_messages.contains(&("20".into(), "12".into())));
+        assert_eq!(s.notice.as_deref(), Some("Message unpinned"));
+    }
+
+    #[test]
+    fn pin_status_from_history_updates_and_refreshes_the_open_pin_list() {
+        let (cmds, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let (_ev_tx, events) = std::sync::mpsc::channel();
+        let mut s = State {
+            worker: Some(Handle { cmds, events }),
+            channel: Some("20".into()),
+            panel: Some(ChannelPanel::Pins),
+            pins_request: 4,
+            pins_loading: false,
+            ..State::default()
+        };
+        let mut tx = Tx::default();
+        let pinned: Message = serde_json::from_value(serde_json::json!({
+            "id": "12",
+            "channel_id": "20",
+            "author": {"id": "2", "username": "bob"},
+            "pinned": true
+        }))
+        .unwrap();
+        s.apply(Event::Message(pinned), &mut tx);
+        assert!(s.pinned_messages.contains(&("20".into(), "12".into())));
+        assert_eq!(s.messages["20"][0].pinned, Some(true));
+
+        s.apply(
+            Event::MessageUpdate {
+                channel: "20".into(),
+                id: "12".into(),
+                content: None,
+                edited: None,
+                pinned: Some(false),
+            },
+            &mut tx,
+        );
+        assert!(!s.pinned_messages.contains(&("20".into(), "12".into())));
+        assert_eq!(s.messages["20"][0].pinned, Some(false));
+
+        s.apply(
+            Event::PinUpdated {
+                channel: "20".into(),
+                message: "12".into(),
+                pinned: true,
+            },
+            &mut tx,
+        );
+        assert!(s.pins_loading);
+        assert!(matches!(rx.try_recv(), Ok(Cmd::Pins { channel, request }) if channel == "20" && request == 5));
+        assert!(s.pinned_messages.contains(&("20".into(), "12".into())));
+
+        s.apply(Event::PinsChanged("20".into()), &mut tx);
+        assert!(matches!(rx.try_recv(), Ok(Cmd::Pins { channel, request }) if channel == "20" && request == 6));
+    }
+
+    #[test]
+    fn background_pin_refresh_reconciles_cached_flags_and_discards_stale_pages() {
+        let (cmds, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let (_ev_tx, events) = std::sync::mpsc::channel();
+        let mut message = msg("20", "2");
+        message.id = "12".into();
+        message.pinned = Some(false);
+        let mut s = State {
+            worker: Some(Handle { cmds, events }),
+            channel: Some("20".into()),
+            pins_request: 8,
+            messages: HashMap::from([("20".into(), vec![message])]),
+            ..State::default()
+        };
+        let mut tx = Tx::default();
+        s.apply(
+            Event::Pins {
+                channel: "20".into(),
+                request: 8,
+                messages: vec![Message {
+                    id: "12".into(),
+                    channel_id: "20".into(),
+                    ..Default::default()
+                }],
+            },
+            &mut tx,
+        );
+        assert_eq!(s.messages["20"][0].pinned, Some(true));
+        assert!(s.pinned_messages.contains(&("20".into(), "12".into())));
+
+        s.apply(
+            Event::PinUpdated {
+                channel: "20".into(),
+                message: "12".into(),
+                pinned: true,
+            },
+            &mut tx,
+        );
+        assert_eq!(s.pins_request, 9);
+        assert!(matches!(rx.try_recv(), Ok(Cmd::Pins { channel, request }) if channel == "20" && request == 9));
+        s.apply(
+            Event::Pins {
+                channel: "20".into(),
+                request: 8,
+                messages: Vec::new(),
+            },
+            &mut tx,
+        );
+        assert_eq!(s.messages["20"][0].pinned, Some(true));
+        assert!(s.pinned_messages.contains(&("20".into(), "12".into())));
+
+        s.apply(
+            Event::Pins {
+                channel: "20".into(),
+                request: 9,
+                messages: Vec::new(),
+            },
+            &mut tx,
+        );
+        assert_eq!(s.messages["20"][0].pinned, Some(false));
+        assert!(!s.pinned_messages.contains(&("20".into(), "12".into())));
+    }
+
+    #[test]
+    fn closing_pin_panel_keeps_current_channel_refresh() {
+        let mut s = State {
+            channel: Some("20".into()),
+            panel: Some(ChannelPanel::Pins),
+            pins_request: 3,
+            pins_loading: true,
+            ..State::default()
+        };
+        s.close_panel();
+        assert_eq!(s.pins_request, 3);
+        s.apply(
+            Event::Pins {
+                channel: "20".into(),
+                request: 3,
+                messages: vec![Message {
+                    id: "12".into(),
+                    channel_id: "20".into(),
+                    ..Default::default()
+                }],
+            },
+            &mut Tx::default(),
+        );
+        assert!(s.pinned_messages.contains(&("20".into(), "12".into())));
     }
 
     #[test]
@@ -8041,6 +8319,7 @@ mod tests {
                 id: "1".into(),
                 content: Some("changed".into()),
                 edited: Some("t".into()),
+                pinned: Some(true),
             },
             &mut tx,
         );

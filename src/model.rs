@@ -431,6 +431,9 @@ pub struct Message {
     pub author: User,
     #[serde(default)]
     pub timestamp: String,
+    /// Pin status is optional because gateway message updates may omit it.
+    #[serde(default)]
+    pub pinned: Option<bool>,
     #[serde(default)]
     pub attachments: Vec<Attachment>,
     #[serde(default)]

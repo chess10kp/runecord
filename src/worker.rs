@@ -286,6 +286,7 @@ pub enum Event {
         request: u64,
         messages: Vec<Message>,
     },
+    PinsChanged(String),
     PinsFailed {
         channel: String,
         request: u64,
@@ -327,6 +328,7 @@ pub enum Event {
         id: String,
         content: Option<String>,
         edited: Option<String>,
+        pinned: Option<bool>,
     },
     MessageDelete {
         channel: String,
@@ -531,12 +533,15 @@ async fn login(
                     id,
                     content,
                     edited,
+                    pinned,
                 } => fwd.send(Event::MessageUpdate {
                     channel,
                     id,
                     content,
                     edited,
+                    pinned,
                 }),
+                GatewayEvent::PinsChanged { channel } => fwd.send(Event::PinsChanged(channel)),
                 GatewayEvent::MessageDelete { channel, id } => {
                     fwd.send(Event::MessageDelete { channel, id })
                 }
@@ -807,6 +812,7 @@ async fn handle(api: Api, cmd: Cmd, out: Out) {
                 id,
                 content: Some(m.content),
                 edited: m.edited_timestamp,
+                pinned: m.pinned,
             }),
             Err(e) => out.send(Event::Error(format!("Edit failed: {e}"))),
         },

@@ -541,7 +541,57 @@ impl Api {
 
     /// Read the pinned messages in a channel.
     pub async fn pins(&self, channel: &str) -> Result<Vec<Message>, ApiError> {
-        self.get(&format!("/channels/{channel}/pins")).await
+        let mut messages = Vec::new();
+        let mut seen_ids = std::collections::HashSet::new();
+        let mut seen_cursors = std::collections::HashSet::new();
+        let mut before: Option<String> = None;
+        for _ in 0..100 {
+            let mut path = format!("/channels/{channel}/messages/pins?limit=50");
+            if let Some(cursor) = before.as_deref() {
+                path.push_str("&before=");
+                path.push_str(&percent_encode(cursor));
+            }
+            let value: serde_json::Value = self.get(&path).await?;
+            let items = value
+                .get("items")
+                .and_then(serde_json::Value::as_array)
+                .or_else(|| value.as_array())
+                .ok_or_else(|| ApiError::Net("decode pinned messages: missing items".into()))?;
+            let has_more = value
+                .get("has_more")
+                .and_then(serde_json::Value::as_bool)
+                .unwrap_or(false);
+            let next_cursor = items
+                .last()
+                .and_then(|item| item.get("pinned_at"))
+                .and_then(serde_json::Value::as_str)
+                .map(str::to_owned);
+            for item in items {
+                let message = item.get("message").cloned().unwrap_or_else(|| item.clone());
+                let message: Message = serde_json::from_value(message)
+                    .map_err(|e| ApiError::Net(format!("decode pinned message: {e}")))?;
+                if seen_ids.insert(message.id.clone()) {
+                    messages.push(message);
+                }
+            }
+            if !has_more {
+                return Ok(messages);
+            }
+            let Some(next_cursor) = next_cursor.filter(|cursor| !cursor.is_empty()) else {
+                return Err(ApiError::Net(
+                    "decode pinned messages: has_more without a pinned_at cursor".into(),
+                ));
+            };
+            if !seen_cursors.insert(next_cursor.clone()) {
+                return Err(ApiError::Net(
+                    "decode pinned messages: repeated pagination cursor".into(),
+                ));
+            }
+            before = Some(next_cursor);
+        }
+        Err(ApiError::Net(
+            "decode pinned messages: page limit exceeded".into(),
+        ))
     }
 
     /// Pin or unpin a message. Discord enforces the channel's pin permission; callers surface
@@ -552,7 +602,7 @@ impl Api {
         message: &str,
         pinned: bool,
     ) -> Result<(), ApiError> {
-        let url = format!("{}/channels/{channel}/pins/{message}", self.base);
+        let url = format!("{}/channels/{channel}/messages/pins/{message}", self.base);
         let request = if pinned {
             self.http.put(url)
         } else {

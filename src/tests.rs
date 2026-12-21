@@ -249,14 +249,26 @@ async fn mock_http(log: Log) -> String {
                     ("GET", "/channels/8/messages/search") => {
                         (403, json!({"message": "DM search unavailable"}))
                     }
-                    ("GET", "/channels/20/pins") => (200, json!([msg("12", "20", "pinned hit")])),
-                    ("GET", "/channels/21/pins") => (200, json!([])),
-                    ("GET", "/channels/22/pins") => {
+                    ("GET", "/channels/20/messages/pins") if path.contains("before=") => (
+                        200,
+                        json!({"items": [{"pinned_at": "2026-12-20T05:00:00.000000+00:00", "message": msg("11", "20", "older pin")}], "has_more": false}),
+                    ),
+                    ("GET", "/channels/20/messages/pins") => (
+                        200,
+                        json!({"items": [{"pinned_at": "2026-12-20T06:00:00.000000+00:00", "message": msg("12", "20", "pinned hit")}], "has_more": true}),
+                    ),
+                    ("GET", "/channels/21/messages/pins") => {
+                        (200, json!({"items": [], "has_more": false}))
+                    }
+                    ("GET", "/channels/22/messages/pins") => {
                         (403, json!({"message": "Missing permissions"}))
                     }
-                    ("PUT", "/channels/20/pins/12") => (204, json!({})),
-                    ("DELETE", "/channels/20/pins/12") => (204, json!({})),
-                    ("PUT", "/channels/22/pins/12") => {
+                    ("PUT", "/channels/20/messages/pins/12") => (204, json!({})),
+                    ("DELETE", "/channels/20/messages/pins/12") => (204, json!({})),
+                    ("PUT", "/channels/22/messages/pins/12") => {
+                        (403, json!({"message": "Missing permissions"}))
+                    }
+                    ("DELETE", "/channels/22/messages/pins/12") => {
                         (403, json!({"message": "Missing permissions"}))
                     }
                     ("GET", "/channels/20/messages") if path.contains("around=12") => (
@@ -441,9 +453,10 @@ async fn mock_gateway(log: Log) -> String {
                 zsend(&mut ws, &mut comp, json!({"op": 0, "t": "MESSAGE_CREATE", "s": 12, "d": msg("15", "20", "after resume")})).await;
                 zsend(&mut ws, &mut comp, json!({"op": 0, "t": "MESSAGE_REACTION_ADD", "s": 13, "d": {"channel_id": "20", "message_id": "11", "user_id": "1", "emoji": {"id": null, "name": "👍"}}})).await;
                 zsend(&mut ws, &mut comp, json!({"op": 0, "t": "MESSAGE_REACTION_REMOVE", "s": 14, "d": {"channel_id": "20", "message_id": "11", "user_id": "1", "emoji": {"id": null, "name": "👍"}}})).await;
-                zsend(&mut ws, &mut comp, json!({"op": 0, "t": "MESSAGE_UPDATE", "s": 15, "d": {"id": "15", "channel_id": "20", "content": "after resume!", "edited_timestamp": "2026-12-20T06:01:00.000000+00:00"}})).await;
-                zsend(&mut ws, &mut comp, json!({"op": 0, "t": "TYPING_START", "s": 16, "d": {"channel_id": "20", "user_id": "2", "member": {"nick": "Bobby", "user": {"id": "2", "username": "bob"}}}})).await;
-                zsend(&mut ws, &mut comp, json!({"op": 0, "t": "MESSAGE_DELETE", "s": 17, "d": {"id": "15", "channel_id": "20"}})).await;
+                zsend(&mut ws, &mut comp, json!({"op": 0, "t": "MESSAGE_UPDATE", "s": 15, "d": {"id": "15", "channel_id": "20", "content": "after resume!", "edited_timestamp": "2026-12-20T06:01:00.000000+00:00", "pinned": true}})).await;
+                zsend(&mut ws, &mut comp, json!({"op": 0, "t": "CHANNEL_PINS_UPDATE", "s": 16, "d": {"channel_id": "20", "guild_id": "100", "last_pin_timestamp": "2026-12-20T06:01:00.000000+00:00"}})).await;
+                zsend(&mut ws, &mut comp, json!({"op": 0, "t": "TYPING_START", "s": 17, "d": {"channel_id": "20", "user_id": "2", "member": {"nick": "Bobby", "user": {"id": "2", "username": "bob"}}}})).await;
+                zsend(&mut ws, &mut comp, json!({"op": 0, "t": "MESSAGE_DELETE", "s": 18, "d": {"id": "15", "channel_id": "20"}})).await;
                 tokio::time::sleep(Duration::from_millis(500)).await;
             }
         }
@@ -733,6 +746,15 @@ fn full_session_login_history_send_live_and_resume() {
         matches!(ready, Event::Ready { private_channels, read_states }
         if private_channels[0].last_message_id.as_deref() == Some("15") && read_states.iter().any(|r| r.channel_id == "7" && r.mention_count == Some(1)))
     );
+    if !events_seen
+        .iter()
+        .any(|event| matches!(event, Event::Message(message) if message.id == "14"))
+    {
+        let live = recv_until(&h, |event| {
+            matches!(event, Event::Message(message) if message.id == "14")
+        });
+        events_seen.extend(live);
+    }
 
     // Forum channels survive filtering; voice is listed but not openable.
     h.cmds.send(Cmd::OpenGuild("100".into())).unwrap();
@@ -1619,7 +1641,8 @@ fn edit_and_delete_over_rest_and_gateway() {
         );
         std::thread::sleep(Duration::from_millis(50));
     }
-    assert!(seen.iter().any(|e| matches!(e, Event::MessageUpdate { id, content: Some(c), edited: Some(_), .. } if id == "15" && c == "after resume!")), "{seen:#?}");
+    assert!(seen.iter().any(|e| matches!(e, Event::MessageUpdate { id, content: Some(c), edited: Some(_), pinned: Some(true), .. } if id == "15" && c == "after resume!")), "{seen:#?}");
+    assert!(seen.iter().any(|e| matches!(e, Event::PinsChanged(channel) if channel == "20")), "{seen:#?}");
     let unicode = Emoji {
         id: None,
         name: Some("👍".into()),
@@ -1831,7 +1854,7 @@ fn search_pins_and_jump_use_mock_rest_endpoints() {
     let seen = recv_until(&h, |e| matches!(e, Event::Pins { request: 9, .. }));
     assert!(
         matches!(seen.last(), Some(Event::Pins { channel, messages, .. })
-        if channel == "20" && messages.len() == 1 && messages[0].content == "pinned hit")
+        if channel == "20" && messages.len() == 2 && messages[0].content == "pinned hit" && messages[1].content == "older pin")
     );
     h.cmds
         .send(Cmd::Pins {
@@ -1900,8 +1923,14 @@ fn search_pins_and_jump_use_mock_rest_endpoints() {
     );
     assert!(
         http.iter()
-            .any(|l| l.starts_with("GET /channels/20/pins good-token")),
+            .any(|l| l.starts_with("GET /channels/20/messages/pins?limit=50 good-token")),
         "{http:?}"
+    );
+    assert!(
+        http.iter().any(|l| l.starts_with(
+            "GET /channels/20/messages/pins?limit=50&before=2026-12-20T06%3A00%3A00.000000%2B00%3A00 good-token"
+        )),
+        "pin pagination must use the last pinned_at cursor: {http:?}"
     );
     assert!(
         http.iter()
@@ -1937,25 +1966,52 @@ fn pin_and_unpin_use_mock_rest_and_surface_permission_failures() {
             pinned: true,
         })
         .unwrap();
-    assert!(matches!(
-        recv_until(&h, |e| matches!(e, Event::Error(message) if message.contains("Pin failed"))).last(),
-        Some(Event::Error(message)) if message.contains("Missing permissions")
-    ));
+    h.cmds
+        .send(Cmd::SetPin {
+            channel: "22".into(),
+            message: "12".into(),
+            pinned: false,
+        })
+        .unwrap();
+
+    let mut outcomes = Vec::new();
+    for _ in 0..4 {
+        outcomes.extend(recv_until(&h, |e| {
+            matches!(e, Event::PinUpdated { .. })
+                || matches!(e, Event::Error(message) if message.contains("Pin failed") || message.contains("Unpin failed"))
+        }));
+    }
+    let outcomes: Vec<_> = outcomes
+        .into_iter()
+        .filter(|e| {
+            matches!(e, Event::PinUpdated { .. })
+                || matches!(e, Event::Error(message) if message.contains("Pin failed") || message.contains("Unpin failed"))
+        })
+        .collect();
+    assert_eq!(outcomes.len(), 4);
+    assert!(outcomes.iter().any(|e| matches!(e, Event::Error(message) if message.contains("Pin failed"))));
+    assert!(outcomes.iter().any(|e| matches!(e, Event::Error(message) if message.contains("Unpin failed"))));
+    assert_eq!(outcomes.iter().filter(|e| matches!(e, Event::PinUpdated { .. })).count(), 2);
 
     let log = http_log.lock().unwrap().clone();
     assert!(
         log.iter()
-            .any(|line| line.starts_with("PUT /channels/20/pins/12 good-token")),
+            .any(|line| line.starts_with("PUT /channels/20/messages/pins/12 good-token")),
         "{log:?}"
     );
     assert!(
         log.iter()
-            .any(|line| line.starts_with("DELETE /channels/20/pins/12 good-token")),
+            .any(|line| line.starts_with("DELETE /channels/20/messages/pins/12 good-token")),
         "{log:?}"
     );
     assert!(
         log.iter()
-            .any(|line| line.starts_with("PUT /channels/22/pins/12 good-token")),
+            .any(|line| line.starts_with("PUT /channels/22/messages/pins/12 good-token")),
+        "{log:?}"
+    );
+    assert!(
+        log.iter()
+            .any(|line| line.starts_with("DELETE /channels/22/messages/pins/12 good-token")),
         "{log:?}"
     );
 }
