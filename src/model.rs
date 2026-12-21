@@ -2,6 +2,9 @@
 
 use serde::Deserialize;
 
+/// Discord's default group-DM limit is ten members, including the current user.
+pub const MAX_GROUP_DM_RECIPIENTS: usize = 9;
+
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
 pub struct User {
     pub id: String,
@@ -26,7 +29,7 @@ pub struct User {
 
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
 pub struct ProfileDetails {
-    /// Role identifiers reported for this user's profile guild context.
+    /// Role names resolved from the profile's guild context.
     #[serde(default)]
     pub roles: Vec<String>,
     /// Mutual guild identifiers included by the profile endpoint.
@@ -88,6 +91,13 @@ impl Relationship {
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 pub struct Guild {
     pub id: String,
+    pub name: String,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+pub struct GuildRole {
+    pub id: String,
+    #[serde(default)]
     pub name: String,
 }
 

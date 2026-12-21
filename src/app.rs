@@ -5,7 +5,7 @@ use crate::config::{Config, Mode, NotificationMode};
 use crate::markdown;
 use crate::model::{
     Channel, Embed, Emoji, ForumTag, Guild, MemberItem, Message, Reaction, ReadState, Relationship,
-    ThreadMetadata, User, sidebar_order, snowflake_cmp,
+    ThreadMetadata, User, MAX_GROUP_DM_RECIPIENTS, sidebar_order, snowflake_cmp,
 };
 use crate::worker::{self, Cmd, Event, FileRequest, Handle, UploadFile};
 use rune::TextStyle;
@@ -170,12 +170,15 @@ pub struct State {
     pub dms: Vec<Channel>,
     pub friends: Vec<Relationship>,
     pub friend_requests: Vec<Relationship>,
+    pub pending_friend_updates: HashSet<String>,
     pub friends_loaded: bool,
     pub friends_loading: bool,
     pub friends_error: Option<String>,
     pub pending_dms: HashSet<String>,
     pub group_dm_selection: Vec<User>,
+    pub group_dm_creating: bool,
     pub profile_user: Option<User>,
+    pub profile_request: u64,
     pub profile_loading: bool,
     pub profile_error: Option<String>,
     pub channels: HashMap<String, Vec<Channel>>,
@@ -465,7 +468,7 @@ impl State {
         if let Some(channel) = self
             .dms
             .iter()
-            .find(|c| c.recipients.iter().any(|u| u.id == user.id))
+            .find(|c| c.kind == 1 && c.recipients.iter().any(|u| u.id == user.id))
             .map(|c| c.id.clone())
         {
             self.guild = Some(DMS.into());
@@ -478,17 +481,26 @@ impl State {
     }
 
     pub fn toggle_group_dm_member(&mut self, user: &User) {
+        if self.group_dm_creating
+            || user.id.is_empty()
+            || self.me.as_ref().is_some_and(|me| me.id == user.id)
+        {
+            return;
+        }
         if let Some(i) = self.group_dm_selection.iter().position(|u| u.id == user.id) {
             self.group_dm_selection.remove(i);
-        } else {
+        } else if self.group_dm_selection.len() < MAX_GROUP_DM_RECIPIENTS {
             self.group_dm_selection.push(user.clone());
         }
     }
 
     pub fn create_group_dm(&mut self) {
-        if self.group_dm_selection.len() < 2 {
+        if self.group_dm_creating
+            || !(2..=MAX_GROUP_DM_RECIPIENTS).contains(&self.group_dm_selection.len())
+        {
             return;
         }
+        self.group_dm_creating = true;
         self.cmd(Cmd::CreateGroupDm {
             user_ids: self
                 .group_dm_selection
@@ -499,6 +511,9 @@ impl State {
     }
 
     pub fn respond_friend_request(&mut self, user_id: &str, accept: bool) {
+        if user_id.is_empty() || !self.pending_friend_updates.insert(user_id.to_owned()) {
+            return;
+        }
         self.cmd(if accept {
             Cmd::AcceptFriendRequest {
                 user_id: user_id.to_owned(),
@@ -512,9 +527,19 @@ impl State {
 
     pub fn show_profile(&mut self, user: User) {
         self.profile_user = Some(user.clone());
+        self.profile_request = self.profile_request.wrapping_add(1);
         self.profile_loading = true;
         self.profile_error = None;
-        self.cmd(Cmd::Profile { user_id: user.id });
+        let guild_id = self
+            .guild
+            .as_deref()
+            .filter(|id| self.guilds.iter().any(|guild| guild.id == *id))
+            .map(str::to_owned);
+        self.cmd(Cmd::Profile {
+            user_id: user.id,
+            guild_id,
+            request: self.profile_request,
+        });
     }
 
     pub fn close_profile(&mut self) {
@@ -529,6 +554,10 @@ impl State {
             return;
         }
         self.friend_requests.retain(|r| r.friend_id() != id);
+        self.pending_friend_updates.remove(&id);
+        if relationship.kind != 1 {
+            self.group_dm_selection.retain(|user| user.id != id);
+        }
         if relationship.kind == 3 {
             if let Some(existing) = self
                 .friend_requests
@@ -1952,10 +1981,12 @@ impl State {
         let worker = self.worker.take();
         let notification_mode = crate::config::get().notification_mode;
         let system_notifications = self.system_notifications;
+        let profile_request = self.profile_request;
         *self = State {
             worker,
             notification_mode,
             system_notifications,
+            profile_request,
             ..State::default()
         };
     }
@@ -2046,6 +2077,8 @@ impl State {
                 self.friends_loading = false;
                 self.friends_loaded = true;
                 self.friends_error = None;
+                self.group_dm_selection
+                    .retain(|user| self.friends.iter().any(|r| r.friend_id() == user.id));
             }
             Event::FriendsFailed(error) => {
                 self.friends_loading = false;
@@ -2057,27 +2090,45 @@ impl State {
             Event::RelationshipRemove(id) => {
                 self.friends.retain(|r| r.friend_id() != id);
                 self.friend_requests.retain(|r| r.friend_id() != id);
+                self.group_dm_selection.retain(|user| user.id != id);
+                self.pending_friend_updates.remove(&id);
                 self.friends_loaded = true;
             }
-            Event::Profile { user_id, user } => {
-                if self.profile_user.as_ref().is_some_and(|u| u.id == user_id) {
+            Event::Profile {
+                user_id,
+                request,
+                user,
+            } => {
+                if self.profile_request == request
+                    && self.profile_user.as_ref().is_some_and(|u| u.id == user_id)
+                {
                     self.profile_user = Some(user);
                     self.profile_loading = false;
                     self.profile_error = None;
                 }
             }
-            Event::ProfileFailed { user_id, error } => {
-                if self.profile_user.as_ref().is_some_and(|u| u.id == user_id) {
+            Event::ProfileFailed {
+                user_id,
+                request,
+                error,
+            } => {
+                if self.profile_request == request
+                    && self.profile_user.as_ref().is_some_and(|u| u.id == user_id)
+                {
                     self.profile_loading = false;
                     self.profile_error = Some(error);
                 }
             }
             Event::DmCreated { user_id, channel } => {
                 self.pending_dms.remove(&user_id);
+                if channel.kind != 1 {
+                    self.notice = Some("Discord returned a non-direct channel for this DM".into());
+                    return;
+                }
                 let existing_user = self
                     .dms
                     .iter()
-                    .find(|c| c.recipients.iter().any(|u| u.id == user_id))
+                    .find(|c| c.kind == 1 && c.recipients.iter().any(|u| u.id == user_id))
                     .map(|c| c.id.clone());
                 let selected = existing_user.clone().unwrap_or_else(|| channel.id.clone());
                 if existing_user.is_none() || self.dms.iter().any(|c| c.id == channel.id) {
@@ -2091,6 +2142,7 @@ impl State {
                 self.notice = Some(format!("Could not open DM: {error}"));
             }
             Event::GroupDmCreated(channel) => {
+                self.group_dm_creating = false;
                 let id = channel.id.clone();
                 self.upsert_dm_channel(channel);
                 self.group_dm_selection.clear();
@@ -2098,9 +2150,11 @@ impl State {
                 self.open_channel(&id, tx);
             }
             Event::GroupDmFailed(error) => {
+                self.group_dm_creating = false;
                 self.notice = Some(format!("Could not create group DM: {error}"))
             }
             Event::FriendRequestAccepted(id) => {
+                self.pending_friend_updates.remove(&id);
                 if let Some(mut relationship) = self
                     .friend_requests
                     .iter()
@@ -2112,9 +2166,11 @@ impl State {
                 }
             }
             Event::FriendRequestDeclined(id) => {
+                self.pending_friend_updates.remove(&id);
                 self.friend_requests.retain(|r| r.friend_id() != id);
             }
-            Event::FriendRequestFailed { error, .. } => {
+            Event::FriendRequestFailed { user_id, error } => {
+                self.pending_friend_updates.remove(&user_id);
                 self.notice = Some(format!("Could not update friend request: {error}"))
             }
             Event::GuildChannels { guild, channels } => {
@@ -3616,7 +3672,11 @@ fn sidebar_view(s: &State, p: &Pal, width: f32) -> El {
         let create = el()
             .key("create-group-dm")
             .role("button")
-            .label("Create group DM from selected friends")
+            .label(if s.group_dm_creating {
+                "Creating group DM"
+            } else {
+                "Create group DM from selected friends"
+            })
             .h(sc(34.0))
             .px(sc(10.0))
             .center()
@@ -3624,7 +3684,14 @@ fn sidebar_view(s: &State, p: &Pal, width: f32) -> El {
             .fill(p.blurple)
             .hover(p.blurple_hover)
             .child(
-                text(format!("New group DM ({})", s.group_dm_selection.len()))
+                text(if s.group_dm_creating {
+                    "Creating…".to_owned()
+                } else {
+                    format!(
+                        "New group DM ({}/{MAX_GROUP_DM_RECIPIENTS})",
+                        s.group_dm_selection.len()
+                    )
+                })
                     .font(style(13.0, 600.0))
                     .color(Color::WHITE),
             )
@@ -3637,7 +3704,8 @@ fn sidebar_view(s: &State, p: &Pal, width: f32) -> El {
             let (user, request_id) = (user.clone(), user.id.clone());
             let name = user.display().to_owned();
             let accept_id = request_id.clone();
-            let decline_id = request_id;
+            let decline_id = request_id.clone();
+            let pending = s.pending_friend_updates.contains(&request_id);
             list = list.child(
                 row()
                     .key(format!("friend-request-{}", user.id))
@@ -3653,26 +3721,42 @@ fn sidebar_view(s: &State, p: &Pal, width: f32) -> El {
                     )
                     .child(
                         el().role("button")
-                            .label(format!("Accept {name}'s friend request"))
+                            .label(if pending {
+                                format!("Updating {name}'s friend request")
+                            } else {
+                                format!("Accept {}'s friend request", name)
+                            })
                             .h(sc(30.0))
                             .px(sc(8.0))
                             .center()
                             .radius(sc(4.0))
                             .hover(p.hover)
-                            .child(text("Accept").font(style(12.0, 600.0)).color(p.green))
+                            .child(
+                                text(if pending { "Working…" } else { "Accept" })
+                                    .font(style(12.0, 600.0))
+                                    .color(p.green),
+                            )
                             .on_press(move |s: &mut State| {
                                 s.respond_friend_request(&accept_id, true)
                             }),
                     )
                     .child(
                         el().role("button")
-                            .label(format!("Decline {name}'s friend request"))
+                            .label(if pending {
+                                format!("Updating {name}'s friend request")
+                            } else {
+                                format!("Decline {}'s friend request", name)
+                            })
                             .h(sc(30.0))
                             .px(sc(8.0))
                             .center()
                             .radius(sc(4.0))
                             .hover(p.hover)
-                            .child(text("Decline").font(style(12.0, 600.0)).color(p.danger))
+                            .child(
+                                text(if pending { "Working…" } else { "Decline" })
+                                    .font(style(12.0, 600.0))
+                                    .color(p.danger),
+                            )
                             .on_press(move |s: &mut State| {
                                 s.respond_friend_request(&decline_id, false)
                             }),
@@ -6162,11 +6246,20 @@ fn switcher_view(s: &State, dark: bool) -> El {
         .on_press(|s: &mut State| s.switcher = None)
 }
 
-fn profile_view(s: &State, dark: bool) -> El {
+fn profile_layout(viewport_height: f32, scale: f32) -> (f32, f32) {
+    let viewport_height = viewport_height / scale.max(0.01);
+    let card_height = (viewport_height - 32.0).clamp(240.0, 560.0);
+    let top_padding = ((viewport_height - card_height).max(0.0) / 2.0).min(96.0);
+    (card_height, top_padding)
+}
+
+fn profile_view(s: &State, dark: bool, viewport_height: f32) -> El {
     let p = pal(dark);
     let Some(user) = s.profile_user.as_ref() else {
         return el();
     };
+    let (card_height, top_padding) =
+        profile_layout(viewport_height, crate::config::get().scale);
     let accent = user
         .accent_color
         .map(|c| {
@@ -6188,6 +6281,7 @@ fn profile_view(s: &State, dark: bool) -> El {
     let can_message = s.me.as_ref().is_none_or(|me| me.id != user.id);
     let mut card = col()
         .w(sc(420.0))
+        .h(sc(card_height))
         .radius(sc(10.0))
         .fill(p.side)
         .border(1.0, p.hover)
@@ -6234,7 +6328,12 @@ fn profile_view(s: &State, dark: bool) -> El {
                         ),
                 ),
         );
-    let mut details = col().w_full().gap(sc(10.0)).padding(sc(20.0));
+    let mut details = col()
+        .w_full()
+        .grow(1.0)
+        .gap(sc(10.0))
+        .padding(sc(20.0))
+        .scroll(ScrollSpec::default());
     if let Some(bio) = user.bio.as_deref().filter(|b| !b.trim().is_empty()) {
         details = details.child(
             text(bio.to_owned())
@@ -6266,7 +6365,7 @@ fn profile_view(s: &State, dark: bool) -> El {
     }
     if let Some(profile) = user.profile.as_deref().filter(|p| !p.roles.is_empty()) {
         details = details.child(
-            text(format!("Roles (IDs): {}", profile.roles.join(", ")))
+            text(format!("Roles: {}", profile.roles.join(", ")))
                 .font(style(13.0, 400.0))
                 .color(p.muted)
                 .w_full()
@@ -6341,7 +6440,7 @@ fn profile_view(s: &State, dark: bool) -> El {
         .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
         .fill(Color::BLACK.alpha(0.58))
         .items_center()
-        .pt(sc(96.0))
+        .pt(sc(top_padding))
         .child(card.on_press(|_: &mut State| {}))
         .on_press(|s: &mut State| s.close_profile())
 }
@@ -6353,9 +6452,9 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         crate::config::Mode::Light => false,
     };
     let cfg = crate::config::get();
-    let width = cx
+    let [width, height] = cx
         .layout_size("app-root")
-        .map_or(1040.0, |[width, _]| width);
+        .unwrap_or([1040.0, 700.0]);
     let layout = responsive_layout(width, &cfg);
     match s.screen {
         Screen::Login => login_view(s, dark),
@@ -6368,7 +6467,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
             .w_full()
             .h_full()
             .child(main_view(s, dark, layout))
-            .child(profile_view(s, dark)),
+            .child(profile_view(s, dark, height)),
         Screen::Main => main_view(s, dark, layout),
         Screen::Settings => settings_view(s, dark),
     }
@@ -8092,11 +8191,18 @@ mod tests {
         s.apply(Event::Friends(vec![request]), &mut tx);
         assert_eq!(s.friend_requests.len(), 1);
         s.respond_friend_request("4", true);
+        s.respond_friend_request("4", true);
         assert!(
             matches!(rx.try_recv(), Ok(Cmd::AcceptFriendRequest { user_id }) if user_id == "4")
         );
+        assert!(
+            rx.try_recv().is_err(),
+            "duplicate clicks must not enqueue another action"
+        );
+        assert!(s.pending_friend_updates.contains("4"));
         s.apply(Event::FriendRequestAccepted("4".into()), &mut tx);
         assert!(s.friend_requests.is_empty());
+        assert!(!s.pending_friend_updates.contains("4"));
         assert_eq!(
             s.friends
                 .iter()
@@ -8114,8 +8220,13 @@ mod tests {
             &mut tx,
         );
         s.respond_friend_request("5", false);
+        s.respond_friend_request("5", false);
         assert!(
             matches!(rx.try_recv(), Ok(Cmd::DeclineFriendRequest { user_id }) if user_id == "5")
+        );
+        assert!(
+            rx.try_recv().is_err(),
+            "duplicate clicks must not enqueue another action"
         );
         s.apply(Event::FriendRequestDeclined("5".into()), &mut tx);
         assert!(s.friend_requests.is_empty());
@@ -8138,6 +8249,7 @@ mod tests {
             &mut tx,
         );
         assert!(s.group_dm_selection.is_empty());
+        assert!(!s.group_dm_creating);
         assert_eq!(s.guild.as_deref(), Some(DMS));
         assert_eq!(s.channel.as_deref(), Some("71"));
     }
@@ -8148,30 +8260,53 @@ mod tests {
         let (_ev_tx, events) = std::sync::mpsc::channel();
         let mut s = State {
             worker: Some(Handle { cmds, events }),
+            guild: Some("100".into()),
+            guilds: vec![Guild {
+                id: "100".into(),
+                name: "Rune Club".into(),
+            }],
             ..State::default()
         };
         let mut tx = Tx::default();
         let bob = demo_user("2", "Bob");
         s.show_profile(bob.clone());
-        assert!(matches!(rx.try_recv(), Ok(Cmd::Profile { user_id }) if user_id == "2"));
+        assert!(matches!(
+            rx.try_recv(),
+            Ok(Cmd::Profile { user_id, guild_id, request }) if user_id == "2" && guild_id.as_deref() == Some("100") && request == 1
+        ));
+        s.show_profile(bob.clone());
+        assert!(matches!(rx.try_recv(), Ok(Cmd::Profile { request: 2, .. })));
         let mut full = bob.clone();
         full.bio = Some("hello".into());
         s.apply(
             Event::Profile {
                 user_id: "2".into(),
+                request: 1,
                 user: full,
+            },
+            &mut tx,
+        );
+        assert!(s.profile_loading && s.profile_user.as_ref().is_some_and(|user| user.bio.is_none()));
+        let mut latest = bob.clone();
+        latest.bio = Some("current profile".into());
+        s.apply(
+            Event::Profile {
+                user_id: "2".into(),
+                request: 2,
+                user: latest,
             },
             &mut tx,
         );
         assert_eq!(
             s.profile_user.as_ref().and_then(|u| u.bio.as_deref()),
-            Some("hello")
+            Some("current profile")
         );
         assert!(!s.profile_loading && s.profile_error.is_none());
         s.show_profile(bob);
         s.apply(
             Event::ProfileFailed {
                 user_id: "2".into(),
+                request: 3,
                 error: "forbidden".into(),
             },
             &mut tx,
@@ -8181,11 +8316,29 @@ mod tests {
         s.apply(
             Event::ProfileFailed {
                 user_id: "2".into(),
+                request: 3,
                 error: "stale".into(),
             },
             &mut tx,
         );
         assert!(s.profile_loading && s.profile_error.is_none());
+    }
+
+    #[test]
+    fn profile_layout_keeps_actions_inside_short_viewports() {
+        for (height, scale) in [
+            (300.0, 1.0),
+            (360.0, 1.0),
+            (420.0, 1.0),
+            (600.0, 1.0),
+            (768.0, 1.0),
+            (700.0, 1.25),
+            (600.0, 2.0),
+        ] {
+            let (card, top) = profile_layout(height, scale);
+            assert!(card >= 240.0);
+            assert!((card + top * 2.0) * scale <= height + 0.01);
+        }
     }
 
     #[test]
@@ -8219,6 +8372,71 @@ mod tests {
         s.open_dm_for(&bob, &mut tx);
         assert!(matches!(rx.try_recv(), Ok(Cmd::OpenChannel(id)) if id == "70"));
         assert!(s.pending_dms.is_empty());
+    }
+
+    #[test]
+    fn friend_dm_lookup_ignores_group_channels() {
+        let (cmds, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let (_ev_tx, events) = std::sync::mpsc::channel();
+        let bob = demo_user("2", "Bob");
+        let mut s = State {
+            worker: Some(Handle { cmds, events }),
+            dms: vec![Channel {
+                id: "71".into(),
+                kind: 3,
+                recipients: vec![bob.clone(), demo_user("4", "Dee")],
+                ..Default::default()
+            }],
+            ..State::default()
+        };
+        let mut tx = Tx::default();
+        s.open_dm_for(&bob, &mut tx);
+        assert!(matches!(rx.try_recv(), Ok(Cmd::CreateDm { user_id }) if user_id == "2"));
+        s.apply(
+            Event::DmCreated {
+                user_id: "2".into(),
+                channel: Channel {
+                    id: "72".into(),
+                    kind: 3,
+                    recipients: vec![bob, demo_user("4", "Dee")],
+                    ..Default::default()
+                },
+            },
+            &mut tx,
+        );
+        assert!(s.channel.is_none());
+        assert!(s.pending_dms.is_empty());
+        assert!(s.dms.iter().all(|channel| channel.id != "72"));
+    }
+
+    #[test]
+    fn group_dm_selection_is_bounded_and_cleared_when_friend_is_removed() {
+        let (cmds, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let (_ev_tx, events) = std::sync::mpsc::channel();
+        let mut s = State {
+            worker: Some(Handle { cmds, events }),
+            me: Some(demo_user("1", "Ann")),
+            ..State::default()
+        };
+        for id in 2..=12 {
+            s.toggle_group_dm_member(&demo_user(&id.to_string(), &format!("User {id}")));
+        }
+        s.toggle_group_dm_member(&demo_user("1", "Ann"));
+        assert_eq!(s.group_dm_selection.len(), MAX_GROUP_DM_RECIPIENTS);
+        s.create_group_dm();
+        assert!(s.group_dm_creating);
+        assert!(
+            matches!(rx.try_recv(), Ok(Cmd::CreateGroupDm { user_ids }) if user_ids.len() == MAX_GROUP_DM_RECIPIENTS)
+        );
+        s.create_group_dm();
+        assert!(rx.try_recv().is_err());
+        s.toggle_group_dm_member(&demo_user("13", "User 13"));
+        assert_eq!(s.group_dm_selection.len(), MAX_GROUP_DM_RECIPIENTS);
+
+        s.apply(Event::GroupDmFailed("try again".into()), &mut Tx::default());
+        assert!(!s.group_dm_creating);
+        s.apply(Event::RelationshipRemove("2".into()), &mut Tx::default());
+        assert!(s.group_dm_selection.iter().all(|u| u.id != "2"));
     }
 
     #[test]

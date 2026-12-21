@@ -171,6 +171,13 @@ async fn mock_http(log: Log) -> String {
                             "mutual_guilds": [{"id": "100"}, {"id": "200"}]
                         }),
                     ),
+                    ("GET", "/guilds/100/roles") => (
+                        200,
+                        json!([
+                            {"id": "role-1", "name": "Member"},
+                            {"id": "role-2", "name": "Helper"}
+                        ]),
+                    ),
                     ("GET", "/users/403/profile") => {
                         (403, json!({"message": "profile unavailable"}))
                     }
@@ -185,7 +192,7 @@ async fn mock_http(log: Log) -> String {
                         200,
                         json!({"id": "70", "type": 1, "recipients": [{"id": "2", "username": "bob", "global_name": "Bob"}]}),
                     ),
-                    ("PUT", "/users/@me/relationships/4") => (200, json!({"id":"4","type":1})),
+                    ("PUT", "/users/@me/relationships/4") => (204, json!({})),
                     ("DELETE", "/users/@me/relationships/4") => (204, json!({})),
                     ("GET", "/guilds/100/channels") => (
                         200,
@@ -315,7 +322,11 @@ async fn mock_http(log: Log) -> String {
                     ("DELETE", "/channels/20/messages/11") => (200, json!({})),
                     _ => (404, json!({"message": "Unknown"})),
                 };
-                let body = body.to_string();
+                let body = if status == 204 {
+                    String::new()
+                } else {
+                    body.to_string()
+                };
                 let resp = format!(
                     "HTTP/1.1 {status} X\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
                     body.len()
@@ -1175,6 +1186,8 @@ fn friends_profile_and_dm_endpoints_are_mocked_and_report_errors() {
     h.cmds
         .send(Cmd::Profile {
             user_id: "2".into(),
+            guild_id: Some("100".into()),
+            request: 1,
         })
         .unwrap();
     let seen = recv_until(
@@ -1182,7 +1195,7 @@ fn friends_profile_and_dm_endpoints_are_mocked_and_report_errors() {
         |e| matches!(e, Event::Profile { user_id, .. } if user_id == "2"),
     );
     assert!(
-        matches!(seen.last(), Some(Event::Profile { user_id, user }) if user_id == "2" && user.bio.as_deref() == Some("Uses Rune.") && user.banner.as_deref() == Some("a_banner") && user.accent_color == Some(5814783) && user.profile.as_deref().is_some_and(|p| p.roles == ["role-1", "role-2"] && p.mutual_guilds == ["100", "200"]))
+        matches!(seen.last(), Some(Event::Profile { user_id, request: 1, user }) if user_id == "2" && user.bio.as_deref() == Some("Uses Rune.") && user.banner.as_deref() == Some("a_banner") && user.accent_color == Some(5814783) && user.profile.as_deref().is_some_and(|p| p.roles == ["Member", "Helper"] && p.mutual_guilds == ["100", "200"]))
     );
 
     h.cmds
@@ -1229,6 +1242,8 @@ fn friends_profile_and_dm_endpoints_are_mocked_and_report_errors() {
     h.cmds
         .send(Cmd::Profile {
             user_id: "403".into(),
+            guild_id: None,
+            request: 2,
         })
         .unwrap();
     assert!(
@@ -1248,6 +1263,16 @@ fn friends_profile_and_dm_endpoints_are_mocked_and_report_errors() {
         http.iter()
             .any(|l| l.starts_with("GET /users/@me/relationships") && l.ends_with("good-token")),
         "{http:?}"
+    );
+    assert!(
+        http.iter()
+            .any(|l| l.starts_with("GET /users/2/profile?guild_id=100 good-token")),
+        "profile request should include the selected guild context: {http:?}"
+    );
+    assert!(
+        http.iter()
+            .any(|l| l.starts_with("GET /guilds/100/roles good-token")),
+        "profile role IDs should be resolved to names: {http:?}"
     );
     assert!(
         http.iter()
@@ -1287,6 +1312,30 @@ fn friends_profile_and_dm_endpoints_are_mocked_and_report_errors() {
     assert!(
         !http.iter().any(|l| l.starts_with("BADHEADERS")),
         "{http:?}"
+    );
+}
+
+#[test]
+fn invalid_group_dm_recipient_lists_are_rejected_without_http() {
+    let (h, http_log, _) = setup();
+    h.cmds.send(Cmd::Login("good-token".into())).unwrap();
+    recv_until(&h, |e| matches!(e, Event::Dms(_)));
+
+    h.cmds
+        .send(Cmd::CreateGroupDm {
+            user_ids: vec!["2".into(), "2".into()],
+        })
+        .unwrap();
+    assert!(matches!(
+        recv_until(&h, |e| matches!(e, Event::GroupDmFailed(_))).last(),
+        Some(Event::GroupDmFailed(error)) if error.contains("distinct recipients")
+    ));
+
+    let log = http_log.lock().unwrap().clone();
+    assert!(
+        !log.iter()
+            .any(|line| line.starts_with("POST /users/@me/channels")),
+        "invalid recipients must be rejected before sending: {log:?}"
     );
 }
 

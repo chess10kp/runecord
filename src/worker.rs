@@ -81,6 +81,8 @@ pub enum Cmd {
     LoadFriends,
     Profile {
         user_id: String,
+        guild_id: Option<String>,
+        request: u64,
     },
     CreateDm {
         user_id: String,
@@ -194,10 +196,12 @@ pub enum Event {
     FriendsFailed(String),
     Profile {
         user_id: String,
+        request: u64,
         user: User,
     },
     ProfileFailed {
         user_id: String,
+        request: u64,
         error: String,
     },
     DmCreated {
@@ -631,10 +635,19 @@ async fn handle(api: Api, cmd: Cmd, out: Out) {
             Ok(r) => out.send(Event::Friends(r)),
             Err(e) => out.send(Event::FriendsFailed(e.to_string())),
         },
-        Cmd::Profile { user_id } => match api.profile(&user_id).await {
-            Ok(user) => out.send(Event::Profile { user_id, user }),
+        Cmd::Profile {
+            user_id,
+            guild_id,
+            request,
+        } => match api.profile(&user_id, guild_id.as_deref()).await {
+            Ok(user) => out.send(Event::Profile {
+                user_id,
+                request,
+                user,
+            }),
             Err(e) => out.send(Event::ProfileFailed {
                 user_id,
+                request,
                 error: e.to_string(),
             }),
         },

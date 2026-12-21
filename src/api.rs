@@ -1,8 +1,8 @@
 //! REST client. The base URL is injectable so tests can point it at a local mock.
 
 use crate::model::{
-    ActiveThreadResponse, Channel, Emoji, Guild, Message, Relationship, SearchResponse, User,
-    percent_encode,
+    ActiveThreadResponse, Channel, Emoji, Guild, GuildRole, Message, Relationship, SearchResponse,
+    User, MAX_GROUP_DM_RECIPIENTS, percent_encode,
 };
 use serde::de::DeserializeOwned;
 use std::sync::Arc;
@@ -162,16 +162,6 @@ impl Api {
         serde_json::from_str(&body).map_err(|e| ApiError::Net(format!("decode {path}: {e}")))
     }
 
-    async fn put<T: DeserializeOwned>(
-        &self,
-        path: &str,
-        payload: &serde_json::Value,
-    ) -> Result<T, ApiError> {
-        let url = format!("{}{}", self.base, path);
-        let body = self.send(|| self.http.put(&url).json(payload)).await?;
-        serde_json::from_str(&body).map_err(|e| ApiError::Net(format!("decode {path}: {e}")))
-    }
-
     async fn delete(&self, path: &str) -> Result<(), ApiError> {
         let url = format!("{}{}", self.base, path);
         self.send(|| self.http.delete(&url)).await?;
@@ -275,6 +265,10 @@ impl Api {
         Ok(chans)
     }
 
+    pub async fn guild_roles(&self, guild: &str) -> Result<Vec<GuildRole>, ApiError> {
+        self.get(&format!("/guilds/{guild}/roles")).await
+    }
+
     /// Custom emoji available to the current guild. DMs intentionally use visible emoji instead.
     pub async fn guild_emojis(&self, guild: &str) -> Result<Vec<Emoji>, ApiError> {
         self.get(&format!("/guilds/{guild}/emojis")).await
@@ -373,9 +367,12 @@ impl Api {
 
     /// Profile responses wrap user details in `user` and optional fields in `user_profile`.
     /// Accept the flat variant too, as the private endpoint has changed shape before.
-    pub async fn profile(&self, user_id: &str) -> Result<User, ApiError> {
+    pub async fn profile(&self, user_id: &str, guild_id: Option<&str>) -> Result<User, ApiError> {
         let id = percent_encode(user_id);
-        let value: serde_json::Value = self.get(&format!("/users/{id}/profile")).await?;
+        let path = guild_id
+            .map(|guild| format!("/users/{id}/profile?guild_id={}", percent_encode(guild)))
+            .unwrap_or_else(|| format!("/users/{id}/profile"));
+        let value: serde_json::Value = self.get(&path).await?;
         let user_value = value.get("user").cloned().unwrap_or_else(|| value.clone());
         let mut user: User = serde_json::from_value(user_value.clone())
             .map_err(|e| ApiError::Net(format!("decode profile user: {e}")))?;
@@ -398,7 +395,7 @@ impl Api {
             .and_then(serde_json::Value::as_u64)
             .map(|c| c as u32)
             .or(user.accent_color);
-        let profile_roles: Vec<String> = value
+        let role_ids: Vec<String> = value
             .get("guild_member")
             .and_then(|m| m.get("roles"))
             .and_then(serde_json::Value::as_array)
@@ -406,6 +403,26 @@ impl Api {
             .flatten()
             .filter_map(|role| role.as_str().map(str::to_owned))
             .collect();
+        let profile_roles: Vec<String> = if role_ids.is_empty() {
+            Vec::new()
+        } else if let Some(guild) = guild_id {
+            self.guild_roles(guild)
+                .await
+                .map(|roles| {
+                    role_ids
+                        .iter()
+                        .filter_map(|id| {
+                            roles
+                                .iter()
+                                .find(|role| role.id == *id)
+                                .map(|role| role.name.clone())
+                        })
+                        .collect()
+                })
+                .unwrap_or_default()
+        } else {
+            Vec::new()
+        };
         let mutual_guilds: Vec<String> = value
             .get("mutual_guilds")
             .and_then(serde_json::Value::as_array)
@@ -440,6 +457,17 @@ impl Api {
 
     /// Creates a group DM for two or more recipients.
     pub async fn create_group_dm(&self, user_ids: &[String]) -> Result<Channel, ApiError> {
+        let unique: std::collections::HashSet<&str> = user_ids.iter().map(String::as_str).collect();
+        if !(2..=MAX_GROUP_DM_RECIPIENTS).contains(&user_ids.len())
+            || user_ids.iter().any(String::is_empty)
+            || unique.len() != user_ids.len()
+        {
+            return Err(ApiError::Net(
+                format!(
+                    "group DM requires 2–{MAX_GROUP_DM_RECIPIENTS} distinct recipients"
+                ),
+            ));
+        }
         self.post(
             "/users/@me/channels",
             &serde_json::json!({ "recipients": user_ids }),
@@ -450,11 +478,8 @@ impl Api {
     /// Accept an incoming request. Assumption: the user-relationship endpoint accepts type 1.
     pub async fn accept_friend_request(&self, user_id: &str) -> Result<(), ApiError> {
         let id = percent_encode(user_id);
-        let _: serde_json::Value = self
-            .put(
-                &format!("/users/@me/relationships/{id}"),
-                &serde_json::json!({ "type": 1 }),
-            )
+        let url = format!("{}/users/@me/relationships/{id}", self.base);
+        self.send(|| self.http.put(&url).json(&serde_json::json!({ "type": 1 })))
             .await?;
         Ok(())
     }
