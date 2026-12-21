@@ -10,7 +10,7 @@
 
 ## Current state and evidence
 
-- **Checkout:** `/home/jac/repos/runecord`, branch `master`, HEAD `688a64c`, clean and nine commits ahead of `origin/master`.
+- **Checkout:** At initial scoping `/home/jac/repos/runecord` was clean at `688a64c`, nine commits ahead of `origin/master`. The plan is recorded in local commit `21834bd`; the primary tree remains clean at that commit, ten ahead. Implementation worktrees are isolated at the shared code baseline `688a64c`.
 - **Issue #17:** Open. The issue requires expansion for wrapped and pasted multiline text, a sensible maximum height with scroll and send/attachment access, and stable draft/caret state.
 - **Issue #18:** Open. The issue requires blockquote styling, grouping consecutive quote lines, avoiding false positives for ordinary greater-than characters, and renderer coverage with inline formatting.
 - **Implementation evidence:** `src/app.rs` currently gives `text_input(&s.draft, ...)` `.h(sc(44.0))` and wraps it in a bar with the same fixed height. The `TextEdit` is persistent in `State`. `src/markdown.rs` currently exposes `Block::{Text, Code}`, `blocks()` for fenced code and `parse()` for inline formatting; `message_body()` renders those blocks and calls `markdown_el()` for inline styles.
