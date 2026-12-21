@@ -14,11 +14,11 @@ table{border-collapse:collapse;width:100%;margin:12px 0}th,td{border:1px solid v
 <li><b>What:</b> Audit all open issues, patch concrete code/test gaps in parallel, and separate live Discord-only work.</li>
 <li><b>Why:</b> Issues remain open although the local feature ledger marks most text-client work complete; avoid duplicate implementation.</li>
 <li><b>Before / after:</b> Issues #1–16 are open; #1–12, #14 and #16 are marked done locally, while #13's real-account checks are unrun. Afterward every issue has evidence-backed status and any offline gaps have focused tests.</li>
-<li><b>Decisions:</b> Keep #15 out of scope. Do not use credentials, contact Discord, send messages, push/publish, or close issues. Use isolated worktrees and implement only reproducible gaps.</li>
-<li><b>Acceptance:</b> Audit every issue, fix offline gaps, keep live checks user-run, and pass formatter, tests, clippy, and diff checks.</li></ol>
+<li><b>Decisions:</b> Keep #15 out of scope. Do not use credentials, contact Discord, send messages, push/publish, or close issues. A later user request explicitly authorized creating #17 and #18. Use isolated worktrees and implement only reproducible gaps.</li>
+<li><b>Acceptance:</b> Audit every issue, fix offline gaps, keep live checks user-run, pass tests/clippy/diff checks, and document formatter drift without mass-reformatting unrelated files.</li></ol>
 <h2 id="state">Current state and evidence</h2><ul>
-<li><code>master</code> at <code>555e2b3</code>, clean and aligned with <code>origin/master</code>.</li>
-<li>All #1–#16 are currently open on GitHub.</li>
+<li><code>master</code> at <code>00aba3a</code>, six commits ahead of <code>origin/master</code>; review fixes are uncommitted.</li>
+<li>#1–#16 remain open. User-requested #17 (composer auto-resize) and #18 (Markdown blockquotes) were created and remain open. Existing #1 already covers files/images, so no duplicate upload issue was created.</li>
 <li><code>plans/discord-client/features.md</code> marks core text-client features and mute-all as mock/headless complete.</li>
 <li>#13 requires live-window checks that were not performed. #15 says voice/video is tracking only.</li></ul>
 <h2 id="acceptance">Acceptance criteria</h2><ol>
@@ -36,30 +36,30 @@ table{border-collapse:collapse;width:100%;margin:12px 0}th,td{border:1px solid v
 <h2 id="findings">Audit findings and isolated fixes</h2>
 <table><thead><tr><th>Issues</th><th>Audit outcome</th></tr></thead><tbody>
 <tr><td>#1, #2, #3, #7, #8, #9, #10, #11, #12, #14</td><td>No reproducible offline gap found; existing implementation and mock/headless evidence cover the request.</td></tr>
-<tr><td>#4</td><td>Added Pin for all messages and Unpin in the pins panel; Discord enforces permission, and failed operations preserve local state. Mock tests passed. Integrated commits <code>f91381b</code>, <code>a6aaf4a</code>.</td></tr>
-<tr><td>#5</td><td>Added group-DM creation and incoming-request accept/decline with mock coverage. Integrated commit <code>69aaa04</code>. Endpoint assumptions remain unverified live.</td></tr>
-<tr><td>#6</td><td>Added profile role IDs and mutual-server details with mock coverage; role IDs are shown because role names are not in the tested response. Integrated commit <code>69aaa04</code>.</td></tr>
+<tr><td>#4</td><td>Pin/unpin uses the current pins route, cursor pagination, gateway refresh, cached-state reconciliation, and stale-request protection, including with the panel closed. Mock regressions cover REST and races; review fixes remain uncommitted.</td></tr>
+<tr><td>#5</td><td>Direct-DM lookup filters one-to-one channels; request acceptance handles empty 204; group-DM recipients are deduplicated/capped and stale selections are cleared. Pending actions provide feedback; mock regressions pass.</td></tr>
+<tr><td>#6</td><td>Profile requests include guild context, resolve role IDs to names when available, bound details, and reject stale responses (including across logout). Mock/UI-layout regressions pass.</td></tr>
 <tr><td>#13</td><td>Offline checklist exists; real-window pass, 30-minute soak, and gateway-close-reason capture remain user-run. No account was accessed.</td></tr>
 <tr><td>#15</td><td>Left out of scope as requested by the issue.</td></tr>
 <tr><td>#16</td><td>Added a <code>mute-all</code> headless scene and matching-query coverage for both palette actions; focused test and scene render passed. Integrated commit <code>b4cd245</code>.</td></tr></tbody></table>
-<p>Implementation commits were made in isolated worktrees and cherry-picked into the root checkout for integrated verification. Issue states remain open pending verification and user review.</p>
+<p>Earlier implementation commits were made in isolated worktrees and cherry-picked into the root checkout. Static re-reviews found no remaining actionable #4/#5/#6 findings. Review fixes remain uncommitted; the checkout is six commits ahead and unpushed. #17/#18 are tracked separately.</p>
 <h2 id="steps">Ordered steps</h2><ol>
 <li><b>Refresh task state:</b> verify the checkout, packet, and plan (AC 1, 3–6).</li>
 <li><b>Parallel audits/fixes:</b> use four isolated worktrees, offline mocks/headless tests only (AC 1–4).</li>
 <li><b>Integrate:</b> inspect patches, resolve conflicts deliberately, update evidence (AC 2, 5).</li>
-<li><b>Verify:</b> run <code>cargo fmt --check</code>, <code>cargo test</code>, <code>cargo clippy --all-targets</code>, and <code>git diff --check</code> (AC 5).</li>
+<li><b>Verify:</b> run <code>cargo fmt --check</code>, <code>cargo test</code>, <code>cargo clippy --all-targets</code>, and <code>git diff --check</code>; record formatter drift without broad unrelated formatting (AC 5).</li>
 <li><b>Handoff:</b> record live-only work and next safe action; leave remote state unchanged (AC 3, 6).</li></ol>
 <h2 id="verification">Verification matrix</h2><table><thead><tr><th>Criterion</th><th>Verification</th></tr></thead><tbody>
 <tr><td>AC 1</td><td>Issue bodies + relevant source/tests/features evidence for #1–#16.</td></tr>
 <tr><td>AC 2</td><td>Regression tests for any fixes, and review each worktree diff/commit.</td></tr>
 <tr><td>AC 3</td><td>No token, credential, or production endpoint use; #13 checklist remains user-run.</td></tr>
 <tr><td>AC 4</td><td>No voice/video implementation or dependency changes.</td></tr>
-<tr><td>AC 5</td><td>Full format, test, clippy, and diff-check commands on integrated work.</td></tr>
-<tr><td>AC 6</td><td>Confirm cleanly scoped remote state; no push or issue closure.</td></tr></tbody></table>
+<tr><td>AC 5</td><td>Full test, clippy, and diff checks; record the non-green formatter baseline without broad unrelated changes.</td></tr>
+<tr><td>AC 6</td><td>No push or issue closure; preserve #1–#16 and verify user-requested #17/#18 remain open.</td></tr></tbody></table>
 <h2 id="integrated">Integrated verification results</h2><ul>
-<li><code>cargo test</code>: 93 passed, 2 ignored.</li>
-<li><code>cargo clippy --all-targets</code>: no issues; <code>git diff --check</code>: passed.</li>
+<li><code>cargo test</code>: 101 passed, 2 ignored.</li>
+<li><code>cargo clippy --all-targets --all-features -- -D warnings</code>: no issues; <code>git diff --check</code>: passed.</li>
 <li>The debug-only synthetic <code>mute-all</code> scene rendered with isolated <code>XDG_CONFIG_HOME</code>; snapshot showed both actions. No token or Discord endpoint was used.</li>
-<li>Repository-wide <code>cargo fmt --all -- --check</code> still reports pre-existing formatting differences. Newly added hunks were formatted; no broad reformat was applied.</li></ul>
+<li><code>cargo fmt -- --check</code> reports repository-wide formatting differences, including in untouched files. No broad reformat was applied; the check is not green.</li></ul>
 <h2 id="risks">Risks and rollback</h2><p>Several tracks touch <code>src/app.rs</code>; isolate work and inspect conflicts during integration. Undocumented Discord endpoints and Rune behavior must be treated as uncertain; mocks do not establish live compatibility.</p><p>If a patch fails review or verification, leave its branch unintegrated. The base remains unchanged; never reset or discard existing user work.</p>
 </body></html>
