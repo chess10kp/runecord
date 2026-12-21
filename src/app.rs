@@ -2314,7 +2314,11 @@ impl State {
                     self.pins_error = Some(error);
                 }
             }
-            Event::PinUpdated { channel, message, pinned } => {
+            Event::PinUpdated {
+                channel,
+                message,
+                pinned,
+            } => {
                 if !pinned
                     && self.panel == Some(ChannelPanel::Pins)
                     && self.channel.as_deref() == Some(channel.as_str())
@@ -5079,7 +5083,9 @@ fn pins_panel(s: &State, p: &Pal) -> El {
                                 .radius(sc(4.0))
                                 .hover(p.hover)
                                 .child(text("Unpin").font(style(12.0, 600.0)).color(p.danger))
-                                .on_press(move |s: &mut State| s.set_message_pin(&unpin_channel, &unpin_id, false)),
+                                .on_press(move |s: &mut State| {
+                                    s.set_message_pin(&unpin_channel, &unpin_id, false)
+                                }),
                         ),
                 )
                 .child(
@@ -6168,7 +6174,11 @@ fn profile_view(s: &State, dark: bool) -> El {
                 .wrap(),
         );
     }
-    if let Some(profile) = user.profile.as_deref().filter(|p| !p.mutual_guilds.is_empty()) {
+    if let Some(profile) = user
+        .profile
+        .as_deref()
+        .filter(|p| !p.mutual_guilds.is_empty())
+    {
         let mutual = profile
             .mutual_guilds
             .iter()
@@ -7287,11 +7297,7 @@ fn scene_switcher(s: &mut State) {
 
 fn scene_mute_all(s: &mut State) {
     scene_switcher(s);
-    s.switcher
-        .as_mut()
-        .expect("scene switcher")
-        .query
-        .text = "mute all servers".into();
+    s.switcher.as_mut().expect("scene switcher").query.text = "mute all servers".into();
 }
 
 fn scene_settings(s: &mut State) {

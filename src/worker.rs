@@ -764,12 +764,21 @@ async fn handle(api: Api, cmd: Cmd, out: Out) {
                 error: e.to_string(),
             }),
         },
-        Cmd::SetPin { channel, message, pinned } => {
-            match api.set_pin(&channel, &message, pinned).await {
-                Ok(()) => out.send(Event::PinUpdated { channel, message, pinned }),
-                Err(e) => out.send(Event::Error(format!("{} failed: {e}", if pinned { "Pin" } else { "Unpin" }))),
-            }
-        }
+        Cmd::SetPin {
+            channel,
+            message,
+            pinned,
+        } => match api.set_pin(&channel, &message, pinned).await {
+            Ok(()) => out.send(Event::PinUpdated {
+                channel,
+                message,
+                pinned,
+            }),
+            Err(e) => out.send(Event::Error(format!(
+                "{} failed: {e}",
+                if pinned { "Pin" } else { "Unpin" }
+            ))),
+        },
         Cmd::OpenAround {
             channel,
             message,

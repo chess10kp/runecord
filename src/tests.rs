@@ -1916,14 +1916,46 @@ fn pin_and_unpin_use_mock_rest_and_surface_permission_failures() {
     h.cmds.send(Cmd::Login("good-token".into())).unwrap();
     recv_until(&h, |e| matches!(e, Event::Dms(_)));
 
-    h.cmds.send(Cmd::SetPin { channel: "20".into(), message: "12".into(), pinned: true }).unwrap();
-    h.cmds.send(Cmd::SetPin { channel: "20".into(), message: "12".into(), pinned: false }).unwrap();
-    h.cmds.send(Cmd::SetPin { channel: "22".into(), message: "12".into(), pinned: true }).unwrap();
-    assert!(matches!(recv_until(&h, |e| matches!(e, Event::Error(message) if message.contains("Pin failed"))).last(),
-        Some(Event::Error(message)) if message.contains("Missing permissions")));
+    h.cmds
+        .send(Cmd::SetPin {
+            channel: "20".into(),
+            message: "12".into(),
+            pinned: true,
+        })
+        .unwrap();
+    h.cmds
+        .send(Cmd::SetPin {
+            channel: "20".into(),
+            message: "12".into(),
+            pinned: false,
+        })
+        .unwrap();
+    h.cmds
+        .send(Cmd::SetPin {
+            channel: "22".into(),
+            message: "12".into(),
+            pinned: true,
+        })
+        .unwrap();
+    assert!(matches!(
+        recv_until(&h, |e| matches!(e, Event::Error(message) if message.contains("Pin failed"))).last(),
+        Some(Event::Error(message)) if message.contains("Missing permissions")
+    ));
 
     let log = http_log.lock().unwrap().clone();
-    assert!(log.iter().any(|line| line.starts_with("PUT /channels/20/pins/12 good-token")), "{log:?}");
-    assert!(log.iter().any(|line| line.starts_with("DELETE /channels/20/pins/12 good-token")), "{log:?}");
-    assert!(log.iter().any(|line| line.starts_with("PUT /channels/22/pins/12 good-token")), "{log:?}");
+    assert!(
+        log.iter()
+            .any(|line| line.starts_with("PUT /channels/20/pins/12 good-token")),
+        "{log:?}"
+    );
+    assert!(
+        log.iter()
+            .any(|line| line.starts_with("DELETE /channels/20/pins/12 good-token")),
+        "{log:?}"
+    );
+    assert!(
+        log.iter()
+            .any(|line| line.starts_with("PUT /channels/22/pins/12 good-token")),
+        "{log:?}"
+    );
 }
