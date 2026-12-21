@@ -4414,6 +4414,23 @@ fn actions(s: &State, m: &Message, p: &Pal) -> Option<El> {
                 .child(text("↩").font(style(15.0, 500.0)).color(p.muted))
                 .on_press(move |s: &mut State, tx: &mut Tx| s.start_reply(&id_r, tx)),
         );
+    let pin_id = m.id.clone();
+    let pin_channel = m.channel_id.clone();
+    if pin_action_available(s, m) {
+        r = r.child(
+            el().key(format!("pin-{}", m.id))
+                .role("button")
+                .label("Pin message")
+                .focusable(true)
+                .h(sc(24.0))
+                .px(sc(6.0))
+                .center()
+                .radius(sc(4.0))
+                .hover(p.selected)
+                .child(text("📌").font(style(13.0, 500.0)).color(p.muted))
+                .on_press(move |s: &mut State| s.set_message_pin(&pin_channel, &pin_id, true)),
+        );
+    }
     let picker_id = m.id.clone();
     r = r.child(
         el().key(format!("reaction-picker-{}", m.id))
@@ -4428,22 +4445,8 @@ fn actions(s: &State, m: &Message, p: &Pal) -> Option<El> {
             .on_press(move |s: &mut State, tx: &mut Tx| s.toggle_emoji_picker(&picker_id, tx)),
     );
     if s.is_mine(m) {
-        let (id_e, id_d, pin_id, pin_channel) =
-            (m.id.clone(), m.id.clone(), m.id.clone(), m.channel_id.clone());
+        let (id_e, id_d) = (m.id.clone(), m.id.clone());
         r = r
-            .child(
-                el().key(format!("pin-{}", m.id))
-                    .role("button")
-                    .label("Pin message")
-                    .focusable(true)
-                    .h(sc(24.0))
-                    .px(sc(6.0))
-                    .center()
-                    .radius(sc(4.0))
-                    .hover(p.selected)
-                    .child(text("📌").font(style(13.0, 500.0)).color(p.muted))
-                    .on_press(move |s: &mut State| s.set_message_pin(&pin_channel, &pin_id, true)),
-            )
             .child(
                 el().key(format!("edit-{}", m.id))
                     .role("button")
@@ -4481,6 +4484,11 @@ fn actions(s: &State, m: &Message, p: &Pal) -> Option<El> {
             );
     }
     Some(r)
+}
+
+/// Anyone may attempt to pin; Discord enforces channel permissions on the request.
+fn pin_action_available(_s: &State, _m: &Message) -> bool {
+    true
 }
 
 /// The "replying to" line above a reply.
@@ -7631,6 +7639,15 @@ mod tests {
         assert!(list[2].embeds[0].image_preview_url().is_some());
         assert_eq!(s.images.len(), 4); // screenshot, avatar, emoji, and synthetic GIF
         assert_eq!(s.animation_controls.len(), 1);
+    }
+
+    #[test]
+    fn non_own_message_can_show_pin_action_without_own_message_actions() {
+        let mut s = State::default();
+        scene_main(&mut s);
+        let other = s.messages["20"].iter().find(|m| m.id == "11").unwrap();
+        assert!(!s.is_mine(other));
+        assert!(pin_action_available(&s, other));
     }
 
     #[test]
