@@ -12,7 +12,7 @@ use rune::TextStyle;
 use rune::{
     AnimationControl, AppSpec, Color, Cx, El, FileDialogOptions, Image, ImageCache, ImageLimits,
     InlineImage, Key, KeyEvent, Link, Pixels, ScrollSpec, SecretInput, Span, SurfaceFit, TextEdit,
-    Tx, col, el, rich, row, secret_input, text, text_input,
+    Tx, auto_grow, col, el, rich, row, secret_input, text, text_input,
 };
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -3095,6 +3095,9 @@ fn pal(dark: bool) -> Pal {
     }
 }
 
+/// Wrapped lines the message composer shows before it scrolls.
+const COMPOSER_MAX_LINES: usize = 8;
+
 /// Scales a pixel size by the configured `scale`.
 fn sc(x: f32) -> f32 {
     x * crate::config::get().scale
@@ -6056,19 +6059,29 @@ fn main_view(s: &State, dark: bool, layout: ResponsiveLayout) -> El {
                 .color(p.muted),
             )
     } else {
-        let composer = text_input(&s.draft, body_style())
+        let text_style = body_style();
+        let line = text_style.line_px();
+        let field = text_input(&s.draft, text_style)
             .key("composer")
             .label("Message")
             .placeholder(placeholder, p.muted)
             .color(p.text)
-            .grow(1.0)
-            .h(sc(44.0))
+            .w_full()
             .padding(sc(12.0))
             .on_edit(|s: &mut State| &mut s.draft)
             .on_submit(|s: &mut State, tx: &mut Tx| s.send_draft(tx));
+        // Grows with each wrapped or hard line, then scrolls with the caret kept in view. The
+        // viewport's bounds include the field's padding.
+        let composer = auto_grow(field, 1, COMPOSER_MAX_LINES)
+            .grow(1.0)
+            .shrink()
+            .min_w(0.0)
+            .min_h(sc(44.0))
+            .max_h(COMPOSER_MAX_LINES as f32 * line + sc(24.0));
         let mut bar = row()
+            .key("composer-bar")
             .w_full()
-            .h(sc(44.0))
+            .min_h(sc(44.0))
             .gap(sc(6.0))
             .center_y()
             .radius(sc(8.0))
@@ -8119,6 +8132,99 @@ mod tests {
         };
         let wide_without_members = responsive_layout(1040.0, &no_members);
         assert!(wide_without_members.members_available && !wide_without_members.members_visible);
+    }
+
+    #[test]
+    fn composer_grows_with_the_draft_up_to_a_cap_and_keeps_controls_visible() {
+        const SIZE: (f32, f32) = (1040.0, 700.0);
+        fn rect(rt: &rune::Runtime<State>, key: &str) -> [f32; 4] {
+            rt.elements()
+                .into_iter()
+                .find(|e| e.key.as_deref() == Some(key))
+                .unwrap_or_else(|| panic!("no element keyed {key}"))
+                .rect
+        }
+        fn settle(rt: &mut rune::Runtime<State>) {
+            for _ in 0..3 {
+                rt.settle_all();
+                rt.frame(1.0 / 60.0);
+            }
+        }
+        let mut s = State::default();
+        scene_main(&mut s);
+        s.draft.clear();
+        s.draft.focused = true;
+        let mut rt = rune::Runtime::new(s, view, SIZE, rune::Env::new(true, 1.0));
+
+        let line = body_style().line_px();
+        let cap = COMPOSER_MAX_LINES as f32 * line + sc(24.0);
+        let set = |rt: &mut rune::Runtime<State>, text: &str| {
+            rt.state.draft.text = text.to_owned();
+            rt.state.draft.set_caret(text.len());
+            settle(rt);
+            assert_eq!(rt.state.draft.text, text);
+            assert_eq!(rt.state.draft.focus, text.len());
+            assert!(rt.state.draft.focused);
+            let bar = rect(rt, "composer-bar");
+            for key in ["attach", "send"] {
+                if key == "send" && text.is_empty() {
+                    continue;
+                }
+                let r = rect(rt, key);
+                assert!(r[2] > 0.0 && r[1] >= bar[1] && r[1] + r[3] <= bar[1] + bar[3]);
+                assert!(r[0] >= bar[0] && r[0] + r[2] <= bar[0] + bar[2] + 0.5, "{key} {r:?}");
+            }
+            assert!(bar[1] + bar[3] <= SIZE.1, "bar leaves the window: {bar:?}");
+            (bar, rect(rt, "composer"))
+        };
+
+        let height = |rt: &mut rune::Runtime<State>, text: &str| set(rt, text).0[3];
+
+        let empty = height(&mut rt, "");
+        let short = height(&mut rt, "hello");
+        assert!((short - empty).abs() < 1.0);
+        let multiline = height(&mut rt, "one\ntwo\nthree\nfour");
+        assert!(multiline >= 4.0 * line + sc(24.0) - 0.5, "{multiline}");
+        let wrapped = height(&mut rt, &"wrapping words ".repeat(8));
+        assert!(wrapped > short + line - 0.5 && wrapped < cap, "{wrapped}");
+
+        // Past the cap the field overflows its viewport, which follows the caret.
+        set(&mut rt, "");
+        rt.paste("pasted line\n".repeat(40));
+        settle(&mut rt);
+        assert_eq!(rt.state.draft.text, "pasted line\n".repeat(40));
+        let (bar, field) = (rect(&rt, "composer-bar"), rect(&rt, "composer"));
+        assert!((bar[3] - cap).abs() < 0.5, "{} != {cap}", bar[3]);
+        assert!(field[3] > bar[3], "overflow scrolls inside the viewport");
+        // The last line ends one padding above the field's bottom edge.
+        let below = field[1] + field[3] - (bar[1] + bar[3]);
+        assert!(below > -0.5 && below < sc(12.0) + 0.5, "caret at end: {field:?}");
+        rt.key(KeyEvent {
+            key: Key::Home,
+            mods: rune::Mods {
+                ctrl: true,
+                ..Default::default()
+            },
+        });
+        settle(&mut rt);
+        assert_eq!(rt.state.draft.focus, 0);
+        let field = rect(&rt, "composer");
+        assert!((field[1] - bar[1]).abs() < sc(12.0) + 0.5, "caret at start: {field:?}");
+
+        let shrunk = height(&mut rt, "hello");
+        assert!((shrunk - short).abs() < 0.5);
+
+        // Shift+Return adds a line to the draft instead of sending it.
+        rt.key(KeyEvent {
+            key: Key::Enter,
+            mods: rune::Mods {
+                shift: true,
+                ..Default::default()
+            },
+        });
+        settle(&mut rt);
+        assert_eq!(rt.state.draft.text, "hello\n");
+        assert!(rect(&rt, "composer-bar")[3] >= 2.0 * line + sc(24.0) - 0.5);
     }
 
     #[test]
