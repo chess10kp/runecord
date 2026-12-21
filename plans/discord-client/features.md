@@ -29,6 +29,8 @@ Status of the text-chat feature set. Each item ships as its own commit with test
 | 22 | Animated GIF attachments and embed images | done: GIF-preserving media proxy URLs, Rune animation playback with a 300-frame/size budget, and first-frame fallback |
 | 23 | Live DM channel updates and activity sorting | done (mock-verified): DM/group-DM create/delete events update the sidebar; newer messages advance and sort the channel by activity |
 | 24 | Archived threads, replies, and forum-post creation | done (mock-verified): public archives from forum/text channels, replies in active unlocked threads, text-only forum posts, and starter-author precedence |
-| 25 | Mock/headless verification and manual checklist (#13) | done: 101 tests passed, 2 live tests ignored; 35 prior scenes plus the new mute-all scene rendered; optional user-run checklist documented, no real Discord contact |
+| 25 | Mock/headless verification and manual checklist (#13) | done: 107 tests passed, 2 live tests ignored; 35 prior scenes plus mute-all and quote scenes rendered; optional user-run checklist documented, no real Discord contact |
+| 26 | Auto-growing message composer (#17) | done (headless verified: expands for wrapped, multiline and pasted drafts up to 8 lines plus padding; scrolls past cap; caret, Shift+Enter, send and attachment controls covered) |
+| 27 | Markdown blockquotes (#18) | done (parser and headless render coverage: line-start `> ` / lone `>` markers, adjacent-line grouping, inline formatting and code spans; ordinary comparisons stay plain; indented/nested/`>>>` quote forms are not supported) |
 
 Offline verification is complete. The optional live-account checklist is documented for the user and was not run by the agent. DM search is limited to the currently open conversation; private archived-thread browsing, moderation, voice and video remain out of scope (voice needs voice gateway, UDP, Opus, E2EE).

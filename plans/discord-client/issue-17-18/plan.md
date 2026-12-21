@@ -10,10 +10,10 @@
 
 ## Current state and evidence
 
-- **Checkout:** At initial scoping `/home/jac/repos/runecord` was clean at `688a64c`, nine commits ahead of `origin/master`. The plan is recorded in local commit `21834bd`; the primary tree remains clean at that commit, ten ahead. Implementation worktrees are isolated at the shared code baseline `688a64c`.
+- **Checkout:** Initial scoping was clean at `688a64c`. Both issue commits have been integrated locally: `d899707` (#18 blockquotes), `421ae77` (#17 composer), and `6268f41` (formatting only for new code). At code verification, `master` was clean at `6268f41`, 14 commits ahead of `origin/master`; this evidence refresh is local and no remote changes were made.
 - **Issue #17:** Open. The issue requires expansion for wrapped and pasted multiline text, a sensible maximum height with scroll and send/attachment access, and stable draft/caret state.
 - **Issue #18:** Open. The issue requires blockquote styling, grouping consecutive quote lines, avoiding false positives for ordinary greater-than characters, and renderer coverage with inline formatting.
-- **Implementation evidence:** `src/app.rs` currently gives `text_input(&s.draft, ...)` `.h(sc(44.0))` and wraps it in a bar with the same fixed height. The `TextEdit` is persistent in `State`. `src/markdown.rs` currently exposes `Block::{Text, Code}`, `blocks()` for fenced code and `parse()` for inline formatting; `message_body()` renders those blocks and calls `markdown_el()` for inline styles.
+- **Implementation evidence:** `src/app.rs` retains the persistent `State.draft` and uses Rune `auto_grow` with an eight-line-plus-padding cap. Its regression checks hard lines, wrapping, paste, over-cap caret scrolling, shrinking, Shift+Enter, and send/attach control bounds. `src/markdown.rs` adds `Block::Quote`, groups `> ` / lone `>` lines, and message rendering uses `markdown_el()` inside the quote rail. Parser tests and `tests/quote_scene.rs` cover inline styling, quoted code and ordinary comparisons.
 - **Existing constraints:** The prior review work is committed locally; keep #15 out of scope. The repo-wide `cargo fmt -- --check` baseline reports drift including untouched files, so avoid mass-reformatting unrelated code.
 
 ## Acceptance criteria
@@ -31,37 +31,41 @@
 
 **Out of scope:** Voice/video (#15), Discord live-account tests, unrelated markdown features, attachment behavior changes except keeping the control accessible, UI-wide reformatting, push/PR/release, and issue closure.
 
-## Real open decisions
+## Decisions resolved
 
-- The precise composer height cap should follow the existing scale/layout conventions and be asserted against a deterministic boundary; choose a practical cap after checking Rune's sizing and scroll API.
-- Quote marker support should match the issue's line-level request. Do not treat an inline comparison such as `1 > 0` as a quote; avoid adding nested/multiline `>>>` semantics unless the existing format/test evidence makes that necessary.
+- The composer cap is eight text lines plus padding, using Rune auto-grow/scroll behavior.
+- Blockquotes recognize `> ` and a lone `>` at line start. Indented, nested and `>>>` forms remain out of scope.
 
 ## Ordered implementation steps
 
-1. **Isolate and implement #17** (AC 1–2): create a worktree from the verified base; inspect Rune text-input sizing/scroll semantics; add a capped content-aware editor layout without replacing draft state; add focused headless/UI coverage.
-2. **Isolate and implement #18** (AC 3–4): create another worktree from the same base; represent quote groups in the block parser and render them with a clear quote rail/indent; retain `markdown_el()` within quote bodies; add parser/render coverage.
-3. **Review and integrate** (AC 1–6): inspect both Sonnet diffs and commit/test evidence; cherry-pick or apply only the reviewed commits; resolve overlapping app/test hunks deliberately.
-4. **Verify and document** (AC 1–6): run focused tests, `cargo test`, `cargo clippy --all-targets --all-features -- -D warnings`, and `git diff --check`; run `cargo fmt -- --check` to record the known drift without mass-reformatting; update `features.md` and this plan with actual results.
-5. **Finish locally** (AC 6): verify clean/staged state and issue state; leave changes unpushed and both issues open; update `.pi/handoff.md`.
+1. **Implement #17** (AC 1–2): inspect Rune sizing/scroll behavior, add bounded auto-grow while retaining draft state, and test wrapping, multiline paste, cap, caret and controls. Completed in `421ae77`.
+2. **Implement #18** (AC 3–4): add grouped quote blocks, inline rendering, parser coverage and headless renderer coverage. Completed in `d899707`.
+3. **Review and integrate** (AC 1–6): inspect both Sonnet diffs and test reports; integrate the isolated commits with no conflicts.
+4. **Verify and document** (AC 1–6): run the full suite, clippy and diff checks; record formatter drift without mass-reformatting; update feature evidence and this plan.
+5. **Finish locally** (AC 6): confirm clean state and open issue state; leave changes unpushed and both issues open; update `.pi/handoff.md`.
 
 ## Verification matrix
 
 | Criterion | Verification |
 |---|---|
-| AC 1 | Focused headless/layout test for short, multiline, and wrapped composer text; inspect that the persistent `TextEdit` remains the bound state. |
-| AC 2 | Assert the configured cap and scroll-capable editor; inspect/render composer scene showing send and attach controls remain accessible at the cap. |
-| AC 3 | Parser/render tests for one quote line, adjacent quote lines, prose before/after, and ordinary `>` comparisons. |
-| AC 4 | Mixed quote content containing inline bold/link/emoji or existing parser assertions; fenced-code tests remain green. |
-| AC 5 | Focused tests, complete `cargo test`, clippy with warnings denied, `git diff --check`; report formatter drift if present. |
-| AC 6 | `gh issue view 17/18` confirms open; local `git status`/`git log` confirms no push or issue closure. |
+| AC 1 | `composer_grows_with_the_draft_up_to_a_cap_and_keeps_controls_visible` covers hard lines, wrapping, paste, draft/caret stability, shrink and Shift+Enter. |
+| AC 2 | The composer test checks the eight-line-plus-padding cap, overflow/caret scroll, and attach/send rectangles inside the bar and window. |
+| AC 3 | Parser tests cover quote grouping, surrounding prose and ordinary greater-than comparisons; `quote_scene_renders_grouped_blockquotes_and_plain_comparisons` checks rendered grouping. |
+| AC 4 | Quote coverage includes bold/link text and quoted inline code; existing Markdown/code tests pass. |
+| AC 5 | Integrated `cargo test`: 106 unit and 1 headless integration test passed, 2 ignored; clippy with warnings denied and `git diff --check` passed. `cargo fmt -- --check` remains non-green due existing repository-wide drift; new code was formatted without mass-formatting old code. |
+| AC 6 | Issues #17 and #18 remain open; commits remain local/unpushed and no Discord contact occurred. |
 
 ## Material risks and rollback
 
-- Rune sizing may not auto-measure text input height or preserve caret during a changed constraint; prefer existing component semantics and prove behavior with a headless scene/test before expanding scope.
-- Quote parsing can accidentally alter fenced code or inline comparison text; keep parsing line-oriented and test quote/text/code boundaries.
-- Both features touch `src/app.rs` and may touch test locations. Separate worktrees avoid write races; review and integrate patches deliberately.
-- If a patch fails review or verification, omit/revert only that task's own isolated commit; preserve the clean base and all unrelated commits. Do not force-reset or discard user data.
+- The new UI coverage is headless; no real-window visual check was performed. User-entered and pasted text follows the caret, while direct programmatic draft assignment alone does not reposition the view.
+- Quote syntax is intentionally limited to `> ` and lone `>` at line start. Indented/nested/`>>>` forms are unsupported, and a fence that opens inside a quote but closes outside one is not treated as a code block.
+- If either feature regresses, revert only its local feature commit (`421ae77` or `d899707`) and any narrowly scoped follow-up needed; do not reset or discard unrelated commits.
 
 ## Verification results
 
-Pending implementation.
+- `cargo test`: **107 passed, 2 ignored** (106 unit tests plus the blockquote headless scene integration test).
+- `cargo clippy --all-targets --all-features -- -D warnings`: passed.
+- `git diff --check`: passed.
+- `cargo fmt -- --check`: not green because of existing repository-wide drift, including untouched areas of `src/app.rs` and `src/markdown.rs` and unrelated files. New code was locally formatted; no broad reformat was applied.
+- Real Discord and real-window checks were not run. Both features have headless coverage.
+- #17 and #18 remain open; no push or issue closure was performed.
