@@ -17,8 +17,8 @@ Status of the text-chat feature set. Each item ships as its own commit with test
 | 10 | Friends list, live relationship updates, one-to-one/group DM creation, and incoming friend-request accept/decline (#5) | done (mock-verified; accept assumes `PUT /users/@me/relationships/{id}` with `{type:1}`, decline assumes DELETE) |
 | 11 | User profiles from friends, members, and message authors (#6) | done (mock-verified; shows profile role IDs and mutual servers, resolving names from the locally loaded guild list where available) |
 | 12 | Guild and DM message search (#3) | done (mock-verified; explicit guild-wide searches and per-open-DM searches, results jump to nearby history) |
-| 13 | Pinned messages (#4) | done (mock-verified; read-only list and jump to nearby history) |
-| 14 | Notifications (issue #7): desktop/in-app alerts, mention/DM-priority unread badges, and local controls | done |
+| 13 | Pinned messages (#4) | done (mock-verified; list/jump plus pin/unpin on all messages; Discord enforces permissions and errors surface) |
+| 14 | Notifications (issue #7): desktop/in-app alerts, mention/DM-priority unread badges, local controls, and searchable mute/unmute-all-server palette actions (#16) | done (mock/headless verified) |
 | 15 | File upload (composer attach, multipart send, previews, size limits) | done |
 | 16 | #8 Real unread state seeded from READY, advanced by messages and acknowledged after history loads | done |
 | 17 | Unicode emoji reaction verification and picker | done: mock-verified unicode add/remove and targeted searchable picker for unicode, guild custom emoji, and DM-visible custom emoji |
@@ -29,6 +29,6 @@ Status of the text-chat feature set. Each item ships as its own commit with test
 | 22 | Animated GIF attachments and embed images | done: GIF-preserving media proxy URLs, Rune animation playback with a 300-frame/size budget, and first-frame fallback |
 | 23 | Live DM channel updates and activity sorting | done (mock-verified): DM/group-DM create/delete events update the sidebar; newer messages advance and sort the channel by activity |
 | 24 | Archived threads, replies, and forum-post creation | done (mock-verified): public archives from forum/text channels, replies in active unlocked threads, text-only forum posts, and starter-author precedence |
-| 25 | Mock/headless verification and manual checklist (#13) | done: 88 tests passed, 2 live tests ignored, all 35 synthetic scenes rendered; optional user-run checklist documented, no real Discord contact |
+| 25 | Mock/headless verification and manual checklist (#13) | done: 93 tests passed, 2 live tests ignored, 35 prior scenes plus the new mute-all scene rendered; optional user-run checklist documented, no real Discord contact |
 
 Offline verification is complete. The optional live-account checklist is documented for the user and was not run by the agent. DM search is limited to the currently open conversation; private archived-thread browsing, moderation, voice and video remain out of scope (voice needs voice gateway, UDP, Opus, E2EE).
