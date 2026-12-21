@@ -471,6 +471,20 @@ impl Api {
         self.get(&format!("/channels/{channel}/pins")).await
     }
 
+    /// Pin or unpin a message. Discord enforces the channel's pin permission; callers surface
+    /// that response rather than assuming local permissions are authoritative.
+    pub async fn set_pin(&self, channel: &str, message: &str, pinned: bool) -> Result<(), ApiError> {
+        let url = format!("{}/channels/{channel}/pins/{message}", self.base);
+        let request = if pinned {
+            self.http.put(url)
+        } else {
+            self.http.delete(url)
+        };
+        self.send(|| request.try_clone().expect("request can be cloned"))
+            .await?;
+        Ok(())
+    }
+
     pub async fn send_message(
         &self,
         channel: &str,

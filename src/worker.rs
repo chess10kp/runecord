@@ -119,6 +119,11 @@ pub enum Cmd {
         channel: String,
         request: u64,
     },
+    SetPin {
+        channel: String,
+        message: String,
+        pinned: bool,
+    },
     /// Load history around a search result or pinned message.
     OpenAround {
         channel: String,
@@ -268,6 +273,11 @@ pub enum Event {
         channel: String,
         request: u64,
         error: String,
+    },
+    PinUpdated {
+        channel: String,
+        message: String,
+        pinned: bool,
     },
     Around {
         channel: String,
@@ -719,6 +729,12 @@ async fn handle(api: Api, cmd: Cmd, out: Out) {
                 error: e.to_string(),
             }),
         },
+        Cmd::SetPin { channel, message, pinned } => {
+            match api.set_pin(&channel, &message, pinned).await {
+                Ok(()) => out.send(Event::PinUpdated { channel, message, pinned }),
+                Err(e) => out.send(Event::Error(format!("{} failed: {e}", if pinned { "Pin" } else { "Unpin" }))),
+            }
+        }
         Cmd::OpenAround {
             channel,
             message,

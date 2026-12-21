@@ -241,6 +241,11 @@ async fn mock_http(log: Log) -> String {
                     ("GET", "/channels/22/pins") => {
                         (403, json!({"message": "Missing permissions"}))
                     }
+                    ("PUT", "/channels/20/pins/12") => (204, json!({})),
+                    ("DELETE", "/channels/20/pins/12") => (204, json!({})),
+                    ("PUT", "/channels/22/pins/12") => {
+                        (403, json!({"message": "Missing permissions"}))
+                    }
                     ("GET", "/channels/20/messages") if path.contains("around=12") => (
                         200,
                         json!([
@@ -1842,4 +1847,22 @@ fn search_pins_and_jump_use_mock_rest_endpoints() {
             .any(|l| l.starts_with("GET /channels/20/messages?around=12&limit=50 good-token")),
         "{http:?}"
     );
+}
+
+#[test]
+fn pin_and_unpin_use_mock_rest_and_surface_permission_failures() {
+    let (h, http_log, _) = setup();
+    h.cmds.send(Cmd::Login("good-token".into())).unwrap();
+    recv_until(&h, |e| matches!(e, Event::Dms(_)));
+
+    h.cmds.send(Cmd::SetPin { channel: "20".into(), message: "12".into(), pinned: true }).unwrap();
+    h.cmds.send(Cmd::SetPin { channel: "20".into(), message: "12".into(), pinned: false }).unwrap();
+    h.cmds.send(Cmd::SetPin { channel: "22".into(), message: "12".into(), pinned: true }).unwrap();
+    assert!(matches!(recv_until(&h, |e| matches!(e, Event::Error(message) if message.contains("Pin failed"))).last(),
+        Some(Event::Error(message)) if message.contains("Missing permissions")));
+
+    let log = http_log.lock().unwrap().clone();
+    assert!(log.iter().any(|line| line.starts_with("PUT /channels/20/pins/12 good-token")), "{log:?}");
+    assert!(log.iter().any(|line| line.starts_with("DELETE /channels/20/pins/12 good-token")), "{log:?}");
+    assert!(log.iter().any(|line| line.starts_with("PUT /channels/22/pins/12 good-token")), "{log:?}");
 }

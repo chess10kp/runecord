@@ -1146,6 +1146,14 @@ impl State {
         tx.focus_when_shown("pins-close", false);
     }
 
+    pub fn set_message_pin(&mut self, channel: &str, message: &str, pinned: bool) {
+        self.cmd(Cmd::SetPin {
+            channel: channel.to_owned(),
+            message: message.to_owned(),
+            pinned,
+        });
+    }
+
     pub fn open_archived_threads(&mut self, tx: &mut Tx) {
         let Some(channel) = self
             .current_channel()
@@ -2229,6 +2237,14 @@ impl State {
                     self.pins_loading = false;
                     self.pins_loaded = false;
                     self.pins_error = Some(error);
+                }
+            }
+            Event::PinUpdated { channel, message, pinned } => {
+                if !pinned
+                    && self.panel == Some(ChannelPanel::Pins)
+                    && self.channel.as_deref() == Some(channel.as_str())
+                {
+                    self.pins.retain(|item| item.id != message);
                 }
             }
             Event::Around {
@@ -4209,7 +4225,7 @@ fn emoji_picker_view(s: &State, p: &Pal) -> El {
     panel
 }
 
-/// Reply for every message; edit and delete for our own.
+/// Reply for every message; edit, delete and pin for our own.
 fn actions(s: &State, m: &Message, p: &Pal) -> Option<El> {
     if s.editing.as_ref().is_some_and(|e| e.id == m.id) {
         return None;
@@ -4247,8 +4263,22 @@ fn actions(s: &State, m: &Message, p: &Pal) -> Option<El> {
             .on_press(move |s: &mut State, tx: &mut Tx| s.toggle_emoji_picker(&picker_id, tx)),
     );
     if s.is_mine(m) {
-        let (id_e, id_d) = (m.id.clone(), m.id.clone());
+        let (id_e, id_d, pin_id, pin_channel) =
+            (m.id.clone(), m.id.clone(), m.id.clone(), m.channel_id.clone());
         r = r
+            .child(
+                el().key(format!("pin-{}", m.id))
+                    .role("button")
+                    .label("Pin message")
+                    .focusable(true)
+                    .h(sc(24.0))
+                    .px(sc(6.0))
+                    .center()
+                    .radius(sc(4.0))
+                    .hover(p.selected)
+                    .child(text("📌").font(style(13.0, 500.0)).color(p.muted))
+                    .on_press(move |s: &mut State| s.set_message_pin(&pin_channel, &pin_id, true)),
+            )
             .child(
                 el().key(format!("edit-{}", m.id))
                     .role("button")
@@ -4837,6 +4867,8 @@ fn pins_panel(s: &State, p: &Pal) -> El {
     for m in &s.pins {
         let channel = m.channel_id.clone();
         let id = m.id.clone();
+        let unpin_channel = m.channel_id.clone();
+        let unpin_id = m.id.clone();
         body = body.child(
             col()
                 .key(format!("pin-{}", m.id))
@@ -4863,6 +4895,18 @@ fn pins_panel(s: &State, p: &Pal) -> El {
                             text(format!("{} · {}", m.date_label(), m.clock()))
                                 .font(style(11.0, 400.0))
                                 .color(p.muted),
+                        )
+                        .child(
+                            el().key(format!("unpin-{}", m.id))
+                                .role("button")
+                                .label("Unpin message")
+                                .h(sc(26.0))
+                                .px(sc(8.0))
+                                .center()
+                                .radius(sc(4.0))
+                                .hover(p.hover)
+                                .child(text("Unpin").font(style(12.0, 600.0)).color(p.danger))
+                                .on_press(move |s: &mut State| s.set_message_pin(&unpin_channel, &unpin_id, false)),
                         ),
                 )
                 .child(
