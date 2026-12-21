@@ -7082,6 +7082,15 @@ fn scene_switcher(s: &mut State) {
     s.switcher = Some(sw);
 }
 
+fn scene_mute_all(s: &mut State) {
+    scene_switcher(s);
+    s.switcher
+        .as_mut()
+        .expect("scene switcher")
+        .query
+        .text = "mute all servers".into();
+}
+
 fn scene_settings(s: &mut State) {
     scene_main(s);
     s.screen = Screen::Settings;
@@ -7286,6 +7295,7 @@ pub fn spec() -> AppSpec<State> {
             ("settings", scene_settings),
             ("notifications", scene_notifications),
             ("switcher", scene_switcher),
+            ("mute-all", scene_mute_all),
             ("embed", scene_embed),
             ("gif", scene_gif),
             ("friends", scene_friends),
@@ -7511,6 +7521,26 @@ mod tests {
         assert_eq!(labels(&s), ["Bob"]);
         s.switcher.as_mut().unwrap().query.text = "zzz".into();
         assert!(labels(&s).is_empty());
+    }
+
+    #[test]
+    fn mute_all_palette_actions_are_searchable_and_headless_scene_visible() {
+        let mut s = State::default();
+        scene_mute_all(&mut s);
+        let visible = s
+            .switcher_entries()
+            .into_iter()
+            .map(|e| e.label)
+            .collect::<Vec<_>>();
+        assert_eq!(visible, ["Mute all servers", "Unmute all servers"]);
+
+        s.switcher.as_mut().unwrap().query.text = "unmute all servers".into();
+        let visible = s
+            .switcher_entries()
+            .into_iter()
+            .map(|e| e.label)
+            .collect::<Vec<_>>();
+        assert_eq!(visible, ["Unmute all servers"]);
     }
 
     #[test]
