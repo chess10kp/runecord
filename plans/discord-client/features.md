@@ -14,8 +14,8 @@ Status of the text-chat feature set. Each item ships as its own commit with test
 | 7 | Date separators and 7-minute message grouping | done |
 | 8 | Custom emoji images | done: static/animated inline tokens render cached CDN images with text fallback; reactions use the correct image format |
 | 9 | Channel topic in the header | done |
-| 10 | Friends list, live relationship updates, and DM creation (#5) | done |
-| 11 | User profiles from friends, members, and message authors (#6) | done |
+| 10 | Friends list, live relationship updates, one-to-one/group DM creation, and incoming friend-request accept/decline (#5) | done (mock-verified; accept assumes `PUT /users/@me/relationships/{id}` with `{type:1}`, decline assumes DELETE) |
+| 11 | User profiles from friends, members, and message authors (#6) | done (mock-verified; shows profile role IDs and mutual servers, resolving names from the locally loaded guild list where available) |
 | 12 | Guild and DM message search (#3) | done (mock-verified; explicit guild-wide searches and per-open-DM searches, results jump to nearby history) |
 | 13 | Pinned messages (#4) | done (mock-verified; read-only list and jump to nearby history) |
 | 14 | Notifications (issue #7): desktop/in-app alerts, mention/DM-priority unread badges, and local controls | done |

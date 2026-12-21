@@ -19,6 +19,19 @@ pub struct User {
     pub bio: Option<String>,
     #[serde(default)]
     pub accent_color: Option<u32>,
+    /// Optional details supplied by the profile endpoint; boxed to keep ordinary users compact.
+    #[serde(default)]
+    pub profile: Option<Box<ProfileDetails>>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+pub struct ProfileDetails {
+    /// Role identifiers reported for this user's profile guild context.
+    #[serde(default)]
+    pub roles: Vec<String>,
+    /// Mutual guild identifiers included by the profile endpoint.
+    #[serde(default)]
+    pub mutual_guilds: Vec<String>,
 }
 
 impl User {

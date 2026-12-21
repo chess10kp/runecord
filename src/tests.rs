@@ -84,10 +84,14 @@ async fn mock_http(log: Log) -> String {
                 let is_message_post = method == "POST" && path.ends_with("/messages");
                 let is_upload = is_message_post
                     && lower.contains("content-type: multipart/form-data; boundary=");
-                let valid_content_type = if is_message_post {
+                let valid_content_type = if is_message_post
+                    || method == "POST"
+                    || method == "PUT"
+                    || method == "PATCH"
+                {
                     lower.contains("content-type: application/json") || is_upload
                 } else {
-                    lower.contains("content-type: application/json")
+                    true
                 };
                 let retry_seen = log
                     .lock()
@@ -109,7 +113,7 @@ async fn mock_http(log: Log) -> String {
                 if is_message_post {
                     log.lock().unwrap().push(format!("BODY {req_body}"));
                 }
-                if method == "POST" && path == "/users/@me/channels" {
+                if (method == "POST" || method == "PUT") && path.starts_with("/users/@me/") {
                     log.lock().unwrap().push(format!("BODY {req_body}"));
                 }
                 if method == "POST" && path == "/channels/30/threads" {
@@ -153,15 +157,18 @@ async fn mock_http(log: Log) -> String {
                     ("GET", "/users/@me/relationships") => (
                         200,
                         json!([
-                            {"id": "2", "type": 1, "user": {"id": "2", "username": "bob", "global_name": "Bob"}},
-                            {"id": "3", "type": 2, "user": {"id": "3", "username": "cleo"}}
+                        {"id": "2", "type": 1, "user": {"id": "2", "username": "bob", "global_name": "Bob"}},
+                        {"id": "4", "type": 3, "user": {"id": "4", "username": "dee", "global_name": "Dee"}},
+                        {"id": "3", "type": 2, "user": {"id": "3", "username": "cleo"}}
                         ]),
                     ),
                     ("GET", "/users/2/profile") => (
                         200,
                         json!({
                             "user": {"id": "2", "username": "bob", "global_name": "Bob", "avatar": "bhash"},
-                            "user_profile": {"bio": "Uses Rune.", "banner": "a_banner", "accent_color": 5814783}
+                            "user_profile": {"bio": "Uses Rune.", "banner": "a_banner", "accent_color": 5814783},
+                            "guild_member": {"roles": ["role-1", "role-2"]},
+                            "mutual_guilds": [{"id": "100"}, {"id": "200"}]
                         }),
                     ),
                     ("GET", "/users/403/profile") => {
@@ -170,10 +177,16 @@ async fn mock_http(log: Log) -> String {
                     ("POST", "/users/@me/channels") if req_body.contains("403") => {
                         (403, json!({"message": "cannot DM this user"}))
                     }
+                    ("POST", "/users/@me/channels") if req_body.contains("recipients") => (
+                        200,
+                        json!({"id": "71", "type": 3, "recipients": [{"id": "2", "username": "bob"}, {"id": "4", "username": "dee"}]}),
+                    ),
                     ("POST", "/users/@me/channels") => (
                         200,
                         json!({"id": "70", "type": 1, "recipients": [{"id": "2", "username": "bob", "global_name": "Bob"}]}),
                     ),
+                    ("PUT", "/users/@me/relationships/4") => (200, json!({"id":"4","type":1})),
+                    ("DELETE", "/users/@me/relationships/4") => (204, json!({})),
                     ("GET", "/guilds/100/channels") => (
                         200,
                         json!([
@@ -1134,7 +1147,7 @@ fn friends_profile_and_dm_endpoints_are_mocked_and_report_errors() {
     let seen = recv_until(&h, |e| matches!(e, Event::Friends(_)));
     assert!(
         seen.iter()
-            .any(|e| matches!(e, Event::Friends(r) if r.len() == 2 && r[0].friend_id() == "2"))
+            .any(|e| matches!(e, Event::Friends(r) if r.len() == 3 && r[0].friend_id() == "2" && r.iter().any(|x| x.kind == 3 && x.friend_id() == "4")))
     );
 
     h.cmds
@@ -1147,7 +1160,7 @@ fn friends_profile_and_dm_endpoints_are_mocked_and_report_errors() {
         |e| matches!(e, Event::Profile { user_id, .. } if user_id == "2"),
     );
     assert!(
-        matches!(seen.last(), Some(Event::Profile { user_id, user }) if user_id == "2" && user.bio.as_deref() == Some("Uses Rune.") && user.banner.as_deref() == Some("a_banner") && user.accent_color == Some(5814783))
+        matches!(seen.last(), Some(Event::Profile { user_id, user }) if user_id == "2" && user.bio.as_deref() == Some("Uses Rune.") && user.banner.as_deref() == Some("a_banner") && user.accent_color == Some(5814783) && user.profile.as_deref().is_some_and(|p| p.roles == ["role-1", "role-2"] && p.mutual_guilds == ["100", "200"]))
     );
 
     h.cmds
@@ -1161,6 +1174,34 @@ fn friends_profile_and_dm_endpoints_are_mocked_and_report_errors() {
     );
     assert!(
         matches!(seen.last(), Some(Event::DmCreated { channel, .. }) if channel.id == "70" && channel.recipients[0].id == "2")
+    );
+
+    h.cmds
+        .send(Cmd::CreateGroupDm {
+            user_ids: vec!["2".into(), "4".into()],
+        })
+        .unwrap();
+    assert!(
+        matches!(recv_until(&h, |e| matches!(e, Event::GroupDmCreated(_))).last(),
+        Some(Event::GroupDmCreated(channel)) if channel.id == "71" && channel.kind == 3 && channel.recipients.len() == 2)
+    );
+    h.cmds
+        .send(Cmd::AcceptFriendRequest {
+            user_id: "4".into(),
+        })
+        .unwrap();
+    assert!(
+        matches!(recv_until(&h, |e| matches!(e, Event::FriendRequestAccepted(_))).last(),
+        Some(Event::FriendRequestAccepted(id)) if id == "4")
+    );
+    h.cmds
+        .send(Cmd::DeclineFriendRequest {
+            user_id: "4".into(),
+        })
+        .unwrap();
+    assert!(
+        matches!(recv_until(&h, |e| matches!(e, Event::FriendRequestDeclined(_))).last(),
+        Some(Event::FriendRequestDeclined(id)) if id == "4")
     );
 
     h.cmds
@@ -1199,6 +1240,26 @@ fn friends_profile_and_dm_endpoints_are_mocked_and_report_errors() {
     assert!(
         http.iter()
             .any(|l| l.starts_with("BODY") && l.contains("recipient_id") && l.contains("\"2\"")),
+        "{http:?}"
+    );
+    assert!(
+        http.iter()
+            .any(|l| l.starts_with("BODY") && l.contains("\"recipients\":[\"2\",\"4\"]")),
+        "{http:?}"
+    );
+    assert!(
+        http.iter()
+            .any(|l| l.starts_with("BODY") && l.contains("\"type\":1")),
+        "{http:?}"
+    );
+    assert!(
+        http.iter()
+            .any(|l| l.starts_with("PUT /users/@me/relationships/4 ")),
+        "{http:?}"
+    );
+    assert!(
+        http.iter()
+            .any(|l| l.starts_with("DELETE /users/@me/relationships/4 ")),
         "{http:?}"
     );
     assert!(

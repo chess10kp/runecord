@@ -85,6 +85,15 @@ pub enum Cmd {
     CreateDm {
         user_id: String,
     },
+    CreateGroupDm {
+        user_ids: Vec<String>,
+    },
+    AcceptFriendRequest {
+        user_id: String,
+    },
+    DeclineFriendRequest {
+        user_id: String,
+    },
     /// Watch a guild's member list (via one of its channels).
     Members {
         guild: String,
@@ -196,6 +205,14 @@ pub enum Event {
         channel: Channel,
     },
     DmFailed {
+        user_id: String,
+        error: String,
+    },
+    GroupDmCreated(Channel),
+    GroupDmFailed(String),
+    FriendRequestAccepted(String),
+    FriendRequestDeclined(String),
+    FriendRequestFailed {
         user_id: String,
         error: String,
     },
@@ -619,6 +636,24 @@ async fn handle(api: Api, cmd: Cmd, out: Out) {
         Cmd::CreateDm { user_id } => match api.create_dm(&user_id).await {
             Ok(channel) => out.send(Event::DmCreated { user_id, channel }),
             Err(e) => out.send(Event::DmFailed {
+                user_id,
+                error: e.to_string(),
+            }),
+        },
+        Cmd::CreateGroupDm { user_ids } => match api.create_group_dm(&user_ids).await {
+            Ok(channel) => out.send(Event::GroupDmCreated(channel)),
+            Err(e) => out.send(Event::GroupDmFailed(e.to_string())),
+        },
+        Cmd::AcceptFriendRequest { user_id } => match api.accept_friend_request(&user_id).await {
+            Ok(()) => out.send(Event::FriendRequestAccepted(user_id)),
+            Err(e) => out.send(Event::FriendRequestFailed {
+                user_id,
+                error: e.to_string(),
+            }),
+        },
+        Cmd::DeclineFriendRequest { user_id } => match api.decline_friend_request(&user_id).await {
+            Ok(()) => out.send(Event::FriendRequestDeclined(user_id)),
+            Err(e) => out.send(Event::FriendRequestFailed {
                 user_id,
                 error: e.to_string(),
             }),

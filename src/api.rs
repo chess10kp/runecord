@@ -162,6 +162,22 @@ impl Api {
         serde_json::from_str(&body).map_err(|e| ApiError::Net(format!("decode {path}: {e}")))
     }
 
+    async fn put<T: DeserializeOwned>(
+        &self,
+        path: &str,
+        payload: &serde_json::Value,
+    ) -> Result<T, ApiError> {
+        let url = format!("{}{}", self.base, path);
+        let body = self.send(|| self.http.put(&url).json(payload)).await?;
+        serde_json::from_str(&body).map_err(|e| ApiError::Net(format!("decode {path}: {e}")))
+    }
+
+    async fn delete(&self, path: &str) -> Result<(), ApiError> {
+        let url = format!("{}{}", self.base, path);
+        self.send(|| self.http.delete(&url)).await?;
+        Ok(())
+    }
+
     /// POST without credentials (the login endpoints). Returns the status and body.
     async fn post_anon(
         &self,
@@ -382,6 +398,34 @@ impl Api {
             .and_then(serde_json::Value::as_u64)
             .map(|c| c as u32)
             .or(user.accent_color);
+        let profile_roles: Vec<String> = value
+            .get("guild_member")
+            .and_then(|m| m.get("roles"))
+            .and_then(serde_json::Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(|role| role.as_str().map(str::to_owned))
+            .collect();
+        let mutual_guilds: Vec<String> = value
+            .get("mutual_guilds")
+            .and_then(serde_json::Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(|guild| {
+                guild.as_str().map(str::to_owned).or_else(|| {
+                    guild
+                        .get("id")
+                        .and_then(serde_json::Value::as_str)
+                        .map(str::to_owned)
+                })
+            })
+            .collect();
+        if !profile_roles.is_empty() || !mutual_guilds.is_empty() {
+            user.profile = Some(Box::new(crate::model::ProfileDetails {
+                roles: profile_roles,
+                mutual_guilds,
+            }));
+        }
         Ok(user)
     }
 
@@ -392,6 +436,35 @@ impl Api {
             &serde_json::json!({ "recipient_id": user_id }),
         )
         .await
+    }
+
+    /// Creates a group DM for two or more recipients.
+    pub async fn create_group_dm(&self, user_ids: &[String]) -> Result<Channel, ApiError> {
+        self.post(
+            "/users/@me/channels",
+            &serde_json::json!({ "recipients": user_ids }),
+        )
+        .await
+    }
+
+    /// Accept an incoming request. Assumption: the user-relationship endpoint accepts type 1.
+    pub async fn accept_friend_request(&self, user_id: &str) -> Result<(), ApiError> {
+        let id = percent_encode(user_id);
+        let _: serde_json::Value = self
+            .put(
+                &format!("/users/@me/relationships/{id}"),
+                &serde_json::json!({ "type": 1 }),
+            )
+            .await?;
+        Ok(())
+    }
+
+    /// Decline an incoming request by deleting the relationship.
+    pub async fn decline_friend_request(&self, user_id: &str) -> Result<(), ApiError> {
+        let id = percent_encode(user_id);
+        self.delete(&format!("/users/@me/relationships/{id}"))
+            .await?;
+        Ok(())
     }
 
     /// Oldest first.
