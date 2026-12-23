@@ -2,7 +2,7 @@
 
 use crate::api::{Api, ApiError, UploadLimits, UploadPart};
 use crate::model::Emoji;
-use crate::worker::{self, Cmd, Event, FileRequest, SearchTarget, UploadFile};
+use crate::worker::{self, Cmd, Event, FileRequest, FileSource, SearchTarget, UploadFile};
 use flate2::{Compress, Compression, FlushCompress};
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{Value, json};
@@ -652,7 +652,7 @@ fn worker_reads_selected_files_off_thread_and_reports_upload_result() {
     let path = std::env::temp_dir().join(format!("runecord-upload-{}.png", uuid::Uuid::new_v4()));
     std::fs::write(&path, b"PNG-DATA").unwrap();
     let upload_file = || UploadFile {
-        path: path.clone(),
+        source: FileSource::Path(path.clone()),
         filename: "preview.png".into(),
         content_type: "image/png".into(),
     };
@@ -712,6 +712,39 @@ fn worker_reads_selected_files_off_thread_and_reports_upload_result() {
             .count()
             >= 2
     );
+    h.cmds
+        .send(Cmd::Send {
+            channel: "20".into(),
+            content: "".into(),
+            nonce: "worker-pasted".into(),
+            reply_to: None,
+            files: vec![UploadFile {
+                source: FileSource::Memory(b"PASTED-BYTES".as_slice().into()),
+                filename: "image.png".into(),
+                content_type: "image/png".into(),
+            }],
+            max_file_bytes: 1024,
+            max_total_bytes: 2048,
+        })
+        .unwrap();
+    recv_until(
+        &h,
+        |e| matches!(e, Event::Sent { nonce, .. } if nonce == "worker-pasted"),
+    );
+    assert!(http_log.lock().unwrap().iter().any(|l| {
+        l.starts_with("BODY ") && l.contains("filename=\"image.png\"") && l.contains("PASTED-BYTES")
+    }));
+    h.cmds
+        .send(Cmd::InspectFiles {
+            files: vec![FileRequest {
+                id: 8,
+                path: std::env::temp_dir(),
+            }],
+            max_file_bytes: 1024,
+        })
+        .unwrap();
+    let folder = recv_until(&h, |e| matches!(e, Event::FilesInspected(_)));
+    assert!(folder.iter().any(|e| matches!(e, Event::FilesInspected(files) if files[0].error.as_deref().is_some_and(|e| e.contains("folders")))));
     let _ = std::fs::remove_file(path);
 }
 

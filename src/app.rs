@@ -7,15 +7,16 @@ use crate::model::{
     Channel, Embed, Emoji, ForumTag, Guild, MemberItem, Message, Reaction, ReadState, Relationship,
     ThreadMetadata, User, MAX_GROUP_DM_RECIPIENTS, sidebar_order, snowflake_cmp,
 };
-use crate::worker::{self, Cmd, Event, FileRequest, Handle, UploadFile};
+use crate::worker::{self, Cmd, Event, FileRequest, FileSource, Handle, UploadFile};
 use rune::TextStyle;
 use rune::{
-    AnimationControl, AppSpec, Color, Cx, El, FileDialogOptions, Image, ImageCache, ImageLimits,
-    InlineImage, Key, KeyEvent, Link, Pixels, ScrollSpec, SecretInput, Span, SurfaceFit, TextEdit,
-    Tx, auto_grow, col, el, rich, row, secret_input, text, text_input,
+    AnimationControl, AppSpec, ClipboardContent, Color, Cx, El, FileDialogOptions, Image,
+    ImageCache, ImageLimits, InlineImage, Key, KeyEvent, Link, Pixels, ScrollSpec, SecretInput,
+    Span, SurfaceFit, TextEdit, Tx, auto_grow, col, el, rich, row, secret_input, text, text_input,
 };
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
+use std::sync::Arc;
 
 pub const DMS: &str = "@dms";
 pub const FRIENDS: &str = "@friends";
@@ -139,7 +140,7 @@ pub struct MfaPrompt {
 
 pub struct PendingAttachment {
     pub id: u64,
-    pub path: PathBuf,
+    pub source: FileSource,
     pub name: String,
     pub size: Option<u64>,
     pub content_type: String,
@@ -1435,6 +1436,15 @@ impl State {
         true
     }
 
+    /// The composer is on screen and takes files: a writable channel, no panel in its place
+    /// and no upload in flight.
+    pub fn can_attach(&self) -> bool {
+        self.channel.is_some()
+            && self.panel.is_none()
+            && self.uploading.is_none()
+            && !self.is_read_only_channel()
+    }
+
     pub fn add_attachment_paths(&mut self, paths: Vec<PathBuf>) {
         if self.uploading.is_some() {
             return;
@@ -1442,7 +1452,11 @@ impl State {
         let (max_file_bytes, _, _, _) = Self::upload_limits();
         let mut requests = Vec::new();
         for path in paths {
-            if self.attachments.iter().any(|file| file.path == path) {
+            if self
+                .attachments
+                .iter()
+                .any(|file| matches!(&file.source, FileSource::Path(p) if *p == path))
+            {
                 continue;
             }
             self.next_attachment_id += 1;
@@ -1453,7 +1467,7 @@ impl State {
                 .unwrap_or_else(|| "file".into());
             self.attachments.push(PendingAttachment {
                 id,
-                path: path.clone(),
+                source: FileSource::Path(path.clone()),
                 name,
                 size: None,
                 content_type: String::new(),
@@ -1470,6 +1484,47 @@ impl State {
                 max_file_bytes,
             });
         }
+    }
+
+    /// Attaches the files or image a paste carries. `false` leaves the paste to the editor.
+    pub fn paste_attachments(&mut self, content: &ClipboardContent) -> bool {
+        if !self.can_attach() {
+            return false;
+        }
+        if !content.files().is_empty() {
+            self.add_attachment_paths(content.files().to_vec());
+            return true;
+        }
+        // Next to real text (copied spreadsheet cells) an image is only a rendering of it, but
+        // a browser's "Copy image" may add the image's address, which is not what was meant.
+        let text = content.text().trim();
+        let address = (text.starts_with("https://") || text.starts_with("http://"))
+            && !text.contains(char::is_whitespace);
+        match content.image() {
+            Some(image) if text.is_empty() || address => {
+                self.add_pasted_image(image.png().into());
+                true
+            }
+            _ => false,
+        }
+    }
+
+    fn add_pasted_image(&mut self, png: Arc<[u8]>) {
+        self.next_attachment_id += 1;
+        self.notice = None;
+        self.attachments.push(PendingAttachment {
+            id: self.next_attachment_id,
+            name: "image.png".into(),
+            size: Some(png.len() as u64),
+            content_type: "image/png".into(),
+            loading: false,
+            error: None,
+            preview: self
+                .cache
+                .as_ref()
+                .map(|cache| cache.load_scaled(png.clone(), 64.0, 1.0)),
+            source: FileSource::Memory(png),
+        });
     }
 
     pub fn remove_attachment(&mut self, id: u64) {
@@ -1493,7 +1548,7 @@ impl State {
             .attachments
             .iter()
             .map(|file| UploadFile {
-                path: file.path.clone(),
+                source: file.source.clone(),
                 filename: file.name.clone(),
                 content_type: file.content_type.clone(),
             })
@@ -2511,7 +2566,6 @@ impl State {
                         .iter_mut()
                         .find(|file| file.id == inspected.id)
                     {
-                        file.path = inspected.path;
                         file.name = inspected.name;
                         file.size = inspected.size;
                         file.content_type = inspected.content_type;
@@ -6069,6 +6123,7 @@ fn main_view(s: &State, dark: bool, layout: ResponsiveLayout) -> El {
             .w_full()
             .padding(sc(12.0))
             .on_edit(|s: &mut State| &mut s.draft)
+            .on_input_paste(|s: &mut State, content, _| s.paste_attachments(content))
             .on_submit(|s: &mut State, tx: &mut Tx| s.send_draft(tx));
         // Grows with each wrapped or hard line, then scrolls with the caret kept in view. The
         // viewport's bounds include the field's padding.
@@ -6086,7 +6141,7 @@ fn main_view(s: &State, dark: bool, layout: ResponsiveLayout) -> El {
             .center_y()
             .radius(sc(8.0))
             .fill(p.composer);
-        if s.channel.is_some() && !is_forum && !read_only && s.uploading.is_none() {
+        if s.can_attach() {
             bar = bar.child(
                 el().key("attach")
                     .role("button")
@@ -6187,6 +6242,15 @@ fn main_view(s: &State, dark: bool, layout: ResponsiveLayout) -> El {
         .w_full()
         .h_full()
         .fill(p.chat)
+        // Files dragged in from a file manager, or pasted while no text field has focus.
+        .on_drop_files(|s: &mut State, files, _| {
+            if s.can_attach() {
+                s.add_attachment_paths(files.to_vec());
+            }
+        })
+        .on_paste_content(|s: &mut State, content, _| {
+            s.paste_attachments(content);
+        })
         .child(rail_view(s, &p, layout.rail_width))
         .child(sidebar_view(s, &p, layout.sidebar_width))
         .child(divider_v(p.edge))
@@ -7575,7 +7639,7 @@ fn scene_upload(s: &mut State) {
     s.attachments = vec![
         PendingAttachment {
             id: 1,
-            path: "/scene/preview.png".into(),
+            source: FileSource::Path("/scene/preview.png".into()),
             name: "preview.png".into(),
             size: Some(182_440),
             content_type: "image/png".into(),
@@ -7585,7 +7649,7 @@ fn scene_upload(s: &mut State) {
         },
         PendingAttachment {
             id: 2,
-            path: "/scene/notes.txt".into(),
+            source: FileSource::Path("/scene/notes.txt".into()),
             name: "notes.txt".into(),
             size: Some(932),
             content_type: "text/plain".into(),
@@ -7603,7 +7667,7 @@ fn scene_upload_limit(s: &mut State) {
     for id in 3..=6 {
         s.attachments.push(PendingAttachment {
             id,
-            path: format!("/scene/file-{id}.bin").into(),
+            source: FileSource::Path(format!("/scene/file-{id}.bin").into()),
             name: format!("file-{id}.bin"),
             size: Some(7 * 1024 * 1024),
             content_type: "application/octet-stream".into(),
@@ -7802,7 +7866,6 @@ pub fn spec() -> AppSpec<State> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::Arc;
 
     fn msg(channel: &str, author: &str) -> Message {
         Message {
@@ -8134,6 +8197,14 @@ mod tests {
         assert!(wide_without_members.members_available && !wide_without_members.members_visible);
     }
 
+    /// Runs enough frames for queued input and follow-up layout to apply.
+    fn settle(rt: &mut rune::Runtime<State>) {
+        for _ in 0..3 {
+            rt.settle_all();
+            rt.frame(1.0 / 60.0);
+        }
+    }
+
     #[test]
     fn composer_grows_with_the_draft_up_to_a_cap_and_keeps_controls_visible() {
         const SIZE: (f32, f32) = (1040.0, 700.0);
@@ -8143,12 +8214,6 @@ mod tests {
                 .find(|e| e.key.as_deref() == Some(key))
                 .unwrap_or_else(|| panic!("no element keyed {key}"))
                 .rect
-        }
-        fn settle(rt: &mut rune::Runtime<State>) {
-            for _ in 0..3 {
-                rt.settle_all();
-                rt.frame(1.0 / 60.0);
-            }
         }
         let mut s = State::default();
         scene_main(&mut s);
@@ -8234,6 +8299,55 @@ mod tests {
         settle(&mut rt);
         assert_eq!(rt.state.draft.text, "hello\n");
         assert!(rect(&rt, "composer-bar")[3] >= 2.0 * line + sc(24.0) - 0.5);
+    }
+
+    #[test]
+    fn pasted_and_dropped_files_are_attached_while_text_still_pastes() {
+        use rune::ClipboardImage;
+        const SIZE: (f32, f32) = (1040.0, 700.0);
+        let runtime = |focused: bool| {
+            let mut s = State::default();
+            scene_main(&mut s);
+            s.draft.clear();
+            s.draft.focused = focused;
+            let mut rt = rune::Runtime::new(s, view, SIZE, rune::Env::new(true, 1.0));
+            settle(&mut rt);
+            rt
+        };
+        let png = demo_png(4, 4, [1, 2, 3]);
+        let image = ClipboardImage::from_png(png.clone()).expect("png");
+
+        let mut rt = runtime(true);
+        // A file manager puts the paths on the clipboard as text too.
+        rt.paste_content(ClipboardContent::new("/tmp/a.txt").with_files(["/tmp/a.txt".into()]));
+        settle(&mut rt);
+        assert_eq!(rt.state.draft.text, "");
+        assert_eq!(rt.state.attachments.len(), 1);
+
+        rt.paste_content(ClipboardContent::default().with_image(image.clone()));
+        settle(&mut rt);
+        assert_eq!(rt.state.attachments.len(), 2);
+        assert_eq!(rt.state.attachments[1].name, "image.png");
+        assert_eq!(
+            rt.state.attachments[1].source,
+            FileSource::Memory(png.into())
+        );
+
+        // Copied text that also carries a rendering of itself pastes as text.
+        rt.paste_content(ClipboardContent::new("two cells").with_image(image));
+        settle(&mut rt);
+        assert_eq!(rt.state.draft.text, "two cells");
+        assert_eq!(rt.state.attachments.len(), 2);
+
+        let mut rt = runtime(false);
+        rt.paste_content(ClipboardContent::default().with_files(["/tmp/b.txt".into()]));
+        rt.drop_files(
+            vec!["/tmp/c.txt".into()],
+            Some((SIZE.0 / 2.0, SIZE.1 / 2.0)),
+        );
+        settle(&mut rt);
+        assert!(!rt.state.draft.focused);
+        assert_eq!(rt.state.attachments.len(), 2);
     }
 
     #[test]
@@ -8725,7 +8839,7 @@ mod tests {
         let (_ev_tx, events) = std::sync::mpsc::channel();
         let file = PendingAttachment {
             id: 1,
-            path: "/tmp/only.png".into(),
+            source: FileSource::Path("/tmp/only.png".into()),
             name: "only.png".into(),
             size: Some(4),
             content_type: "image/png".into(),
@@ -8769,7 +8883,7 @@ mod tests {
         let (_ev_tx, events) = std::sync::mpsc::channel();
         let file = PendingAttachment {
             id: 1,
-            path: "/tmp/reply.png".into(),
+            source: FileSource::Path("/tmp/reply.png".into()),
             name: "reply.png".into(),
             size: Some(4),
             content_type: "image/png".into(),
@@ -8814,7 +8928,7 @@ mod tests {
         let files = (1..=4)
             .map(|id| PendingAttachment {
                 id,
-                path: format!("/tmp/file-{id}.bin").into(),
+                source: FileSource::Path(format!("/tmp/file-{id}.bin").into()),
                 name: format!("file-{id}.bin"),
                 size: Some(7 * 1024 * 1024),
                 content_type: "application/octet-stream".into(),
@@ -8863,7 +8977,6 @@ mod tests {
         s.apply(
             Event::FilesInspected(vec![crate::worker::InspectedFile {
                 id,
-                path: files[0].path.clone(),
                 name: "selected.png".into(),
                 size: Some(8),
                 content_type: "image/png".into(),

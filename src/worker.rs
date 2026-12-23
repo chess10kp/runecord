@@ -22,7 +22,6 @@ pub struct FileRequest {
 #[derive(Clone, Debug, PartialEq)]
 pub struct InspectedFile {
     pub id: u64,
-    pub path: PathBuf,
     pub name: String,
     pub size: Option<u64>,
     pub content_type: String,
@@ -30,9 +29,17 @@ pub struct InspectedFile {
     pub error: Option<String>,
 }
 
+/// Where an attachment's bytes come from.
+#[derive(Clone, Debug, PartialEq)]
+pub enum FileSource {
+    Path(PathBuf),
+    /// A pasted image, which has no file behind it.
+    Memory(Arc<[u8]>),
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct UploadFile {
-    pub path: PathBuf,
+    pub source: FileSource,
     pub filename: String,
     pub content_type: String,
 }
@@ -922,22 +929,20 @@ fn content_type_for(path: &std::path::Path) -> &'static str {
 
 fn inspect_file(file: FileRequest, max_file_bytes: u64) -> InspectedFile {
     use std::io::Read;
-    let name = file
-        .path
+    let path = file.path;
+    let name = path
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_else(|| "file".into());
-    let content_type = content_type_for(&file.path).to_owned();
     let mut info = InspectedFile {
         id: file.id,
-        path: file.path,
         name,
         size: None,
-        content_type,
+        content_type: content_type_for(&path).to_owned(),
         preview: None,
         error: None,
     };
-    let metadata = match std::fs::metadata(&info.path) {
+    let metadata = match std::fs::metadata(&path) {
         Ok(meta) => meta,
         Err(e) => {
             info.error = Some(format!("Could not read file metadata: {e}"));
@@ -945,6 +950,11 @@ fn inspect_file(file: FileRequest, max_file_bytes: u64) -> InspectedFile {
         }
     };
     info.size = Some(metadata.len());
+    // Pastes and drops can carry folders, and reading a pipe would never finish.
+    if !metadata.is_file() {
+        info.error = Some("Only files can be attached, not folders.".into());
+        return info;
+    }
     if metadata.len() > max_file_bytes {
         info.error = Some(format!(
             "File is larger than the {} MiB per-file client limit.",
@@ -953,7 +963,7 @@ fn inspect_file(file: FileRequest, max_file_bytes: u64) -> InspectedFile {
         return info;
     }
     if info.content_type.starts_with("image/") {
-        match std::fs::File::open(&info.path).and_then(|file| {
+        match std::fs::File::open(&path).and_then(|file| {
             let mut bytes = Vec::new();
             file.take(max_file_bytes.saturating_add(1))
                 .read_to_end(&mut bytes)?;
@@ -982,17 +992,22 @@ async fn read_upload_files(
         let mut total = 0u64;
         let mut parts = Vec::with_capacity(files.len());
         for file in files {
-            let metadata = std::fs::metadata(&file.path).map_err(|e| {
-                ApiError::UploadLimit(format!("{} could not be read: {e}", file.filename))
-            })?;
-            if metadata.len() > max_file_bytes {
+            let size = match &file.source {
+                FileSource::Path(path) => std::fs::metadata(path)
+                    .map_err(|e| {
+                        ApiError::UploadLimit(format!("{} could not be read: {e}", file.filename))
+                    })?
+                    .len(),
+                FileSource::Memory(data) => data.len() as u64,
+            };
+            if size > max_file_bytes {
                 return Err(ApiError::UploadLimit(format!(
                     "{} is larger than the {} MiB per-file limit.",
                     file.filename,
                     max_file_bytes.div_ceil(1024 * 1024)
                 )));
             }
-            total = total.checked_add(metadata.len()).ok_or_else(|| {
+            total = total.checked_add(size).ok_or_else(|| {
                 ApiError::UploadLimit("Combined attachment size overflowed.".into())
             })?;
             if total > max_total_bytes {
@@ -1001,23 +1016,35 @@ async fn read_upload_files(
                     max_total_bytes.div_ceil(1024 * 1024)
                 )));
             }
-            let mut bytes = Vec::new();
-            std::fs::File::open(&file.path)
-                .map_err(|e| {
-                    ApiError::UploadLimit(format!("{} could not be opened: {e}", file.filename))
-                })?
-                .take(max_file_bytes.saturating_add(1))
-                .read_to_end(&mut bytes)
-                .map_err(|e| {
-                    ApiError::UploadLimit(format!("{} could not be read: {e}", file.filename))
-                })?;
-            if bytes.len() as u64 > max_file_bytes {
-                return Err(ApiError::UploadLimit(format!(
-                    "{} grew beyond the {} MiB per-file limit.",
-                    file.filename,
-                    max_file_bytes.div_ceil(1024 * 1024)
-                )));
-            }
+            let bytes = match &file.source {
+                FileSource::Memory(data) => data.to_vec(),
+                FileSource::Path(path) => {
+                    let mut bytes = Vec::new();
+                    std::fs::File::open(path)
+                        .map_err(|e| {
+                            ApiError::UploadLimit(format!(
+                                "{} could not be opened: {e}",
+                                file.filename
+                            ))
+                        })?
+                        .take(max_file_bytes.saturating_add(1))
+                        .read_to_end(&mut bytes)
+                        .map_err(|e| {
+                            ApiError::UploadLimit(format!(
+                                "{} could not be read: {e}",
+                                file.filename
+                            ))
+                        })?;
+                    if bytes.len() as u64 > max_file_bytes {
+                        return Err(ApiError::UploadLimit(format!(
+                            "{} grew beyond the {} MiB per-file limit.",
+                            file.filename,
+                            max_file_bytes.div_ceil(1024 * 1024)
+                        )));
+                    }
+                    bytes
+                }
+            };
             parts.push(crate::api::UploadPart {
                 filename: file.filename,
                 content_type: file.content_type,
