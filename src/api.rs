@@ -258,9 +258,9 @@ impl Api {
 
     pub async fn guild_channels(&self, guild: &str) -> Result<Vec<Channel>, ApiError> {
         let mut chans: Vec<Channel> = self.get(&format!("/guilds/{guild}/channels")).await?;
-        // Text, announcement, voice, stage, category and forum channels. Threads are fetched
-        // through their parent's active-thread endpoint rather than the guild channel listing.
-        chans.retain(|c| matches!(c.kind, 0 | 2 | 4 | 5 | 13 | 15));
+        // Threads are fetched through their parent's active-thread endpoint rather than the guild
+        // channel listing.
+        chans.retain(Channel::is_listed);
         chans.sort_by_key(|c| c.position);
         Ok(chans)
     }
@@ -546,6 +546,20 @@ impl Api {
         .await
     }
 
+    /// Search one channel of a guild.
+    pub async fn search_guild_channel_messages(
+        &self,
+        guild: &str,
+        channel: &str,
+        query: &str,
+    ) -> Result<SearchResponse, ApiError> {
+        self.search_messages_at(&format!(
+            "/guilds/{guild}/messages/search?channel_id={channel}&content={}",
+            crate::model::percent_encode(query)
+        ))
+        .await
+    }
+
     /// Search within one DM or group-DM channel. This private endpoint is undocumented and may
     /// be unavailable for some accounts; callers surface its errors without changing guild search.
     pub async fn search_channel_messages(
@@ -799,6 +813,37 @@ impl Api {
         }
         Ok(())
     }
+
+    /// Marks several channels read at once, 100 per request (Discord's limit). `reads` pairs each
+    /// channel with the newest message read.
+    pub async fn ack_bulk(&self, reads: &[(String, String)]) -> Result<(), ApiError> {
+        let url = format!("{}/read-states/ack-bulk", self.base);
+        for chunk in reads.chunks(100) {
+            let read_states: Vec<_> = chunk
+                .iter()
+                .map(|(channel, message)| {
+                    serde_json::json!({ "channel_id": channel, "message_id": message, "read_state_type": 0 })
+                })
+                .collect();
+            let payload = serde_json::json!({ "read_states": read_states });
+            self.send(|| self.http.post(&url).json(&payload)).await?;
+        }
+        Ok(())
+    }
+
+    /// "Mark unread": moves the read marker back to `message`, leaving newer ones unread.
+    pub async fn mark_unread(
+        &self,
+        channel: &str,
+        message: &str,
+        mentions: u64,
+    ) -> Result<(), ApiError> {
+        let url = format!("{}/channels/{channel}/messages/{message}/ack", self.base);
+        let payload = serde_json::json!({ "manual": true, "mention_count": mentions });
+        self.send(|| self.http.post(&url).json(&payload))
+            .await
+            .map(|_| ())
+    }
 }
 
 #[cfg(test)]
@@ -883,5 +928,26 @@ mod tests {
             Api::new(base, "mock-auth").ack_message("20", "105").await,
             Err(ApiError::Http(403, _))
         ));
+    }
+
+    #[tokio::test]
+    async fn bulk_ack_sends_at_most_100_per_request_and_mark_unread_is_manual() {
+        let (base, requests) = ack_server(vec![(204, ""), (204, ""), (204, "")]).await;
+        let api = Api::new(base, "mock-auth");
+        let reads: Vec<(String, String)> = (0..101).map(|i| (i.to_string(), "9".into())).collect();
+        api.ack_bulk(&reads).await.unwrap();
+        api.mark_unread("20", "104", 2).await.unwrap();
+        let requests = requests.lock().unwrap().clone();
+        let count = |r: &str| {
+            let body = r.split_once('\n').unwrap().1;
+            serde_json::from_str::<serde_json::Value>(body).unwrap()["read_states"]
+                .as_array()
+                .unwrap()
+                .len()
+        };
+        assert!(requests[0].starts_with("POST /read-states/ack-bulk HTTP/1.1"));
+        assert_eq!((count(&requests[0]), count(&requests[1])), (100, 1));
+        assert!(requests[2].starts_with("POST /channels/20/messages/104/ack HTTP/1.1"));
+        assert!(requests[2].contains(r#""manual":true"#) && requests[2].contains(r#""mention_count":2"#));
     }
 }

@@ -48,6 +48,11 @@ pub struct UploadFile {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SearchTarget {
     Guild(String),
+    /// One channel of a server.
+    GuildChannel {
+        guild: String,
+        channel: String,
+    },
     Channel(String),
 }
 
@@ -85,6 +90,16 @@ pub enum Cmd {
         channel: String,
         message: String,
     },
+    /// Mark several channels read at once (mark server as read).
+    AckBulk(Vec<(String, String)>),
+    /// Make a channel unread after `message`.
+    MarkUnread {
+        channel: String,
+        message: String,
+        mentions: u64,
+    },
+    /// Fetch everything again and reconnect the gateway.
+    Reload,
     LoadFriends,
     Profile {
         user_id: String,
@@ -231,6 +246,14 @@ pub enum Event {
         guild: String,
         channels: Vec<Channel>,
     },
+    GuildChannelUpsert {
+        guild: String,
+        channel: Channel,
+    },
+    GuildChannelDelete {
+        guild: String,
+        id: String,
+    },
     ForumThreads {
         forum: String,
         threads: Vec<Channel>,
@@ -258,6 +281,7 @@ pub enum Event {
     Ready {
         private_channels: Vec<Channel>,
         read_states: Vec<ReadState>,
+        guild_channels: Vec<(String, Vec<Channel>)>,
     },
     GuildEmojis {
         guild: String,
@@ -430,10 +454,14 @@ pub fn start(wake: Waker, api_base: String, gateway_url: String) -> Handle {
                     match cmd {
                         Cmd::Login(token) => {
                             let a = Api::new(api_base.clone(), token.trim());
-                            api = Some(a.clone());
-                            let (gw_tx, gw_rx) = unbounded_channel();
-                            gw = Some(gw_tx);
-                            tokio::spawn(login(a, gateway_url.clone(), out.clone(), gw_rx));
+                            gw = Some(session(a.clone(), &gateway_url, &out));
+                            api = Some(a);
+                        }
+                        Cmd::Reload => {
+                            if let Some(a) = &api {
+                                // Dropping the old sender stops the old gateway connection.
+                                gw = Some(session(a.clone(), &gateway_url, &out));
+                            }
                         }
                         Cmd::PasswordLogin { email, password } => {
                             let (a, out, back) =
@@ -495,6 +523,13 @@ fn report(out: &Out, e: ApiError) {
     out.send(Event::Error(e.to_string()));
 }
 
+/// Fetches the account's lists and opens a gateway connection for them.
+fn session(api: Api, gateway_url: &str, out: &Out) -> UnboundedSender<GwCmd> {
+    let (gw_tx, gw_rx) = unbounded_channel();
+    tokio::spawn(login(api, gateway_url.to_owned(), out.clone(), gw_rx));
+    gw_tx
+}
+
 async fn login(
     api: Api,
     gateway_url: String,
@@ -528,10 +563,18 @@ async fn login(
                 GatewayEvent::Ready {
                     private_channels,
                     read_states,
+                    guild_channels,
                 } => fwd.send(Event::Ready {
                     private_channels,
                     read_states,
+                    guild_channels,
                 }),
+                GatewayEvent::GuildChannelUpsert { guild, channel } => {
+                    fwd.send(Event::GuildChannelUpsert { guild, channel })
+                }
+                GatewayEvent::GuildChannelDelete { guild, id } => {
+                    fwd.send(Event::GuildChannelDelete { guild, id })
+                }
                 GatewayEvent::Disconnected(why) => {
                     if std::env::var_os("RUNECORD_DEBUG").is_some() {
                         eprintln!("gateway disconnected: {why}");
@@ -630,6 +673,7 @@ async fn login(
 async fn handle(api: Api, cmd: Cmd, out: Out) {
     match cmd {
         Cmd::Login(_)
+        | Cmd::Reload
         | Cmd::Members { .. }
         | Cmd::PasswordLogin { .. }
         | Cmd::Mfa { .. }
@@ -724,6 +768,32 @@ async fn handle(api: Api, cmd: Cmd, out: Out) {
                 error: e.to_string(),
             }),
         },
+        Cmd::AckBulk(reads) => match api.ack_bulk(&reads).await {
+            Ok(()) => {
+                for (channel, message) in reads {
+                    out.send(Event::Acked { channel, message });
+                }
+            }
+            Err(e) => {
+                let error = e.to_string();
+                for (channel, message) in reads {
+                    out.send(Event::AckFailed {
+                        channel,
+                        message,
+                        error: error.clone(),
+                    });
+                }
+            }
+        },
+        Cmd::MarkUnread {
+            channel,
+            message,
+            mentions,
+        } => {
+            if let Err(e) = api.mark_unread(&channel, &message, mentions).await {
+                report(&out, e)
+            }
+        }
         Cmd::LoadOlder { channel, before } => {
             match api.messages_before(&channel, &before, OLDER_PAGE).await {
                 Ok(messages) => {
@@ -760,6 +830,9 @@ async fn handle(api: Api, cmd: Cmd, out: Out) {
         } => {
             let results = match &target {
                 SearchTarget::Guild(guild) => api.search_guild_messages(guild, &query).await,
+                SearchTarget::GuildChannel { guild, channel } => {
+                    api.search_guild_channel_messages(guild, channel, &query).await
+                }
                 SearchTarget::Channel(channel) => {
                     api.search_channel_messages(channel, &query).await
                 }

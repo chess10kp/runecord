@@ -2,6 +2,7 @@
 
 use crate::model::{Channel, MemberItem, Message, ReadState, Relationship, apply_member_ops};
 use futures_util::{SinkExt, StreamExt};
+use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::time::Duration;
@@ -65,6 +66,16 @@ pub enum GatewayEvent {
     Ready {
         private_channels: Vec<Channel>,
         read_states: Vec<ReadState>,
+        /// Every server's channel list, so all of them are searchable without opening each.
+        guild_channels: Vec<(String, Vec<Channel>)>,
+    },
+    GuildChannelUpsert {
+        guild: String,
+        channel: Channel,
+    },
+    GuildChannelDelete {
+        guild: String,
+        id: String,
     },
     MessageCreate(Box<Message>),
     /// Partial update: only the fields Discord sent are Some.
@@ -142,7 +153,8 @@ fn subscribe_payload(guild: &str, channel: &str) -> Value {
 }
 
 /// READY fields vary between client/API versions; keep valid entries and ignore partial ones.
-fn parse_ready(data: &Value) -> (Vec<Channel>, Vec<ReadState>) {
+#[allow(clippy::type_complexity)]
+fn parse_ready(data: &Value) -> (Vec<Channel>, Vec<ReadState>, Vec<(String, Vec<Channel>)>) {
     let private_channels = data["private_channels"]
         .as_array()
         .into_iter()
@@ -157,7 +169,24 @@ fn parse_ready(data: &Value) -> (Vec<Channel>, Vec<ReadState>) {
         .filter_map(|v| serde_json::from_value::<ReadState>(v.clone()).ok())
         .filter(|r| !r.channel_id.is_empty())
         .collect();
-    (private_channels, read_states)
+    // Borrowing deserialization: a user's READY carries every channel of every server.
+    let guild_channels = data["guilds"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|g| {
+            let id = g["id"].as_str().filter(|id| !id.is_empty())?;
+            let mut channels: Vec<Channel> = g["channels"]
+                .as_array()?
+                .iter()
+                .filter_map(|v| Channel::deserialize(v).ok())
+                .filter(|c| !c.id.is_empty() && c.is_listed())
+                .collect();
+            channels.sort_by_key(|c| c.position);
+            Some((id.to_owned(), channels))
+        })
+        .collect();
+    (private_channels, read_states, guild_channels)
 }
 
 fn relationship_event(kind: &str, data: &Value) -> Option<GatewayEvent> {
@@ -245,6 +274,27 @@ fn parse_dm_channel_dispatch(kind: &str, data: &Value) -> Option<GatewayEvent> {
             let kind = data["type"].as_u64()?;
             matches!(kind, 1 | 3).then(|| GatewayEvent::DmChannelDelete { id: id.to_owned() })
         }
+        _ => None,
+    }
+}
+
+/// Live server channel changes, so the lists seeded from READY stay current.
+fn parse_guild_channel_dispatch(kind: &str, data: &Value) -> Option<GatewayEvent> {
+    let guild = data["guild_id"].as_str().filter(|g| !g.is_empty())?;
+    match kind {
+        "CHANNEL_CREATE" | "CHANNEL_UPDATE" => {
+            let channel = Channel::deserialize(data).ok()?;
+            (!channel.id.is_empty() && channel.is_listed()).then(|| {
+                GatewayEvent::GuildChannelUpsert {
+                    guild: guild.to_owned(),
+                    channel,
+                }
+            })
+        }
+        "CHANNEL_DELETE" => Some(GatewayEvent::GuildChannelDelete {
+            guild: guild.to_owned(),
+            id: data["id"].as_str().filter(|id| !id.is_empty())?.to_owned(),
+        }),
         _ => None,
     }
 }
@@ -451,8 +501,8 @@ async fn connect_once(
                                 .as_str()
                                 .map(|u| format!("{u}/?v=9&encoding=json&compress=zlib-stream"));
                             *backoff = Duration::from_secs(1);
-                            let (private_channels, read_states) = parse_ready(&v["d"]);
-                            let _ = events.send(GatewayEvent::Ready { private_channels, read_states });
+                            let (private_channels, read_states, guild_channels) = parse_ready(&v["d"]);
+                            let _ = events.send(GatewayEvent::Ready { private_channels, read_states, guild_channels });
                             let _ = events.send(GatewayEvent::Connected);
                             ready = true;
                             if let Some((guild, channel)) = wanted.clone()
@@ -485,8 +535,10 @@ async fn connect_once(
                                 let _ = events.send(event);
                             }
                         }
-                        Some(kind @ ("CHANNEL_CREATE" | "CHANNEL_DELETE")) => {
-                            if let Some(event) = parse_dm_channel_dispatch(kind, &v["d"]) {
+                        Some(kind @ ("CHANNEL_CREATE" | "CHANNEL_UPDATE" | "CHANNEL_DELETE")) => {
+                            if let Some(event) = parse_dm_channel_dispatch(kind, &v["d"])
+                                .or_else(|| parse_guild_channel_dispatch(kind, &v["d"]))
+                            {
                                 let _ = events.send(event);
                             }
                         }
@@ -612,8 +664,15 @@ mod tests {
             {"id":"20","last_message_id":"100","mention_count":0},
             {"channel_id":"21","last_read_id":"99","mention_count":1},
             {"id":""}, {"id":"22","ignored_partial_field":true}
-        ]}});
-        let (channels, reads) = parse_ready(&ready);
+        ]}, "guilds": [
+            {"id":"100","channels":[
+                {"id":"31","type":0,"name":"later","position":2},
+                {"id":"30","type":0,"name":"first","position":1},
+                {"id":"32","type":11,"name":"thread"}, {"type":0}
+            ]},
+            {"id":"101","unavailable":true}
+        ]});
+        let (channels, reads, guilds) = parse_ready(&ready);
         assert_eq!(channels.len(), 2);
         assert_eq!(channels[0].last_message_id.as_deref(), Some("105"));
         assert_eq!(reads.len(), 3);
@@ -629,8 +688,29 @@ mod tests {
             ),
             ("21", Some("99"), Some(1))
         );
-        let (channels, reads) = parse_ready(&json!({}));
-        assert!(channels.is_empty() && reads.is_empty());
+        let listed: Vec<(&str, Vec<&str>)> = guilds
+            .iter()
+            .map(|(g, c)| (g.as_str(), c.iter().map(|c| c.id.as_str()).collect()))
+            .collect();
+        assert_eq!(listed, [("100", vec!["30", "31"])]);
+        let (channels, reads, guilds) = parse_ready(&json!({}));
+        assert!(channels.is_empty() && reads.is_empty() && guilds.is_empty());
+    }
+
+    #[test]
+    fn guild_channel_dispatches_decode_listed_server_channels_only() {
+        let text = json!({"id":"5","guild_id":"100","type":0,"name":"new"});
+        assert!(matches!(
+            parse_guild_channel_dispatch("CHANNEL_UPDATE", &text),
+            Some(GatewayEvent::GuildChannelUpsert { guild, channel }) if guild == "100" && channel.id == "5"
+        ));
+        assert_eq!(
+            parse_guild_channel_dispatch("CHANNEL_DELETE", &text),
+            Some(GatewayEvent::GuildChannelDelete { guild: "100".into(), id: "5".into() })
+        );
+        let thread = json!({"id":"6","guild_id":"100","type":11});
+        assert!(parse_guild_channel_dispatch("CHANNEL_CREATE", &thread).is_none());
+        assert!(parse_guild_channel_dispatch("CHANNEL_CREATE", &json!({"id":"7","type":1})).is_none());
     }
 
     #[test]

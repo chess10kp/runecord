@@ -1,6 +1,7 @@
 //! The subset of Discord objects runecord uses. IDs are snowflake strings.
 
 use serde::Deserialize;
+use std::borrow::Cow;
 
 /// Discord's default group-DM limit is ten members, including the current user.
 pub const MAX_GROUP_DM_RECIPIENTS: usize = 9;
@@ -88,10 +89,23 @@ impl Relationship {
     }
 }
 
-#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
 pub struct Guild {
     pub id: String,
     pub name: String,
+    #[serde(default)]
+    pub icon: Option<String>,
+}
+
+impl Guild {
+    /// CDN URL of the server's icon, if it has one.
+    pub fn icon_url(&self) -> Option<String> {
+        let hash = self.icon.as_deref().filter(|h| !h.is_empty())?;
+        Some(format!(
+            "https://cdn.discordapp.com/icons/{}/{hash}.png?size=128",
+            self.id
+        ))
+    }
 }
 
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
@@ -266,16 +280,27 @@ impl Channel {
         matches!(self.kind, 1 | 3)
     }
 
+    /// Text, announcement, voice, stage, category and forum channels: what a server's channel
+    /// list shows. Threads hang off their parent instead.
+    pub fn is_listed(&self) -> bool {
+        matches!(self.kind, 0 | 2 | 4 | 5 | 13 | 15)
+    }
+
     pub fn title(&self) -> String {
+        self.title_ref().into_owned()
+    }
+
+    /// [`Self::title`] without copying when the channel has a name.
+    pub fn title_ref(&self) -> Cow<'_, str> {
         if let Some(name) = self.name.as_deref().filter(|n| !n.is_empty()) {
-            return name.to_owned();
+            return Cow::Borrowed(name);
         }
         let names: Vec<&str> = self.recipients.iter().map(User::display).collect();
-        if names.is_empty() {
+        Cow::Owned(if names.is_empty() {
             "Unknown".into()
         } else {
             names.join(", ")
-        }
+        })
     }
 }
 

@@ -1,7 +1,10 @@
 //! UI state, event reduction and the Rune view.
 
+mod shortcuts;
+
 use crate::auth;
 use crate::config::{Config, Mode, NotificationMode};
+use crate::history::{self, Trail, Visit};
 use crate::markdown;
 use crate::model::{
     Channel, Embed, Emoji, ForumTag, Guild, MemberItem, Message, Reaction, ReadState, Relationship,
@@ -14,6 +17,7 @@ use rune::{
     ImageCache, ImageLimits, InlineImage, Key, KeyEvent, Link, Pixels, ScrollSpec, SecretInput,
     Span, SurfaceFit, TextEdit, Tx, auto_grow, col, el, rich, row, secret_input, text, text_input,
 };
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -82,10 +86,10 @@ pub struct Switcher {
     pub sel: usize,
 }
 
-/// A reaction picker is anchored to one message, never to the composer.
+/// An emoji picker anchored to one message (reacting), or to the message box (inserting).
 #[derive(Default)]
 pub struct EmojiPicker {
-    pub message: String,
+    pub message: Option<String>,
     pub query: TextEdit,
 }
 
@@ -274,6 +278,22 @@ pub struct State {
     pub animation_controls: HashMap<String, AnimationControl>,
     /// URLs already asked for (also covers failures, so they are not retried every frame).
     pub requested: HashSet<String>,
+    /// Visited channels, most recent first.
+    pub recents: Vec<Visit>,
+    /// Where `recents` persists; `None` in tests, headless scenes and mock runs.
+    pub history_path: Option<PathBuf>,
+    trail: Trail,
+    /// Message the keyboard acts on (E, R, P…), entered with Shift+Tab from the message box.
+    selected_message: Option<String>,
+    /// Channel marked unread by hand; not acked again until reopened.
+    manual_unread: Option<String>,
+    /// Read marker of the open channel when it was opened unread: Shift+PageUp's target.
+    unread_from: Option<String>,
+    /// The message list shows a window around an older message rather than the newest.
+    viewing_around: bool,
+    /// The search panel is limited to the open channel (Ctrl+F).
+    search_in_channel: bool,
+    shortcuts_open: bool,
 }
 
 impl State {
@@ -343,11 +363,28 @@ impl State {
         self.jump_request = self.jump_request.wrapping_add(1);
         self.guild = Some(id.to_owned());
         self.channel = None;
+        self.selected_message = None;
         if id != DMS && id != FRIENDS && !self.channels.contains_key(id) {
             self.cmd(Cmd::OpenGuild(id.to_owned()));
         }
         if id != DMS {
             self.request_guild_emojis(id);
+        }
+    }
+
+    /// Opens a server (or DMs, or Friends) where you left it: on its last visited channel.
+    pub fn visit_guild(&mut self, id: &str, tx: &mut Tx) {
+        if self.guild.as_deref() == Some(id) && self.channel.is_some() {
+            return;
+        }
+        self.open_guild(id);
+        let last = self
+            .recents
+            .iter()
+            .find(|v| v.guild == id && self.channel(&v.channel).is_some())
+            .map(|v| v.channel.clone());
+        if let Some(channel) = last {
+            self.open_channel(&channel, tx);
         }
     }
 
@@ -372,13 +409,17 @@ impl State {
         if self
             .emoji_picker
             .as_ref()
-            .is_some_and(|p| p.message == message)
+            .is_some_and(|p| p.message.as_deref() == Some(message))
         {
             self.close_emoji_picker(tx);
             return;
         }
+        self.show_emoji_picker(Some(message.to_owned()), tx);
+    }
+
+    fn show_emoji_picker(&mut self, message: Option<String>, tx: &mut Tx) {
         self.emoji_picker = Some(EmojiPicker {
-            message: message.to_owned(),
+            message,
             ..EmojiPicker::default()
         });
         self.request_images();
@@ -389,14 +430,20 @@ impl State {
         let Some(picker) = self.emoji_picker.take() else {
             return;
         };
-        tx.focus(format!("reaction-picker-{}", picker.message), false);
+        match picker.message {
+            Some(message) => tx.focus(format!("reaction-picker-{message}"), false),
+            None => tx.focus("composer", false),
+        }
     }
 
     pub fn select_picker_emoji(&mut self, emoji: &Emoji, tx: &mut Tx) {
-        let Some(message) = self.emoji_picker.as_ref().map(|p| p.message.clone()) else {
+        let Some(picker) = self.emoji_picker.as_ref() else {
             return;
         };
-        self.toggle_reaction(&message, emoji);
+        match picker.message.clone() {
+            Some(message) => self.toggle_reaction(&message, emoji),
+            None => self.draft.insert(&emoji_markup(emoji)),
+        }
         self.close_emoji_picker(tx);
     }
 
@@ -777,8 +824,30 @@ impl State {
         self.order_dms();
     }
 
+    /// Applies a live server channel change to a server whose channels are loaded.
+    fn upsert_guild_channel(&mut self, guild: &str, mut channel: Channel) {
+        let Some(list) = self.channels.get_mut(guild) else {
+            return;
+        };
+        match list.iter_mut().find(|c| c.id == channel.id) {
+            Some(old) => {
+                if channel.last_message_id.is_none() {
+                    channel.last_message_id = old.last_message_id.take();
+                }
+                *old = channel;
+            }
+            None => list.push(channel),
+        }
+        list.sort_by_key(|c| c.position);
+    }
+
     fn remove_dm_channel(&mut self, id: &str) {
         self.dms.retain(|channel| channel.id != id);
+        self.forget_channel(id);
+    }
+
+    /// Drops the state of a deleted channel, closing it if it is open.
+    fn forget_channel(&mut self, id: &str) {
         self.unread.remove(id);
         self.mention_unread.remove(id);
         self.read_markers.remove(id);
@@ -789,6 +858,7 @@ impl State {
             self.channel = None;
             self.replying = None;
             self.editing = None;
+            self.selected_message = None;
             self.pins.clear();
             self.pins_loaded = false;
             self.pins_error = None;
@@ -812,7 +882,10 @@ impl State {
     }
 
     fn request_ack(&mut self, channel: &str) {
-        if self.channel.as_deref() != Some(channel) || !self.history_loaded.contains(channel) {
+        if self.channel.as_deref() != Some(channel)
+            || !self.history_loaded.contains(channel)
+            || self.manual_unread.as_deref() == Some(channel)
+        {
             return;
         }
         let Some(message) = self
@@ -878,6 +951,25 @@ impl State {
                 .threads
                 .get(forum)
                 .is_some_and(|ts| ts.iter().any(|t| self.unread.contains(&t.id)))
+    }
+
+    /// Unread, counting a forum's posts.
+    fn has_unread(&self, c: &Channel) -> bool {
+        if c.is_forum() {
+            self.forum_has_unread(&c.id)
+        } else {
+            self.channel_unread(&c.id)
+        }
+    }
+
+    /// Has an unread mention, counting a forum's posts.
+    fn has_mention(&self, c: &Channel) -> bool {
+        self.mention_unread.contains(&c.id)
+            || (c.is_forum()
+                && self
+                    .threads
+                    .get(&c.id)
+                    .is_some_and(|ts| ts.iter().any(|t| self.mention_unread.contains(&t.id))))
     }
 
     fn ordered_threads(mut threads: Vec<Channel>) -> Vec<Channel> {
@@ -1113,11 +1205,18 @@ impl State {
         self.close_panel();
         if channel_changed {
             self.pins_request = self.pins_request.wrapping_add(1);
+            self.unread_from = (self.unread.contains(id) || self.mention_unread.contains(id))
+                .then(|| self.read_markers.get(id).cloned())
+                .flatten();
         }
         self.jump_request = self.jump_request.wrapping_add(1);
         self.replying = None;
         self.emoji_picker = None;
+        self.selected_message = None;
+        self.manual_unread = None;
+        self.viewing_around = false;
         self.channel = Some(id.to_owned());
+        self.record_visit();
         if self.channel(id).is_some_and(Channel::is_forum) {
             self.forum_loading.insert(id.to_owned());
             self.cmd(Cmd::OpenForum(id.to_owned()));
@@ -1140,6 +1239,27 @@ impl State {
         self.cmd(Cmd::OpenChannel(id.to_owned()));
         self.request_ack(id);
         tx.scroll_to_bottom("messages");
+    }
+
+    /// Remembers the open channel for the switcher, "return to channel" and back/forward.
+    fn record_visit(&mut self) {
+        let (Some(guild), Some(channel)) = (&self.guild, &self.channel) else {
+            return;
+        };
+        if guild == FRIENDS {
+            return;
+        }
+        let visit = Visit {
+            guild: guild.clone(),
+            channel: channel.clone(),
+        };
+        self.trail.visit(&visit);
+        if history::remember(&mut self.recents, visit)
+            && let Some(path) = &self.history_path
+            && let Err(e) = history::save(path, &self.recents)
+        {
+            self.notice = Some(format!("Could not save history: {e}"));
+        }
     }
 
     pub fn open_notification(&mut self, id: &str, guild_id: Option<&str>, tx: &mut Tx) {
@@ -1171,7 +1291,13 @@ impl State {
                 .filter(|channel| channel.is_dm())
                 .map(|channel| worker::SearchTarget::Channel(channel.id.clone())),
             FRIENDS => None,
-            guild => Some(worker::SearchTarget::Guild(guild.to_owned())),
+            guild => Some(match &self.channel {
+                Some(channel) if self.search_in_channel => worker::SearchTarget::GuildChannel {
+                    guild: guild.to_owned(),
+                    channel: channel.clone(),
+                },
+                _ => worker::SearchTarget::Guild(guild.to_owned()),
+            }),
         }
     }
 
@@ -1180,6 +1306,7 @@ impl State {
             return;
         }
         self.search_request = self.search_request.wrapping_add(1);
+        self.search_in_channel = false;
         self.panel = Some(ChannelPanel::Search);
         self.search_results = None;
         self.search_error = None;
@@ -1332,6 +1459,9 @@ impl State {
         }
         self.channel = Some(channel.to_owned());
         self.replying = None;
+        self.selected_message = None;
+        self.viewing_around = true;
+        self.record_visit();
         self.loading_older = false;
         self.exhausted.remove(channel);
         self.jump_request = self.jump_request.wrapping_add(1);
@@ -1443,6 +1573,24 @@ impl State {
             && self.panel.is_none()
             && self.uploading.is_none()
             && !self.is_read_only_channel()
+    }
+
+    /// Asks for files to attach to the next message.
+    fn pick_attachments(&mut self, tx: &mut Tx) {
+        if !self.can_attach() {
+            return;
+        }
+        tx.open_files(
+            FileDialogOptions {
+                title: "Attach files to message".into(),
+                ..Default::default()
+            },
+            |s: &mut State, result, _| match result {
+                Ok(Some(paths)) => s.add_attachment_paths(paths),
+                Ok(None) => {}
+                Err(e) => s.notice = Some(format!("File picker failed: {e}")),
+            },
+        );
     }
 
     pub fn add_attachment_paths(&mut self, paths: Vec<PathBuf>) {
@@ -1576,63 +1724,83 @@ impl State {
         tx.scroll_to_bottom("messages");
     }
 
-    /// Switcher results for the current query: DMs, servers and every loaded channel.
+    /// Switcher results: DMs, servers, and the channels and threads of every server, plus mute
+    /// actions. Recently visited channels rank first. A leading `@`, `#` or `*` narrows the
+    /// results to DMs, channels or servers.
     pub fn switcher_entries(&self) -> Vec<Entry> {
         let Some(sw) = &self.switcher else {
             return vec![];
         };
-        let q = sw
-            .query
-            .text
-            .trim()
-            .trim_start_matches(['#', '@'])
-            .to_lowercase();
-        let mut all: Vec<Entry> = Vec::new();
-        for c in &self.dms {
-            all.push(Entry {
-                label: c.title(),
-                hint: "Direct Message".into(),
-                glyph: "@",
-                target: Target::Channel {
-                    guild: DMS.into(),
-                    id: c.id.clone(),
-                },
-            });
+        let raw = sw.query.text.trim();
+        let (scope, rest) = match raw.chars().next() {
+            Some(c @ ('@' | '#' | '*')) => (Some(c), &raw[1..]),
+            _ => (None, raw),
+        };
+        let q = rest.trim().to_lowercase();
+        let recency: HashMap<&str, usize> = self
+            .recents
+            .iter()
+            .enumerate()
+            .map(|(i, v)| (v.channel.as_str(), i))
+            .collect();
+        let visited = |id: &str| recency.get(id).copied().unwrap_or(usize::MAX);
+        // Before anything is typed, the open channel is not somewhere to go.
+        let current = if q.is_empty() && scope.is_none() {
+            self.channel.as_deref()
+        } else {
+            None
+        };
+        let wanted = |kind: char| scope.is_none_or(|s| s == kind);
+        let mut found: Vec<((u8, usize), Entry)> = Vec::new();
+        let mut offer = |label: Cow<'_, str>,
+                         hint: &str,
+                         glyph: &'static str,
+                         recency: usize,
+                         target: &dyn Fn() -> Target| {
+            if let Some(rank) = match_rank(&q, &label, hint) {
+                let entry = Entry {
+                    label: label.into_owned(),
+                    hint: hint.to_owned(),
+                    glyph,
+                    target: target(),
+                };
+                found.push(((rank, recency), entry));
+            }
+        };
+        if wanted('@') {
+            for c in self.dms.iter().filter(|c| Some(c.id.as_str()) != current) {
+                offer(c.title_ref(), "Direct Message", "@", visited(&c.id), &|| {
+                    Target::Channel {
+                        guild: DMS.into(),
+                        id: c.id.clone(),
+                    }
+                });
+            }
         }
         for g in &self.guilds {
-            all.push(Entry {
-                label: g.name.clone(),
-                hint: "Server".into(),
-                glyph: "▣",
-                target: Target::Guild(g.id.clone()),
-            });
-            for c in self
-                .channels
-                .get(&g.id)
-                .into_iter()
-                .flatten()
-                .filter(|c| c.is_textual())
-            {
-                all.push(Entry {
-                    label: c.title(),
-                    hint: g.name.clone(),
-                    glyph: "#",
-                    target: Target::Channel {
-                        guild: g.id.clone(),
-                        id: c.id.clone(),
-                    },
+            if wanted('*') {
+                offer(Cow::Borrowed(&g.name), "Server", "▣", usize::MAX, &|| {
+                    Target::Guild(g.id.clone())
                 });
-                if c.is_forum() {
-                    for t in self.threads.get(&c.id).into_iter().flatten() {
-                        all.push(Entry {
-                            label: t.title(),
-                            hint: format!("{} · {}", g.name, c.title()),
-                            glyph: "↳",
-                            target: Target::Channel {
-                                guild: g.id.clone(),
-                                id: t.id.clone(),
-                            },
-                        });
+            }
+            if !wanted('#') {
+                continue;
+            }
+            let channels = self.channels.get(&g.id).into_iter().flatten();
+            for c in channels.filter(|c| c.is_textual()) {
+                let target = |id: &str| Target::Channel {
+                    guild: g.id.clone(),
+                    id: id.to_owned(),
+                };
+                if Some(c.id.as_str()) != current {
+                    offer(c.title_ref(), &g.name, "#", visited(&c.id), &|| target(&c.id));
+                }
+                if c.is_forum()
+                    && let Some(threads) = self.threads.get(&c.id)
+                {
+                    let hint = format!("{} · {}", g.name, c.title_ref());
+                    for t in threads.iter().filter(|t| Some(t.id.as_str()) != current) {
+                        offer(t.title_ref(), &hint, "↳", visited(&t.id), &|| target(&t.id));
                     }
                 }
             }
@@ -1641,53 +1809,45 @@ impl State {
             let cfg = crate::config::get();
             let verb = |id: &str| if cfg.muted.iter().any(|m| m == id) { "Unmute" } else { "Mute" };
             if let Some(ch) = self.current_channel() {
-                let (what, name) = if ch.is_dm() { ("conversation", format!("@{}", ch.title())) } else { ("channel", format!("#{}", ch.title())) };
-                all.push(Entry {
-                    label: format!("{} {what} {name}", verb(&ch.id)),
-                    hint: "Toggle notifications for the open conversation".into(),
-                    glyph: "⌀",
-                    target: Target::ToggleMute(ch.id.clone()),
-                });
+                let (what, name) = if ch.is_dm() {
+                    ("conversation", format!("@{}", ch.title_ref()))
+                } else {
+                    ("channel", format!("#{}", ch.title_ref()))
+                };
+                offer(
+                    format!("{} {what} {name}", verb(&ch.id)).into(),
+                    "Toggle notifications for the open conversation",
+                    "⌀",
+                    usize::MAX,
+                    &|| Target::ToggleMute(ch.id.clone()),
+                );
             }
             if let Some(g) = self.guild.as_deref().and_then(|id| self.guilds.iter().find(|g| g.id == id)) {
-                all.push(Entry {
-                    label: format!("{} server {}", verb(&g.id), g.name),
-                    hint: "Toggle notifications for this server".into(),
-                    glyph: "⌀",
-                    target: Target::ToggleMute(g.id.clone()),
-                });
+                offer(
+                    format!("{} server {}", verb(&g.id), g.name).into(),
+                    "Toggle notifications for this server",
+                    "⌀",
+                    usize::MAX,
+                    &|| Target::ToggleMute(g.id.clone()),
+                );
             }
         }
-        all.push(Entry {
-            label: "Mute all servers".into(),
-            hint: "Block notifications from every server".into(),
-            glyph: "⌀",
-            target: Target::MuteAllServers,
-        });
-        all.push(Entry {
-            label: "Unmute all servers".into(),
-            hint: "Allow notifications from every server".into(),
-            glyph: "♪",
-            target: Target::UnmuteAllServers,
-        });
-        let mut scored: Vec<(u8, Entry)> = all
-            .into_iter()
-            .filter_map(|e| {
-                let l = e.label.to_lowercase();
-                let rank = if q.is_empty() || l.starts_with(&q) {
-                    0
-                } else if l.contains(&q) {
-                    1
-                } else if e.hint.to_lowercase().contains(&q) {
-                    2
-                } else {
-                    return None;
-                };
-                Some((rank, e))
-            })
-            .collect();
-        scored.sort_by_key(|(r, _)| *r);
-        scored.into_iter().map(|(_, e)| e).take(8).collect()
+        offer(
+            "Mute all servers".into(),
+            "Block notifications from every server",
+            "⌀",
+            usize::MAX,
+            &|| Target::MuteAllServers,
+        );
+        offer(
+            "Unmute all servers".into(),
+            "Allow notifications from every server",
+            "♪",
+            usize::MAX,
+            &|| Target::UnmuteAllServers,
+        );
+        found.sort_by_key(|(key, _)| *key);
+        found.into_iter().map(|(_, e)| e).take(8).collect()
     }
 
     pub fn open_switcher(&mut self, tx: &mut Tx) {
@@ -1730,7 +1890,7 @@ impl State {
                 });
                 return;
             }
-            Target::Guild(id) => self.open_guild(&id),
+            Target::Guild(id) => self.visit_guild(&id, tx),
             Target::Channel { guild, id } => {
                 if self.guild.as_deref() != Some(guild.as_str()) {
                     self.open_guild(&guild);
@@ -1739,88 +1899,6 @@ impl State {
             }
         }
         tx.focus("composer", false);
-    }
-
-    /// Window-wide keys: Ctrl+K toggles the switcher; while open, arrows, Return and Escape drive it.
-    pub fn on_key(&mut self, ev: &KeyEvent, tx: &mut Tx) -> bool {
-        if ev.key == Key::Escape && self.profile_user.is_some() && self.switcher.is_none() {
-            self.close_profile();
-            return true;
-        }
-        if ev.is_command('k') {
-            if self.switcher.is_some() {
-                self.switcher = None;
-            } else {
-                self.open_switcher(tx);
-            }
-            return true;
-        }
-        // Zoom: Ctrl+= / Ctrl++ in, Ctrl+- out, Ctrl+0 resets. Saved to the config file.
-        let zoom: Option<f32> = if ev.is_command('=') || ev.is_command('+') {
-            Some(1.1)
-        } else if ev.is_command('-') {
-            Some(1.0 / 1.1)
-        } else if ev.is_command('0') {
-            Some(0.0)
-        } else {
-            None
-        };
-        if let Some(f) = zoom {
-            let res = crate::config::update(|c| {
-                c.scale = if f == 0.0 {
-                    1.0
-                } else {
-                    (c.scale * f * 100.0).round() / 100.0
-                }
-            });
-            self.notice = res.err();
-            return true;
-        }
-        if ev.key == Key::Escape && self.emoji_picker.is_some() {
-            self.close_emoji_picker(tx);
-            return true;
-        }
-        if ev.key == Key::Escape
-            && self.switcher.is_none()
-            && self.editing.is_none()
-            && self.replying.is_some()
-        {
-            self.replying = None;
-            return true;
-        }
-        if ev.key == Key::Escape && self.switcher.is_none() && self.editing.is_some() {
-            self.editing = None;
-            tx.focus("composer", false);
-            return true;
-        }
-        if self.switcher.is_none() {
-            return false;
-        }
-        let entries = self.switcher_entries();
-        let sel = self
-            .switcher
-            .as_ref()
-            .map_or(0, |s| s.sel)
-            .min(entries.len().saturating_sub(1));
-        match &ev.key {
-            Key::Escape => self.switcher = None,
-            Key::Down | Key::Up => {
-                if let Some(sw) = &mut self.switcher {
-                    let n = entries.len().max(1);
-                    sw.sel = if ev.key == Key::Down {
-                        (sel + 1) % n
-                    } else {
-                        (sel + n - 1) % n
-                    };
-                }
-            }
-            Key::Enter => match entries.into_iter().nth(sel) {
-                Some(e) => self.pick(e.target, tx),
-                None => self.switcher = None,
-            },
-            _ => return false,
-        }
-        true
     }
 
     pub fn start_reply(&mut self, id: &str, tx: &mut Tx) {
@@ -1842,6 +1920,13 @@ impl State {
 
     fn is_mine(&self, m: &Message) -> bool {
         self.me.as_ref().is_some_and(|u| u.id == m.author.id)
+    }
+
+    fn is_pinned(&self, m: &Message) -> bool {
+        m.pinned.unwrap_or_else(|| {
+            self.pinned_messages
+                .contains(&(m.channel_id.clone(), m.id.clone()))
+        })
     }
 
     pub fn start_edit(&mut self, id: &str, tx: &mut Tx) {
@@ -2034,16 +2119,23 @@ impl State {
     pub fn logout(&mut self) {
         auth::clear();
         let worker = self.worker.take();
+        let history_path = self.history_path.take();
         let notification_mode = crate::config::get().notification_mode;
         let system_notifications = self.system_notifications;
         let profile_request = self.profile_request;
         *self = State {
             worker,
+            history_path,
             notification_mode,
             system_notifications,
             profile_request,
             ..State::default()
         };
+        if let Some(path) = &self.history_path
+            && let Err(e) = history::forget(path)
+        {
+            self.notice = Some(format!("Could not clear history: {e}"));
+        }
     }
 
     pub fn current_channel(&self) -> Option<&Channel> {
@@ -2085,7 +2177,8 @@ impl State {
                 self.password.clear();
                 self.mfa = None;
                 self.mfa_code.clear();
-                self.guild = Some(DMS.into());
+                // A reload logs in again; stay where the user is.
+                self.guild.get_or_insert_with(|| DMS.into());
                 self.friends_loading = true;
             }
             Event::LoginFailed(msg) => {
@@ -2235,7 +2328,21 @@ impl State {
             Event::Ready {
                 private_channels,
                 read_states,
-            } => self.seed_ready(private_channels, read_states),
+                guild_channels,
+            } => {
+                self.channels.extend(guild_channels);
+                self.seed_ready(private_channels, read_states);
+            }
+            Event::GuildChannelUpsert { guild, channel } => {
+                self.observe_channels(std::slice::from_ref(&channel));
+                self.upsert_guild_channel(&guild, channel);
+            }
+            Event::GuildChannelDelete { guild, id } => {
+                if let Some(list) = self.channels.get_mut(&guild) {
+                    list.retain(|c| c.id != id);
+                    self.forget_channel(&id);
+                }
+            }
             Event::GuildEmojis { guild, result } => {
                 self.guild_emoji_requested.remove(&guild);
                 match result {
@@ -2375,16 +2482,19 @@ impl State {
                 {
                     self.ack_pending.remove(&channel);
                 }
-                let marker = self.read_markers.entry(channel.clone()).or_default();
-                if marker.is_empty() || snowflake_cmp(&message, marker).is_gt() {
-                    *marker = message.clone();
-                }
-                if self
-                    .latest_message_ids
-                    .get(&channel)
-                    .is_none_or(|latest| !snowflake_cmp(latest, &message).is_gt())
-                {
-                    self.mention_counts.insert(channel.clone(), 0);
+                // An ack sent before "mark unread" must not undo it.
+                if self.manual_unread.as_deref() != Some(channel.as_str()) {
+                    let marker = self.read_markers.entry(channel.clone()).or_default();
+                    if marker.is_empty() || snowflake_cmp(&message, marker).is_gt() {
+                        *marker = message.clone();
+                    }
+                    if self
+                        .latest_message_ids
+                        .get(&channel)
+                        .is_none_or(|latest| !snowflake_cmp(latest, &message).is_gt())
+                    {
+                        self.mention_counts.insert(channel.clone(), 0);
+                    }
                 }
                 self.reconcile_unread(&channel);
                 self.request_ack(&channel);
@@ -2723,7 +2833,7 @@ impl State {
             Event::Online(on) => self.online = on,
             Event::Image { url, bytes } => {
                 if let (Some(bytes), Some(cache)) = (bytes, &self.cache) {
-                    let size = if url.contains("/avatars/") {
+                    let size = if url.contains("/avatars/") || url.contains("/icons/") {
                         64.0
                     } else if url.contains("/emojis/") {
                         32.0
@@ -2851,6 +2961,7 @@ impl State {
     pub fn request_images(&mut self) {
         let mut urls: Vec<String> = Vec::new();
         urls.extend(self.me.iter().filter_map(User::avatar_url));
+        urls.extend(self.guilds.iter().filter_map(Guild::icon_url));
         urls.extend(
             self.friends
                 .iter()
@@ -3040,6 +3151,45 @@ fn initials(name: &str) -> String {
 fn name_hash(id: &str) -> usize {
     id.bytes()
         .fold(7usize, |a, b| a.wrapping_mul(31).wrapping_add(b as usize))
+}
+
+/// How an emoji is written in message content.
+fn emoji_markup(e: &Emoji) -> String {
+    let name = e.name.as_deref().unwrap_or("_");
+    match &e.id {
+        Some(id) => format!("<{}:{name}:{id}>", if e.animated { "a" } else { "" }),
+        None => name.to_owned(),
+    }
+}
+
+/// Case-insensitive prefix test without allocating; `needle` must already be lowercase.
+fn starts_with_lower(text: &str, needle: &str) -> bool {
+    let mut chars = text.chars().flat_map(char::to_lowercase);
+    needle.chars().all(|n| chars.next() == Some(n))
+}
+
+fn contains_lower(text: &str, needle: &str) -> bool {
+    needle.is_empty() || text.char_indices().any(|(i, _)| starts_with_lower(&text[i..], needle))
+}
+
+/// Switcher rank, lowest first: 0 the label starts with `query`, 1 it contains it, 2 every word
+/// appears with at least one in the label, 3 every word is in the hint (such as the server name).
+fn match_rank(query: &str, label: &str, hint: &str) -> Option<u8> {
+    if starts_with_lower(label, query) {
+        return Some(0);
+    }
+    if contains_lower(label, query) {
+        return Some(1);
+    }
+    let mut in_label = false;
+    for word in query.split_whitespace() {
+        if contains_lower(label, word) {
+            in_label = true;
+        } else if !contains_lower(hint, word) {
+            return None;
+        }
+    }
+    Some(if in_label { 2 } else { 3 })
 }
 
 /// Discord's own palette (dark and light).
@@ -3608,18 +3758,13 @@ fn notification_banner(s: &State, p: &Pal) -> Option<El> {
 }
 
 fn rail_view(s: &State, p: &Pal, width: f32) -> El {
-    let btn = |id: String, label: &str, selected: bool, unread: bool, mention: bool| {
-        let key = format!("guild-{id}");
-        let initial = if id == DMS {
-            "DM".to_owned()
-        } else if id == FRIENDS {
-            "♥".to_owned()
-        } else {
-            initials(label)
-        };
-        let picked = id.clone();
-        let is_dm = id == DMS;
-        let idle = p.chat;
+    let btn = |id: &str,
+               label: &str,
+               icon: Option<&Image>,
+               selected: bool,
+               unread: bool,
+               mention: bool| {
+        let picked = id.to_owned();
         let mark = el()
             .w(sc(4.0))
             .h(if selected {
@@ -3631,26 +3776,32 @@ fn rail_view(s: &State, p: &Pal, width: f32) -> El {
             })
             .radius(sc(2.0))
             .fill(if mention { p.blurple } else { p.text });
-        row().w_full().center_y().gap(sc(8.0)).child(mark).child(
-            el().key(key)
-                .role("button")
-                .label(label.to_owned())
-                .size(sc(48.0), sc(48.0))
-                .center()
-                .radius(if selected { 16.0 } else { 24.0 })
-                .fill(if selected || is_dm && selected {
-                    p.blurple
-                } else {
-                    idle
-                })
-                .hover(p.blurple)
-                .child(
-                    text(initial)
-                        .font(style(if is_dm { 16.0 } else { 18.0 }, 600.0))
-                        .color(if selected { Color::WHITE } else { p.text }),
-                )
-                .on_press(move |s: &mut State| s.open_guild(&picked)),
-        )
+        let tile = el()
+            .key(format!("guild-{id}"))
+            .role("button")
+            .label(label.to_owned())
+            .size(sc(48.0), sc(48.0))
+            .radius(sc(if selected { 16.0 } else { 24.0 }))
+            .on_press(move |s: &mut State, tx: &mut Tx| s.visit_guild(&picked, tx));
+        let tile = match icon {
+            Some(img) => tile.fill(p.chat).pixels_fit(img.pixels(), SurfaceFit::Fill),
+            None => {
+                let initial = match id {
+                    DMS => "DM".to_owned(),
+                    FRIENDS => "♥".to_owned(),
+                    _ => initials(label),
+                };
+                tile.center()
+                    .fill(if selected { p.blurple } else { p.chat })
+                    .hover(p.blurple)
+                    .child(
+                        text(initial)
+                            .font(style(if id == DMS { 16.0 } else { 18.0 }, 600.0))
+                            .color(if selected { Color::WHITE } else { p.text }),
+                    )
+            }
+        };
+        row().w_full().center_y().gap(sc(8.0)).child(mark).child(tile)
     };
     let mut rail = col()
         .w(width)
@@ -3660,16 +3811,18 @@ fn rail_view(s: &State, p: &Pal, width: f32) -> El {
         .fill(p.rail)
         .scroll(ScrollSpec::default());
     rail = rail.child(btn(
-        FRIENDS.into(),
+        FRIENDS,
         "Friends",
+        None,
         s.guild.as_deref() == Some(FRIENDS),
         false,
         false,
     ));
     let dm_mention = s.dms.iter().any(|c| s.mention_unread.contains(&c.id));
     rail = rail.child(btn(
-        DMS.into(),
+        DMS,
         "Direct Messages",
+        None,
         s.guild.as_deref() == Some(DMS),
         s.dms_unread(),
         dm_mention,
@@ -3681,30 +3834,18 @@ fn rail_view(s: &State, p: &Pal, width: f32) -> El {
             .child(el().w(sc(32.0)).h(sc(2.0)).radius(sc(1.0)).fill(p.hover)),
     );
     for g in &s.guilds {
-        let unread = s.channels.get(&g.id).is_some_and(|cs| {
-            cs.iter().any(|c| {
-                if c.is_forum() {
-                    s.forum_has_unread(&c.id)
-                } else {
-                    s.channel_unread(&c.id)
-                }
-            })
-        });
-        let mention = s.channels.get(&g.id).is_some_and(|cs| {
-            cs.iter().any(|c| {
-                s.mention_unread.contains(&c.id)
-                    || (c.is_forum()
-                        && s.threads
-                            .get(&c.id)
-                            .is_some_and(|ts| ts.iter().any(|t| s.mention_unread.contains(&t.id))))
-            })
-        });
+        let chans = s.channels.get(&g.id).map_or(&[][..], Vec::as_slice);
+        let icon = g
+            .icon_url()
+            .and_then(|url| s.images.get(&url))
+            .filter(|img| img.is_ready() && img.error().is_none());
         rail = rail.child(btn(
-            g.id.clone(),
+            &g.id,
             &g.name,
+            icon,
             s.guild.as_deref() == Some(g.id.as_str()),
-            unread,
-            mention,
+            chans.iter().any(|c| s.has_unread(c)),
+            chans.iter().any(|c| s.has_mention(c)),
         ));
     }
     rail
@@ -4032,16 +4173,8 @@ fn sidebar_view(s: &State, p: &Pal, width: f32) -> El {
         } else {
             Some("#")
         };
-        let unread = if ch.is_forum() {
-            s.forum_has_unread(&ch.id)
-        } else {
-            s.channel_unread(&ch.id)
-        };
-        let mention = s.mention_unread.contains(&ch.id)
-            || (ch.is_forum()
-                && s.threads
-                    .get(&ch.id)
-                    .is_some_and(|ts| ts.iter().any(|t| s.mention_unread.contains(&t.id))));
+        let unread = s.has_unread(ch);
+        let mention = s.has_mention(ch);
         list = list.child(nav_item(
             format!("chan-{}", ch.id),
             ch.title(),
@@ -4479,7 +4612,7 @@ fn message_body(s: &State, m: &Message, p: &Pal) -> El {
     }
     if s.emoji_picker
         .as_ref()
-        .is_some_and(|picker| picker.message == m.id)
+        .is_some_and(|picker| picker.message.as_deref() == Some(m.id.as_str()))
     {
         body = body.child(emoji_picker_view(s, p));
     }
@@ -4491,6 +4624,7 @@ fn emoji_picker_view(s: &State, p: &Pal) -> El {
         return el();
     };
     let guild = s.guild.as_deref().filter(|g| *g != DMS).map(str::to_owned);
+    let composing = picker.message.is_none();
     let choices = s.picker_choices();
     let input = text_input(&picker.query, body_style())
         .key("emoji-picker-search")
@@ -4522,7 +4656,7 @@ fn emoji_picker_view(s: &State, p: &Pal) -> El {
                 .w_full()
                 .center_y()
                 .child(
-                    text("Add reaction to this message")
+                    text(if composing { "Insert emoji" } else { "Add reaction to this message" })
                         .font(style(13.0, 700.0))
                         .color(p.text)
                         .grow(1.0),
@@ -4620,7 +4754,11 @@ fn emoji_picker_view(s: &State, p: &Pal) -> El {
             options = options.child(
                 el().key(format!("emoji-choice-{key}"))
                     .role("button")
-                    .label(format!("Add {} reaction", name))
+                    .label(if composing {
+                        format!("Insert {name}")
+                    } else {
+                        format!("Add {name} reaction")
+                    })
                     .size(sc(38.0), sc(34.0))
                     .center()
                     .radius(sc(5.0))
@@ -4646,7 +4784,14 @@ fn actions(s: &State, m: &Message, p: &Pal) -> Option<El> {
     let mut r = row()
         .gap(sc(4.0))
         .center_y()
-        .group_opacity(if armed { 1.0 } else { 0.0 }, 1.0)
+        .group_opacity(
+            if armed || s.selected_message.as_deref() == Some(m.id.as_str()) {
+                1.0
+            } else {
+                0.0
+            },
+            1.0,
+        )
         .child(
             el().key(format!("reply-{}", m.id))
                 .role("button")
@@ -4663,10 +4808,7 @@ fn actions(s: &State, m: &Message, p: &Pal) -> Option<El> {
     let pin_id = m.id.clone();
     let pin_channel = m.channel_id.clone();
     if pin_action_available(s, m) {
-        let pinned = s
-            .pinned_messages
-            .contains(&(m.channel_id.clone(), m.id.clone()));
-        let pinned = m.pinned.unwrap_or(pinned);
+        let pinned = s.is_pinned(m);
         r = r.child(
             el().key(format!("pin-{}", m.id))
                 .role("button")
@@ -4930,7 +5072,11 @@ fn messages_view(s: &State, p: &Pal) -> El {
                     .flatten(),
             )
         };
-        msgs = msgs.child(line);
+        msgs = msgs.child(if s.selected_message.as_deref() == Some(m.id.as_str()) {
+            line.fill(p.selected)
+        } else {
+            line
+        });
     }
     col()
         .key("messages")
@@ -5105,9 +5251,12 @@ fn search_panel(s: &State, p: &Pal) -> El {
         .label("Search messages")
         .placeholder(
             if dm_search {
-                "Search this conversation"
+                "Search this conversation".to_owned()
+            } else if s.search_in_channel {
+                let title = s.current_channel().map(Channel::title).unwrap_or_default();
+                format!("Search #{title}")
             } else {
-                "Search this server"
+                "Search this server".to_owned()
             },
             p.muted,
         )
@@ -5220,6 +5369,8 @@ fn search_panel(s: &State, p: &Pal) -> El {
         body = body.child(
             text(if dm_search {
                 "Search messages in this conversation. Search runs only when you submit the query."
+            } else if s.search_in_channel {
+                "Search messages in this channel. Search runs only when you submit the query."
             } else {
                 "Search messages across this server. Search runs only when you submit the query."
             })
@@ -6153,19 +6304,7 @@ fn main_view(s: &State, dark: bool, layout: ResponsiveLayout) -> El {
                     .radius(sc(4.0))
                     .hover(p.hover)
                     .child(text("Attach").font(style(12.0, 600.0)).color(p.muted))
-                    .on_press(|_s: &mut State, tx: &mut Tx| {
-                        tx.open_files(
-                            FileDialogOptions {
-                                title: "Attach files to message".into(),
-                                ..Default::default()
-                            },
-                            |s: &mut State, result, _| match result {
-                                Ok(Some(paths)) => s.add_attachment_paths(paths),
-                                Ok(None) => {}
-                                Err(e) => s.notice = Some(format!("File picker failed: {e}")),
-                            },
-                        );
-                    }),
+                    .on_press(|s: &mut State, tx: &mut Tx| s.pick_attachments(tx)),
             );
         }
         bar = bar.child(composer);
@@ -6222,6 +6361,15 @@ fn main_view(s: &State, dark: bool, layout: ResponsiveLayout) -> El {
         && let Some(files) = composer_attachments(s, &p)
     {
         footer = footer.child(files);
+    }
+    if s.emoji_picker.as_ref().is_some_and(|picker| picker.message.is_none()) {
+        footer = footer.child(
+            col()
+                .w_full()
+                .max_h(sc(320.0))
+                .scroll(ScrollSpec::default())
+                .child(emoji_picker_view(s, &p)),
+        );
     }
     footer = footer.child(bar);
     if !is_forum && !read_only {
@@ -6551,6 +6699,11 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     let layout = responsive_layout(width, &cfg);
     match s.screen {
         Screen::Login => login_view(s, dark),
+        Screen::Main if s.shortcuts_open => el()
+            .w_full()
+            .h_full()
+            .child(main_view(s, dark, layout))
+            .child(shortcuts::help_view(dark, height)),
         Screen::Main if s.switcher.is_some() => el()
             .w_full()
             .h_full()
@@ -7043,14 +7196,17 @@ fn scene_main(s: &mut State) {
         Guild {
             id: "100".into(),
             name: "Rune Club".into(),
+            icon: None,
         },
         Guild {
             id: "101".into(),
             name: "Rust Lang".into(),
+            icon: None,
         },
         Guild {
             id: "102".into(),
             name: "Game Night".into(),
+            icon: None,
         },
     ];
     let mut cat = chan("10", "Text Channels");
@@ -7292,7 +7448,7 @@ fn scene_emoji(s: &mut State) {
         cache.load(demo_png(32, 32, [80, 210, 160])),
     );
     s.emoji_picker = Some(EmojiPicker {
-        message: "13".into(),
+        message: Some("13".into()),
         ..EmojiPicker::default()
     });
 }
@@ -7301,7 +7457,7 @@ fn scene_emoji_empty(s: &mut State) {
     scene_emoji_target(s);
     s.guild_emojis.insert("100".into(), Vec::new());
     s.emoji_picker = Some(EmojiPicker {
-        message: "13".into(),
+        message: Some("13".into()),
         ..EmojiPicker::default()
     });
     s.emoji_picker.as_mut().expect("picker").query.text = "not an emoji".into();
@@ -7312,7 +7468,7 @@ fn scene_emoji_error(s: &mut State) {
     s.guild_emoji_errors
         .insert("100".into(), "mock request failed".into());
     s.emoji_picker = Some(EmojiPicker {
-        message: "13".into(),
+        message: Some("13".into()),
         ..EmojiPicker::default()
     });
 }
@@ -7698,6 +7854,7 @@ fn scene_unread(s: &mut State) {
     s.apply(
         Event::Ready {
             private_channels,
+            guild_channels: vec![],
             read_states: vec![
                 ReadState {
                     channel_id: "20".into(),
@@ -7793,6 +7950,22 @@ fn scene_profile_minimal(s: &mut State) {
     }
 }
 
+fn scene_server_icons(s: &mut State) {
+    scene_main(s);
+    s.guilds[0].icon = Some("abc".into());
+    let img = s
+        .cache
+        .as_ref()
+        .expect("scene image cache")
+        .load(demo_png(128, 128, [80, 160, 90]));
+    s.images.insert(s.guilds[0].icon_url().expect("icon"), img);
+}
+
+fn scene_shortcuts(s: &mut State) {
+    scene_main(s);
+    s.shortcuts_open = true;
+}
+
 pub fn spec() -> AppSpec<State> {
     AppSpec {
         scenes: &[
@@ -7833,6 +8006,8 @@ pub fn spec() -> AppSpec<State> {
             ("forum-empty", scene_forum_empty),
             ("archived-threads", scene_archived_threads),
             ("forum-create", scene_forum_create),
+            ("server-icons", scene_server_icons),
+            ("shortcuts", scene_shortcuts),
         ],
         setup: Some(|s: &mut State, waker| {
             // RUNECORD_API / RUNECORD_GATEWAY point the app at a test server (see examples/mock_discord.rs);
@@ -7846,6 +8021,13 @@ pub fn spec() -> AppSpec<State> {
                 s.notification_mode = crate::config::get().notification_mode;
             }
             s.system_notifications = !headless;
+            // Mock runs keep visit history in memory only, like the token.
+            if s.persist_token
+                && let Some(path) = history::path()
+            {
+                s.recents = history::load(&path);
+                s.history_path = Some(path);
+            }
             s.cache = Some(ImageCache::new(waker.clone()));
             s.worker = Some(worker::start(
                 waker,
@@ -8519,6 +8701,7 @@ mod tests {
             guilds: vec![Guild {
                 id: "100".into(),
                 name: "Rune Club".into(),
+                icon: None,
             }],
             ..State::default()
         };
@@ -9055,7 +9238,7 @@ mod tests {
         let mut tx = Tx::default();
         s.toggle_emoji_picker("2", &mut tx);
         assert_eq!(
-            s.emoji_picker.as_ref().map(|p| p.message.as_str()),
+            s.emoji_picker.as_ref().and_then(|p| p.message.as_deref()),
             Some("2")
         );
         assert!(
@@ -9328,6 +9511,7 @@ mod tests {
             guilds: vec![Guild {
                 id: "100".into(),
                 name: "Rune Club".into(),
+                icon: None,
             }],
             channels: HashMap::from([(
                 "100".into(),
@@ -9395,6 +9579,7 @@ mod tests {
         s.apply(
             Event::Ready {
                 private_channels: vec![dm],
+                guild_channels: vec![],
                 read_states: vec![
                     ReadState {
                         channel_id: "20".into(),

@@ -787,7 +787,7 @@ fn full_session_login_history_send_live_and_resume() {
                 .unwrap()
         });
     assert!(
-        matches!(ready, Event::Ready { private_channels, read_states }
+        matches!(ready, Event::Ready { private_channels, read_states, .. }
         if private_channels[0].last_message_id.as_deref() == Some("15") && read_states.iter().any(|r| r.channel_id == "7" && r.mention_count == Some(1)))
     );
     if !events_seen
