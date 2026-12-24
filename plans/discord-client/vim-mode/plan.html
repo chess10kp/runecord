@@ -1,0 +1,215 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Vim mode plan — runecord</title>
+<style>
+:root{color-scheme:light dark;--ink:#20252d;--bg:#fff;--muted:#5a6572;--line:#d9dee6;--accent:#5268d8;--panel:#f5f7fb;--warn:#a15c00}
+@media (prefers-color-scheme:dark){:root{--ink:#dbdee1;--bg:#1e1f22;--muted:#949ba4;--line:#3a3c43;--accent:#8ea1ff;--panel:#2b2d31;--warn:#f0b232}}
+*{box-sizing:border-box}
+body{font:15px/1.6 system-ui,-apple-system,"Segoe UI",sans-serif;color:var(--ink);background:var(--bg);max-width:1020px;margin:0 auto;padding:32px 24px 64px}
+header{border-bottom:1px solid var(--line);padding-bottom:18px;margin-bottom:8px}
+h1{font-size:1.9rem;line-height:1.2;margin:.2em 0}
+h2{font-size:1.3rem;margin:2em 0 .5em;border-bottom:1px solid var(--line);padding-bottom:.25em}
+h3{font-size:1.05rem;margin:1.4em 0 .4em}
+p,li{max-width:86ch}
+.muted{color:var(--muted)}
+nav{display:flex;flex-wrap:wrap;gap:8px;margin-top:14px}
+nav a{color:var(--accent);text-decoration:none;border:1px solid var(--line);border-radius:999px;padding:2px 10px;font-size:.88rem}
+table{border-collapse:collapse;width:100%;margin:10px 0}
+th,td{border:1px solid var(--line);padding:6px 10px;text-align:left;vertical-align:top}
+th{background:var(--panel)}
+td:first-child{white-space:nowrap;width:1%}
+kbd{font:.86em ui-monospace,SFMono-Regular,Consolas,monospace;background:var(--panel);border:1px solid var(--line);border-bottom-width:2px;border-radius:5px;padding:0 .4em;white-space:nowrap}
+code{font:.9em ui-monospace,SFMono-Regular,Consolas,monospace;background:var(--panel);padding:.1em .3em;border-radius:4px}
+pre{background:var(--panel);border-radius:8px;padding:12px 16px;overflow:auto;font:13px/1.5 ui-monospace,SFMono-Regular,Consolas,monospace}
+.callout{border-left:4px solid var(--warn);background:var(--panel);padding:10px 16px;border-radius:0 8px 8px 0}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:14px}
+.card{border:1px solid var(--line);border-radius:10px;padding:4px 14px 10px}
+.card h3{margin-top:.8em}
+.card table th,.card table td{border-width:0 0 1px}
+.mock{background:#313338;color:#dbdee1;border-radius:10px;padding:14px;font:13px/1.55 ui-monospace,SFMono-Regular,Consolas,monospace;overflow:auto}
+.mock .cur{background:#404249;display:block;border-left:3px solid #5865f2;padding-left:8px}
+.mock .dim{color:#949ba4}
+.mock .pop{border:1px solid #5865f2;border-radius:8px;background:#2b2d31;padding:8px 12px;margin:8px 0 8px 24px;display:inline-block}
+.mock .key{color:#8ea1ff;font-weight:700}
+.mock .mode{background:#5865f2;color:#fff;padding:0 8px;border-radius:4px;font-weight:700}
+svg{max-width:100%;height:auto}
+svg text{font:13px system-ui,sans-serif;fill:var(--ink)}
+svg rect{fill:var(--panel);stroke:var(--accent);stroke-width:1.5}
+svg path{fill:none;stroke:var(--muted);stroke-width:1.5}
+</style>
+</head>
+<body>
+<header>
+<p class="muted">runecord · implementation plan · not yet implemented</p>
+<h1>Vim mode with context actions on every message</h1>
+<p>A modal keyboard layer: a message cursor, motions, and verbs whose meaning follows what the message <em>is</em> (yours, a reply, a link, a video, code, pinned, read-only). Off by default; Discord shortcuts stay as they are when it is off.</p>
+<nav>
+<a href="#today">Today</a><a href="#modes">Modes</a><a href="#preview">Preview</a><a href="#context">Context actions</a><a href="#motions">Motions</a><a href="#elsewhere">Other panes</a><a href="#design">Design</a><a href="#phases">Phases</a><a href="#risks">Risks</a><a href="#decisions">Decisions</a>
+</nav>
+</header>
+
+<h2 id="today">What exists today</h2>
+<ul>
+<li><kbd>Shift+Tab</kbd> selects a message; <kbd>↑</kbd>/<kbd>↓</kbd> move; <kbd>E</kbd> edit, <kbd>Backspace</kbd>×2 delete, <kbd>R</kbd> reply, <kbd>P</kbd> pin, <kbd>+</kbd> react, <kbd>Ctrl+C</kbd> copy, <kbd>Alt+Enter</kbd> mark unread (<code>src/app/shortcuts.rs</code> <code>selection_key</code>, <code>message_action</code>).</li>
+<li>Hover toolbar: reply, pin, react, edit, delete (<code>src/app.rs</code> <code>actions</code>).</li>
+<li><kbd>Esc</kbd> closes things, then marks the channel read. Typing with nothing focused goes to the composer.</li>
+</ul>
+<p>Vim mode builds on the same selected-message cursor and the same <code>State</code> methods (<code>start_reply</code>, <code>start_edit</code>, <code>delete_message</code>, <code>toggle_reaction</code>, <code>set_message_pin</code>, <code>jump_to_message</code>, <code>open_dm_for</code>).</p>
+
+<h2 id="modes">Modes</h2>
+<svg viewBox="0 0 900 230" role="img" aria-label="Mode transitions">
+<rect x="360" y="85" width="180" height="56" rx="10"/><text x="450" y="109" text-anchor="middle" font-weight="700">NORMAL</text><text x="450" y="128" text-anchor="middle">message cursor</text>
+<rect x="20" y="85" width="180" height="56" rx="10"/><text x="110" y="109" text-anchor="middle" font-weight="700">INSERT</text><text x="110" y="128" text-anchor="middle">composer / inline edit</text>
+<rect x="700" y="85" width="180" height="56" rx="10"/><text x="790" y="109" text-anchor="middle" font-weight="700">VISUAL</text><text x="790" y="128" text-anchor="middle">range of messages</text>
+<rect x="190" y="180" width="180" height="42" rx="10"/><text x="280" y="206" text-anchor="middle">COMMAND <tspan font-weight="700">:</tspan> / SEARCH <tspan font-weight="700">/</tspan></text>
+<rect x="530" y="180" width="180" height="42" rx="10"/><text x="620" y="206" text-anchor="middle">HINT (pick 1 of many)</text>
+<path d="M360 98 L200 98"/><path d="M208 93 L200 98 L208 103"/><text x="280" y="90" text-anchor="middle">i a o r cc</text>
+<path d="M200 128 L360 128"/><path d="M352 123 L360 128 L352 133"/><text x="280" y="145" text-anchor="middle">Esc · Ctrl+[</text>
+<path d="M540 98 L700 98"/><path d="M692 93 L700 98 L692 103"/><text x="620" y="90" text-anchor="middle">V</text>
+<path d="M700 128 L540 128"/><path d="M548 123 L540 128 L548 133"/><text x="620" y="145" text-anchor="middle">Esc · y</text>
+<path d="M390 141 L310 180"/><path d="M520 141 L600 180"/>
+<text x="450" y="30" text-anchor="middle">A text field has focus ⇒ INSERT. Nothing focused ⇒ NORMAL.</text>
+<text x="450" y="50" text-anchor="middle">The mode is shown beside the composer, with the pending keys and count.</text>
+</svg>
+<p>Insert mode keeps every current Discord chord (<kbd>Ctrl+B</kbd> bold, <kbd>Enter</kbd> send, …). Normal mode turns off the "type anywhere to fill the composer" behaviour. Clicking the composer enters Insert; clicking a message moves the cursor to it.</p>
+
+<h2 id="preview">How it looks</h2>
+<pre class="mock"><span class="dim">Bob  05:58</span>
+  It draws the whole window in one pass.
+<span class="cur"><span class="dim">Cleo  05:59   ↳ @Bob It draws the whole window…</span>
+  clip from the demo https://example.com/demo.mp4
+  [ ▶ video  0:00 / 0:12 ]            [1] 👍 3   [2] 🎉 1</span><span class="pop">video · link · reply · reactions
+<span class="key">⏎</span> play/pause   <span class="key">M</span> mute        <span class="key">gf</span> open file    <span class="key">yf</span> yank file URL
+<span class="key">gx</span> open link   <span class="key">yu</span> yank link   <span class="key">gd</span> go to @Bob's message
+<span class="key">r</span>  reply       <span class="key">+</span> react        <span class="key">t1 t2</span> toggle reaction
+<span class="key">yy</span> yank text   <span class="key">yl</span> msg link     <span class="key">P</span> pin           <span class="key">K</span> profile</span>
+
+<span class="mode">NORMAL</span>                                                              <span class="dim">y_</span></pre>
+<p>The popup is <kbd>?</kbd> ("what can I do here") and also opens on right-click. A pending prefix (<kbd>g</kbd>, <kbd>y</kbd>, <kbd>z</kbd>, <kbd>[</kbd>, <kbd>]</kbd>) narrows it to that prefix's continuations. Only actions that apply to this message are listed or accepted.</p>
+
+<h2 id="context">Context actions on messages</h2>
+<p>Each message gets a context computed from its data. Bindings are one table of <code>(keys, action, label, applies-when)</code>; a message offers the union of every row whose condition holds.</p>
+<div class="grid">
+<section class="card"><h3>Every message</h3><table>
+<tr><td><kbd>yy</kbd></td><td>Yank text</td></tr>
+<tr><td><kbd>yl</kbd></td><td>Yank message permalink</td></tr>
+<tr><td><kbd>yn</kbd> <kbd>yi</kbd></td><td>Yank author name / message ID</td></tr>
+<tr><td><kbd>K</kbd></td><td>Author profile</td></tr>
+<tr><td><kbd>gm</kbd></td><td>DM the author</td></tr>
+<tr><td><kbd>U</kbd></td><td>Mark unread from here</td></tr>
+<tr><td><kbd>P</kbd></td><td>Pin / unpin (Discord enforces permission)</td></tr>
+<tr><td><kbd>?</kbd></td><td>Action popup for this message</td></tr>
+</table></section>
+<section class="card"><h3>Channel is writable</h3><table>
+<tr><td><kbd>r</kbd></td><td>Reply (enters Insert)</td></tr>
+<tr><td><kbd>+</kbd></td><td>Add reaction (<kbd>j</kbd><kbd>k</kbd><kbd>⏎</kbd> in the picker)</td></tr>
+<tr><td><kbd>t</kbd><kbd>1</kbd>…<kbd>9</kbd></td><td>Toggle the n-th existing reaction</td></tr>
+<tr><td><kbd>.</kbd></td><td>Repeat last reaction or pin on this message</td></tr>
+<tr><td><kbd>p</kbd></td><td>Paste clipboard into the composer, enter Insert</td></tr>
+</table></section>
+<section class="card"><h3>Your own message</h3><table>
+<tr><td><kbd>cc</kbd> <kbd>e</kbd></td><td>Edit inline (<kbd>Esc</kbd> cancels, <kbd>⏎</kbd> saves)</td></tr>
+<tr><td><kbd>dd</kbd></td><td>Delete: first <kbd>dd</kbd> arms, second or <kbd>y</kbd> confirms, <kbd>Esc</kbd> cancels</td></tr>
+</table></section>
+<section class="card"><h3>Has a link or embed</h3><table>
+<tr><td><kbd>gx</kbd></td><td>Open link (hint letters when several)</td></tr>
+<tr><td><kbd>yu</kbd></td><td>Yank link URL</td></tr>
+<tr><td><kbd>za</kbd></td><td>Hide / show this message's embeds (local only)</td></tr>
+</table></section>
+<section class="card"><h3>Has an image, video, audio or file</h3><table>
+<tr><td><kbd>⏎</kbd></td><td>Video / audio: play or pause. Image / file: open</td></tr>
+<tr><td><kbd>M</kbd></td><td>Mute / unmute playing media</td></tr>
+<tr><td><kbd>&lt;</kbd> <kbd>&gt;</kbd></td><td>Seek 5 s back / forward</td></tr>
+<tr><td><kbd>gf</kbd></td><td>Open the file in the browser</td></tr>
+<tr><td><kbd>gs</kbd></td><td>Save to <code>~/Downloads</code> (new: needs a download command)</td></tr>
+<tr><td><kbd>yf</kbd></td><td>Yank file URL</td></tr>
+</table></section>
+<section class="card"><h3>Has a code block</h3><table>
+<tr><td><kbd>yc</kbd></td><td>Yank code without fences (hint letters when several)</td></tr>
+</table></section>
+<section class="card"><h3>Is a reply / opens a thread</h3><table>
+<tr><td><kbd>gd</kbd></td><td>Go to the replied-to message (<kbd>Ctrl+O</kbd> returns)</td></tr>
+<tr><td><kbd>gt</kbd></td><td>Open the thread or forum post</td></tr>
+</table></section>
+<section class="card"><h3>Row in search results or pins</h3><table>
+<tr><td><kbd>⏎</kbd></td><td>Jump to it in the channel</td></tr>
+<tr><td><kbd>yy</kbd> <kbd>yl</kbd></td><td>Yank text / permalink</td></tr>
+<tr><td><kbd>dd</kbd></td><td>Pins only: unpin</td></tr>
+<tr><td><kbd>q</kbd></td><td>Close the panel</td></tr>
+</table></section>
+</div>
+<p><strong>Read-only channels</strong> (locked or archived threads) drop reply, react, edit and delete; yank, open and jump keep working.</p>
+<p><strong>Visual mode</strong> (<kbd>V</kbd>, then motions): <kbd>y</kbd> yanks the range as <code>Author (time): text</code> lines, <kbd>Y</kbd> yanks its links, <kbd>U</kbd> marks unread from the first. No bulk delete or bulk react: see Risks.</p>
+
+<h2 id="motions">Motions in the message list</h2>
+<table>
+<tr><th>Keys</th><th>Motion</th></tr>
+<tr><td><kbd>j</kbd> <kbd>k</kbd></td><td>Next / previous message, with counts (<kbd>5</kbd><kbd>k</kbd>). <kbd>j</kbd> past the newest stays put.</td></tr>
+<tr><td><kbd>gg</kbd> <kbd>G</kbd></td><td>Oldest loaded (loads older when already there) / newest (jump to present)</td></tr>
+<tr><td><kbd>Ctrl+D</kbd> <kbd>Ctrl+U</kbd></td><td>Half page down / up</td></tr>
+<tr><td><kbd>{</kbd> <kbd>}</kbd></td><td>Previous / next author group</td></tr>
+<tr><td><kbd>[d</kbd> <kbd>]d</kbd></td><td>Previous / next day separator</td></tr>
+<tr><td><kbd>[u</kbd> <kbd>]u</kbd> · <kbd>[m</kbd> <kbd>]m</kbd></td><td>Previous / next unread channel · mention</td></tr>
+<tr><td><kbd>/</kbd> then <kbd>n</kbd> <kbd>N</kbd></td><td>Search this channel, step through results</td></tr>
+<tr><td><kbd>m</kbd><kbd>a</kbd> / <kbd>'</kbd><kbd>a</kbd></td><td>Set mark on a message / jump to it (session only)</td></tr>
+<tr><td><kbd>Ctrl+O</kbd> <kbd>Ctrl+I</kbd></td><td>Back / forward through jumps and visited channels</td></tr>
+<tr><td><kbd>i</kbd> <kbd>a</kbd> <kbd>o</kbd></td><td>Focus the composer (Insert)</td></tr>
+</table>
+
+<h2 id="elsewhere">Other panes, leader and command line</h2>
+<p><kbd>h</kbd> / <kbd>l</kbd> move focus across server rail ↔ channel list ↔ messages ↔ member list or side panel. <kbd>j</kbd>/<kbd>k</kbd> and <kbd>⏎</kbd> work in all of them.</p>
+<table>
+<tr><th>Where</th><th>Context keys</th></tr>
+<tr><td>Server rail</td><td><kbd>za</kbd> open / close folder · <kbd>zM</kbd> <kbd>zR</kbd> all folders · <kbd>R</kbd> mark server read</td></tr>
+<tr><td>Channel list</td><td><kbd>za</kbd> collapse category · <kbd>R</kbd> mark read · <kbd>M</kbd> mute / unmute</td></tr>
+<tr><td>Member list</td><td><kbd>K</kbd> profile · <kbd>gm</kbd> DM · <kbd>r</kbd> mention in composer</td></tr>
+<tr><td>Leader <kbd>Space</kbd></td><td><kbd>f</kbd> quick switcher · <kbd>p</kbd> pins · <kbd>m</kbd> members · <kbd>/</kbd> server search · <kbd>e</kbd> emoji · <kbd>u</kbd> upload · <kbd>r</kbd> mark channel read · <kbd>,</kbd> settings</td></tr>
+<tr><td><kbd>:</kbd></td><td><code>:b name</code> open channel · <code>:pins</code> · <code>:grep text</code> · <code>:react name</code> · <code>:mute</code> · <code>:upload path</code> · <code>:q</code> close panel · <code>:help</code></td></tr>
+</table>
+
+<h2 id="design">Design</h2>
+<pre>src/config.rs        vim_mode: bool (default false) + toggle in Settings
+src/app/vim.rs       Vim { mode, pending, count, marks, jumps, visual_anchor, last, hints }
+                     enum Action
+                     const BINDINGS: &amp;[Binding { keys, action, label, when: fn(&amp;Ctx) -> bool }]
+                     fn context(state, message) -> Ctx   // mine, read_only, pinned, links,
+                                                         // media, code_blocks, reactions, reply_to
+src/app/shortcuts.rs on_key: vim on and no text focus ⇒ vim::on_key, else current handling
+src/app.rs           hover toolbar, right-click popup and Ctrl+/ help read BINDINGS</pre>
+<ul>
+<li><strong>One action table.</strong> Keys, popup, hover toolbar and help cannot disagree about what a message allows.</li>
+<li><strong>Cursor is a message ID</strong>, not an index: live messages, older-page loads and pruning do not move it. If its message is deleted it moves to the neighbour.</li>
+<li><strong>Actions call existing methods</strong>, so permissions, confirmations and requests behave as with the mouse.</li>
+<li><strong>Layouts:</strong> match the typed character; fall back to <code>Tx::key_base</code> so motions work on non-Latin layouts.</li>
+</ul>
+
+<h2 id="phases">Phases (each shippable, each tested with key-sequence → command tables)</h2>
+<ol>
+<li><strong>Modes and core verbs.</strong> Setting, mode indicator, <kbd>Esc</kbd>/<kbd>i</kbd>, <kbd>j k gg G</kbd>, <kbd>r cc dd + yy P U K gd</kbd>, the action table. <br><span class="muted">Done when: every action of the current hover toolbar works without the mouse, and vim off changes nothing.</span></li>
+<li><strong>Context actions.</strong> Context detection, <kbd>?</kbd>/right-click popup, hint letters, <kbd>gx yu gf yf yc t<i>n</i> za</kbd>, media <kbd>⏎ M &lt; &gt;</kbd>. <br><span class="muted">Done when: a table test covers each message kind and shows exactly its allowed actions.</span></li>
+<li><strong>Panes, leader, command line, search.</strong> <kbd>h l</kbd>, rail folders, channel and member keys, <kbd>Space</kbd>, <kbd>:</kbd>, <kbd>/ n N</kbd>.</li>
+<li><strong>Power features.</strong> Counts, <kbd>V</kbd>, marks, jump list, <kbd>.</kbd>, <kbd>gs</kbd> download.</li>
+</ol>
+
+<h2 id="risks">Risks</h2>
+<div class="callout"><strong>User-token automation.</strong> Bulk delete or bulk react from a selection sends bursts of requests that look like self-botting and can get the account limited. The plan keeps every write one message per keypress and leaves bulk writes out.</div>
+<ul>
+<li>Normal mode takes <kbd>Ctrl+U</kbd> (member list), <kbd>Ctrl+O</kbd>, <kbd>Ctrl+I</kbd> and <kbd>Ctrl+D</kbd> from their current meaning. Member list moves to <kbd>Space m</kbd>; Insert mode keeps the originals.</li>
+<li>Destructive verbs on a moving list: <kbd>dd</kbd> acts on the cursor's ID, and the confirmation row names the message being deleted.</li>
+<li><kbd>y</kbd> writes to the system clipboard, replacing what is there (no vim registers).</li>
+</ul>
+
+<h2 id="decisions">Open decisions</h2>
+<table>
+<tr><th>Question</th><th>Proposed default</th></tr>
+<tr><td>Does <kbd>Esc</kbd> still mark the channel read?</td><td>No. In vim mode it only leaves modes and closes things; <kbd>Space r</kbd> marks read.</td></tr>
+<tr><td>Leader key</td><td><kbd>Space</kbd></td></tr>
+<tr><td>Where does <kbd>o</kbd> go?</td><td>Composer, like <kbd>i</kbd>; no separate "open below" meaning in a chat.</td></tr>
+<tr><td>On by default?</td><td>No. Settings toggle.</td></tr>
+<tr><td>Rebindable keys?</td><td>Not in the first version; the table makes it possible later.</td></tr>
+</table>
+</body>
+</html>
