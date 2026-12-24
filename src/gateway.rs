@@ -1,6 +1,9 @@
 //! Gateway connection: hello, heartbeat, identify/resume, dispatch, reconnect with backoff.
 
-use crate::model::{Channel, MemberItem, Message, ReadState, Relationship, apply_member_ops};
+use crate::folders::{self, GuildFolder};
+use crate::model::{
+    Channel, Embed, MemberItem, Message, ReadState, Relationship, apply_member_ops,
+};
 use futures_util::{SinkExt, StreamExt};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -78,14 +81,18 @@ pub enum GatewayEvent {
         id: String,
     },
     MessageCreate(Box<Message>),
-    /// Partial update: only the fields Discord sent are Some.
+    /// Partial update: only the fields Discord sent are Some. Link previews arrive this way,
+    /// as `embeds` with nothing else, a moment after the message.
     MessageUpdate {
         channel: String,
         id: String,
         content: Option<String>,
         edited: Option<String>,
         pinned: Option<bool>,
+        embeds: Option<Vec<Embed>>,
     },
+    /// The server list layout, from READY or a settings change.
+    GuildFolders(Vec<GuildFolder>),
     PinsChanged {
         channel: String,
     },
@@ -209,6 +216,24 @@ fn relationship_event(kind: &str, data: &Value) -> Option<GatewayEvent> {
             .map(|id| GatewayEvent::RelationshipRemove(id.to_owned())),
         _ => None,
     }
+}
+
+fn parse_message_update(data: &Value) -> Option<GatewayEvent> {
+    Some(GatewayEvent::MessageUpdate {
+        channel: data["channel_id"].as_str()?.to_owned(),
+        id: data["id"].as_str()?.to_owned(),
+        content: data["content"].as_str().map(str::to_owned),
+        edited: data["edited_timestamp"].as_str().map(str::to_owned),
+        pinned: data["pinned"].as_bool(),
+        embeds: data
+            .get("embeds")
+            .and_then(|embeds| Vec::<Embed>::deserialize(embeds).ok()),
+    })
+}
+
+/// Folders from a base64 settings proto, unless it doesn't carry them.
+fn folders_event(proto: &Value, partial: bool) -> Option<GatewayEvent> {
+    folders::from_settings_proto(proto.as_str()?, partial).map(GatewayEvent::GuildFolders)
 }
 
 /// Decode thread lifecycle dispatches independently so their defensive parsing is unit-testable.
@@ -503,6 +528,9 @@ async fn connect_once(
                             *backoff = Duration::from_secs(1);
                             let (private_channels, read_states, guild_channels) = parse_ready(&v["d"]);
                             let _ = events.send(GatewayEvent::Ready { private_channels, read_states, guild_channels });
+                            if let Some(event) = folders_event(&v["d"]["user_settings_proto"], false) {
+                                let _ = events.send(event);
+                            }
                             let _ = events.send(GatewayEvent::Connected);
                             ready = true;
                             if let Some((guild, channel)) = wanted.clone()
@@ -543,15 +571,17 @@ async fn connect_once(
                             }
                         }
                         Some("MESSAGE_UPDATE") => {
+                            if let Some(event) = parse_message_update(&v["d"]) {
+                                let _ = events.send(event);
+                            }
+                        }
+                        Some("USER_SETTINGS_PROTO_UPDATE") => {
                             let d = &v["d"];
-                            if let (Some(channel), Some(id)) = (d["channel_id"].as_str(), d["id"].as_str()) {
-                                let _ = events.send(GatewayEvent::MessageUpdate {
-                                    channel: channel.to_owned(),
-                                    id: id.to_owned(),
-                                    content: d["content"].as_str().map(str::to_owned),
-                                    edited: d["edited_timestamp"].as_str().map(str::to_owned),
-                                    pinned: d["pinned"].as_bool(),
-                                });
+                            // Type 1 is PreloadedUserSettings; the others hold no folders.
+                            if d["settings"]["type"] == 1
+                                && let Some(event) = folders_event(&d["settings"]["proto"], d["partial"] == true)
+                            {
+                                let _ = events.send(event);
                             }
                         }
                         Some("CHANNEL_PINS_UPDATE") => {

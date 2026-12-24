@@ -1,6 +1,7 @@
 //! End-to-end tests against a local mock of Discord's REST API and gateway.
 
 use crate::api::{Api, ApiError, UploadLimits, UploadPart};
+use crate::folders::tests::{SETTINGS, STATUS_ONLY};
 use crate::model::Emoji;
 use crate::worker::{self, Cmd, Event, FileRequest, FileSource, SearchTarget, UploadFile};
 use flate2::{Compress, Compression, FlushCompress};
@@ -397,7 +398,9 @@ async fn mock_gateway(log: Log) -> String {
                     "read_state": {"version": 5, "entries": [
                         {"id": "7", "last_message_id": "14", "mention_count": 1},
                         {"id": "20", "last_read_id": "11", "mention_count": 0}
-                    ]}
+                    ]},
+                    // Folder "Work" holding server 100.
+                    "user_settings_proto": "chgKFgoIZAAAAAAAAAASAggJGgYKBFdvcms="
                 }});
                 zsend(&mut ws, &mut comp, ready).await;
                 let mut live = msg("14", "20", "live");
@@ -457,6 +460,18 @@ async fn mock_gateway(log: Log) -> String {
                     json!({"op": 0, "t": "MESSAGE_CREATE", "s": 7, "d": msg("16", "20", "live")}),
                 )
                 .await;
+                // The unfurl: Discord adds link previews a moment after the message.
+                zsend(&mut ws, &mut comp, json!({"op": 0, "t": "MESSAGE_UPDATE", "s": 7, "d": {"id": "16", "channel_id": "20", "guild_id": "100", "embeds": [
+                    {"type": "video", "url": "https://example.com/clip.mp4", "video": {"url": "https://example.com/clip.mp4", "proxy_url": "https://images-ext-1.discordapp.net/external/sig/https/example.com/clip.mp4", "width": 640, "height": 360}}
+                ]}})).await;
+                // Frecency settings and a status change leave folders alone; a folder change doesn't.
+                for (kind, proto, partial) in [
+                    (2, SETTINGS, false),
+                    (1, STATUS_ONLY, true),
+                    (1, SETTINGS, true),
+                ] {
+                    zsend(&mut ws, &mut comp, json!({"op": 0, "t": "USER_SETTINGS_PROTO_UPDATE", "s": 7, "d": {"settings": {"type": kind, "proto": proto}, "partial": partial}})).await;
+                }
                 zsend(&mut ws, &mut comp, json!({"op": 0, "t": "THREAD_CREATE", "s": 8, "d": {"id":"31","type":11,"name":"Why is my shader black?","parent_id":"30","owner_id":"9"}})).await;
                 zsend(&mut ws, &mut comp, json!({"op": 0, "t": "THREAD_UPDATE", "s": 9, "d": {"id":"31","type":11,"name":"Why is my shader black?","parent_id":"30","owner_id":"9","thread_metadata":{"archived":false,"locked":true}}})).await;
                 zsend(&mut ws, &mut comp, json!({"op": 0, "t": "THREAD_LIST_SYNC", "s": 10, "d": {"guild_id":"100","channel_ids":["30"],"threads":[{"id":"31","type":11,"name":"Why is my shader black?","parent_id":"30","owner_id":"9"}],"members":[]}})).await;
@@ -1723,7 +1738,7 @@ fn edit_and_delete_over_rest_and_gateway() {
         );
         std::thread::sleep(Duration::from_millis(50));
     }
-    assert!(seen.iter().any(|e| matches!(e, Event::MessageUpdate { id, content: Some(c), edited: Some(_), pinned: Some(true), .. } if id == "15" && c == "after resume!")), "{seen:#?}");
+    assert!(seen.iter().any(|e| matches!(e, Event::MessageUpdate { id, content: Some(c), edited: Some(_), pinned: Some(true), embeds: None, .. } if id == "15" && c == "after resume!")), "{seen:#?}");
     assert!(seen.iter().any(|e| matches!(e, Event::PinsChanged(channel) if channel == "20")), "{seen:#?}");
     let unicode = Emoji {
         id: None,
@@ -1767,6 +1782,31 @@ fn edit_and_delete_over_rest_and_gateway() {
                 .any(|l| l.starts_with("DELETE /channels/20/messages/11")),
         "{http:?}"
     );
+}
+
+#[test]
+fn link_previews_and_server_folders_arrive_over_the_gateway() {
+    let (h, _, _) = setup();
+    h.cmds.send(Cmd::Login("good-token".into())).unwrap();
+    let seen = recv_until(
+        &h,
+        |e| matches!(e, Event::MessageDelete { id, .. } if id == "15"),
+    );
+    assert!(
+        seen.iter().any(|e| matches!(e, Event::MessageUpdate { id, content: None, embeds: Some(embeds), .. }
+            if id == "16" && embeds[0].kind.as_deref() == Some("video") && embeds[0].video.is_some())),
+        "{seen:#?}"
+    );
+    let layouts: Vec<Vec<&str>> = seen
+        .iter()
+        .filter_map(|e| match e {
+            Event::GuildFolders(folders) => {
+                Some(folders.iter().filter_map(|f| f.name.as_deref()).collect())
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(layouts, [vec!["Work"], vec!["Games"]]);
 }
 
 #[test]

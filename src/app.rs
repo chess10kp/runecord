@@ -4,18 +4,21 @@ mod shortcuts;
 
 use crate::auth;
 use crate::config::{Config, Mode, NotificationMode};
+use crate::folders::{self, GuildFolder, RailItem};
 use crate::history::{self, Trail, Visit};
 use crate::markdown;
 use crate::model::{
-    Channel, Embed, Emoji, ForumTag, Guild, MemberItem, Message, Reaction, ReadState, Relationship,
-    ThreadMetadata, User, MAX_GROUP_DM_RECIPIENTS, sidebar_order, snowflake_cmp,
+    Channel, Embed, EmbedMedia, Emoji, ForumTag, Guild, MAX_GROUP_DM_RECIPIENTS, MemberItem,
+    Message, Reaction, ReadState, Relationship, ThreadMetadata, User, fit_box, sidebar_order,
+    snowflake_cmp,
 };
 use crate::worker::{self, Cmd, Event, FileRequest, FileSource, Handle, UploadFile};
 use rune::TextStyle;
 use rune::{
     AnimationControl, AppSpec, ClipboardContent, Color, Cx, El, FileDialogOptions, Image,
-    ImageCache, ImageLimits, InlineImage, Key, KeyEvent, Link, Pixels, ScrollSpec, SecretInput,
-    Span, SurfaceFit, TextEdit, Tx, auto_grow, col, el, rich, row, secret_input, text, text_input,
+    ImageCache, ImageLimits, InlineImage, Key, KeyEvent, Link, Pixels, Player, PlayerState,
+    ScrollSpec, SecretInput, Span, SurfaceFit, TextEdit, Tx, Waker, auto_grow, col, el, rich, row,
+    secret_input, text, text_input,
 };
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
@@ -278,6 +281,15 @@ pub struct State {
     pub animation_controls: HashMap<String, AnimationControl>,
     /// URLs already asked for (also covers failures, so they are not retried every frame).
     pub requested: HashSet<String>,
+    /// Players for embedded video and audio, by media-proxy URL. Dropping one stops it.
+    players: HashMap<String, Player>,
+    /// How many `players` were playing at the last tick, to redraw when one ends.
+    playing: usize,
+    /// Set by the running app, never headless: GIF embeds autoplay and players wake the UI.
+    media_waker: Option<Waker>,
+    /// The server list layout from the account's settings, and the folders expanded here.
+    pub guild_folders: Vec<GuildFolder>,
+    pub open_folders: HashSet<u64>,
     /// Visited channels, most recent first.
     pub recents: Vec<Visit>,
     /// Where `recents` persists; `None` in tests, headless scenes and mock runs.
@@ -363,6 +375,7 @@ impl State {
         self.jump_request = self.jump_request.wrapping_add(1);
         self.guild = Some(id.to_owned());
         self.channel = None;
+        self.players.clear();
         self.selected_message = None;
         if id != DMS && id != FRIENDS && !self.channels.contains_key(id) {
             self.cmd(Cmd::OpenGuild(id.to_owned()));
@@ -856,6 +869,7 @@ impl State {
         self.typing.remove(id);
         if self.channel.as_deref() == Some(id) {
             self.channel = None;
+            self.players.clear();
             self.replying = None;
             self.editing = None;
             self.selected_message = None;
@@ -1063,6 +1077,7 @@ impl State {
         }
         if self.channel.as_deref() == Some(id) {
             self.channel = parent;
+            self.players.clear();
             self.replying = None;
             self.editing = None;
         }
@@ -1208,6 +1223,7 @@ impl State {
             self.unread_from = (self.unread.contains(id) || self.mention_unread.contains(id))
                 .then(|| self.read_markers.get(id).cloned())
                 .flatten();
+            self.players.clear();
         }
         self.jump_request = self.jump_request.wrapping_add(1);
         self.replying = None;
@@ -1456,6 +1472,9 @@ impl State {
             if !self.channels.contains_key(guild) {
                 self.cmd(Cmd::OpenGuild(guild.to_owned()));
             }
+        }
+        if self.channel.as_deref() != Some(channel) {
+            self.players.clear();
         }
         self.channel = Some(channel.to_owned());
         self.replying = None;
@@ -2065,6 +2084,7 @@ impl State {
         content: Option<String>,
         edited: Option<String>,
         pinned: Option<bool>,
+        embeds: Option<Vec<Embed>>,
     ) {
         if let Some(m) = self
             .messages
@@ -2076,6 +2096,9 @@ impl State {
             }
             if edited.is_some() {
                 m.edited_timestamp = edited;
+            }
+            if let Some(embeds) = embeds {
+                m.embeds = embeds;
             }
         }
         if let Some(pinned) = pinned {
@@ -2123,12 +2146,14 @@ impl State {
         let notification_mode = crate::config::get().notification_mode;
         let system_notifications = self.system_notifications;
         let profile_request = self.profile_request;
+        let media_waker = self.media_waker.take();
         *self = State {
             worker,
             history_path,
             notification_mode,
             system_notifications,
             profile_request,
+            media_waker,
             ..State::default()
         };
         if let Some(path) = &self.history_path
@@ -2149,7 +2174,11 @@ impl State {
             self.set_pin_state(&m.channel_id, &m.id, pinned);
         }
         let list = self.messages.entry(m.channel_id.clone()).or_default();
-        if list.iter().any(|x| x.id == m.id) {
+        if let Some(old) = list.iter_mut().find(|x| x.id == m.id) {
+            // The send response can arrive before the gateway copy that carries link previews.
+            if old.embeds.is_empty() {
+                old.embeds = m.embeds;
+            }
             return false;
         }
         let at = list.partition_point(|x| snowflake_cmp(&x.id, &m.id).is_lt());
@@ -2208,7 +2237,14 @@ impl State {
                     m.sms_sent = true;
                 }
             }
-            Event::Guilds(g) => self.guilds = g,
+            Event::Guilds(mut guilds) => {
+                folders::arrange(&mut guilds, &self.guild_folders);
+                self.guilds = guilds;
+            }
+            Event::GuildFolders(layout) => {
+                folders::arrange(&mut self.guilds, &layout);
+                self.guild_folders = layout;
+            }
             Event::Dms(c) => {
                 self.observe_channels(&c);
                 self.dms = c;
@@ -2790,7 +2826,8 @@ impl State {
                 content,
                 edited,
                 pinned,
-            } => self.apply_update(&channel, &id, content, edited, pinned),
+                embeds,
+            } => self.apply_update(&channel, &id, content, edited, pinned, embeds),
             Event::MessageDelete { channel, id } => {
                 if let Some(l) = self.messages.get_mut(&channel) {
                     l.retain(|m| m.id != id);
@@ -2833,12 +2870,14 @@ impl State {
             Event::Online(on) => self.online = on,
             Event::Image { url, bytes } => {
                 if let (Some(bytes), Some(cache)) = (bytes, &self.cache) {
-                    let size = if url.contains("/avatars/") || url.contains("/icons/") {
-                        64.0
-                    } else if url.contains("/emojis/") {
-                        32.0
-                    } else {
-                        400.0
+                    let size = match url.strip_prefix("https://cdn.discordapp.com/") {
+                        Some(path)
+                            if path.starts_with("avatars/") || path.starts_with("icons/") =>
+                        {
+                            64.0
+                        }
+                        Some(path) if path.starts_with("emojis/") => 32.0,
+                        _ => 400.0,
                     };
                     if is_gif_media_url(&url) {
                         let frame_count = gif_frame_count(&bytes);
@@ -2898,6 +2937,9 @@ impl State {
             self.notification = None;
             changed = true;
         }
+        let playing = self.players.values().filter(|p| p.is_playing()).count();
+        changed |= playing != self.playing;
+        self.playing = playing;
         if self.typing.values().any(|l| !l.is_empty()) {
             tx.wake_after(std::time::Duration::from_secs(1));
         }
@@ -2989,7 +3031,11 @@ impl State {
                 );
                 for e in &m.embeds {
                     urls.extend(e.image_preview_url());
-                    urls.extend(e.thumb_preview_url());
+                    urls.extend(if e.video.is_some() {
+                        e.poster_url()
+                    } else {
+                        e.thumb_preview_url()
+                    });
                 }
             }
         }
@@ -3017,6 +3063,58 @@ impl State {
                     self.cmd(Cmd::FetchImage { url });
                 }
             }
+        }
+    }
+
+    /// Plays or pauses an embedded video (`audio` false) or sound, creating its player on the
+    /// first press.
+    pub fn toggle_playback(&mut self, url: &str, audio: bool) {
+        let player = self.player(url, || {
+            if audio {
+                Player::audio(url)
+            } else {
+                Player::url(url)
+            }
+        });
+        if player.is_playing() {
+            player.pause();
+        } else {
+            player.set_muted(false);
+            player.play();
+        }
+    }
+
+    /// GIF embeds loop silently while on screen and pause off it. Headless runs keep the still.
+    pub fn gif_visible(&mut self, url: &str, visible: bool) {
+        if self.media_waker.is_none() {
+            return;
+        }
+        if visible {
+            let player = self.player(url, || {
+                let player = Player::video_only(url);
+                player.set_looping(true);
+                player
+            });
+            player.play();
+        } else if let Some(player) = self.players.get(url) {
+            player.pause();
+        }
+    }
+
+    fn player(&mut self, url: &str, create: impl FnOnce() -> Player) -> &Player {
+        let waker = &self.media_waker;
+        self.players.entry(url.to_owned()).or_insert_with(|| {
+            let player = create();
+            if let Some(waker) = waker {
+                player.set_waker(waker.clone());
+            }
+            player
+        })
+    }
+
+    pub fn toggle_folder(&mut self, id: u64) {
+        if !self.open_folders.remove(&id) {
+            self.open_folders.insert(id);
         }
     }
 
@@ -3757,6 +3855,118 @@ fn notification_banner(s: &State, p: &Pal) -> Option<El> {
     )
 }
 
+/// A rail tile beside its pill: tall when selected, short when unread.
+fn rail_row(tile: El, selected: bool, unread: bool, mention: bool, p: &Pal) -> El {
+    let mark = el()
+        .w(sc(4.0))
+        .h(if selected {
+            40.0
+        } else if unread {
+            14.0
+        } else {
+            0.0
+        })
+        .radius(sc(2.0))
+        .fill(if mention { p.blurple } else { p.text });
+    row()
+        .w_full()
+        .center_y()
+        .gap(sc(8.0))
+        .child(mark)
+        .child(tile)
+}
+
+fn ready_icon<'a>(s: &'a State, g: &Guild) -> Option<&'a Image> {
+    g.icon_url()
+        .and_then(|url| s.images.get(&url))
+        .filter(|img| img.is_ready() && img.error().is_none())
+}
+
+/// An 18 px server icon inside a closed folder.
+fn mini_icon(s: &State, g: &Guild, p: &Pal) -> El {
+    let tile = el().size(sc(18.0), sc(18.0)).radius(sc(9.0)).fill(p.chat);
+    match ready_icon(s, g) {
+        Some(img) => tile.pixels_fit(img.pixels(), SurfaceFit::Fill),
+        None => tile.center().child(
+            text(g.name.chars().take(1).collect::<String>())
+                .font(style(10.0, 700.0))
+                .color(p.text),
+        ),
+    }
+}
+
+/// A server folder: closed, a tile of its first four icons that carries their unread state;
+/// open, a tinted column with a folder tile over each server.
+fn folder_view(
+    s: &State,
+    p: &Pal,
+    id: u64,
+    folder: &GuildFolder,
+    members: &[&Guild],
+    server: impl Fn(&Guild) -> El,
+) -> El {
+    let open = s.open_folders.contains(&id);
+    let color = folder.color.map_or(p.blurple, rgb);
+    let name = match &folder.name {
+        Some(name) => name.clone(),
+        None => members
+            .iter()
+            .map(|g| g.name.as_str())
+            .collect::<Vec<_>>()
+            .join(", "),
+    };
+    let glyph = if open {
+        col()
+            .child(el().w(sc(10.0)).h(sc(4.0)).radius(sc(1.0)).fill(color))
+            .child(el().w(sc(24.0)).h(sc(16.0)).radius(sc(3.0)).fill(color))
+    } else {
+        col()
+            .gap(sc(2.0))
+            .children(members.chunks(2).take(2).map(|pair| {
+                row()
+                    .gap(sc(2.0))
+                    .children(pair.iter().map(|g| mini_icon(s, g, p)))
+            }))
+    };
+    let tile = el()
+        .key(format!("folder-{id}"))
+        .role("button")
+        .label(format!("Folder {name}"))
+        .expanded(open)
+        .size(sc(48.0), sc(48.0))
+        .radius(sc(16.0))
+        .center()
+        .fill(color.alpha(0.3))
+        .on_press(move |s: &mut State| s.toggle_folder(id))
+        .child(glyph);
+    let channels = || {
+        members
+            .iter()
+            .flat_map(|g| s.channels.get(&g.id).into_iter().flatten())
+    };
+    let header = rail_row(
+        tile,
+        !open
+            && members
+                .iter()
+                .any(|g| s.guild.as_deref() == Some(g.id.as_str())),
+        !open && channels().any(|c| s.has_unread(c)),
+        !open && channels().any(|c| s.has_mention(c)),
+        p,
+    );
+    if !open {
+        return header;
+    }
+    col()
+        .w_full()
+        .py(sc(4.0))
+        .gap(sc(8.0))
+        .radius(sc(16.0))
+        .fill(color.alpha(0.12))
+        .child(header)
+        .children(members.iter().map(|g| server(g)))
+}
+
 fn rail_view(s: &State, p: &Pal, width: f32) -> El {
     let btn = |id: &str,
                label: &str,
@@ -3765,17 +3975,6 @@ fn rail_view(s: &State, p: &Pal, width: f32) -> El {
                unread: bool,
                mention: bool| {
         let picked = id.to_owned();
-        let mark = el()
-            .w(sc(4.0))
-            .h(if selected {
-                40.0
-            } else if unread {
-                14.0
-            } else {
-                0.0
-            })
-            .radius(sc(2.0))
-            .fill(if mention { p.blurple } else { p.text });
         let tile = el()
             .key(format!("guild-{id}"))
             .role("button")
@@ -3801,7 +4000,18 @@ fn rail_view(s: &State, p: &Pal, width: f32) -> El {
                     )
             }
         };
-        row().w_full().center_y().gap(sc(8.0)).child(mark).child(tile)
+        rail_row(tile, selected, unread, mention, p)
+    };
+    let server = |g: &Guild| {
+        let chans = s.channels.get(&g.id).map_or(&[][..], Vec::as_slice);
+        btn(
+            &g.id,
+            &g.name,
+            ready_icon(s, g),
+            s.guild.as_deref() == Some(g.id.as_str()),
+            chans.iter().any(|c| s.has_unread(c)),
+            chans.iter().any(|c| s.has_mention(c)),
+        )
     };
     let mut rail = col()
         .w(width)
@@ -3833,20 +4043,15 @@ fn rail_view(s: &State, p: &Pal, width: f32) -> El {
             .center()
             .child(el().w(sc(32.0)).h(sc(2.0)).radius(sc(1.0)).fill(p.hover)),
     );
-    for g in &s.guilds {
-        let chans = s.channels.get(&g.id).map_or(&[][..], Vec::as_slice);
-        let icon = g
-            .icon_url()
-            .and_then(|url| s.images.get(&url))
-            .filter(|img| img.is_ready() && img.error().is_none());
-        rail = rail.child(btn(
-            &g.id,
-            &g.name,
-            icon,
-            s.guild.as_deref() == Some(g.id.as_str()),
-            chans.iter().any(|c| s.has_unread(c)),
-            chans.iter().any(|c| s.has_mention(c)),
-        ));
+    for item in folders::rail_items(&s.guilds, &s.guild_folders) {
+        rail = rail.child(match item {
+            RailItem::Server(g) => server(g),
+            RailItem::Folder {
+                id,
+                folder,
+                members,
+            } => folder_view(s, p, id, folder, &members, server),
+        });
     }
     rail
 }
@@ -4363,20 +4568,22 @@ fn markdown_el(s: &State, src: &str, mentions: &[User], p: &Pal) -> El {
     t
 }
 
-fn embed_color(e: &Embed, p: &Pal) -> Color {
-    e.color
-        .map(|c| {
-            Color::srgb_u8(
-                ((c >> 16) & 0xff) as u8,
-                ((c >> 8) & 0xff) as u8,
-                (c & 0xff) as u8,
-            )
-        })
-        .unwrap_or(p.hover)
+fn rgb(c: u32) -> Color {
+    Color::srgb_u8((c >> 16) as u8, (c >> 8) as u8, c as u8)
 }
 
-/// A rich embed: colour bar, author/provider, title link, description, fields, picture.
+fn is_web_url(url: &str) -> bool {
+    url.starts_with("https://") || url.starts_with("http://")
+}
+
+/// A rich embed: colour bar, author/provider, title link, description, fields, media. Media
+/// with no text of its own (a bare image, GIF, video or audio link) is drawn without the card.
 fn embed_view(s: &State, e: &Embed, p: &Pal) -> El {
+    if e.is_bare()
+        && let Some(media) = embed_media(s, e, p)
+    {
+        return media;
+    }
     let mut inner = col().grow(1.0).shrink().gap(sc(6.0)).padding(sc(12.0));
     if let Some(n) = e
         .provider
@@ -4395,11 +4602,7 @@ fn embed_view(s: &State, e: &Embed, p: &Pal) -> El {
             .color(if e.url.is_some() { p.link } else { p.text })
             .w_full()
             .wrap();
-        if let Some(url) = e
-            .url
-            .clone()
-            .filter(|u| u.starts_with("https://") || u.starts_with("http://"))
-        {
+        if let Some(url) = e.url.clone().filter(|u| is_web_url(u)) {
             title = title
                 .link(Link::new(0..t.len(), url.clone()).href(url))
                 .on_link(|_: &mut State, u: &str, tx: &mut Tx| {
@@ -4426,21 +4629,8 @@ fn embed_view(s: &State, e: &Embed, p: &Pal) -> El {
                 .child(markdown_el(s, &f.value, &[], p)),
         );
     }
-    if let (Some(url), Some((_, w, h))) = (e.image_preview_url(), e.image_proxy()) {
-        let (w, h) = (
-            w.unwrap_or(400).max(1) as f32,
-            h.unwrap_or(225).max(1) as f32,
-        );
-        let k = (400.0 / w).min(300.0 / h).min(1.0);
-        let frame = el()
-            .w(sc((w * k).round()))
-            .h(sc((h * k).round()))
-            .radius(sc(4.0))
-            .fill(p.hover);
-        inner = inner.child(match image_pixels(s, &url) {
-            Some(pixels) => frame.pixels_fit(&pixels, SurfaceFit::Fit),
-            None => frame,
-        });
+    if let Some(media) = embed_media(s, e, p) {
+        inner = inner.child(media);
     }
     if let Some(t) = e.footer.as_ref().and_then(|f| f.text.as_deref()) {
         inner = inner.child(text(t.to_owned()).font(style(12.0, 500.0)).color(p.muted));
@@ -4449,9 +4639,12 @@ fn embed_view(s: &State, e: &Embed, p: &Pal) -> El {
         .w_full()
         .radius(sc(4.0))
         .fill(p.rail)
-        .child(el().w(sc(4.0)).h_full().fill(embed_color(e, p)))
+        .child(el().w(sc(4.0)).h_full().fill(e.color.map_or(p.hover, rgb)))
         .child(inner);
-    if let Some(pixels) = e.thumb_preview_url().and_then(|url| image_pixels(s, &url)) {
+    // The side thumbnail; a video shows it as its still instead.
+    if e.video.is_none()
+        && let Some(pixels) = e.thumb_preview_url().and_then(|url| image_pixels(s, &url))
+    {
         card = card.child(
             col().padding(sc(12.0)).child(
                 el().size(sc(72.0), sc(72.0))
@@ -4461,6 +4654,168 @@ fn embed_view(s: &State, e: &Embed, p: &Pal) -> El {
         );
     }
     el().w_full().max_w(sc(520.0)).child(card)
+}
+
+/// The embed's audio player, video or large picture. A thumbnail counts as the picture only when
+/// the embed is nothing but media; on cards it is drawn small at the side.
+fn embed_media(s: &State, e: &Embed, p: &Pal) -> Option<El> {
+    let link = e.url.as_deref().filter(|u| is_web_url(u));
+    if let Some(url) = e.audio.as_ref().and_then(media_source) {
+        return Some(audio_player(s, url, link, p));
+    }
+    if let Some(video) = &e.video {
+        let poster = e.poster_url().and_then(|url| image_pixels(s, &url));
+        let frame = media_frame(video.width, video.height, poster, p);
+        let gif = e.kind.as_deref() == Some("gifv");
+        return Some(match media_source(video) {
+            Some(url) if gif => gif_player(s, url, frame, link),
+            Some(url) => video_player(s, url, frame, link, p),
+            // A provider's own player (YouTube and the like): open its page.
+            None => {
+                let frame = frame.child(play_badge());
+                match link {
+                    Some(link) => frame.href(link).label("Open video"),
+                    None => frame,
+                }
+            }
+        });
+    }
+    let (media, url) = match &e.image {
+        Some(image) => (image, e.image_preview_url()?),
+        None if e.is_bare() => (e.thumbnail.as_ref()?, e.thumb_preview_url()?),
+        None => return None,
+    };
+    let frame = media_frame(media.width, media.height, image_pixels(s, &url), p);
+    Some(match link {
+        Some(link) => frame.href(link).label("Open image"),
+        None => frame,
+    })
+}
+
+/// The address a video or sound plays from: Discord's media proxy only, like pictures.
+fn media_source(media: &EmbedMedia) -> Option<&str> {
+    media.proxy_url.as_deref().filter(|url| worker::is_cdn(url))
+}
+
+/// A box for embedded media at its aspect ratio: at most 400×300 and never wider than its
+/// column, showing `still` once loaded.
+fn media_frame(w: Option<u32>, h: Option<u32>, still: Option<Pixels>, p: &Pal) -> El {
+    let [w, h] = fit_box(w.unwrap_or(400), h.unwrap_or(225), 400.0, 300.0);
+    let frame = el()
+        .aspect_fit(w / h)
+        .max_w(sc(w))
+        .max_h(sc(h))
+        .radius(sc(4.0))
+        .fill(p.hover);
+    match still {
+        Some(still) => frame.pixels_fit(&still, SurfaceFit::Fit),
+        None => frame,
+    }
+}
+
+fn play_badge() -> El {
+    el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+        .center()
+        .child(
+            el().size(sc(48.0), sc(48.0))
+                .radius(sc(24.0))
+                .center()
+                .fill(Color::BLACK.alpha(0.6))
+                .child(text("▶").font(style(20.0, 700.0)).color(Color::WHITE)),
+        )
+}
+
+fn video_surface(player: &Player) -> El {
+    el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+        .video(player, SurfaceFit::Fit)
+}
+
+/// A clip this machine can't play (a missing GStreamer plugin, say) links out instead.
+fn playback_failed(player: Option<&Player>, link: &str, p: &Pal) -> Option<El> {
+    matches!(player?.state(), PlayerState::Failed(_)).then(|| {
+        text("Couldn't play this here. Open in browser")
+            .font(style(13.0, 500.0))
+            .color(p.link)
+            .href(link)
+    })
+}
+
+/// A video that plays in place: its still until pressed.
+fn video_player(s: &State, url: &str, frame: El, link: Option<&str>, p: &Pal) -> El {
+    let player = s.players.get(url);
+    if let Some(failed) = playback_failed(player, link.unwrap_or(url), p) {
+        return failed;
+    }
+    let playing = player.is_some_and(Player::is_playing);
+    let mut frame = frame;
+    if let Some(player) = player {
+        frame = frame.child(video_surface(player));
+    }
+    if !playing {
+        frame = frame.child(play_badge());
+    }
+    let url = url.to_owned();
+    frame
+        .role("button")
+        .label(if playing { "Pause video" } else { "Play video" })
+        .on_press(move |s: &mut State| s.toggle_playback(&url, false))
+}
+
+/// A GIF Discord serves as a video: loops silently while on screen.
+fn gif_player(s: &State, url: &str, frame: El, link: Option<&str>) -> El {
+    let frame = match s.players.get(url) {
+        Some(player) => frame.child(video_surface(player)),
+        None => frame,
+    };
+    let frame = match link {
+        Some(link) => frame.href(link),
+        None => frame.role("img"),
+    };
+    let url = url.to_owned();
+    frame
+        .label("GIF")
+        .on_visible(move |s: &mut State, visible, _| s.gif_visible(&url, visible))
+}
+
+/// A sound link: a play button beside its file name.
+fn audio_player(s: &State, url: &str, link: Option<&str>, p: &Pal) -> El {
+    let player = s.players.get(url);
+    if let Some(failed) = playback_failed(player, link.unwrap_or(url), p) {
+        return failed;
+    }
+    let playing = player.is_some_and(Player::is_playing);
+    let path = url.split(['?', '#']).next().unwrap_or(url);
+    let name = path.rsplit('/').next().unwrap_or(path);
+    let label = format!("{} {name}", if playing { "Pause" } else { "Play" });
+    let source = url.to_owned();
+    row()
+        .w_full()
+        .max_w(sc(400.0))
+        .gap(sc(10.0))
+        .padding(sc(10.0))
+        .center_y()
+        .radius(sc(8.0))
+        .fill(p.hover)
+        .role("button")
+        .label(label)
+        .on_press(move |s: &mut State| s.toggle_playback(&source, true))
+        .child(
+            el().size(sc(32.0), sc(32.0))
+                .radius(sc(16.0))
+                .center()
+                .fill(p.blurple)
+                .child(
+                    text(if playing { "❚❚" } else { "▶" })
+                        .font(style(13.0, 700.0))
+                        .color(Color::WHITE),
+                ),
+        )
+        .child(
+            text(name.to_owned())
+                .font(style(14.0, 500.0))
+                .color(p.text)
+                .grow(1.0),
+        )
 }
 
 /// Message text (Discord markdown) followed by its attachments.
@@ -8029,6 +8384,10 @@ pub fn spec() -> AppSpec<State> {
                 s.history_path = Some(path);
             }
             s.cache = Some(ImageCache::new(waker.clone()));
+            // Headless scene snapshots show stills and never start playback.
+            if !headless {
+                s.media_waker = Some(waker.clone());
+            }
             s.worker = Some(worker::start(
                 waker,
                 api.unwrap_or_else(|| crate::api::DEFAULT_BASE.into()),
@@ -8206,6 +8565,7 @@ mod tests {
                 content: None,
                 edited: None,
                 pinned: Some(false),
+                embeds: None,
             },
             &mut tx,
         );
@@ -8976,6 +9336,7 @@ mod tests {
                 content: Some("changed".into()),
                 edited: Some("t".into()),
                 pinned: Some(true),
+                embeds: None,
             },
             &mut tx,
         );
@@ -10427,5 +10788,286 @@ mod tests {
         s.draft.text = "blocked".into();
         s.send_draft(&mut tx);
         assert!(rx.try_recv().is_err());
+    }
+
+    /// Discord's media proxy address for a linked file.
+    fn proxied(file: &str) -> String {
+        format!("https://images-ext-1.discordapp.net/external/sig/https/example.com/{file}")
+    }
+
+    /// A pasted link as Discord delivers it: the bare message, then an unfurl update carrying
+    /// only `embeds`.
+    fn unfurled(url: &str, embeds: serde_json::Value) -> (State, Vec<String>) {
+        let (cmds, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let (_, events) = std::sync::mpsc::channel();
+        let mut s = State::default();
+        scene_main(&mut s);
+        s.replying = None;
+        s.messages.insert("20".into(), Vec::new());
+        let mut tx = Tx::default();
+        let mut m = msg("20", "9");
+        m.content = url.into();
+        s.apply(Event::Message(m), &mut tx);
+        s.apply(
+            Event::MessageUpdate {
+                channel: "20".into(),
+                id: "1".into(),
+                content: None,
+                edited: None,
+                pinned: None,
+                embeds: Some(serde_json::from_value(embeds).expect("embed payload")),
+            },
+            &mut tx,
+        );
+        s.worker = Some(Handle { cmds, events });
+        s.request_images();
+        let fetched = std::iter::from_fn(|| rx.try_recv().ok())
+            .filter_map(|c| match c {
+                Cmd::FetchImage { url } if url.contains("/external/") => Some(url),
+                _ => None,
+            })
+            .collect();
+        (s, fetched)
+    }
+
+    #[test]
+    fn link_previews_render_every_file_format() {
+        use serde_json::json;
+        const CONTROLS: [(&str, &str); 4] = [
+            ("link", "Open image"),
+            ("link", "GIF"),
+            ("link", "Open video"),
+            ("button", "Play video"),
+        ];
+        let still = |file: &str, format: &str| {
+            format!("{}?format={format}&width=800&height=600", proxied(file))
+        };
+        // (link, embeds Discord sends for it, what is drawn, the picture fetched for it)
+        let mut cases = Vec::new();
+        for (file, format) in [
+            ("a.png", "png"),
+            ("a.jpg", "png"),
+            ("a.jpeg", "png"),
+            ("a.webp", "png"),
+            ("a.avif", "png"),
+            ("a.gif", "gif"),
+        ] {
+            let url = format!("https://example.com/{file}");
+            let embeds = json!([{"type": "image", "url": url, "thumbnail":
+                {"url": url, "proxy_url": proxied(file), "width": 640, "height": 480}}]);
+            cases.push((
+                url,
+                embeds,
+                Some(("link", "Open image".to_owned())),
+                Some(still(file, format)),
+            ));
+        }
+        for file in ["a.mp4", "a.webm", "a.mov"] {
+            let url = format!("https://example.com/{file}");
+            let embeds = json!([{"type": "video", "url": url, "video":
+                {"url": url, "proxy_url": proxied(file), "width": 1280, "height": 720}}]);
+            // Without a thumbnail the still is a frame rendered by the media proxy.
+            cases.push((
+                url,
+                embeds,
+                Some(("button", "Play video".to_owned())),
+                Some(still(file, "jpg")),
+            ));
+        }
+        for file in ["a.mp3", "a.ogg", "a.wav", "a.flac", "a.m4a"] {
+            let url = format!("https://example.com/{file}");
+            let embeds = json!([{"type": "audio", "url": url, "audio":
+                {"url": url, "proxy_url": proxied(file)}}]);
+            cases.push((url, embeds, Some(("button", format!("Play {file}"))), None));
+        }
+        // A Tenor GIF: a still thumbnail and an mp4 that loops.
+        let tenor = "https://tenor.com/view/cat-gif-1".to_owned();
+        cases.push((
+            tenor.clone(),
+            json!([{"type": "gifv", "url": tenor, "provider": {"name": "Tenor"},
+                "thumbnail": {"url": "https://media.tenor.com/c.png", "proxy_url": proxied("c.png"), "width": 498, "height": 280},
+                "video": {"url": "https://media.tenor.com/c.mp4", "proxy_url": proxied("c.mp4"), "width": 498, "height": 280}}]),
+            Some(("link", "GIF".to_owned())),
+            Some(still("c.png", "png")),
+        ));
+        // A page with its own video file.
+        cases.push((
+            "https://example.com/post".to_owned(),
+            json!([{"type": "video", "url": "https://example.com/post", "title": "A post",
+                "thumbnail": {"url": "https://example.com/p.jpg", "proxy_url": proxied("p.jpg"), "width": 1280, "height": 720},
+                "video": {"url": "https://example.com/p.mp4", "proxy_url": proxied("p.mp4"), "width": 1280, "height": 720}}]),
+            Some(("button", "Play video".to_owned())),
+            Some(still("p.jpg", "png")),
+        ));
+        // YouTube: the video is a player page, not a file.
+        cases.push((
+            "https://www.youtube.com/watch?v=x".to_owned(),
+            json!([{"type": "video", "url": "https://www.youtube.com/watch?v=x", "title": "Clip",
+                "provider": {"name": "YouTube"}, "author": {"name": "Ann"},
+                "thumbnail": {"url": "https://i.ytimg.com/x.jpg", "proxy_url": proxied("x.jpg"), "width": 1280, "height": 720},
+                "video": {"url": "https://www.youtube.com/embed/x", "width": 1280, "height": 720}}]),
+            Some(("link", "Open video".to_owned())),
+            Some(still("x.jpg", "png")),
+        ));
+        // A web page: a card with a side thumbnail and no media controls.
+        cases.push((
+            "https://example.com/article".to_owned(),
+            json!([{"type": "article", "url": "https://example.com/article", "title": "Article",
+                "description": "Words", "thumbnail": {"url": "https://example.com/t.png", "proxy_url": proxied("t.png"), "width": 100, "height": 100}}]),
+            Some(("link", "Article".to_owned())),
+            Some(still("t.png", "png")),
+        ));
+        // Discord makes no preview for these; the link itself stays clickable.
+        for file in ["a.pdf", "a.txt", "a.zip", "a.svg", "a.mkv"] {
+            cases.push((format!("https://example.com/{file}"), json!([]), None, None));
+        }
+
+        for (url, embeds, drawn, fetched) in cases {
+            let (s, stills) = unfurled(&url, embeds);
+            assert_eq!(stills, fetched.into_iter().collect::<Vec<_>>(), "{url}");
+            let mut rt = rune::Runtime::new(s, view, (1040.0, 900.0), rune::Env::new(true, 1.0));
+            settle(&mut rt);
+            assert!(
+                rt.find_by_role("link", &url).is_ok(),
+                "{url}: the message link"
+            );
+            if let Some((role, name)) = &drawn {
+                assert!(
+                    rt.find_by_role(role, name).is_ok(),
+                    "{url}: no {role} {name:?}"
+                );
+            }
+            for (role, name) in CONTROLS {
+                if drawn
+                    .as_ref()
+                    .is_none_or(|d| (d.0, d.1.as_str()) != (role, name))
+                {
+                    assert!(
+                        rt.find_all_by_role(role, name).is_empty(),
+                        "{url}: stray {name}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn embedded_media_plays_in_place_and_stops_on_leaving() {
+        let mut s = State::default();
+        scene_main(&mut s);
+        let mut tx = Tx::default();
+        let (video, audio, gif) = (proxied("a.mp4"), proxied("a.mp3"), proxied("c.mp4"));
+        s.toggle_playback(&video, false);
+        s.toggle_playback(&audio, true);
+        assert!(s.players[&video].is_playing() && !s.players[&video].muted());
+        assert!(s.players[&audio].is_playing());
+        s.toggle_playback(&video, false);
+        assert!(!s.players[&video].is_playing());
+
+        s.gif_visible(&gif, true);
+        assert!(
+            !s.players.contains_key(&gif),
+            "headless runs never autoplay"
+        );
+        s.media_waker = Some(Arc::new(|| {}));
+        s.gif_visible(&gif, true);
+        let player = &s.players[&gif];
+        assert!(player.is_playing() && player.looping() && player.muted());
+        s.gif_visible(&gif, false);
+        assert!(!s.players[&gif].is_playing());
+
+        s.open_channel("22", &mut tx);
+        assert!(s.players.is_empty());
+    }
+
+    #[test]
+    fn link_previews_survive_edits_and_the_send_race() {
+        let mut s = State::default();
+        let mut tx = Tx::default();
+        let embed: Embed =
+            serde_json::from_value(serde_json::json!({"type": "link", "title": "T"})).unwrap();
+        // The send response lands first, then the gateway copy that already has the preview.
+        let mut m = msg("20", "9");
+        s.apply(Event::Message(m.clone()), &mut tx);
+        m.embeds = vec![embed.clone()];
+        s.apply(Event::Message(m), &mut tx);
+        assert_eq!(s.messages["20"][0].embeds, std::slice::from_ref(&embed));
+        let mut update = |s: &mut State, content: Option<&str>, embeds: Option<Vec<Embed>>| {
+            s.apply(
+                Event::MessageUpdate {
+                    channel: "20".into(),
+                    id: "1".into(),
+                    content: content.map(str::to_owned),
+                    edited: None,
+                    pinned: None,
+                    embeds,
+                },
+                &mut tx,
+            );
+        };
+        update(&mut s, Some("edited"), None);
+        assert_eq!(s.messages["20"][0].embeds, std::slice::from_ref(&embed));
+        // Suppressing previews sends an empty list.
+        update(&mut s, None, Some(vec![]));
+        assert!(s.messages["20"][0].embeds.is_empty());
+    }
+
+    #[test]
+    fn previews_from_icon_like_paths_keep_their_resolution() {
+        let url = proxied("assets/icons/og.png?format=png&width=800&height=600");
+        let mut s = State {
+            cache: Some(ImageCache::new(Arc::new(|| {}))),
+            ..State::default()
+        };
+        s.apply(
+            Event::Image {
+                url: url.clone(),
+                bytes: Some(demo_png(300, 300, [1, 2, 3]).into()),
+            },
+            &mut Tx::default(),
+        );
+        assert_eq!(s.images[&url].wait(), Ok([300, 300]));
+    }
+
+    #[test]
+    fn server_folders_group_the_rail_and_open_on_press() {
+        let mut s = State::default();
+        scene_main(&mut s);
+        let guilds = s.guilds.clone();
+        let mut tx = Tx::default();
+        s.apply(
+            Event::GuildFolders(vec![GuildFolder {
+                id: Some(9),
+                name: Some("Games".into()),
+                color: Some(0x5865f2),
+                guild_ids: vec!["102".into(), "101".into()],
+            }]),
+            &mut tx,
+        );
+        // The REST list arriving after the settings is arranged too.
+        s.apply(Event::Guilds(guilds), &mut tx);
+        let ids: Vec<&str> = s.guilds.iter().map(|g| g.id.as_str()).collect();
+        assert_eq!(ids, ["100", "102", "101"]);
+
+        let mut rt = rune::Runtime::new(s, view, (1040.0, 700.0), rune::Env::new(true, 1.0));
+        settle(&mut rt);
+        assert!(rt.find_by_role("button", "Rune Club").is_ok());
+        assert!(rt.find_by_role("button", "Folder Games").is_ok());
+        assert!(
+            rt.find_all_by_role("button", "Rust Lang").is_empty(),
+            "closed"
+        );
+        rt.click("folder-9");
+        settle(&mut rt);
+        assert!(rt.find_by_role("button", "Game Night").is_ok());
+        rt.click("guild-101");
+        settle(&mut rt);
+        assert_eq!(rt.state.guild.as_deref(), Some("101"));
+        rt.click("folder-9");
+        settle(&mut rt);
+        assert!(
+            rt.find_all_by_role("button", "Rust Lang").is_empty(),
+            "closed again"
+        );
     }
 }

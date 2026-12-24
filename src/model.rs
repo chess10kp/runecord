@@ -394,6 +394,9 @@ pub struct EmbedText {
 
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
 pub struct Embed {
+    /// Discord's classification: "rich", "link", "article", "image", "gifv", "video", "audio"…
+    #[serde(default, rename = "type")]
+    pub kind: Option<String>,
     #[serde(default)]
     pub title: Option<String>,
     #[serde(default)]
@@ -414,33 +417,41 @@ pub struct Embed {
     pub thumbnail: Option<EmbedMedia>,
     #[serde(default)]
     pub image: Option<EmbedMedia>,
+    #[serde(default)]
+    pub video: Option<EmbedMedia>,
+    #[serde(default)]
+    pub audio: Option<EmbedMedia>,
 }
 
 impl Embed {
-    /// The main picture's proxied URL and size, if any.
-    pub fn image_proxy(&self) -> Option<(&str, Option<u32>, Option<u32>)> {
-        let i = self.image.as_ref()?;
-        Some((i.proxy_url.as_deref()?, i.width, i.height))
-    }
-
     /// A size-limited Discord media-proxy URL that keeps GIFs animated.
     pub fn image_preview_url(&self) -> Option<String> {
-        let image = self.image.as_ref()?;
-        let proxy = image.proxy_url.as_deref()?;
-        Some(media_preview_url(
-            proxy,
-            is_gif_url(proxy) || image.url.as_deref().is_some_and(is_gif_url),
-        ))
+        picture_preview_url(self.image.as_ref()?)
     }
 
     /// A thumbnail proxy URL that preserves animation when its source is a GIF.
     pub fn thumb_preview_url(&self) -> Option<String> {
-        let media = self.thumbnail.as_ref()?;
-        let proxy = media.proxy_url.as_deref()?;
-        Some(media_preview_url(
-            proxy,
-            is_gif_url(proxy) || media.url.as_deref().is_some_and(is_gif_url),
-        ))
+        picture_preview_url(self.thumbnail.as_ref()?)
+    }
+
+    /// The still shown for a video: its thumbnail, or a frame the media proxy renders from it.
+    pub fn poster_url(&self) -> Option<String> {
+        self.thumb_preview_url().or_else(|| {
+            let proxy = self.video.as_ref()?.proxy_url.as_deref()?;
+            Some(media_preview_url(proxy, "jpg"))
+        })
+    }
+
+    /// Media with no text of its own (a bare image, GIF, video or audio link) is drawn without
+    /// the card.
+    pub fn is_bare(&self) -> bool {
+        match self.kind.as_deref() {
+            Some("image" | "gifv") => true,
+            Some("video" | "audio") => {
+                self.title.is_none() && self.description.is_none() && self.author.is_none()
+            }
+            _ => false,
+        }
     }
 
     /// Whether there is anything to draw.
@@ -450,8 +461,16 @@ impl Embed {
             && self.fields.is_empty()
             && self.image.is_none()
             && self.thumbnail.is_none()
+            && self.video.is_none()
+            && self.audio.is_none()
             && self.author.is_none()
     }
+}
+
+fn picture_preview_url(media: &EmbedMedia) -> Option<String> {
+    let proxy = media.proxy_url.as_deref()?;
+    let gif = is_gif_url(proxy) || media.url.as_deref().is_some_and(is_gif_url);
+    Some(media_preview_url(proxy, if gif { "gif" } else { "png" }))
 }
 
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
@@ -530,17 +549,18 @@ impl Attachment {
 
     /// Size in points that fits within `max` and keeps the aspect ratio (never upscales).
     pub fn fit(&self, max_w: f32, max_h: f32) -> [f32; 2] {
-        let (w, h) = (
-            self.width.unwrap_or(1).max(1) as f32,
-            self.height.unwrap_or(1).max(1) as f32,
-        );
-        let k = (max_w / w).min(max_h / h).min(1.0);
-        [(w * k).round().max(1.0), (h * k).round().max(1.0)]
+        fit_box(
+            self.width.unwrap_or(1),
+            self.height.unwrap_or(1),
+            max_w,
+            max_h,
+        )
     }
 
     /// Discord's media proxy can downscale; this asks for a thumbnail no larger than needed.
     pub fn thumb_url(&self) -> String {
-        media_preview_url(&self.url, self.is_animated_gif())
+        let format = if self.is_animated_gif() { "gif" } else { "png" };
+        media_preview_url(&self.url, format)
     }
 
     pub fn is_animated_gif(&self) -> bool {
@@ -549,6 +569,13 @@ impl Attachment {
             .is_some_and(|kind| kind.eq_ignore_ascii_case("image/gif"))
             || is_gif_url(&self.url)
     }
+}
+
+/// `w`×`h` scaled down (never up) to fit `max_w`×`max_h`, keeping the aspect ratio.
+pub fn fit_box(w: u32, h: u32, max_w: f32, max_h: f32) -> [f32; 2] {
+    let (w, h) = (w.max(1) as f32, h.max(1) as f32);
+    let k = (max_w / w).min(max_h / h).min(1.0);
+    [(w * k).round().max(1.0), (h * k).round().max(1.0)]
 }
 
 fn is_gif_url(url: &str) -> bool {
@@ -562,11 +589,15 @@ fn is_gif_url(url: &str) -> bool {
         .ends_with(".gif")
 }
 
-/// Discord's media proxy supports an explicit `format=gif`; remove a stale/static format before
-/// adding the preview size so an existing `format=png` cannot silently flatten the animation.
-fn media_preview_url(url: &str, animated: bool) -> String {
-    let url = url.replace("cdn.discordapp.com", "media.discordapp.net");
+/// A still (`png`, `jpg`) or `gif` rendition from Discord's media proxy, no larger than needed.
+/// Any stale `format` is removed first so an existing `format=png` cannot flatten an animation.
+fn media_preview_url(url: &str, format: &str) -> String {
+    let url = match url.strip_prefix("https://cdn.discordapp.com/") {
+        Some(path) => format!("https://media.discordapp.net/{path}"),
+        None => url.to_owned(),
+    };
     let (path, query) = url.split_once('?').unwrap_or((&url, ""));
+    let format = format!("format={format}");
     let mut params: Vec<&str> = query
         .split('&')
         .filter(|param| {
@@ -577,7 +608,7 @@ fn media_preview_url(url: &str, animated: bool) -> String {
                 )
         })
         .collect();
-    params.push(if animated { "format=gif" } else { "format=png" });
+    params.push(&format);
     params.push("width=800");
     params.push("height=600");
     format!("{path}?{}", params.join("&"))
@@ -834,8 +865,10 @@ mod tests {
         let e: Message = serde_json::from_str(r#"{"id":"3","channel_id":"5","author":{"id":"1","username":"a"},"embeds":[{"title":"T","description":"D","color":5814783,"fields":[{"name":"n","value":"v","inline":true}],"image":{"url":"https://example.com/a.png","proxy_url":"https://images-ext-1.discordapp.net/external/x/a.png","width":640,"height":360}}]}"#).unwrap();
         assert_eq!(e.embeds[0].color, Some(5814783));
         assert_eq!(
-            e.embeds[0].image_proxy().unwrap().0,
-            "https://images-ext-1.discordapp.net/external/x/a.png"
+            e.embeds[0].image_preview_url().as_deref(),
+            Some(
+                "https://images-ext-1.discordapp.net/external/x/a.png?format=png&width=800&height=600"
+            )
         );
         let gif_embed: Embed = serde_json::from_value(serde_json::json!({
             "image": {

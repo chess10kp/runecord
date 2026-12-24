@@ -2,8 +2,11 @@
 //! out; every event wakes the UI so an idle window draws nothing.
 
 use crate::api::{Api, ApiError, LoginStep, UploadLimits};
+use crate::folders::GuildFolder;
 use crate::gateway::{self, GatewayEvent, GwCmd};
-use crate::model::{Channel, Emoji, Guild, MemberItem, Message, ReadState, Relationship, User};
+use crate::model::{
+    Channel, Embed, Emoji, Guild, MemberItem, Message, ReadState, Relationship, User,
+};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender, channel};
@@ -364,7 +367,10 @@ pub enum Event {
         content: Option<String>,
         edited: Option<String>,
         pinned: Option<bool>,
+        embeds: Option<Vec<Embed>>,
     },
+    /// The server list layout from the account's settings.
+    GuildFolders(Vec<GuildFolder>),
     MessageDelete {
         channel: String,
         id: String,
@@ -588,13 +594,16 @@ async fn login(
                     content,
                     edited,
                     pinned,
+                    embeds,
                 } => fwd.send(Event::MessageUpdate {
                     channel,
                     id,
                     content,
                     edited,
                     pinned,
+                    embeds,
                 }),
+                GatewayEvent::GuildFolders(folders) => fwd.send(Event::GuildFolders(folders)),
                 GatewayEvent::PinsChanged { channel } => fwd.send(Event::PinsChanged(channel)),
                 GatewayEvent::MessageDelete { channel, id } => {
                     fwd.send(Event::MessageDelete { channel, id })
@@ -906,6 +915,8 @@ async fn handle(api: Api, cmd: Cmd, out: Out) {
                 content: Some(m.content),
                 edited: m.edited_timestamp,
                 pinned: m.pinned,
+                // Link previews arrive over the gateway; this response can predate them.
+                embeds: None,
             }),
             Err(e) => out.send(Event::Error(format!("Edit failed: {e}"))),
         },

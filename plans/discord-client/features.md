@@ -9,7 +9,7 @@ Status of the text-chat feature set. Each item ships as its own commit with test
 | 2 | Replies (referenced message preview, reply action) | done |
 | 3 | Reactions (show, toggle, live updates; custom emoji as images) | done |
 | 4 | Typing indicators (TYPING_START shown with expiry, our typing announced every 8 s) | done |
-| 5 | Embeds (provider/author, title link, markdown description, fields, footer, proxied image/thumbnail) | done |
+| 5 | Embeds (provider/author, title link, markdown description, fields, footer, proxied image/thumbnail) | done: link previews are applied from the live unfurl (`MESSAGE_UPDATE`); bare image/GIF/video/audio links draw without a card; video and audio play in place (GStreamer at runtime, else a browser link), GIF links loop while on screen |
 | 6 | Channel categories in the sidebar, collapsible, voice channels shown disabled | done |
 | 7 | Date separators and 7-minute message grouping | done |
 | 8 | Custom emoji images | done: static/animated inline tokens render cached CDN images with text fallback; reactions use the correct image format |
@@ -32,5 +32,6 @@ Status of the text-chat feature set. Each item ships as its own commit with test
 | 25 | Mock/headless verification and manual checklist (#13) | done: 107 tests passed, 2 live tests ignored; 35 prior scenes plus mute-all and quote scenes rendered; optional user-run checklist documented, no real Discord contact |
 | 26 | Auto-growing message composer (#17) | done (headless verified: expands for wrapped, multiline and pasted drafts up to 8 lines plus padding; scrolls past cap; caret, Shift+Enter, send and attachment controls covered) |
 | 27 | Markdown blockquotes (#18) | done (parser and headless render coverage: line-start `> ` / lone `>` markers, adjacent-line grouping, inline formatting and code spans; ordinary comparisons stay plain; indented/nested/`>>>` quote forms are not supported) |
+| 28 | Server folders | done (mock-verified): the account's folder layout from READY and settings updates orders the server rail; folders open and close (session only) |
 
 Offline verification is complete. The optional live-account checklist is documented for the user and was not run by the agent. DM search is limited to the currently open conversation; private archived-thread browsing, moderation, voice and video remain out of scope (voice needs voice gateway, UDP, Opus, E2EE).
