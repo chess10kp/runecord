@@ -21,6 +21,10 @@ pub struct Request {
     pub reason: Option<String>,
     /// Sent as `files[n]` beside `payload_json`.
     pub files: Vec<UploadFile>,
+    /// The files' body is plain form fields beside `file`, as stickers need.
+    pub form: bool,
+    /// Proof of who we are, for changes Discord asks it for.
+    pub mfa: Option<String>,
 }
 
 impl Request {
@@ -31,6 +35,8 @@ impl Request {
             body: None,
             reason: None,
             files: Vec::new(),
+            form: false,
+            mfa: None,
         }
     }
 
@@ -70,9 +76,10 @@ impl State {
     /// body is empty).
     pub fn call(
         &mut self,
-        request: Request,
+        mut request: Request,
         then: impl FnOnce(&mut State, Result<Value, String>, &mut Tx) + 'static,
     ) {
+        request.mfa = self.mfa_token();
         static NEXT: AtomicU64 = AtomicU64::new(1);
         let id = NEXT.fetch_add(1, Ordering::Relaxed);
         self.calls.0.insert(id, Box::new(then));

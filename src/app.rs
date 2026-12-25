@@ -9,6 +9,7 @@ mod dialog;
 mod guild;
 mod icons;
 mod media;
+mod mfa;
 mod menu;
 mod message_toolbar;
 pub mod notify;
@@ -135,11 +136,17 @@ pub struct IncomingNotification {
     pub is_dm: bool,
     pub is_mention: bool,
     pub expires_at: f64,
+    /// The account it's for, when that isn't the shown one: id and name.
+    pub account: Option<(String, String)>,
 }
 
 /// The second-factor step after a correct email and password.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Default, Clone, PartialEq)]
 pub struct MfaPrompt {
+    pub backup: bool,
+    pub use_backup: bool,
+    /// A security key's request.
+    pub webauthn: Option<String>,
     pub ticket: String,
     pub totp: bool,
     pub sms: bool,
@@ -341,10 +348,11 @@ pub struct State {
     servers: servers::Servers,
     thread_tools: threads::Threads,
     admin: admin::Admin,
-    account: account::Account,
+    account: account::AccountState,
     search: search::Search,
     reactions: reactions::Reactions,
     calls: rest::Calls,
+    mfa_confirm: mfa::Mfa,
     local: local::Local,
     local_store: local::Store,
     synced: settings_proto::Synced,
@@ -384,7 +392,7 @@ impl State {
             if code.is_empty() {
                 return;
             }
-            let kind = if m.use_sms { "sms" } else { "totp" }.to_owned();
+            let kind = if m.use_backup { "backup" } else if m.use_sms { "sms" } else { "totp" }.to_owned();
             let ticket = m.ticket.clone();
             self.logging_in = true;
             self.login_error = None;
@@ -1548,6 +1556,10 @@ impl State {
         } else {
             format!("New message in {place}")
         };
+        let title = match self.account_tag() {
+            Some(name) => format!("{title} ({name})"),
+            None => title,
+        };
         let body = format!("{}: {}", notification.author, notification.preview);
         let mut note =
             rune_notify::Notification::new(format!("runecord-{}", notification.message_id), title)
@@ -1555,6 +1567,9 @@ impl State {
                 .info("channel", notification.channel_id.clone());
         if let Some(guild) = &notification.guild_id {
             note = note.info("guild", guild.clone());
+        }
+        if let Some(me) = &self.me {
+            note = note.info("account", me.id.clone());
         }
         let _ = rune_notify::post(&note);
     }
@@ -2206,8 +2221,27 @@ impl State {
         }
     }
 
+    /// Visits are remembered for each account apart.
+    fn load_history(&mut self) {
+        let (Some(path), Some(me)) = (&self.history_path, &self.me) else { return };
+        let own = path.with_file_name(format!("recent-{}.json", me.id));
+        // The file of versions with one account belongs to the first that logs in.
+        let single = path.with_file_name("recent.json");
+        if !own.exists() && single.exists() {
+            let _ = std::fs::rename(&single, &own);
+        }
+        self.recents = history::load(&own);
+        self.history_path = Some(own);
+    }
+
     pub fn logout(&mut self) {
-        auth::clear();
+        let id = self.me.as_ref().map(|m| m.id.clone()).unwrap_or_default();
+        if self.persist_token {
+            auth::clear(&id);
+        }
+        let persist_token = self.persist_token;
+        let cache = self.cache.take();
+        let (others, spawn) = self.take_accounts();
         let worker = self.worker.take();
         let history_path = self.history_path.take();
         let notification_mode = crate::config::get().notification_mode;
@@ -2221,6 +2255,8 @@ impl State {
             system_notifications,
             profile_request,
             media_waker,
+            persist_token,
+            cache,
             ..State::default()
         };
         if let Some(path) = &self.history_path
@@ -2228,6 +2264,7 @@ impl State {
         {
             self.notice = Some(format!("Could not clear history: {e}"));
         }
+        self.fall_back(others, spawn);
     }
 
     pub fn current_channel(&self) -> Option<&Channel> {
@@ -2264,11 +2301,18 @@ impl State {
         match ev {
             Event::LoggedIn { user, token } => {
                 if self.persist_token
-                    && let Err(e) = auth::save(&token)
+                    && let Err(e) = auth::save(&user.id, &token)
                 {
                     self.notice = Some(format!("Could not save token: {e}"));
                 }
+                let first = self.me.as_ref().is_none_or(|m| m.id != user.id);
                 self.me = Some(user);
+                self.account.qr = None;
+                self.drop_duplicates();
+                self.save_accounts();
+                if first {
+                    self.load_history();
+                }
                 self.screen = Screen::Main;
                 self.logging_in = false;
                 self.token_input.clear();
@@ -2282,6 +2326,7 @@ impl State {
                 self.load_local();
             }
             Event::LoginFailed(msg) => {
+                self.login_refused(&msg);
                 self.logging_in = false;
                 self.login_error = Some(msg);
                 self.screen = Screen::Login;
@@ -2290,7 +2335,9 @@ impl State {
                 self.logout();
                 self.login_error = Some("Your session ended. Log in again.".into());
             }
-            Event::MfaRequired { ticket, totp, sms } => {
+            Event::Qr(step) => self.note_qr(step),
+            Event::SecurityKeySigned { ticket, result } => self.security_key_answered(ticket, result),
+            Event::MfaRequired { ticket, totp, sms, backup, webauthn } => {
                 self.logging_in = false;
                 self.login_error = None;
                 self.password.clear();
@@ -2301,6 +2348,9 @@ impl State {
                     sms,
                     use_sms: !totp && sms,
                     sms_sent: false,
+                    use_backup: !totp && !sms && backup,
+                    backup,
+                    webauthn,
                 });
             }
             Event::SmsSent => {
@@ -2855,6 +2905,7 @@ impl State {
                         is_dm,
                         is_mention,
                         expires_at: self.now + 5.0,
+                        account: None,
                     };
                     self.post_system_notification(&notification);
                     self.notification = Some(notification);
@@ -3047,6 +3098,7 @@ impl State {
             Event::VoiceStatus(status) => self.voice_status = Some(status),
             Event::Download { id, progress } => self.apply_download(id, progress),
             Event::Text { url, result } => self.apply_text(&url, result),
+            Event::MfaNeeded { id, request, mfa } => self.confirm_identity(id, request, &mfa, tx),
             Event::Called { id, result } => self.answer_call(id, result, tx),
             Event::Dispatch { kind, data } => {
                 self.apply_dispatch(&kind, &data, tx);
@@ -3254,6 +3306,9 @@ impl State {
 
     /// Asks the worker for every avatar, attachment, reaction and inline emoji image on screen.
     pub fn request_images(&mut self) {
+        if self.is_behind() {
+            return;
+        }
         let mut urls: Vec<String> = Vec::new();
         urls.extend(self.me.iter().filter_map(User::avatar_url));
         urls.extend(self.guilds.iter().filter_map(Guild::icon_url));
@@ -3798,9 +3853,15 @@ fn login_view(s: &State, dark: bool) -> El {
     let mut form = col().w_full().gap(sc(20.0));
     let (title, sub);
 
-    if let Some(m) = &s.mfa {
+    if let Some(qr) = &s.account.qr {
+        title = "Log in with your phone";
+        sub = "Scan this code with Discord's app.";
+        form = form.child(account::login::qr_view(qr, &p)).child(link_button("qr-back", "Back to login", &p, |s: &mut State| s.stop_qr()));
+    } else if let Some(m) = &s.mfa {
         title = "Two-factor authentication";
-        let (what, hint) = if m.use_sms {
+        let (what, hint) = if m.use_backup {
+            ("Backup code", "Enter one of the 8-character codes you saved.")
+        } else if m.use_sms {
             (
                 "SMS code",
                 if m.sms_sent {
@@ -3824,7 +3885,7 @@ fn login_view(s: &State, dark: bool) -> El {
                     text_input(&s.mfa_code, body_style())
                         .key("mfa-code")
                         .label(what)
-                        .placeholder("6-digit code", p.muted)
+                        .placeholder(if m.use_backup { "8-character code" } else { "6-digit code" }, p.muted)
                         .color(p.text)
                         .on_edit(|s: &mut State| &mut s.mfa_code)
                         .on_submit(move |s: &mut State, _: &mut Tx| submit(s)),
@@ -3880,6 +3941,34 @@ fn login_view(s: &State, dark: bool) -> El {
                     }
                 },
             ));
+        }
+        if m.backup && !m.use_backup {
+            links = links.child(link_button("use-backup", "Use a backup code", &p, |s: &mut State| {
+                if let Some(m) = &mut s.mfa {
+                    m.use_backup = true;
+                    s.mfa_code.clear();
+                }
+            }));
+        }
+        if m.use_backup && (m.totp || m.sms) {
+            links = links.child(link_button("no-backup", "Use a code from your phone", &p, |s: &mut State| {
+                if let Some(m) = &mut s.mfa {
+                    m.use_backup = false;
+                    s.mfa_code.clear();
+                }
+            }));
+        }
+        if m.webauthn.is_some() {
+            links = links.child(link_button("use-key", "Use a security key (type its PIN above if it has one)", &p, |s: &mut State| {
+                if let Some(m) = &s.mfa
+                    && let Some(challenge) = m.webauthn.clone()
+                {
+                    let (ticket, pin) = (m.ticket.clone(), s.mfa_code.text.trim().to_owned());
+                    s.mfa_code.clear();
+                    s.login_error = None;
+                    s.use_security_key(&challenge, &ticket, &pin);
+                }
+            }));
         }
         links = links.child(link_button(
             "mfa-back",
@@ -3965,7 +4054,11 @@ fn login_view(s: &State, dark: bool) -> El {
                 s.login_mode = next;
                 s.login_error = None;
             },
-        ));
+        ))
+        .child(link_button("qr-login", "Log in with a QR code", &p, |s: &mut State| s.start_qr()));
+        if s.has_other_accounts() {
+            form = form.child(link_button("account-back", "Back to your account", &p, |s: &mut State| s.back_to_account(&mut Tx::default())));
+        }
     }
     if let Some(e) = &s.login_error {
         form = form.child(
@@ -4081,6 +4174,8 @@ fn notification_banner(s: &State, p: &Pal) -> Option<El> {
     };
     let channel_id = n.channel_id.clone();
     let guild_id = n.guild_id.clone();
+    let to = n.account.as_ref().map_or(String::new(), |a| format!(" ({})", a.1));
+    let account = n.account.as_ref().map(|a| a.0.clone());
     Some(
         el().key("incoming-notification")
             .role("button")
@@ -4095,7 +4190,7 @@ fn notification_banner(s: &State, p: &Pal) -> Option<El> {
                     .w_full()
                     .gap(sc(2.0))
                     .child(
-                        text(format!("{kind} · {} in {place}", n.author))
+                        text(format!("{kind} · {} in {place}{to}", n.author))
                             .font(style(13.0, 700.0))
                             .color(if n.is_mention { p.blurple } else { p.text }),
                     )
@@ -4108,7 +4203,9 @@ fn notification_banner(s: &State, p: &Pal) -> Option<El> {
                     ),
             )
             .on_press(move |s: &mut State, tx: &mut Tx| {
-                s.open_notification(&channel_id, guild_id.as_deref(), tx)
+                if account.as_deref().is_none_or(|a| s.switch_to(a, tx)) {
+                    s.open_notification(&channel_id, guild_id.as_deref(), tx)
+                }
             }),
     )
 }
@@ -5694,7 +5791,7 @@ fn messages_view(s: &State, p: &Pal) -> El {
         let line = line.on_secondary_press(move |s: &mut State, at, _: &mut Tx| {
             s.open_menu(at, s.message_menu(&id))
         });
-        msgs = msgs.child(if s.selected_message.as_deref() == Some(m.id.as_str()) {
+        msgs = msgs.child(if s.selected_message.as_deref() == Some(m.id.as_str()) || s.is_selected(&m.id) {
             line.fill(p.selected)
         } else if s.mentions_me(m) && !s.is_flashing(&m.id) {
             line.fill(c("#f0b232").alpha(0.1)).child(
@@ -6800,7 +6897,7 @@ fn main_view(s: &State, dark: bool, layout: ResponsiveLayout) -> El {
         None if is_forum => main.child(forum_view(s, &p)),
         None => main.child(messages_view(s, &p)),
     };
-    let mut footer = col().w_full().px(sc(16.0)).gap(sc(8.0));
+    let mut footer = col().w_full().px(sc(16.0)).gap(sc(8.0)).children(admin::moderation::selection_bar(s, &p));
     if let Some(banner) = notification_banner(s, &p) {
         footer = footer.child(banner);
     }
@@ -7841,6 +7938,15 @@ fn settings_view(s: &State, dark: bool) -> El {
         )
         .children(notify::tray::settings_rows(&p))
         .child(setting_row(
+            "My account",
+            "Password, two-factor login, devices, connections and privacy.",
+            &p,
+            dialog::button("settings-account", "Open", dialog::Tone::Plain, &p, |s, _| {
+                s.screen = Screen::Main;
+                s.open_account()
+            }),
+        ))
+        .child(setting_row(
             &format!("Logged in as {me}"),
             "Removes the saved login from the OS keyring.",
             &p,
@@ -8167,6 +8273,9 @@ fn scene_login_mfa(s: &mut State) {
         sms: true,
         use_sms: false,
         sms_sent: false,
+        backup: true,
+        webauthn: Some("{}".into()),
+        ..Default::default()
     });
     s.mfa_code = TextEdit::new("123");
 }
@@ -8568,6 +8677,7 @@ fn scene_notifications(s: &mut State) {
         is_dm: false,
         is_mention: true,
         expires_at: 5.0,
+        account: None,
     });
 }
 
@@ -8899,6 +9009,13 @@ pub fn spec() -> AppSpec<State> {
             ("gif-search", scene_gif_search),
             ("menu", scene_menu),
             ("badges", notify::scene_badges),
+            ("login-qr", account::login::scene_qr),
+            ("account", account::settings::scene_account),
+            ("server-settings", admin::settings::scene_server_settings),
+            ("server-roles", admin::settings::scene_roles),
+            ("server-channels", admin::settings::scene_channels),
+            ("automod", admin::settings::scene_automod),
+            ("audit-log", admin::log::scene_audit),
             ("components", components::view::scene_components),
             ("components-v2", components::view::scene_layout),
             ("modal", components::modal::scene_modal),
@@ -8949,7 +9066,6 @@ pub fn spec() -> AppSpec<State> {
             if s.persist_token
                 && let Some(path) = history::path()
             {
-                s.recents = history::load(&path);
                 s.history_path = Some(path);
             }
             s.cache = Some(ImageCache::new(waker.clone()));
@@ -8969,16 +9085,9 @@ pub fn spec() -> AppSpec<State> {
                     });
                 }
             });
-            s.worker = Some(worker::start(
-                wake,
-                api.unwrap_or_else(|| crate::api::DEFAULT_BASE.into()),
-                gateway.unwrap_or_else(|| crate::gateway::DEFAULT_URL.into()),
-            ));
-            if s.persist_token
-                && let Some(token) = auth::load()
-            {
-                s.login(token);
-            }
+            let api = api.unwrap_or_else(|| crate::api::DEFAULT_BASE.into());
+            let gateway = gateway.unwrap_or_else(|| crate::gateway::DEFAULT_URL.into());
+            s.start_accounts(std::rc::Rc::new(move || worker::start(wake.clone(), api.clone(), gateway.clone())));
         }),
         poll: Some(|s: &mut State, now, tx: &mut Tx| s.tick(now, tx)),
         ..AppSpec::new("runecord", (1040.0, 680.0), State::default, view)

@@ -102,7 +102,7 @@ pub fn keeps_running() -> bool {
 impl super::super::State {
     pub(super) fn tray_tick(&mut self) {
         // Only the running app has a handle: tests and scenes never touch the desktop.
-        if APP.get().is_none() || self.notify.tray.failed {
+        if APP.get().is_none() || self.notify.tray.failed || self.is_behind() {
             return;
         }
         let wanted = crate::config::get().close_to_tray;
@@ -114,7 +114,7 @@ impl super::super::State {
         }
         let unread = self.dms_unread()
             || self.channels.values().flatten().any(|c| self.has_unread(c));
-        let state = if self.total_badge() > 0 { 2 } else { u8::from(unread) };
+        let state = if self.total_badge() + self.others_badge() > 0 { 2 } else { u8::from(unread) };
         let look = (state, self.notification_mode == NotificationMode::Off);
         if self.notify.tray.drawn == Some(look) {
             return;

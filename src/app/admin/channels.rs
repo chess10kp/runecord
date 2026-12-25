@@ -1,0 +1,296 @@
+//! Making, changing and ordering channels, and their permissions.
+
+use super::*;
+
+const TEXT: &str = "0";
+const CATEGORY: u8 = 4;
+
+impl State {
+    pub(super) fn channel_admin_items(&self, c: &Channel, items: &mut Vec<MenuItem>) {
+        if c.is_dm() || c.is_thread() {
+            return;
+        }
+        let Some(guild) = self.channel_guild(&c.id).map(str::to_owned) else { return };
+        if self.powers(&guild) == 0 {
+            return;
+        }
+        if self.can(&c.id, perm::CREATE_INSTANT_INVITE) && !c.is_category() {
+            let id = c.id.clone();
+            items.push(MenuItem::new("Create invite", move |s, tx| s.ask_invite(&id, tx)));
+        }
+        if self.can(&c.id, perm::MANAGE_CHANNELS) {
+            let (g, id) = (guild.clone(), c.id.clone());
+            items.push(MenuItem::new("Edit channel", move |s, tx| s.edit_channel(&g, &id, tx)));
+        }
+        if self.can(&c.id, perm::MANAGE_ROLES) {
+            let id = c.id.clone();
+            items.push(MenuItem::new("Permissions", move |s, tx| s.ask_overwrite(&id, tx)));
+        }
+        if self.can(&c.id, perm::MANAGE_CHANNELS) {
+            let parent = if c.is_category() { Some(c.id.clone()) } else { c.parent_id.clone() };
+            let g = guild.clone();
+            items.push(MenuItem::new("Create channel", move |s, tx| s.ask_new_channel(&g, parent.clone(), tx)));
+            let (id, name) = (c.id.clone(), c.title());
+            items.push(MenuItem::danger("Delete channel", move |s, tx| {
+                let id = id.clone();
+                let ask = format!("Delete {name}? Its messages can't be brought back.");
+                s.open_dialog(Dialog::confirm("Delete channel", ask, "Delete", move |s, _, _| {
+                    s.submit_call(Request::delete(format!("/channels/{id}")), |_, _, _| {});
+                }), tx);
+            }));
+        }
+    }
+
+    pub(super) fn ask_invite(&mut self, channel: &str, tx: &mut Tx) {
+        let fields = vec![
+            Field::choice("age", "Works for", [("1800", "30 minutes"), ("3600", "1 hour"), ("86400", "1 day"), ("604800", "7 days"), ("0", "Ever")], "604800"),
+            Field::choice("uses", "How many can use it", [("0", "No limit"), ("1", "1 person"), ("10", "10 people"), ("100", "100 people")], "0"),
+            Field::toggle("temporary", "Remove people again unless they get a role", false),
+        ];
+        let id = channel.to_owned();
+        self.open_dialog(Dialog::new("Create an invite", "Create and copy", fields, move |s, v, _| {
+            let number = |k: &str| v.text(k).parse::<u64>().unwrap_or(0);
+            let body = json!({"max_age": number("age"), "max_uses": number("uses"), "temporary": v.on("temporary")});
+            s.submit_call(Request::post(format!("/channels/{id}/invites"), body), |s, v, tx| {
+                tx.copy(format!("https://discord.gg/{}", str_of(&v, "code")));
+                s.toast("Invite copied");
+            });
+        }), tx);
+    }
+
+    fn categories(&self, guild: &str) -> Vec<(String, String)> {
+        let list = self.channels.get(guild).into_iter().flatten();
+        let named = list.filter(|c| c.is_category()).map(|c| (c.id.clone(), c.title()));
+        std::iter::once((String::new(), "None".to_owned())).chain(named).collect()
+    }
+
+    pub(super) fn ask_new_channel(&mut self, guild: &str, parent: Option<String>, tx: &mut Tx) {
+        let kinds = [(TEXT, "Text"), ("2", "Voice"), ("5", "Announcements"), ("15", "Forum"), ("13", "Stage"), ("4", "Category")];
+        let fields = vec![
+            Field::text("name", "Name", ""),
+            Field::choice("kind", "Type", kinds, TEXT),
+            Field::choice("parent", "Category", self.categories(guild), parent.as_deref().unwrap_or_default()),
+            Field::toggle("private", "Private: hidden from everyone but roles you allow", false),
+        ];
+        let g = guild.to_owned();
+        self.open_dialog(Dialog::new("Create channel", "Create", fields, move |s, v, _| {
+            let name = v.text("name").trim();
+            if name.is_empty() {
+                return s.dialog_error("Name the channel.");
+            }
+            let kind: u8 = v.text("kind").parse().unwrap_or(0);
+            let mut body = json!({"name": name, "type": kind});
+            if kind != CATEGORY && !v.text("parent").is_empty() {
+                body["parent_id"] = v.text("parent").into();
+            }
+            if v.on("private") {
+                // Hidden from @everyone, but not from ourselves.
+                let me = s.me.as_ref().map(|m| m.id.clone()).unwrap_or_default();
+                let view = perm::VIEW_CHANNEL.to_string();
+                body["permission_overwrites"] = json!([
+                    {"id": g, "type": 0, "deny": view, "allow": "0"}, {"id": me, "type": 1, "allow": view, "deny": "0"}]);
+            }
+            s.submit_call(Request::post(format!("/guilds/{g}/channels"), body), |s, _, _| s.toast("Channel created"));
+        }), tx);
+    }
+
+    fn edit_channel(&mut self, guild: &str, id: &str, tx: &mut Tx) {
+        let Some(c) = self.channel(id).cloned() else { return };
+        let mut fields = vec![Field::text("name", "Name", c.name.as_deref().unwrap_or_default())];
+        let texty = matches!(c.kind, 0 | 5 | 15 | 16);
+        if texty {
+            fields.push(Field::area("topic", "Topic", c.topic.as_deref().unwrap_or_default()));
+            let waits = [("0", "Off"), ("5", "5 seconds"), ("30", "30 seconds"), ("60", "1 minute"), ("300", "5 minutes"), ("3600", "1 hour"), ("21600", "6 hours")];
+            let now = c.rate_limit_per_user.to_string();
+            let odd = (!waits.iter().any(|w| w.0 == now)).then(|| (now.clone(), format!("{now} seconds")));
+            let waits = waits.iter().map(|w| (w.0.to_owned(), w.1.to_owned())).chain(odd);
+            fields.push(Field::choice("slow", "Slowmode", waits, &now));
+        }
+        if !c.is_category() {
+            fields.push(Field::choice("parent", "Category", self.categories(guild), c.parent_id.as_deref().unwrap_or_default()));
+            fields.push(Field::toggle("nsfw", "Age-restricted", c.nsfw));
+        }
+        if c.is_voice() {
+            fields.push(Field::text("limit", "Most people (0 for no limit)", &c.user_limit.to_string()));
+        }
+        let (id, category, voice) = (c.id.clone(), c.is_category(), c.is_voice());
+        self.open_dialog(Dialog::new(format!("Edit {}", c.title()), "Save", fields, move |s, v, _| {
+            let name = v.text("name").trim();
+            if name.is_empty() {
+                return s.dialog_error("Name the channel.");
+            }
+            let mut body = json!({"name": name});
+            if texty {
+                body["topic"] = v.text("topic").trim().into();
+                body["rate_limit_per_user"] = v.text("slow").parse::<u64>().unwrap_or(0).into();
+            }
+            if !category {
+                body["parent_id"] = json!(Some(v.text("parent")).filter(|p| !p.is_empty()));
+                body["nsfw"] = v.on("nsfw").into();
+            }
+            if voice {
+                match v.text("limit").trim().parse::<u64>() {
+                    Ok(n) if n <= 99 => body["user_limit"] = n.into(),
+                    _ => return s.dialog_error("The limit is a number from 0 to 99."),
+                }
+            }
+            s.submit_call(Request::patch(format!("/channels/{id}"), body), |s, _, _| s.toast("Channel saved"));
+        }), tx);
+    }
+
+    /// Moves a channel up or down among those beside it.
+    fn move_channel(&mut self, guild: &str, id: &str, down: bool) {
+        let all = self.channels.get(guild).map_or(&[][..], Vec::as_slice);
+        let Some(c) = all.iter().find(|c| c.id == id) else { return };
+        let mut beside: Vec<&Channel> = all
+            .iter()
+            .filter(|o| o.parent_id == c.parent_id && o.is_category() == c.is_category() && o.is_voice() == c.is_voice())
+            .collect();
+        beside.sort_by_key(|c| (c.position, c.id.parse::<u64>().unwrap_or(0)));
+        let at = beside.iter().position(|o| o.id == id).unwrap_or(0);
+        let to = if down { at + 1 } else { at.wrapping_sub(1) };
+        if to >= beside.len() {
+            return;
+        }
+        beside.swap(at, to);
+        let order: Vec<Value> = beside.iter().enumerate().map(|(i, c)| json!({"id": c.id, "position": i})).collect();
+        self.call_or_notice("Moving the channel", Request::patch(format!("/guilds/{guild}/channels"), json!(order)));
+    }
+
+    /// Picks whose permissions to change in a channel.
+    fn ask_overwrite(&mut self, channel: &str, tx: &mut Tx) {
+        let Some(c) = self.channel(channel) else { return };
+        let Some(guild) = self.channel_guild(channel).map(str::to_owned) else { return };
+        let set = |id: &str| c.permission_overwrites.iter().any(|o| o.id == id);
+        let mark = |name: String, id: &str| if set(id) { format!("{name} (changed here)") } else { name };
+        let mut roles: Vec<_> = self.guild_info.get(&guild).into_iter().flat_map(|i| &i.roles).collect();
+        roles.sort_by_key(|r| -r.position);
+        let mut who: Vec<(String, String)> = roles.iter().map(|r| (format!("0{}", r.id), mark(r.name.clone(), &r.id))).collect();
+        for o in c.permission_overwrites.iter().filter(|o| o.kind == 1) {
+            let name = self.known_user(&o.id).map_or_else(|| o.id.clone(), |u| u.display().to_owned());
+            who.push((format!("1{}", o.id), mark(name, &o.id)));
+        }
+        let fields = vec![
+            Field::choice("who", "Role or member", who, &format!("0{guild}")),
+            Field::text("member", "Or another member's username", ""),
+        ];
+        let channel = channel.to_owned();
+        self.open_dialog(Dialog::new("Channel permissions", "Next", fields, move |s, v, tx| {
+            let typed = v.text("member").trim().trim_start_matches('@').to_lowercase();
+            let who = if typed.is_empty() {
+                v.text("who").to_owned()
+            } else {
+                let listed = s.members.get(&guild).into_iter().flatten().filter_map(|i| match i {
+                    MemberItem::Member { user, .. } => Some(user),
+                    MemberItem::Group { .. } => None,
+                });
+                let found = s.search.members.get(&guild).into_iter().flat_map(|m| m.values());
+                match listed.chain(found).find(|u| u.username.to_lowercase() == typed) {
+                    Some(u) => format!("1{}", u.id),
+                    None => {
+                        s.look_up_members(&typed);
+                        return s.dialog_error("Looking for that member: try again in a moment.");
+                    }
+                }
+            };
+            s.edit_overwrite(&channel, who.starts_with('1'), &who[1..], tx);
+        }), tx);
+    }
+
+    fn edit_overwrite(&mut self, channel: &str, member: bool, id: &str, tx: &mut Tx) {
+        let old = self.channel(channel).and_then(|c| c.permission_overwrites.iter().find(|o| o.id == id)).cloned().unwrap_or_default();
+        let options = |on: bool| {
+            let pick = move |bits: u64| {
+                roles::PERMISSIONS.iter().filter(|p| p.2).map(|p| (p.0.to_string(), p.1.to_owned(), bits & p.0 != 0)).collect()
+            };
+            pick(if on { old.allow } else { old.deny })
+        };
+        let fields = vec![Field::checks("allow", "Always allow", options(true)), Field::checks("deny", "Always refuse", options(false))];
+        let shown: u64 = roles::PERMISSIONS.iter().filter(|p| p.2).map(|p| p.0).sum();
+        let path = format!("/channels/{channel}/permissions/{id}");
+        // Discord's own list of overwrites changes with the channel update that follows.
+        self.open_dialog(Dialog::new("Channel permissions", "Save", fields, move |s, v, _| {
+            let bits = |k: &str| v.many(k).iter().filter_map(|b| b.parse::<u64>().ok()).sum::<u64>();
+            let (allow, deny) = (bits("allow"), bits("deny"));
+            if allow & deny != 0 {
+                return s.dialog_error("A permission can't be both allowed and refused.");
+            }
+            // Permissions runecord doesn't list stay as they were.
+            let (allow, deny) = (allow | old.allow & !shown, deny | old.deny & !shown);
+            let request = if allow | deny == 0 {
+                Request::delete(path.clone())
+            } else {
+                Request::put(path.clone(), json!({"type": u8::from(member), "allow": allow.to_string(), "deny": deny.to_string()}))
+            };
+            s.submit_call(request, |s, _, _| s.toast("Permissions saved"));
+        }), tx);
+    }
+}
+
+/// Every channel with buttons to change and order it.
+pub(super) fn channels_view(s: &State, guild: &str, p: &Pal) -> El {
+    let g = guild.to_owned();
+    let mut out = col().w_full().gap(sc(6.0)).child(row().child(button("channel-new", "Create channel", Tone::Primary, p, move |s, tx| s.ask_new_channel(&g, None, tx))));
+    let all = s.channels.get(guild).map_or(&[][..], Vec::as_slice);
+    for c in sidebar_order(all, &HashSet::new()) {
+        let step = |key: &str, glyph: &str, label: &str, down: bool| {
+            let (g, id) = (guild.to_owned(), c.id.clone());
+            button(format!("{key}-{}", c.id), glyph, Tone::Plain, p, move |s, _| s.move_channel(&g, &id, down)).label(format!("{label} {}", c.title()))
+        };
+        let id = c.id.clone();
+        let more = button(format!("channel-edit-{}", c.id), "Change", Tone::Plain, p, move |s, tx| {
+            let at = tx.press_point().map_or(rune::PointerPress { x: 600.0, y: 300.0 }, |p| p.window());
+            let mut items = Vec::new();
+            if let Some(c) = s.channel(&id).cloned() {
+                s.channel_admin_items(&c, &mut items);
+            }
+            s.open_menu(at, items)
+        });
+        let kind = match c.kind {
+            CATEGORY => "Category",
+            2 => "Voice",
+            5 => "Announcements",
+            13 => "Stage",
+            15 | 16 => "Forum",
+            _ => "Text",
+        };
+        let actions = vec![step("up", "↑", "Move up", false), step("down", "↓", "Move down", true), more];
+        let item = line(format!("setting-channel-{}", c.id), &c.title(), kind, p, actions);
+        out = out.child(if c.parent_id.is_some() && !c.is_category() { el().w_full().pl(sc(20.0)).child(item) } else { item });
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::super::rest::testing as calls;
+    use super::super::testing::with_role;
+    use super::*;
+    use crate::model::Overwrite;
+
+    #[test]
+    fn moving_and_permissions_send_only_what_changed() {
+        let (mut s, mut rx) = calls::state();
+        let mut tx = Tx::default();
+        with_role(&mut s, perm::ADMINISTRATOR);
+        s.move_channel("100", "20", false);
+        assert!(calls::next_call(&mut rx).is_none(), "the first channel can't go up");
+        s.move_channel("100", "20", true);
+        let (_, r) = calls::next_call(&mut rx).unwrap();
+        let order = r.body.unwrap();
+        assert_eq!((r.path.as_str(), &order[1]["id"], &order[1]["position"]), ("/guilds/100/channels", &json!("20"), &json!(1)));
+        // An unlisted bit survives an edit.
+        let odd = 1 << 60;
+        for c in s.channels.get_mut("100").unwrap().iter_mut().filter(|c| c.id == "20") {
+            c.permission_overwrites = vec![Overwrite { id: "2".into(), allow: perm::VIEW_CHANNEL | odd, ..Default::default() }];
+        }
+        s.edit_overwrite("20", false, "2", &mut tx);
+        s.submit_dialog(&mut tx);
+        let (_, r) = calls::next_call(&mut rx).unwrap();
+        assert_eq!((r.method, r.body.unwrap()), ("PUT", json!({"type": 0, "allow": (perm::VIEW_CHANNEL | odd).to_string(), "deny": "0"})));
+        s.close_dialog();
+        s.edit_overwrite("20", false, "9", &mut tx);
+        s.submit_dialog(&mut tx);
+        assert_eq!(calls::next_call(&mut rx).unwrap().1.method, "DELETE", "no rules left");
+    }
+}

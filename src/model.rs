@@ -230,6 +230,9 @@ pub struct Channel {
     pub rate_limit_per_user: u32,
     #[serde(default, deserialize_with = "null_default")]
     pub nsfw: bool,
+    /// Most people in a voice channel; 0 for no limit.
+    #[serde(default, deserialize_with = "null_default")]
+    pub user_limit: u32,
     #[serde(default, deserialize_with = "null_default")]
     pub flags: u64,
     /// Forums: 0 by latest activity, 1 by creation.
@@ -708,10 +711,6 @@ pub struct Sticker {
 }
 
 impl Sticker {
-    pub fn is_lottie(&self) -> bool {
-        self.format_type == 3
-    }
-
     pub fn url(&self) -> String {
         let id = &self.id;
         match self.format_type {

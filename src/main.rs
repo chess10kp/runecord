@@ -11,7 +11,9 @@ mod guild;
 mod history;
 mod markdown;
 mod model;
+mod passkey;
 mod proto;
+mod qr;
 mod slash;
 #[cfg(test)]
 mod tests;
@@ -47,9 +49,12 @@ fn main() {
         rune_notify::on_click(move |click| {
             let Some(channel) = click.get("channel").map(str::to_owned) else { return };
             let guild = click.get("guild").map(str::to_owned);
+            let account = click.get("account").map(str::to_owned);
             handle.activate(click.activation_token().unwrap_or_default());
             handle.update(move |s: &mut app::State, tx: &mut rune::Tx| {
-                s.open_notification(&channel, guild.as_deref(), tx);
+                if account.as_deref().is_none_or(|a| s.switch_to(a, tx)) {
+                    s.open_notification(&channel, guild.as_deref(), tx);
+                }
             });
         });
     }

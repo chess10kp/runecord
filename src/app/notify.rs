@@ -116,7 +116,7 @@ impl State {
 
     pub(super) fn notify_tick(&mut self, tx: &mut Tx) -> bool {
         let changed = self.expire_mutes(tx);
-        let title = match self.total_badge() {
+        let title = match self.total_badge() + self.others_badge() {
             0 => "runecord".to_owned(),
             n => format!("({}) runecord", capped(n)),
         };

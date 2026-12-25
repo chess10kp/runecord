@@ -1205,7 +1205,7 @@ fn email_login_covers_plain_mfa_captcha_and_errors() {
     assert!(m.contains("captcha"), "{m}");
 
     login("mfa@x");
-    let Event::MfaRequired { ticket, totp, sms } =
+    let Event::MfaRequired { ticket, totp, sms, .. } =
         next(&|e| matches!(e, Event::MfaRequired { .. }))
     else {
         unreachable!()

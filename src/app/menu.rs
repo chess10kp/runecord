@@ -52,6 +52,7 @@ impl MenuItem {
         }
     }
 
+    #[cfg(test)]
     pub fn label(&self) -> &str {
         match self {
             Self::Action { label, .. } | Self::Sub { label, .. } => label,

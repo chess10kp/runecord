@@ -31,6 +31,29 @@ pub enum ApiError {
     UploadLimit(String),
     /// Discord asked for a captcha, which a native client can't solve.
     Captcha,
+    /// Discord wants a confirmation of who we are; its ticket and methods.
+    MfaNeeded(serde_json::Value),
+}
+
+/// A 401: Discord wants a confirmation for this one request, or the token is no good.
+fn refused(body: &str) -> ApiError {
+    let v: serde_json::Value = serde_json::from_str(body).unwrap_or_default();
+    if v["code"] == 60003 { ApiError::MfaNeeded(v["mfa"].clone()) } else { ApiError::Unauthorized }
+}
+
+/// The string fields of `body` and the file, as a form.
+fn fields_form(body: Option<&serde_json::Value>, files: &[UploadPart]) -> reqwest::multipart::Form {
+    let fields = body.and_then(|b| b.as_object()).into_iter().flatten();
+    let form = fields
+        .filter_map(|(k, v)| Some((k.clone(), v.as_str()?.to_owned())))
+        .fold(reqwest::multipart::Form::new(), |form, (k, v)| form.text(k, v));
+    files.iter().fold(form, |form, f| {
+        let part = reqwest::multipart::Part::bytes(f.bytes.clone()).file_name(f.filename.clone());
+        match part.mime_str(&f.content_type) {
+            Ok(part) => form.part("file", part),
+            Err(_) => form,
+        }
+    })
 }
 
 /// The error code of a message sent too soon in a slow channel.
@@ -60,6 +83,7 @@ impl std::fmt::Display for ApiError {
                 f,
                 "Discord wants a captcha. Log in elsewhere and paste a token instead"
             ),
+            Self::MfaNeeded(_) => write!(f, "Discord wants you to confirm who you are"),
         }
     }
 }
@@ -85,6 +109,9 @@ pub enum LoginStep {
         ticket: String,
         totp: bool,
         sms: bool,
+        backup: bool,
+        /// A security key's request, when the account has one.
+        webauthn: Option<String>,
     },
 }
 
@@ -180,7 +207,7 @@ impl Api {
                 .map_err(|e| ApiError::Net(e.to_string()))?;
             match status {
                 200..=299 => return Ok(body),
-                401 => return Err(ApiError::Unauthorized),
+                401 => return Err(refused(&body)),
                 // Slowmode is for the user to wait out, not a rate limit.
                 429 if attempt == 0 && !body.contains(SLOWMODE) => {
                     let wait = serde_json::from_str::<serde_json::Value>(&body)
@@ -259,6 +286,8 @@ impl Api {
                 ticket: v["ticket"].as_str().unwrap_or_default().to_owned(),
                 totp: v["totp"].as_bool().unwrap_or(false),
                 sms: v["sms"].as_bool().unwrap_or(false),
+                backup: v["backup"].as_bool().unwrap_or(false),
+                webauthn: v["webauthn"].as_str().map(str::to_owned),
             }),
             200..=299 => Self::token_from(&body).map(LoginStep::Token),
             _ if v.get("captcha_key").is_some() => Err(ApiError::Captcha),
@@ -281,6 +310,17 @@ impl Api {
             .await?;
         match status {
             200..=299 => Self::token_from(&body),
+            _ => Err(ApiError::Http(status, error_message(&body))),
+        }
+    }
+
+    /// Trades a code login's ticket for its sealed token.
+    pub async fn qr_login(&self, ticket: &str) -> Result<serde_json::Value, ApiError> {
+        let (status, body) = self.post_anon("/users/@me/remote-auth/login", &serde_json::json!({ "ticket": ticket })).await?;
+        let v: serde_json::Value = serde_json::from_str(&body).unwrap_or_default();
+        match status {
+            200..=299 => Ok(v),
+            _ if v.get("captcha_key").is_some() => Err(ApiError::Captcha),
             _ => Err(ApiError::Http(status, error_message(&body))),
         }
     }
@@ -885,31 +925,34 @@ impl Api {
     /// Any endpoint, for features without a method of their own. Returns `Null` for an empty body.
     pub async fn call(
         &self,
-        method: &'static str,
-        path: &str,
-        body: Option<&serde_json::Value>,
-        reason: Option<&str>,
+        request: &crate::app::Request,
         files: Vec<UploadPart>,
         limits: UploadLimits,
     ) -> Result<serde_json::Value, ApiError> {
+        let path = &request.path;
         let url = format!("{}{path}", self.base);
-        let text = if files.is_empty() {
-            let method = reqwest::Method::from_bytes(method.as_bytes())
-                .map_err(|e| ApiError::Net(e.to_string()))?;
+        let method = reqwest::Method::from_bytes(request.method.as_bytes())
+            .map_err(|e| ApiError::Net(e.to_string()))?;
+        let text = if files.is_empty() || request.form {
             self.send(|| {
-                let mut request = self.http.request(method.clone(), &url);
-                if let Some(body) = body {
-                    request = request.json(body);
+                let mut r = self.http.request(method.clone(), &url);
+                if request.form {
+                    r = r.multipart(fields_form(request.body.as_ref(), &files));
+                } else if let Some(body) = &request.body {
+                    r = r.json(body);
                 }
-                if let Some(reason) = reason {
-                    request = request.header("x-audit-log-reason", percent_encode(reason));
+                if let Some(reason) = &request.reason {
+                    r = r.header("x-audit-log-reason", percent_encode(reason));
                 }
-                request
+                if let Some(mfa) = &request.mfa {
+                    r = r.header("x-discord-mfa-authorization", mfa);
+                }
+                r
             })
             .await?
         } else {
             let empty = serde_json::json!({});
-            self.post_multipart(&url, body.unwrap_or(&empty), files, limits)
+            self.post_multipart(&url, request.body.as_ref().unwrap_or(&empty), files, limits)
                 .await?
         };
         if text.trim().is_empty() {

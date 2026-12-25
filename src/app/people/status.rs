@@ -269,6 +269,9 @@ impl State {
             items.push(MenuItem::new("Clear the custom status", |s, _| s.set_custom_status(None)));
         }
         items.push(MenuItem::Separator);
+        items.push(MenuItem::sub("Switch account", self.account_menu()));
+        items.push(MenuItem::new("My account", |s, _| s.open_account()));
+        items.push(MenuItem::Separator);
         if let Some(me) = self.me.clone() {
             items.extend(self.user_menu(&me));
         }

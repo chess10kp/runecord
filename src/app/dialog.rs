@@ -24,7 +24,7 @@ pub(super) fn button(
     let (fill, hover, color) = match tone {
         Tone::Plain => (p.hover, p.selected, p.text),
         Tone::Primary => (p.blurple, p.blurple_hover, Color::WHITE),
-        Tone::Danger => (p.danger, p.danger.alpha(0.8), Color::WHITE),
+        Tone::Danger => (c("#da373c"), c("#a12d2f"), Color::WHITE),
     };
     el().key(key.into())
         .role("button")
@@ -224,6 +224,13 @@ impl State {
             tx.focus(format!("dialog-{i}"), false);
         }
         self.dialog = Some(dialog);
+    }
+
+    /// Closes the dialog as the user asks, giving up what it was confirming.
+    pub fn dismiss_dialog(&mut self, tx: &mut Tx) {
+        if !self.drop_confirmation(tx) {
+            self.close_dialog();
+        }
     }
 
     pub fn close_dialog(&mut self) {
@@ -457,8 +464,8 @@ pub(super) fn dialog_view(d: &Dialog, p: &Pal, viewport_height: f32) -> El {
                 .justify_end()
                 .gap(sc(8.0))
                 .padding(sc(16.0))
-                .child(button("dialog-cancel", "Cancel", Tone::Plain, p, |s, _| {
-                    s.close_dialog()
+                .child(button("dialog-cancel", "Cancel", Tone::Plain, p, |s, tx| {
+                    s.dismiss_dialog(tx)
                 }))
                 .child(
                     button("dialog-submit", action, d.tone, p, |s, tx| s.submit_dialog(tx))
@@ -473,7 +480,7 @@ pub(super) fn dialog_view(d: &Dialog, p: &Pal, viewport_height: f32) -> El {
         .center()
         .modal_trap()
         .child(card)
-        .on_press(|s: &mut State| s.close_dialog())
+        .on_press(|s: &mut State, tx: &mut Tx| s.dismiss_dialog(tx))
 }
 
 pub(super) fn page_view(s: &State, page: &Page, p: &Pal) -> El {

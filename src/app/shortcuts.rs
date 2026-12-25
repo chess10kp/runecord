@@ -162,7 +162,7 @@ impl State {
                 return false;
             }
             if self.dialog.is_some() {
-                self.close_dialog();
+                self.dismiss_dialog(tx);
             } else {
                 self.close_page();
             }

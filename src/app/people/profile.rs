@@ -10,9 +10,17 @@ pub(in crate::app) fn parse_color(s: &str) -> Option<u32> {
 
 /// When an account, message or server was made, from its id.
 pub(in crate::app) fn created(id: &str) -> Option<String> {
+    Some(made(id)?.format("%B %-d, %Y").to_string())
+}
+
+/// [`created`] with the time of day.
+pub(in crate::app) fn created_at(id: &str) -> Option<String> {
+    Some(made(id)?.format("%B %-d, %Y %H:%M").to_string())
+}
+
+fn made(id: &str) -> Option<chrono::DateTime<chrono::Local>> {
     let ms = (id.parse::<u64>().ok()? >> 22) + 1_420_070_400_000;
-    let at = chrono::DateTime::from_timestamp_millis(ms as i64)?;
-    Some(at.with_timezone(&chrono::Local).format("%B %-d, %Y").to_string())
+    Some(chrono::DateTime::from_timestamp_millis(ms as i64)?.with_timezone(&chrono::Local))
 }
 
 impl State {

@@ -76,6 +76,14 @@ pub enum Download {
 }
 
 pub enum Cmd {
+    /// Log in by scanning a code with a phone; again for a new code.
+    QrLogin,
+    QrStop,
+    SecurityKey {
+        challenge: String,
+        ticket: String,
+        pin: String,
+    },
     Login(String),
     PasswordLogin {
         email: String,
@@ -276,6 +284,15 @@ pub enum Event {
         ticket: String,
         totp: bool,
         sms: bool,
+        backup: bool,
+        webauthn: Option<String>,
+    },
+    /// How a code login is going.
+    Qr(Result<crate::qr::Step, String>),
+    /// A security key's answer to a login or confirmation.
+    SecurityKeySigned {
+        ticket: String,
+        result: Result<String, String>,
     },
     SmsSent,
     /// The gateway said the stored token is no longer valid.
@@ -533,6 +550,12 @@ pub enum Event {
         url: String,
         result: Result<String, String>,
     },
+    /// Discord wants us to confirm who we are before taking this request.
+    MfaNeeded {
+        id: u64,
+        request: Request,
+        mfa: serde_json::Value,
+    },
     Called {
         id: u64,
         result: Result<serde_json::Value, String>,
@@ -608,6 +631,7 @@ pub fn start(wake: Waker, api_base: String, gateway_url: String) -> Handle {
                 });
                 let mut api: Option<Api> = None;
                 let mut gw: Option<tokio::sync::mpsc::UnboundedSender<GwCmd>> = None;
+                let mut qr: Option<tokio::task::JoinHandle<()>> = None;
                 while let Some(cmd) = cmd_rx.recv().await {
                     match cmd {
                         Cmd::Login(token) => {
@@ -629,8 +653,8 @@ pub fn start(wake: Waker, api_base: String, gateway_url: String) -> Handle {
                                     Ok(LoginStep::Token(t)) => {
                                         let _ = back.send(Cmd::Login(t));
                                     }
-                                    Ok(LoginStep::Mfa { ticket, totp, sms }) => {
-                                        out.send(Event::MfaRequired { ticket, totp, sms })
+                                    Ok(LoginStep::Mfa { ticket, totp, sms, backup, webauthn }) => {
+                                        out.send(Event::MfaRequired { ticket, totp, sms, backup, webauthn })
                                     }
                                     Err(e) => out.send(Event::LoginFailed(e.to_string())),
                                 }
@@ -646,6 +670,25 @@ pub fn start(wake: Waker, api_base: String, gateway_url: String) -> Handle {
                                     }
                                     Err(e) => out.send(Event::LoginFailed(e.to_string())),
                                 }
+                            });
+                        }
+                        Cmd::QrLogin => {
+                            if let Some(old) = qr.take() {
+                                old.abort();
+                            }
+                            let a = Api::new(api_base.clone(), "");
+                            qr = Some(tokio::spawn(qr_login(a, out.clone(), self_tx.clone())));
+                        }
+                        Cmd::QrStop => {
+                            if let Some(old) = qr.take() {
+                                old.abort();
+                            }
+                        }
+                        Cmd::SecurityKey { challenge, ticket, pin } => {
+                            let out = out.clone();
+                            tokio::task::spawn_blocking(move || {
+                                let result = crate::passkey::sign(&challenge, &pin);
+                                out.send(Event::SecurityKeySigned { ticket, result });
                             });
                         }
                         Cmd::SendSms { ticket } => {
@@ -718,6 +761,29 @@ fn send_failed(out: &Out, channel: &str, nonce: String, e: &ApiError) {
 
 fn report(out: &Out, e: ApiError) {
     out.send(Event::Error(e.to_string()));
+}
+
+async fn qr_login(api: Api, out: Out, back: UnboundedSender<Cmd>) {
+    use crate::qr::{self, Step};
+    let result = async {
+        let key = tokio::task::spawn_blocking(qr::Key::new).await.map_err(|e| e.to_string())??;
+        let ticket = std::sync::Mutex::new(String::new());
+        let url = std::env::var("RUNECORD_REMOTE_AUTH").unwrap_or_else(|_| qr::URL.into());
+        qr::run(&url, &key, |step| {
+            if let Step::Ticket(t) = &step {
+                t.clone_into(&mut ticket.lock().unwrap());
+            }
+            out.send(Event::Qr(Ok(step)));
+        })
+        .await?;
+        let ticket = ticket.into_inner().unwrap();
+        let answer = api.qr_login(&ticket).await.map_err(|e| e.to_string())?;
+        key.token(&answer)
+    };
+    match result.await {
+        Ok(token) => _ = back.send(Cmd::Login(token)),
+        Err(e) => out.send(Event::Qr(Err(e))),
+    }
 }
 
 /// Fetches the account's lists and opens a gateway connection for them.
@@ -1101,6 +1167,9 @@ async fn handle(api: Api, cmd: Cmd, out: Out) {
         | Cmd::StopBroadcast { .. }
         | Cmd::PasswordLogin { .. }
         | Cmd::Mfa { .. }
+        | Cmd::QrLogin
+        | Cmd::QrStop
+        | Cmd::SecurityKey { .. }
         | Cmd::SendSms { .. } => {}
         Cmd::FetchGuildEmojis { guild } => {
             let result = api.guild_emojis(&guild).await.map_err(|e| e.to_string());
@@ -1428,11 +1497,14 @@ async fn handle(api: Api, cmd: Cmd, out: Out) {
             }
         }
         Cmd::Call { id, request } => {
-            let Request { method, path, body, reason, files } = request;
+            let files = request.files.clone();
             let result = match read_upload_files(files, CALL_LIMITS.per_file_bytes, CALL_LIMITS.total_bytes).await {
-                Ok(parts) => api.call(method, &path, body.as_ref(), reason.as_deref(), parts, CALL_LIMITS).await,
+                Ok(parts) => api.call(&request, parts, CALL_LIMITS).await,
                 Err(e) => Err(e),
             };
+            if let Err(ApiError::MfaNeeded(mfa)) = result {
+                return out.send(Event::MfaNeeded { id, request, mfa });
+            }
             let result = result.map_err(|e| e.to_string());
             out.send(Event::Called { id, result });
         }

@@ -96,13 +96,6 @@ impl State {
         self.channel = id;
     }
 
-    pub(super) fn has_draft(&self, channel: &str) -> bool {
-        self.composing
-            .drafts
-            .get(channel)
-            .is_some_and(|d| !d.text.text.trim().is_empty() || !d.attachments.is_empty())
-    }
-
     pub(super) fn drop_draft(&mut self, channel: &str) {
         self.composing.drafts.remove(channel);
     }
