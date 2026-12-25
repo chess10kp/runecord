@@ -29,6 +29,10 @@ line_icon!(UNREAD = "M4 4h16a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V6a2 
 line_icon!(DELETE = "M3 6h18M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2M10 11v6M14 11v6");
 line_icon!(EMOJI = "M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20M8 14s1.5 2 4 2 4-2 4-2M9 9h.01M15 9h.01");
 line_icon!(STICKER = "M15.5 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V8.5zM14 3v4a2 2 0 0 0 2 2h4M8 13h.01M16 13h.01M10 16s.8 1 2 1 2-1 2-1");
+line_icon!(PEOPLE = "M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2M9 3a4 4 0 1 0 0 8 4 4 0 0 0 0-8M22 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75");
+line_icon!(SEARCH = "M11 3a8 8 0 1 0 0 16 8 8 0 0 0 0-16M21 21l-4.35-4.35");
+line_icon!(THREADS = "M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2zM8 8h8M8 12h5");
+line_icon!(MORE = "M12 12h.01M19 12h.01M5 12h.01");
 line_icon!(PLUS = "M5 12h14M12 5v14");
 
 /// A square button showing only an icon, named by its tooltip.
@@ -50,6 +54,6 @@ pub(super) fn icon_button(
         .radius(sc(4.0))
         .fill(if on { p.selected } else { Color::TRANSPARENT })
         .hover(p.hover)
-        .child(icon(glyph, sc(20.0)).color(p.muted))
+        .child(icon(glyph, sc(20.0)).color(if on { p.link } else { p.muted }))
         .on_press(press)
 }

@@ -31,6 +31,7 @@ fn main() {
     }
     let app = rune::App::new(app::spec())
         .on_key_capture(|s: &mut app::State, ev: &rune::KeyEvent, tx: &mut rune::Tx| s.on_key(ev, tx))
+        .on_window_pointer(|_| app::people::status::note_input())
         .keep_running()
         .on_close(|_: &mut app::State, tx: &mut rune::Tx| {
             if !app::notify::tray::keeps_running() {

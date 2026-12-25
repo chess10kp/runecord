@@ -98,7 +98,7 @@ impl State {
                 .iter()
                 .find(|u| u.id == id)
                 .or_else(|| self.known_user(id))
-                .map(|u| u.display().to_owned()),
+                .map(|u| self.name_here(u).to_owned()),
             '#' => self.channel(id).map(Channel::title),
             '&' => self.role(id).map(|r| r.name.clone()),
             'L' => {
@@ -138,6 +138,9 @@ impl State {
     /// Follows a link in a message: spoilers, mentions and Discord links act in the app, and
     /// others open in the browser.
     pub fn follow_link(&mut self, url: &str, tx: &mut Tx) {
+        if let Some(code) = servers::invites::parse_invite(url) {
+            return self.open_invite(code);
+        }
         if let Some(key) = url.strip_prefix("spoiler:").and_then(|k| k.parse().ok()) {
             self.reading.revealed.insert(key);
         } else if let Some(id) = url.strip_prefix("mention:@") {

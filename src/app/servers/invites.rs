@@ -1,0 +1,475 @@
+//! Joining, making and leaving servers, with their rules and onboarding.
+
+use super::*;
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(in crate::app) struct Invite {
+    code: String,
+    guild: Guild,
+    members: u64,
+    online: u64,
+}
+
+/// The code in an invite link.
+pub(in crate::app) fn parse_invite(url: &str) -> Option<&str> {
+    let rest = url.strip_prefix("https://").or_else(|| url.strip_prefix("http://")).unwrap_or(url);
+    let rest = rest.strip_prefix("www.").unwrap_or(rest);
+    let code = ["discord.gg/", "discord.com/invite/", "discordapp.com/invite/"]
+        .into_iter()
+        .find_map(|p| rest.strip_prefix(p))?;
+    let code = code.split(['?', '#', '/']).next()?;
+    let ok = |c: char| c.is_ascii_alphanumeric() || c == '-';
+    (!code.is_empty() && code.chars().all(ok)).then_some(code)
+}
+
+/// Invite codes in a message, without repeats.
+fn codes(content: &str) -> Vec<&str> {
+    let mut found = Vec::new();
+    if !content.contains("discord") {
+        return found;
+    }
+    for word in content.split(|c: char| c.is_whitespace() || "<>()[]\"'`".contains(c)) {
+        if let Some(code) = parse_invite(word.trim_end_matches(['.', ',', '!', '?', ':', ';']))
+            && !found.contains(&code)
+        {
+            found.push(code);
+        }
+    }
+    found
+}
+
+fn parse(v: &Value) -> Option<Invite> {
+    let g = &v["guild"];
+    Some(Invite {
+        code: v["code"].as_str()?.to_owned(),
+        guild: serde_json::from_value(json!({"id": g["id"], "name": g["name"], "icon": g["icon"]})).ok()?,
+        members: v["approximate_member_count"].as_u64().unwrap_or(0),
+        online: v["approximate_presence_count"].as_u64().unwrap_or(0),
+    })
+}
+
+impl State {
+    /// Looks up invites in the open channel's messages, once each.
+    pub(in crate::app) fn request_invites(&mut self) {
+        let new: Vec<String> = self
+            .current_messages()
+            .iter()
+            .flat_map(|m| codes(&m.content))
+            .filter(|c| !self.servers.invites.contains_key(*c))
+            .map(str::to_owned)
+            .collect();
+        for code in new {
+            self.look_up_invite(code);
+        }
+    }
+
+    fn look_up_invite(&mut self, code: String) {
+        self.servers.invites.insert(code.clone(), None);
+        let path = format!("/invites/{code}?with_counts=true&with_expiration=true");
+        self.call(Request::get(path), move |s, result, _| {
+            let result = result.and_then(|v| parse(&v).ok_or_else(|| "it isn't a server invite".into()));
+            s.servers.invites.insert(code, Some(result));
+        });
+    }
+
+    fn join(&mut self, code: &str, tx: &mut Tx) {
+        let known = match self.servers.invites.get(code) {
+            Some(Some(Ok(i))) if self.guilds.iter().any(|g| g.id == i.guild.id) => Some(i.guild.id.clone()),
+            _ => None,
+        };
+        if let Some(guild) = known {
+            return self.visit_guild(&guild, tx);
+        }
+        self.call(Request::post(format!("/invites/{code}"), json!({})), |s, result, tx| match result {
+            Ok(v) => s.await_guild(&v["guild"], tx),
+            Err(e) => s.notice = Some(format!("Could not join: {e}")),
+        });
+    }
+
+    /// Opens a server we just joined or made; its channels come from the gateway.
+    fn await_guild(&mut self, guild: &Value, tx: &mut Tx) {
+        self.close_dialog();
+        let Some(id) = guild["id"].as_str() else { return };
+        if self.channels.contains_key(id) {
+            self.visit_guild(id, tx);
+            self.start_onboarding(id, false);
+        } else {
+            self.servers.awaited = Some(id.to_owned());
+        }
+    }
+
+    pub(in crate::app) fn open_invite(&mut self, code: &str) {
+        let code = code.to_owned();
+        let path = format!("/invites/{code}?with_counts=true&with_expiration=true");
+        self.call(Request::get(path), move |s, result, tx| match result.map(|v| parse(&v)) {
+            Ok(Some(i)) => {
+                let words = format!("{} members, {} online", i.members, i.online);
+                let name = i.guild.name.clone();
+                s.servers.invites.insert(code.clone(), Some(Ok(i)));
+                s.open_dialog(Dialog::new(format!("Join {name}?"), "Join", vec![Field::note(words)], move |s, _, tx| {
+                    s.close_dialog();
+                    s.join(&code, tx)
+                }), tx);
+            }
+            Ok(None) => s.notice = Some("That invite isn't for a server.".into()),
+            Err(e) => s.notice = Some(format!("That invite doesn't work: {e}")),
+        });
+    }
+
+    pub(in crate::app) fn add_server_menu(&self) -> Vec<MenuItem> {
+        vec![
+            MenuItem::new("Join with an invite", |s, tx| {
+                let fields = vec![Field::text("link", "Invite link or code", "")];
+                s.open_dialog(Dialog::new("Join a server", "Continue", fields, |s, v, _| {
+                    let typed = v.text("link").trim().to_owned();
+                    let code = parse_invite(&typed).unwrap_or(&typed);
+                    if code.is_empty() || !code.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
+                        return s.dialog_error("Enter an invite like discord.gg/example.");
+                    }
+                    let code = code.to_owned();
+                    s.close_dialog();
+                    s.open_invite(&code);
+                }), tx);
+            }),
+            MenuItem::new("Create a server", |s, tx| {
+                let name = s.me.as_ref().map_or(String::new(), |m| format!("{}'s server", m.display()));
+                let fields = vec![Field::text("name", "Server name", &name)];
+                s.open_dialog(Dialog::new("Create a server", "Create", fields, |s, v, _| {
+                    let name = v.text("name").trim().to_owned();
+                    if !(2..=100).contains(&name.chars().count()) {
+                        return s.dialog_error("A server name has 2 to 100 characters.");
+                    }
+                    s.submit_call(Request::post("/guilds", json!({"name": name})), |s, v, tx| s.await_guild(&v, tx));
+                }), tx);
+            }),
+        ]
+    }
+
+    pub(super) fn membership_items(&self, guild: &str, items: &mut Vec<MenuItem>) {
+        if self.servers.pending.contains(guild) {
+            let g = guild.to_owned();
+            items.push(MenuItem::new("Accept the rules", move |s, _| s.open_rules(&g)));
+        }
+        let g = guild.to_owned();
+        items.push(MenuItem::new("Channels and roles for me", move |s, _| s.start_onboarding(&g, true)));
+        let owner = self.guild_info.get(guild).and_then(|i| i.owner_id.as_deref());
+        if owner.is_some_and(|o| self.is_me(o)) {
+            return;
+        }
+        let g = guild.to_owned();
+        let name = self.guilds.iter().find(|x| x.id == guild).map_or(String::new(), |x| x.name.clone());
+        items.push(MenuItem::danger("Leave server", move |s, tx| {
+            let g = g.clone();
+            let ask = format!("Leave {name}? You need a new invite to come back.");
+            s.open_dialog(Dialog::confirm("Leave server", ask, "Leave", move |s, _, _| {
+                // The gateway then says the server is gone.
+                s.submit_call(Request::delete(format!("/users/@me/guilds/{g}")).body(json!({"lurking": false})), |_, _, _| {});
+            }), tx);
+        }));
+    }
+
+    pub(super) fn pending_dispatch(&mut self, kind: &str, data: &Value) -> bool {
+        let me = self.me.as_ref().map(|m| m.id.clone()).unwrap_or_default();
+        let mut note = |guild: &Value, member: &Value| {
+            if let Some(g) = guild.as_str() {
+                match member["pending"].as_bool() {
+                    Some(true) => _ = self.servers.pending.insert(g.to_owned()),
+                    Some(false) => _ = self.servers.pending.remove(g),
+                    None => {}
+                }
+            }
+        };
+        let own = |m: &&Value| m["user"]["id"] == me.as_str() || m["user_id"] == me.as_str();
+        match kind {
+            "READY" => {
+                let guilds = data["guilds"].as_array().into_iter().flatten();
+                for (g, list) in guilds.zip(data["merged_members"].as_array().into_iter().flatten()) {
+                    if let Some(m) = list.as_array().into_iter().flatten().find(own) {
+                        note(&g["id"], m);
+                    }
+                }
+            }
+            "GUILD_CREATE" => {
+                if let Some(m) = data["members"].as_array().into_iter().flatten().find(own) {
+                    note(&data["id"], m);
+                }
+            }
+            "GUILD_MEMBER_UPDATE" if own(&data) => note(&data["guild_id"], data),
+            _ => return false,
+        }
+        true
+    }
+
+    /// The server whose rules we still have to accept, if it's open.
+    pub(in crate::app) fn rules_wanted(&self) -> Option<&str> {
+        self.guild.as_deref().filter(|g| self.servers.pending.contains(*g))
+    }
+
+    pub(in crate::app) fn open_rules(&mut self, guild: &str) {
+        let guild = guild.to_owned();
+        self.call(Request::get(format!("/guilds/{guild}/member-verification?with_guild=false")), move |s, result, tx| {
+            match result {
+                Ok(form) => s.show_rules(guild, form, tx),
+                Err(e) => s.notice = Some(format!("Could not load the server's rules: {e}")),
+            }
+        });
+    }
+
+    fn show_rules(&mut self, guild: String, form: Value, tx: &mut Tx) {
+        const KEYS: [&str; 10] = ["f0", "f1", "f2", "f3", "f4", "f5", "f6", "f7", "f8", "f9"];
+        let questions: Vec<Value> = form["form_fields"].as_array().cloned().unwrap_or_default();
+        let mut fields = Vec::new();
+        for (key, q) in KEYS.into_iter().zip(&questions) {
+            let label = q["label"].as_str().unwrap_or("Question").to_owned();
+            let strings = |v: &Value| -> Vec<String> {
+                v.as_array().into_iter().flatten().filter_map(|x| x.as_str().map(str::to_owned)).collect()
+            };
+            match q["field_type"].as_str().unwrap_or_default() {
+                "TERMS" => {
+                    let rules = strings(&q["values"]);
+                    fields.extend(rules.iter().enumerate().map(|(i, r)| Field::note(format!("{}. {r}", i + 1))));
+                    fields.push(Field::toggle(key, label, false));
+                }
+                "MULTIPLE_CHOICE" => {
+                    let choices = strings(&q["choices"]).into_iter().enumerate().map(|(i, c)| (i.to_string(), c));
+                    fields.push(Field::choice(key, label, choices, "0"));
+                }
+                "PARAGRAPH" => fields.push(Field::area(key, label, "")),
+                _ => fields.push(Field::text(key, label, "")),
+            }
+        }
+        let version = form["version"].clone();
+        self.open_dialog(Dialog::new("Server rules", "Submit", fields, move |s, v, _| {
+            let mut answered = questions.clone();
+            for (key, q) in KEYS.into_iter().zip(answered.iter_mut()) {
+                let response = match q["field_type"].as_str().unwrap_or_default() {
+                    "TERMS" => json!(v.on(key)),
+                    "MULTIPLE_CHOICE" => json!(v.text(key).parse::<u64>().unwrap_or(0)),
+                    _ => json!(v.text(key).trim()),
+                };
+                if q["required"] != false && (response == json!(false) || response == json!("")) {
+                    return s.dialog_error("Answer every required question to continue.");
+                }
+                q["response"] = response;
+            }
+            let body = json!({"version": version, "form_fields": answered});
+            let g = guild.clone();
+            s.submit_call(Request::put(format!("/guilds/{g}/requests/@me"), body), move |s, v, _| {
+                // Servers that review applications answer with one still waiting.
+                if v["application_status"] == "SUBMITTED" {
+                    s.toast("Sent: a moderator will review it");
+                } else {
+                    s.servers.pending.remove(&g);
+                    s.toast("You can talk here now");
+                }
+            });
+        }), tx);
+    }
+
+    /// Asks a server's onboarding questions; `asked` when chosen from its menu.
+    pub(super) fn start_onboarding(&mut self, guild: &str, asked: bool) {
+        let g = guild.to_owned();
+        self.call(Request::get(format!("/guilds/{g}/onboarding")), move |s, result, tx| {
+            let v = match result {
+                Ok(v) => v,
+                Err(e) if asked => return s.notice = Some(format!("Could not load the server's questions: {e}")),
+                Err(_) => Value::Null,
+            };
+            let prompts: Vec<Value> = v["prompts"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter(|p| asked || p["in_onboarding"] == true)
+                .cloned()
+                .collect();
+            if v["enabled"] == true && !prompts.is_empty() {
+                s.show_onboarding(g, prompts, &v["responses"], asked, tx);
+            } else if asked {
+                s.toast("This server has no questions to answer");
+            } else if s.servers.pending.contains(&g) {
+                s.open_rules(&g);
+            }
+        });
+    }
+
+    fn show_onboarding(&mut self, guild: String, prompts: Vec<Value>, chosen: &Value, again: bool, tx: &mut Tx) {
+        const KEYS: [&str; 12] = ["p0", "p1", "p2", "p3", "p4", "p5", "p6", "p7", "p8", "p9", "p10", "p11"];
+        let picked = |id: &Value| chosen.as_array().is_some_and(|l| l.contains(id));
+        let mut fields = Vec::new();
+        for (key, p) in KEYS.into_iter().zip(&prompts) {
+            let title = p["title"].as_str().unwrap_or_default().to_owned();
+            let options = p["options"].as_array().into_iter().flatten().filter_map(|o| {
+                let label = match o["description"].as_str().filter(|d| !d.is_empty()) {
+                    Some(d) => format!("{} — {d}", o["title"].as_str()?),
+                    None => o["title"].as_str()?.to_owned(),
+                };
+                Some((o["id"].as_str()?.to_owned(), label, picked(&o["id"])))
+            });
+            fields.push(Field::checks(key, title, options.collect::<Vec<_>>()));
+        }
+        let title = if again { "Channels and roles for me" } else { "Welcome" };
+        self.open_dialog(Dialog::new(title, "Save", fields, move |s, v, _| {
+            let mut answers = Vec::new();
+            for (key, p) in KEYS.into_iter().zip(&prompts) {
+                let picked: Vec<&String> = v.many(key).iter().filter(|x| !x.is_empty()).collect();
+                if p["required"] == true && picked.is_empty() {
+                    let title = p["title"].as_str().unwrap_or_default();
+                    return s.dialog_error(format!("Answer \"{title}\" to continue."));
+                }
+                if p["single_select"] == true && picked.len() > 1 {
+                    let title = p["title"].as_str().unwrap_or_default();
+                    return s.dialog_error(format!("Choose only one answer for \"{title}\"."));
+                }
+                answers.extend(picked.into_iter().cloned());
+            }
+            let now = chrono::Utc::now().timestamp_millis();
+            let seen: serde_json::Map<String, Value> =
+                prompts.iter().filter_map(|p| Some((p["id"].as_str()?.to_owned(), json!(now)))).collect();
+            let body = json!({
+                "onboarding_responses": answers,
+                "onboarding_prompts_seen": seen,
+                "onboarding_responses_seen": answers.iter().map(|a| (a.clone(), json!(now))).collect::<serde_json::Map<_, _>>(),
+            });
+            let path = format!("/guilds/{guild}/onboarding-responses");
+            let g = guild.clone();
+            s.submit_call(if again { Request::put(path, body) } else { Request::post(path, body) }, move |s, _, _| {
+                s.toast("Saved");
+                if s.servers.pending.contains(&g) {
+                    s.open_rules(&g);
+                }
+            });
+        }), tx);
+    }
+}
+
+/// Cards for the invites in a message.
+pub(in crate::app) fn cards(s: &State, m: &Message, p: &Pal) -> Vec<El> {
+    codes(&m.content)
+        .into_iter()
+        .filter_map(|code| Some((code, s.servers.invites.get(code)?)))
+        .map(|(code, state)| {
+            let line = |t: String, size: f32, weight: f32, color: Color| text(t).font(style(size, weight)).color(color);
+            let card = row()
+                .key(format!("invite-{}-{code}", m.id))
+                .max_w(sc(420.0))
+                .w_full()
+                .padding(sc(12.0))
+                .gap(sc(12.0))
+                .center_y()
+                .radius(sc(8.0))
+                .fill(p.side)
+                .border(1.0, p.edge);
+            match state {
+                None => card.child(line("Loading invite…".into(), 14.0, 400.0, p.muted)),
+                Some(Err(e)) => card.child(line(format!("This invite doesn't work: {e}"), 14.0, 400.0, p.muted).wrap().shrink()),
+                Some(Ok(i)) => {
+                    let joined = s.guilds.iter().any(|g| g.id == i.guild.id);
+                    let code = code.to_owned();
+                    card.child(avatar(&i.guild.name, &i.guild.id, 44.0, i.guild.icon_url().and_then(|u| s.images.get(&u)), p))
+                        .child(
+                            col()
+                                .grow(1.0)
+                                .shrink()
+                                .gap(sc(2.0))
+                                .child(line(i.guild.name.clone(), 15.0, 700.0, p.text))
+                                .child(line(format!("{} online · {} members", i.online, i.members), 12.0, 400.0, p.muted)),
+                        )
+                        .child(button(
+                            format!("join-{}-{code}", m.id),
+                            if joined { "Open" } else { "Join" },
+                            Tone::Primary,
+                            p,
+                            move |s, tx| s.join(&code, tx),
+                        ))
+                }
+            }
+        })
+        .collect()
+}
+
+impl State {
+    /// Icons of the invites on screen.
+    pub(in crate::app) fn invite_icons(&self) -> Vec<String> {
+        let found = self.servers.invites.values().flatten().filter_map(|r| r.as_ref().ok());
+        found.filter_map(|i| i.guild.icon_url()).collect()
+    }
+}
+
+pub(in crate::app) fn scene_invite(s: &mut State) {
+    scene_main(s);
+    s.replying = None;
+    let list = s.messages.get_mut("20").expect("scene channel");
+    list.truncate(3);
+    list[1].content = "Come over: https://discord.gg/shaders".into();
+    list[2].content = "This one is old: discord.gg/expired".into();
+    let guild = Guild { id: "777".into(), name: "Shader Garden".into(), icon: None };
+    let invite = Invite { code: "shaders".into(), guild, members: 1280, online: 214 };
+    s.servers.invites.insert("shaders".into(), Some(Ok(invite)));
+    s.servers.invites.insert("expired".into(), Some(Err("Unknown Invite".into())));
+}
+
+pub(in crate::app) fn scene_rules(s: &mut State) {
+    scene_main(s);
+    s.servers.pending.insert("100".into());
+    let form = json!({"version": "1", "form_fields": [
+        {"field_type": "TERMS", "label": "I've read and agree to the rules", "values": ["Be kind.", "No spam."], "required": true},
+        {"field_type": "TEXT_INPUT", "label": "How did you find us?", "required": true}]});
+    s.show_rules("100".into(), form, &mut Tx::default());
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::super::rest::testing;
+    use super::*;
+
+    #[test]
+    fn invite_links_are_found_in_text() {
+        assert_eq!(parse_invite("https://discord.gg/abc-1?event=2"), Some("abc-1"));
+        assert_eq!(parse_invite("discord.com/invite/xyz"), Some("xyz"));
+        assert_eq!(parse_invite("https://discord.com/channels/1/2"), None);
+        assert_eq!(parse_invite("https://evil.example/discord.gg/abc"), None);
+        assert_eq!(codes("join <https://discord.gg/a> or discord.gg/b, again discord.gg/a."), ["a", "b"]);
+    }
+
+    #[test]
+    fn joining_waits_for_the_server_then_asks_its_questions_and_rules() {
+        let (mut s, mut rx) = testing::state();
+        let mut tx = Tx::default();
+        s.messages.get_mut("20").unwrap()[0].content = "discord.gg/new".into();
+        s.request_invites();
+        s.request_invites();
+        let (id, r) = testing::next_call(&mut rx).unwrap();
+        assert!(r.path.starts_with("/invites/new?with_counts=true"));
+        assert!(testing::next_call(&mut rx).is_none(), "each invite is looked up once");
+        s.answer_call(id, Ok(json!({"code": "new", "guild": {"id": "900", "name": "New"}, "approximate_member_count": 5})), &mut tx);
+        s.join("new", &mut tx);
+        let (id, r) = testing::next_call(&mut rx).unwrap();
+        assert_eq!((r.method, r.path.as_str()), ("POST", "/invites/new"));
+        s.answer_call(id, Ok(json!({"guild": {"id": "900"}})), &mut tx);
+        let me = s.me.as_ref().unwrap().id.clone();
+        let data = json!({"id": "900", "name": "New", "channels": [{"id": "901", "type": 0, "name": "hi"}],
+            "members": [{"user": {"id": me}, "roles": [], "pending": true}]});
+        s.apply(Event::Dispatch { kind: "GUILD_CREATE".into(), data }, &mut tx);
+        assert_eq!(s.guild.as_deref(), Some("900"));
+        assert_eq!(s.rules_wanted(), Some("900"));
+        let find = |rx: &mut _, path: &str| loop {
+            let (id, r) = testing::next_call(rx).unwrap_or_else(|| panic!("no {path}"));
+            if r.path == path {
+                return (id, r);
+            }
+        };
+        let (id, _) = find(&mut rx, "/guilds/900/onboarding");
+        let prompts = json!({"enabled": true, "prompts": [{"id": "1", "title": "Who are you?", "required": true, "single_select": false,
+            "in_onboarding": true, "options": [{"id": "11", "title": "Artist"}]}]});
+        s.answer_call(id, Ok(prompts), &mut tx);
+        s.submit_dialog(&mut tx);
+        assert!(testing::next_call(&mut rx).is_none(), "a required question needs an answer");
+        s.close_dialog();
+        s.show_rules("900".into(), json!({"version": "v", "form_fields": [{"field_type": "TEXT_INPUT", "label": "Why?", "required": false}]}), &mut tx);
+        s.submit_dialog(&mut tx);
+        let (id, r) = find(&mut rx, "/guilds/900/requests/@me");
+        assert_eq!(r.body.unwrap()["version"], "v");
+        s.answer_call(id, Ok(json!({"application_status": "APPROVED"})), &mut tx);
+        assert_eq!(s.rules_wanted(), None);
+    }
+}

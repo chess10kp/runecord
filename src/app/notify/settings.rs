@@ -231,7 +231,8 @@ impl State {
 
     /// Whether a new message may alert, by the account's settings.
     pub(in crate::app) fn may_alert(&self, channel: &str, mention: bool, dm: bool) -> bool {
-        !self.is_muted(channel)
+        !self.do_not_disturb()
+            && !self.is_muted(channel)
             && match self.notify_level(channel) {
                 Level::All | Level::Inherit => true,
                 Level::Mentions => mention || dm,

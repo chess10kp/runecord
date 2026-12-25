@@ -45,6 +45,13 @@ impl MenuItem {
         }
     }
 
+    #[cfg(test)]
+    pub fn run(&self, s: &mut State, tx: &mut Tx) {
+        if let Self::Action { run, .. } = self {
+            run.clone()(s, tx);
+        }
+    }
+
     pub fn label(&self) -> &str {
         match self {
             Self::Action { label, .. } | Self::Sub { label, .. } => label,
@@ -130,16 +137,18 @@ impl State {
             let id = m.id.clone();
             MenuItem::new(label, move |s, tx| run(s, &id, tx))
         };
-        if !self.is_read_only_channel() {
+        if self.can_react() {
             items.push(item("Add reaction", |s, id, tx| s.toggle_emoji_picker(id, tx)));
+        }
+        if !self.is_read_only_channel() {
             items.push(item("Reply", |s, id, tx| s.start_reply(id, tx)));
             if self.is_mine(m) {
                 items.push(item("Edit message", |s, id, tx| s.start_edit(id, tx)));
             }
-            if pin_action_available(self, m) {
-                let label = if self.is_pinned(m) { "Unpin message" } else { "Pin message" };
-                items.push(item(label, |s, id, _| s.toggle_pin(id)));
-            }
+        }
+        if pin_action_available(self, m) {
+            let label = if self.is_pinned(m) { "Unpin message" } else { "Pin message" };
+            items.push(item(label, |s, id, _| s.toggle_pin(id)));
         }
         items.push(MenuItem::Separator);
         if !m.content.is_empty() {
@@ -157,7 +166,7 @@ impl State {
         items.push(MenuItem::Separator);
         self.feature_message_items(m, &mut items);
         items.push(MenuItem::Separator);
-        if !self.is_read_only_channel() && self.is_mine(m) {
+        if !self.is_closed_channel() && (self.is_mine(m) || self.can_moderate()) {
             let id = m.id.clone();
             items.push(MenuItem::danger("Delete message", move |s, tx| {
                 let id = id.clone();

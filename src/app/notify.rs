@@ -33,7 +33,11 @@ impl State {
     }
 
     pub(super) fn guild_badge(&self, guild: &str) -> u64 {
-        self.channels.get(guild).into_iter().flatten().map(|c| self.channel_badge(c)).sum()
+        let list = self.channels.get(guild).into_iter().flatten();
+        list.filter(|c| self.mention_counts.contains_key(&c.id) || self.threads.contains_key(&c.id))
+            .filter(|c| self.visible(c))
+            .map(|c| self.channel_badge(c))
+            .sum()
     }
 
     pub(super) fn dms_badge(&self) -> u64 {
@@ -150,7 +154,7 @@ fn capped(n: u64) -> String {
 }
 
 /// A red count; nothing for 0.
-pub(super) fn badge_view(n: u64, p: &Pal) -> Option<El> {
+pub(super) fn badge_view(n: u64) -> Option<El> {
     (n > 0).then(|| {
         el().h(sc(18.0))
             .min_w(sc(18.0))

@@ -42,6 +42,15 @@ pub struct ProfileDetails {
     /// Mutual guild identifiers included by the profile endpoint.
     #[serde(default)]
     pub mutual_guilds: Vec<String>,
+    #[serde(default)]
+    pub pronouns: String,
+    #[serde(default)]
+    pub badges: Vec<String>,
+    /// Service and account name.
+    #[serde(default)]
+    pub connections: Vec<(String, String)>,
+    #[serde(default)]
+    pub mutual_friends: Vec<User>,
 }
 
 impl User {
@@ -81,6 +90,9 @@ pub struct Relationship {
     pub kind: u8,
     #[serde(default)]
     pub user: Option<User>,
+    /// Our own name for a friend.
+    #[serde(default)]
+    pub nickname: Option<String>,
 }
 
 impl Relationship {
@@ -183,6 +195,9 @@ pub struct Channel {
     pub position: i32,
     #[serde(default)]
     pub recipients: Vec<User>,
+    /// A group DM's picture.
+    #[serde(default)]
+    pub icon: Option<String>,
     /// The category a guild channel sits under.
     #[serde(default)]
     pub parent_id: Option<String>,
@@ -215,6 +230,14 @@ pub struct Channel {
     pub rate_limit_per_user: u32,
     #[serde(default, deserialize_with = "null_default")]
     pub nsfw: bool,
+    #[serde(default, deserialize_with = "null_default")]
+    pub flags: u64,
+    /// Forums: 0 by latest activity, 1 by creation.
+    #[serde(default)]
+    pub default_sort_order: Option<u8>,
+    /// Forums: 1 list, 2 gallery.
+    #[serde(default, deserialize_with = "null_default")]
+    pub default_forum_layout: u8,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
@@ -325,7 +348,7 @@ impl Channel {
     }
 
     pub fn is_forum(&self) -> bool {
-        self.kind == 15
+        matches!(self.kind, 15 | 16)
     }
 
     /// Public, announcement and private thread channels.
@@ -335,7 +358,7 @@ impl Channel {
 
     /// Text-capable guild channels, DMs, threads and forums.
     pub fn is_textual(&self) -> bool {
-        matches!(self.kind, 0 | 1 | 3 | 5 | 10..=12 | 15)
+        matches!(self.kind, 0 | 1 | 3 | 5 | 10..=12 | 15 | 16)
     }
 
     pub fn is_dm(&self) -> bool {
@@ -346,6 +369,12 @@ impl Channel {
     /// list shows. Threads hang off their parent instead.
     pub fn is_listed(&self) -> bool {
         matches!(self.kind, 0 | 2 | 4 | 5 | 13 | 15)
+    }
+
+    /// CDN URL of a group DM's picture.
+    pub fn icon_url(&self) -> Option<String> {
+        let hash = self.icon.as_deref()?;
+        Some(format!("https://cdn.discordapp.com/channel-icons/{}/{hash}.png?size=64", self.id))
     }
 
     pub fn title(&self) -> String {
@@ -585,6 +614,11 @@ pub struct Message {
     pub referenced_message: Option<Box<Message>>,
     #[serde(default)]
     pub flags: u64,
+    /// Buttons, menus and layout as the bot sent them.
+    #[serde(default, deserialize_with = "null_default")]
+    pub components: Vec<serde_json::Value>,
+    #[serde(default)]
+    pub application_id: Option<String>,
     #[serde(default)]
     pub interaction_metadata: Option<Box<MessageInteraction>>,
     /// The older form of `interaction_metadata`, which some payloads carry instead.

@@ -886,6 +886,8 @@ fn full_session_login_history_send_live_and_resume() {
             forum: "30".into(),
             title: "New shader question".into(),
             content: "Why does this shader fail?".into(),
+            tags: vec!["7".into()],
+            files: Vec::new(),
         })
         .unwrap();
     let seen = recv_until(&h, |e| matches!(e, Event::ForumPostCreated { .. }));
@@ -1345,7 +1347,7 @@ fn friends_profile_and_dm_endpoints_are_mocked_and_report_errors() {
     );
     assert!(
         http.iter()
-            .any(|l| l.starts_with("GET /users/2/profile?guild_id=100 good-token")),
+            .any(|l| l.starts_with("GET /users/2/profile?with_mutual_guilds=true&with_mutual_friends=true&guild_id=100 good-token")),
         "profile request should include the selected guild context: {http:?}"
     );
     assert!(

@@ -179,11 +179,25 @@ impl State {
         }
     }
 
-    /// The application commands usable here, the server's (or conversation's) own first.
     fn app_commands(&self) -> Vec<&Arc<SlashCommand>> {
+        self.context_commands(slash::TYPED)
+    }
+
+    /// The application commands of a kind we may use here, the server's (or conversation's)
+    /// own first.
+    pub(super) fn context_commands(&self, kind: u8) -> Vec<&Arc<SlashCommand>> {
         let Some((sources, place)) = self.command_place() else {
             return Vec::new();
         };
+        let guild = self.command_guild();
+        let channel = self.channel.as_deref().unwrap_or_default();
+        let caller = guild.map(|guild| slash::Caller {
+            guild,
+            channel,
+            roles: self.guild_info.get(guild).map_or(&[], |i| i.my_roles.as_slice()),
+            permissions: self.permissions(channel),
+            adult_channel: self.current_channel().is_some_and(|c| c.nsfw),
+        });
         let mut seen = HashSet::new();
         sources
             .iter()
@@ -192,6 +206,7 @@ impl State {
                 _ => None,
             })
             .flatten()
+            .filter(|c| c.kind == kind && caller.as_ref().is_none_or(|by| c.allowed(by)))
             .filter(|c| c.usable_in(place) && seen.insert((c.id.as_str(), c.path.as_str())))
             .collect()
     }
@@ -571,6 +586,7 @@ impl State {
             .into_iter()
             .flat_map(|c| &c.recipients)
             .chain(members)
+            .chain(self.command_guild().and_then(|g| self.search.members.get(g)).into_iter().flat_map(|m| m.values()))
             .chain(self.current_messages().iter().map(|m| &m.author))
             .chain(friends)
             .chain(&self.me);
@@ -889,20 +905,17 @@ impl State {
         if !self.composer_available() {
             return;
         }
-        if let Some((sources, _)) = self.command_place() {
-            for source in sources {
-                if !self.slash.indexes.contains_key(&source) {
-                    self.cmd(Cmd::CommandIndex(source.clone()));
-                    self.slash.indexes.insert(source, Index::Loading);
-                }
-            }
-        }
+        self.load_commands();
         self.sync_gifs(tx);
         let Some((command, option, typed)) = self.caret_argument() else {
             self.slash.autocomplete = None;
             return;
         };
         let spec = &command.options[option];
+        if matches!(spec.kind, slash::USER | slash::MENTIONABLE) {
+            // Members who aren't loaded yet are found by name.
+            self.look_up_members(&typed.trim_start_matches('@').to_lowercase());
+        }
         if matches!(spec.kind, slash::ROLE | slash::MENTIONABLE)
             && let Some(guild) = self.command_guild().map(str::to_owned)
             && self.guild_info.get(&guild).is_none_or(|g| g.roles.is_empty())
@@ -994,6 +1007,28 @@ impl State {
         }
     }
 
+    /// Fetches the command lists used here, once each.
+    pub(super) fn load_commands(&mut self) {
+        for source in self.command_place().map_or(Vec::new(), |(sources, _)| sources) {
+            if !self.slash.indexes.contains_key(&source) {
+                self.cmd(Cmd::CommandIndex(source.clone()));
+                self.slash.indexes.insert(source, Index::Loading);
+            }
+        }
+    }
+
+    /// Whether a command list used here hasn't arrived.
+    pub(super) fn commands_unknown(&self) -> bool {
+        self.command_place().is_some_and(|(sources, _)| {
+            sources.iter().any(|s| matches!(self.slash.indexes.get(s), None | Some(Index::Loading)))
+        })
+    }
+
+    pub(super) fn next_interaction_nonce(&mut self) -> String {
+        self.slash.sequence += 1;
+        slash::nonce(chrono::Utc::now().timestamp_millis(), self.slash.sequence)
+    }
+
     /// Sends an interaction with `command` from `channel`, returning its nonce.
     fn send_interaction(
         &mut self,
@@ -1004,8 +1039,7 @@ impl State {
         channel: String,
         session: String,
     ) -> String {
-        self.slash.sequence += 1;
-        let nonce = slash::nonce(chrono::Utc::now().timestamp_millis(), self.slash.sequence);
+        let nonce = self.next_interaction_nonce();
         let mut payload = json!({
             "type": kind,
             "application_id": command.application_id,
@@ -1167,12 +1201,8 @@ impl State {
                 }
             }
             InteractionUpdate::Form { id, nonce } => {
-                if let Some(p) = self.take_pending(&id, &nonce) {
-                    self.notice = Some(format!(
-                        "/{} answered with a form, which runecord can't fill in yet.",
-                        p.path
-                    ));
-                }
+                // The form itself opens from its dispatch.
+                self.take_pending(&id, &nonce);
             }
             InteractionUpdate::Choices { nonce, choices } => {
                 if let Some(a) = &mut self.slash.autocomplete
@@ -1446,9 +1476,13 @@ mod tests {
     }
 
     fn interaction(sent: &mut UnboundedReceiver<Cmd>) -> (Value, Vec<UploadFile>) {
-        match sent.try_recv() {
-            Ok(Cmd::Interaction { payload, files, .. }) => (payload, files),
-            _ => panic!("no interaction was sent"),
+        loop {
+            match sent.try_recv() {
+                Ok(Cmd::Interaction { payload, files, .. }) => return (payload, files),
+                // A member lookup for what was typed.
+                Ok(Cmd::Gateway(_)) => {}
+                _ => panic!("no interaction was sent"),
+            }
         }
     }
 

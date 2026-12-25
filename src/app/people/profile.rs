@@ -1,0 +1,266 @@
+//! Editing our profile and per-server profiles, and notes on others.
+
+use super::*;
+
+/// 0xRRGGBB from `#rrggbb`; `None` when it isn't one.
+pub(in crate::app) fn parse_color(s: &str) -> Option<u32> {
+    let hex = s.trim().trim_start_matches('#');
+    (hex.len() == 6 && hex.bytes().all(|b| b.is_ascii_hexdigit())).then(|| u32::from_str_radix(hex, 16).ok()).flatten()
+}
+
+/// When an account, message or server was made, from its id.
+pub(in crate::app) fn created(id: &str) -> Option<String> {
+    let ms = (id.parse::<u64>().ok()? >> 22) + 1_420_070_400_000;
+    let at = chrono::DateTime::from_timestamp_millis(ms as i64)?;
+    Some(at.with_timezone(&chrono::Local).format("%B %-d, %Y").to_string())
+}
+
+impl State {
+    pub(super) fn own_profile_items(&self) -> Vec<MenuItem> {
+        let mut items = vec![
+            MenuItem::new("Edit profile", |s, _| s.edit_profile(None)),
+            MenuItem::new("Change avatar", |s, tx| {
+                s.pick_image("Choose an avatar", tx, |s, data, _| s.patch_me(json!({"avatar": data})))
+            }),
+        ];
+        let me = self.me.as_ref();
+        if me.is_some_and(|m| m.avatar.is_some()) {
+            items.push(MenuItem::new("Remove avatar", |s, _| s.patch_me(json!({"avatar": null}))));
+        }
+        if me.is_some_and(|m| m.premium_type > 0) {
+            items.push(MenuItem::new("Change banner", |s, tx| {
+                s.pick_image("Choose a banner", tx, |s, data, _| s.patch_me(json!({"banner": data})))
+            }));
+        }
+        items
+    }
+
+    pub(super) fn server_profile_items(&self, guild: &str, items: &mut Vec<MenuItem>) {
+        let g = guild.to_owned();
+        items.push(MenuItem::new("Edit server profile", move |s, _| s.edit_profile(Some(g.clone()))));
+        if self.me.as_ref().is_some_and(|m| m.premium_type == 2) {
+            let g = guild.to_owned();
+            items.push(MenuItem::new("Change server avatar", move |s, tx| {
+                let path = format!("/guilds/{g}/members/@me");
+                s.pick_image("Choose an avatar for this server", tx, move |s, data, _| {
+                    s.call_or_notice("Could not change the avatar", Request::patch(path, json!({"avatar": data})))
+                })
+            }));
+        }
+    }
+
+    /// Changes our account and takes in what came back.
+    fn patch_me(&mut self, change: Value) {
+        self.call(Request::patch("/users/@me", change), |s, result, _| match result {
+            Ok(v) => {
+                s.note_me(&v);
+                s.toast("Profile saved");
+            }
+            Err(e) => s.notice = Some(format!("Could not save your profile: {e}")),
+        });
+    }
+
+    pub(in crate::app) fn note_me(&mut self, v: &Value) {
+        if let (Some(me), Ok(new)) = (&mut self.me, serde_json::from_value::<User>(v.clone()))
+            && me.id == new.id
+        {
+            *me = User { premium_type: me.premium_type.max(new.premium_type), ..new };
+        }
+    }
+
+    /// Opens the editor once the current profile is known, so saving can't blank a field.
+    fn edit_profile(&mut self, guild: Option<String>) {
+        let Some(me) = self.me.clone() else { return };
+        let query = guild.as_ref().map(|g| format!("?guild_id={g}")).unwrap_or_default();
+        self.call(Request::get(format!("/users/{}/profile{query}", me.id)), move |s, result, tx| {
+            let v = match result {
+                Ok(v) => v,
+                Err(e) => return s.notice = Some(format!("Could not load your profile: {e}")),
+            };
+            match guild {
+                Some(g) => s.open_server_editor(g, &v, tx),
+                None => s.open_editor(&me, &v, tx),
+            }
+        });
+    }
+
+    fn open_editor(&mut self, me: &User, v: &Value, tx: &mut Tx) {
+        let p = &v["user_profile"];
+        let get = |k: &str| p[k].as_str().unwrap_or_default().to_owned();
+        let color = p["accent_color"].as_u64().map(|c| format!("#{c:06x}")).unwrap_or_default();
+        let old = (me.global_name.clone().unwrap_or_default(), get("pronouns"), get("bio"), color);
+        let fields = vec![
+            Field::text("name", "Display name", &old.0),
+            Field::text("pronouns", "Pronouns", &old.1),
+            Field::area("bio", "About me", &old.2),
+            Field::text("color", "Banner colour, like #5865f2", &old.3),
+        ];
+        self.open_dialog(Dialog::new("Edit profile", "Save", fields, move |s, v, _| {
+            let color = v.text("color").trim();
+            let parsed = parse_color(color);
+            if !color.is_empty() && parsed.is_none() {
+                return s.dialog_error("Write the colour as # and six hex digits.");
+            }
+            if v.text("bio").chars().count() > 190 {
+                return s.dialog_error("About me has at most 190 characters.");
+            }
+            let profile = json!({"pronouns": v.text("pronouns").trim(), "bio": v.text("bio"), "accent_color": parsed});
+            let name = v.text("name").trim().to_owned();
+            let renamed = name != old.0;
+            // The display name belongs to the account, the rest to its profile.
+            s.submit_call(Request::patch("/users/@me/profile", profile), move |s, _, _| {
+                if renamed {
+                    s.patch_me(json!({"global_name": Some(name).filter(|n| !n.is_empty())}));
+                } else {
+                    s.toast("Profile saved");
+                }
+            });
+        }), tx);
+    }
+
+    fn open_server_editor(&mut self, guild: String, v: &Value, tx: &mut Tx) {
+        let p = &v["guild_member_profile"];
+        let nick = v["guild_member"]["nick"].as_str().unwrap_or_default().to_owned();
+        let nitro = self.me.as_ref().is_some_and(|m| m.premium_type == 2);
+        let mut fields = vec![
+            Field::text("nick", "Server nickname", &nick),
+            Field::text("pronouns", "Server pronouns", p["pronouns"].as_str().unwrap_or_default()),
+        ];
+        if nitro {
+            fields.push(Field::area("bio", "About me in this server", p["bio"].as_str().unwrap_or_default()));
+        }
+        let name = self.guilds.iter().find(|g| g.id == guild).map_or("this server".into(), |g| g.name.clone());
+        self.open_dialog(Dialog::new(format!("Your profile in {name}"), "Save", fields, move |s, v, _| {
+            let mut profile = json!({"pronouns": v.text("pronouns").trim()});
+            if nitro {
+                profile["bio"] = v.text("bio").into();
+            }
+            let new = v.text("nick").trim().to_owned();
+            let (g, renamed) = (guild.clone(), new != nick);
+            s.submit_call(Request::patch(format!("/guilds/{g}/profile/@me"), profile), move |s, _, _| {
+                if !renamed {
+                    return s.toast("Profile saved");
+                }
+                let nick = Some(new).filter(|n| !n.is_empty());
+                let request = Request::patch(format!("/guilds/{g}/members/@me"), json!({"nick": nick}));
+                s.call(request, move |s, result, _| match result {
+                    Ok(_) => {
+                        if let Some(me) = s.me.as_ref().map(|m| m.id.clone()) {
+                            s.member_mut(&g, &me).nick = nick;
+                        }
+                        s.toast("Profile saved");
+                    }
+                    Err(e) => s.notice = Some(format!("Could not change your nickname: {e}")),
+                });
+            });
+        }), tx);
+    }
+
+    /// Our private note about someone, fetched when their profile opens.
+    pub(in crate::app) fn load_note(&mut self, user: &str) {
+        if self.is_me(user) || self.people.notes.contains_key(user) {
+            return;
+        }
+        let id = user.to_owned();
+        self.call(Request::get(format!("/users/@me/notes/{id}")), move |s, result, _| {
+            // Without a note Discord answers 404.
+            let note = result.ok().and_then(|v| v["note"].as_str().map(str::to_owned));
+            s.people.notes.insert(id, note.unwrap_or_default());
+        });
+    }
+
+    pub(in crate::app) fn note_on(&self, user: &str) -> Option<&str> {
+        self.people.notes.get(user).map(String::as_str)
+    }
+
+    pub(in crate::app) fn edit_note(&mut self, user: &User, tx: &mut Tx) {
+        let id = user.id.clone();
+        let fields = vec![Field::area("note", "Only you can see this", self.note_on(&id).unwrap_or_default())];
+        self.open_dialog(Dialog::new(format!("Note about {}", user.display()), "Save", fields, move |s, v, _| {
+            let note = v.text("note").trim().to_owned();
+            let id = id.clone();
+            s.submit_call(Request::put(format!("/users/@me/notes/{id}"), json!({"note": note})), move |s, _, _| {
+                s.people.notes.insert(id, note);
+            });
+        }), tx);
+    }
+}
+
+/// The parts of a profile that come from Discord's profile endpoint.
+pub(in crate::app) fn details_view(s: &State, user: &User, p: &Pal) -> Vec<El> {
+    let line = |t: String| text(t).font(style(13.0, 400.0)).color(p.muted).w_full().wrap();
+    let head = |t: &str| text(t.to_uppercase()).font(style(11.0, 700.0)).color(p.muted);
+    let mut out: Vec<El> = Vec::new();
+    if let Some(presence) = s.presence(&user.id) {
+        out.extend(presence.lines.iter().map(|l| text(l.clone()).font(style(14.0, 500.0)).color(p.body).w_full().wrap()));
+    }
+    let Some(d) = user.profile.as_deref() else { return out };
+    if !d.badges.is_empty() {
+        out.push(head("Badges"));
+        out.push(line(d.badges.join(", ")));
+    }
+    if !d.connections.is_empty() {
+        out.push(head("Connections"));
+        out.extend(d.connections.iter().map(|(kind, name)| line(format!("{kind}: {name}"))));
+    }
+    if !d.mutual_friends.is_empty() {
+        out.push(head("Mutual friends"));
+        out.push(row().w_full().wrap().gap(sc(4.0)).children(d.mutual_friends.iter().map(|u| {
+            let friend = u.clone();
+            crate::app::dialog::button(format!("mutual-{}", u.id), u.display(), crate::app::dialog::Tone::Plain, p, move |s, _| s.show_profile(friend.clone()))
+        })));
+    }
+    out
+}
+
+pub(in crate::app) fn note_view(s: &State, user: &User, p: &Pal) -> Option<El> {
+    let note = s.note_on(&user.id)?;
+    let target = user.clone();
+    let words = if note.is_empty() { "Add a note".to_owned() } else { format!("Note: {note}") };
+    Some(
+        el().key("profile-note")
+            .role("button")
+            .label(words.clone())
+            .focusable(true)
+            .w_full()
+            .padding(sc(8.0))
+            .radius(sc(4.0))
+            .fill(p.panel)
+            .hover(p.hover)
+            .child(text(words).font(style(13.0, 400.0)).color(p.muted).w_full().wrap())
+            .on_press(move |s: &mut State, tx: &mut Tx| s.edit_note(&target, tx)),
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::super::rest::testing;
+    use super::*;
+
+    #[test]
+    fn saving_a_profile_sends_the_name_apart_and_updates_me() {
+        let (mut s, mut rx) = testing::state();
+        let mut tx = Tx::default();
+        let me = s.me.clone().unwrap();
+        s.edit_profile(None);
+        let (id, r) = testing::next_call(&mut rx).unwrap();
+        assert_eq!(r.path, format!("/users/{}/profile", me.id));
+        s.answer_call(id, Ok(json!({"user_profile": {"bio": "hello", "pronouns": "", "accent_color": 255}})), &mut tx);
+        s.submit_dialog(&mut tx);
+        let (id, r) = testing::next_call(&mut rx).unwrap();
+        assert_eq!((r.path.as_str(), r.body.unwrap()), ("/users/@me/profile", json!({"pronouns": "", "bio": "hello", "accent_color": 255})));
+        s.answer_call(id, Ok(json!({})), &mut tx);
+        assert!(testing::next_call(&mut rx).is_none(), "the name didn't change");
+        s.patch_me(json!({"global_name": "New"}));
+        let (id, _) = testing::next_call(&mut rx).unwrap();
+        s.answer_call(id, Ok(json!({"id": me.id, "username": "ann", "global_name": "New"})), &mut tx);
+        assert_eq!(s.me.as_ref().unwrap().display(), "New");
+    }
+
+    #[test]
+    fn colours_need_six_digits() {
+        assert_eq!(parse_color("#5865F2"), Some(0x5865f2));
+        assert_eq!(parse_color("#fff"), None);
+        assert_eq!(parse_color("#+12345"), None);
+    }
+}

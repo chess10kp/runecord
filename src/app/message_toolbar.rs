@@ -41,12 +41,14 @@ pub(super) fn view(s: &State, m: &Message, p: &Pal) -> Option<El> {
         .radius(sc(6.0))
         .fill(p.side)
         .border(1.0, p.edge);
-    if writable {
+    if s.can_react() {
         let id = m.id.clone();
         bar = bar.child(
             icon_button(format!("reaction-picker-{id}"), "Add reaction", &REACT, p)
                 .on_press(move |s: &mut State, tx: &mut Tx| s.toggle_emoji_picker(&id, tx)),
         );
+    }
+    if writable {
         let id = m.id.clone();
         bar = bar.child(
             icon_button(format!("reply-{id}"), "Reply", &REPLY, p)
@@ -59,19 +61,19 @@ pub(super) fn view(s: &State, m: &Message, p: &Pal) -> Option<El> {
                     .on_press(move |s: &mut State, tx: &mut Tx| s.start_edit(&id, tx)),
             );
         }
-        if pin_action_available(s, m) {
-            let pinned = s.is_pinned(m);
-            let (label, glyph) = if pinned {
-                ("Unpin message", &UNPIN)
-            } else {
-                ("Pin message", &PIN)
-            };
-            let (channel, id) = (m.channel_id.clone(), m.id.clone());
-            bar = bar.child(
-                icon_button(format!("pin-{id}"), label, glyph, p)
-                    .on_press(move |s: &mut State| s.set_message_pin(&channel, &id, !pinned)),
-            );
-        }
+    }
+    if pin_action_available(s, m) {
+        let pinned = s.is_pinned(m);
+        let (label, glyph) = if pinned {
+            ("Unpin message", &UNPIN)
+        } else {
+            ("Pin message", &PIN)
+        };
+        let (channel, id) = (m.channel_id.clone(), m.id.clone());
+        bar = bar.child(
+            icon_button(format!("pin-{id}"), label, glyph, p)
+                .on_press(move |s: &mut State| s.set_message_pin(&channel, &id, !pinned)),
+        );
     }
     if !m.content.is_empty() {
         let id = m.id.clone();
@@ -93,7 +95,7 @@ pub(super) fn view(s: &State, m: &Message, p: &Pal) -> Option<El> {
         icon_button(format!("unread-{id}"), "Mark unread", &UNREAD, p)
             .on_press(move |s: &mut State| s.mark_unread_from(&id)),
     );
-    if writable && mine {
+    if !s.is_closed_channel() && (mine || s.can_moderate()) {
         let id = m.id.clone();
         let key = format!("del-{id}");
         let delete = if armed {

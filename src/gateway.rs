@@ -644,7 +644,8 @@ fn identify(token: &str, first_connect: bool) -> Value {
             "token": token,
             "capabilities": crate::client::CAPABILITIES,
             "properties": crate::client::gateway_properties(first_connect),
-            "presence": { "activities": [], "status": "online", "since": 0, "afk": false },
+            // Our real status follows READY; naming one here would show an invisible account.
+            "presence": { "activities": [], "status": "unknown", "since": 0, "afk": false },
             "compress": false,
             "client_state": { "guild_versions": {} },
         }

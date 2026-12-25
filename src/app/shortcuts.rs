@@ -137,6 +137,7 @@ fn toggle_marker(edit: &mut TextEdit, marker: &str) -> bool {
 impl State {
     /// Window-wide keys, heard before the focused element. Returns true when the key is consumed.
     pub fn on_key(&mut self, ev: &KeyEvent, tx: &mut Tx) -> bool {
+        people::status::note_input();
         // Zoom: Ctrl+= / Ctrl++ in, Ctrl+- out, Ctrl+0 resets. Saved to the config file.
         if let Some(factor) = zoom_factor(ev) {
             let res = crate::config::update(|c| {
@@ -608,14 +609,14 @@ impl State {
     }
 
     /// `guild`'s openable channels in sidebar order, hiding those in `collapsed` categories.
-    fn navigable<'a>(&'a self, guild: &str, collapsed: &HashSet<String>) -> Vec<&'a Channel> {
+    pub(super) fn navigable<'a>(&'a self, guild: &str, collapsed: &HashSet<String>) -> Vec<&'a Channel> {
         if guild == DMS {
             self.dms.iter().collect()
         } else {
             let chans = self.channels.get(guild).map_or(&[][..], Vec::as_slice);
             sidebar_order(chans, collapsed)
                 .into_iter()
-                .filter(|c| c.is_textual())
+                .filter(|c| c.is_textual() && self.visible(c))
                 .collect()
         }
     }

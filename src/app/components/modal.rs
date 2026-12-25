@@ -1,0 +1,187 @@
+//! Forms apps answer with.
+
+use super::*;
+
+/// Dialog keys for a form's inputs; a form has at most five.
+const KEYS: [&str; 8] = ["m0", "m1", "m2", "m3", "m4", "m5", "m6", "m7"];
+
+/// An input of the form: how it's wrapped, and itself.
+#[derive(Clone)]
+struct Input {
+    wrapper: u64,
+    component: Value,
+}
+
+fn inputs(components: &Value) -> Vec<(Option<String>, Input)> {
+    let mut out = Vec::new();
+    for c in components.as_array().into_iter().flatten() {
+        match c["type"].as_u64() {
+            Some(kind::ROW) => {
+                for inner in c["components"].as_array().into_iter().flatten() {
+                    let label = inner["label"].as_str().map(str::to_owned);
+                    out.push((label, Input { wrapper: kind::ROW, component: inner.clone() }));
+                }
+            }
+            Some(kind::LABEL) => {
+                let mut label = c["label"].as_str().unwrap_or_default().to_owned();
+                if let Some(d) = c["description"].as_str().filter(|d| !d.is_empty()) {
+                    label = format!("{label} — {d}");
+                }
+                out.push((Some(label), Input { wrapper: kind::LABEL, component: c["component"].clone() }));
+            }
+            Some(kind::TEXT) => {
+                let words = c["content"].as_str().map(str::to_owned);
+                out.push((words, Input { wrapper: 0, component: Value::Null }));
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
+fn required(c: &Value) -> bool {
+    c["required"] != false
+}
+
+impl State {
+    fn modal_field(&self, key: &'static str, label: String, c: &Value) -> Field {
+        let label = if required(c) || c["type"] == kind::CHECKBOX { label } else { format!("{label} (optional)") };
+        let value = c["value"].as_str().unwrap_or_default();
+        match c["type"].as_u64().unwrap_or(0) {
+            kind::TEXT_INPUT if c["style"] == 2 => Field::area(key, label, value),
+            kind::TEXT_INPUT => Field::text(key, label, value),
+            kind::CHECKBOX => Field::toggle(key, label, c["default"] == true),
+            kind::STRING_SELECT | kind::RADIO | kind::CHECKBOXES => {
+                let on = |v: &str| {
+                    let options = c["options"].as_array().into_iter().flatten();
+                    options.filter(|o| o["default"] == true).any(|o| o["value"] == v)
+                };
+                Field::checks(key, label, string_options(c).into_iter().map(|(v, l)| (v.clone(), l, on(&v))).collect())
+            }
+            kind::USER_SELECT..=kind::CHANNEL_SELECT => {
+                Field::checks(key, label, self.component_entities(c).into_iter().map(|(v, l)| (v, l, false)).collect())
+            }
+            _ => Field::note(format!("{label}: this kind of answer can't be given here yet.")),
+        }
+    }
+
+    pub(super) fn show_modal(&mut self, data: &Value, tx: &mut Tx) {
+        let parts = inputs(&data["components"]);
+        let mut fields = Vec::new();
+        let mut asked: Vec<(&'static str, Input)> = Vec::new();
+        for (label, input) in parts {
+            let label = label.unwrap_or_default();
+            if input.wrapper == 0 {
+                fields.push(Field::note(label));
+            } else if let Some(key) = KEYS.get(asked.len()) {
+                fields.push(self.modal_field(key, label, &input.component));
+                asked.push((key, input));
+            }
+        }
+        let text = |v: &Value| v.as_str().unwrap_or_default().to_owned();
+        let (id, custom, app, channel) = (text(&data["id"]), text(&data["custom_id"]), text(&data["application"]["id"]), text(&data["channel_id"]));
+        let dialog = Dialog::new(text(&data["title"]), "Submit", fields, move |s, v, _| {
+            let mut answers = Vec::new();
+            for (key, input) in &asked {
+                let c = &input.component;
+                let answer = match read_answer(key, c, v) {
+                    Ok(a) => a,
+                    Err(e) => return s.dialog_error(e),
+                };
+                answers.push(match input.wrapper {
+                    kind::ROW => json!({"type": kind::ROW, "components": [answer]}),
+                    _ => json!({"type": kind::LABEL, "component": answer}),
+                });
+            }
+            let data = json!({"id": id, "custom_id": custom, "components": answers});
+            if s.interact(MODAL_SUBMIT, &app, &channel, json!({"data": data})).is_some() {
+                s.close_dialog();
+            }
+        });
+        self.open_dialog(dialog, tx);
+    }
+}
+
+/// An input's answer as Discord takes it, or what's wrong with it.
+fn read_answer(key: &str, c: &Value, v: &super::super::dialog::Values) -> Result<Value, String> {
+    let mut out = json!({"type": c["type"], "custom_id": c["custom_id"]});
+    let limit = |k: &str, or: u64| c[k].as_u64().unwrap_or(or) as usize;
+    match c["type"].as_u64().unwrap_or(0) {
+        kind::TEXT_INPUT => {
+            let typed = v.text(key);
+            let n = typed.chars().count();
+            if required(c) && typed.trim().is_empty() {
+                return Err("Fill in every required answer.".into());
+            }
+            if n > 0 && n < limit("min_length", 0) {
+                return Err(format!("An answer needs at least {} characters.", limit("min_length", 0)));
+            }
+            if n > limit("max_length", 4000) {
+                return Err(format!("An answer has at most {} characters.", limit("max_length", 4000)));
+            }
+            out["value"] = typed.into();
+        }
+        kind::CHECKBOX => out["value"] = v.on(key).into(),
+        kind::RADIO => {
+            let picked = v.many(key);
+            if picked.len() > 1 || required(c) && picked.is_empty() {
+                return Err("Choose exactly one answer.".into());
+            }
+            out["value"] = json!(picked.first());
+        }
+        kind::STRING_SELECT..=kind::CHANNEL_SELECT | kind::CHECKBOXES => {
+            let picked = v.many(key);
+            // Checkbox groups may leave out the most; selects take one.
+            let most = if c["type"] == kind::CHECKBOXES { limit("max_values", 25) } else { limit("max_values", 1) };
+            let least = if required(c) { limit("min_values", 1).max(1) } else { 0 };
+            if picked.len() < least || picked.len() > most {
+                return Err(if least == most { format!("Choose {least}.") } else { format!("Choose {least} to {most} answers.") });
+            }
+            out["values"] = json!(picked);
+        }
+        _ if required(c) => return Err("This form needs an answer that can't be given here yet.".into()),
+        _ => out["values"] = json!([]),
+    }
+    Ok(out)
+}
+
+fn sample() -> Value {
+    json!({"id": "900", "custom_id": "order", "title": "Your order", "channel_id": "20", "application": {"id": "77"}, "components": [
+        {"type": 10, "content": "Tell us what you'd like."},
+        {"type": 1, "components": [{"type": 4, "custom_id": "name", "label": "Name", "style": 1}]},
+        {"type": 18, "label": "Size", "component": {"type": 3, "custom_id": "size", "options": [{"label": "Small", "value": "s"}, {"label": "Large", "value": "l", "default": true}]}},
+        {"type": 18, "label": "Notes", "component": {"type": 4, "custom_id": "notes", "style": 2, "required": false}}]})
+}
+
+pub(in crate::app) fn scene_modal(s: &mut State) {
+    scene_main(s);
+    s.show_modal(&sample(), &mut Tx::default());
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::super::rest::testing;
+    use super::*;
+
+    #[test]
+    fn a_form_checks_answers_then_submits_them_in_their_wrappers() {
+        let (mut s, mut rx) = testing::state();
+        let mut tx = Tx::default();
+        s.slash.session = Some("sess".into());
+        s.components_dispatch("INTERACTION_MODAL_CREATE", &sample(), &mut tx);
+        s.submit_dialog(&mut tx);
+        assert!(testing::next_call(&mut rx).is_none() && s.dialog.is_some(), "the name is required");
+        let mut filled = sample();
+        filled["components"][1]["components"][0]["value"] = json!("Ann");
+        s.show_modal(&filled, &mut tx);
+        s.submit_dialog(&mut tx);
+        let (_, r) = testing::next_call(&mut rx).unwrap();
+        let body = r.body.unwrap();
+        assert_eq!((body["type"].as_u64(), &body["application_id"], &body["data"]["id"]), (Some(5), &json!("77"), &json!("900")));
+        assert_eq!(body["data"]["components"], json!([
+            {"type": 1, "components": [{"type": 4, "custom_id": "name", "value": "Ann"}]},
+            {"type": 18, "component": {"type": 3, "custom_id": "size", "values": ["l"]}},
+            {"type": 18, "component": {"type": 4, "custom_id": "notes", "value": ""}}]));
+        assert!(s.dialog.is_none());
+    }
+}

@@ -25,6 +25,11 @@ pub const ATTACHMENT: u8 = 11;
 pub const RUN: u8 = 2;
 pub const AUTOCOMPLETE: u8 = 4;
 
+/// Command types: typed after "/", or run on a person or a message.
+pub const TYPED: u8 = 1;
+pub const ON_USER: u8 = 2;
+pub const ON_MESSAGE: u8 = 3;
+
 /// Discord accepts integers within ±2^53.
 const MAX_INTEGER: u64 = 1 << 53;
 
@@ -94,6 +99,7 @@ pub enum Place<'a> {
 /// One invocable application command: a command, or one of its subcommands.
 #[derive(Debug, PartialEq)]
 pub struct SlashCommand {
+    pub kind: u8,
     pub id: String,
     pub application_id: String,
     pub app_name: String,
@@ -109,9 +115,53 @@ pub struct SlashCommand {
     bot_id: Option<String>,
     contexts: Option<Vec<u8>>,
     dm_permission: Option<bool>,
+    /// The app's own permission settings; the command's are in `raw`.
+    app_permissions: Value,
+}
+
+/// Who is asking to run a command in a server.
+pub struct Caller<'a> {
+    pub guild: &'a str,
+    pub channel: &'a str,
+    pub roles: &'a [String],
+    pub permissions: u64,
+    pub adult_channel: bool,
 }
 
 impl SlashCommand {
+    /// Whether a server's settings let us run this command; Discord hides the others.
+    pub fn allowed(&self, by: &Caller) -> bool {
+        if self.raw["nsfw"] == true && !by.adult_channel {
+            return false;
+        }
+        if by.permissions == u64::MAX {
+            return true;
+        }
+        let everywhere = by.guild.parse::<u64>().map(|g| (g - 1).to_string()).unwrap_or_default();
+        let own = &self.raw["permissions"];
+        let settings = [own, &self.app_permissions];
+        // The command's own settings win over the app's.
+        let channel = settings.iter().find_map(|p| {
+            p["channels"][by.channel].as_bool().or_else(|| p["channels"][&everywhere].as_bool())
+        });
+        if channel == Some(false) {
+            return false;
+        }
+        let member = settings.iter().find_map(|p| {
+            let of = |id: &str| p["roles"][id].as_bool();
+            let mine: Vec<bool> = by.roles.iter().filter_map(|r| of(r)).collect();
+            p["user"]
+                .as_bool()
+                .or_else(|| (!mine.is_empty()).then(|| mine.contains(&true)))
+                .or_else(|| of(by.guild))
+        });
+        member.unwrap_or_else(|| {
+            let needed = self.raw["default_member_permissions"].as_str().and_then(|p| p.parse::<u64>().ok());
+            // Zero reserves the command for administrators.
+            needed.is_none_or(|n| n != 0 && by.permissions & n == n)
+        })
+    }
+
     /// Whether the app allows this command where the message box is.
     pub fn usable_in(&self, place: Place) -> bool {
         // Interaction contexts: server, the app's own DM, any other private channel.
@@ -147,7 +197,7 @@ impl SlashCommand {
             "id": self.id,
             // A localized index renames the command; the app expects its original name.
             "name": raw["name_default"].as_str().or(raw["name"].as_str()),
-            "type": 1,
+            "type": self.kind,
             "options": options,
             "application_command": raw,
             "attachments": attachments,
@@ -177,13 +227,12 @@ struct Listed {
 }
 
 fn chat_input() -> u8 {
-    1
+    TYPED
 }
 
-/// The slash commands of an application command index, subcommands listed separately. User and
-/// message context-menu commands are left out.
+/// The slash commands of an application command index, subcommands listed separately.
 pub fn parse_index(mut index: Value) -> Vec<Arc<SlashCommand>> {
-    let apps: HashMap<String, (String, Option<String>)> = index["applications"]
+    let apps: HashMap<String, (String, Option<String>, Value)> = index["applications"]
         .as_array()
         .into_iter()
         .flatten()
@@ -194,7 +243,7 @@ pub fn parse_index(mut index: Value) -> Vec<Arc<SlashCommand>> {
                 .as_str()
                 .or_else(|| app["bot"]["id"].as_str())
                 .map(str::to_owned);
-            Some((id, (name, bot)))
+            Some((id, (name, bot, app["permissions"].clone())))
         })
         .collect();
     let Value::Array(listed) = index["application_commands"].take() else {
@@ -205,20 +254,20 @@ pub fn parse_index(mut index: Value) -> Vec<Arc<SlashCommand>> {
         let Ok(command) = Listed::deserialize(&raw) else {
             continue;
         };
-        if command.kind != chat_input() {
+        if !matches!(command.kind, TYPED | ON_USER | ON_MESSAGE) {
             continue;
         }
         let Listed {
             id,
+            kind,
             application_id,
             name,
             description,
             options,
             contexts,
             dm_permission,
-            ..
         } = command;
-        let (app_name, bot_id) = apps.get(&application_id).cloned().unwrap_or_default();
+        let (app_name, bot_id, app_permissions) = apps.get(&application_id).cloned().unwrap_or_default();
         let raw = Arc::new(raw);
         let mut add = |path: String,
                        description: String,
@@ -226,6 +275,7 @@ pub fn parse_index(mut index: Value) -> Vec<Arc<SlashCommand>> {
                        mut options: Vec<CommandOption>| {
             options.sort_by_key(|o| !o.required);
             out.push(Arc::new(SlashCommand {
+                kind,
                 id: id.clone(),
                 application_id: application_id.clone(),
                 app_name: app_name.clone(),
@@ -237,6 +287,7 @@ pub fn parse_index(mut index: Value) -> Vec<Arc<SlashCommand>> {
                 bot_id: bot_id.clone(),
                 contexts: contexts.clone(),
                 dm_permission,
+                app_permissions: app_permissions.clone(),
             }));
         };
         let grouped = options
@@ -716,8 +767,9 @@ mod tests {
     }
 
     #[test]
-    fn index_lists_subcommands_and_skips_context_menu_commands() {
-        let commands = parse_index(index());
+    fn index_lists_subcommands_apart_from_context_menu_commands() {
+        let mut commands = parse_index(index());
+        commands.retain(|c| c.kind == TYPED);
         let paths: Vec<&str> = commands.iter().map(|c| c.path.as_str()).collect();
         assert_eq!(paths, ["ban", "perm user get"]);
         assert_eq!(commands[0].app_name, "ModBot");

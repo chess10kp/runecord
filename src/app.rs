@@ -12,7 +12,7 @@ mod media;
 mod menu;
 mod message_toolbar;
 pub mod notify;
-mod people;
+pub mod people;
 mod reactions;
 mod reading;
 mod local;
@@ -625,6 +625,7 @@ impl State {
         if id.is_empty() {
             return;
         }
+        self.note_other_relationship(&relationship);
         self.friend_requests.retain(|r| r.friend_id() != id);
         self.pending_friend_updates.remove(&id);
         if relationship.kind != 1 {
@@ -690,6 +691,15 @@ impl State {
             self.mention_unread.insert(m.channel_id.clone());
         }
         true
+    }
+
+    fn remove_message(&mut self, channel: &str, id: &str) {
+        if let Some(l) = self.messages.get_mut(channel) {
+            l.retain(|m| m.id != id);
+        }
+        if self.editing.as_ref().is_some_and(|e| e.id == id) {
+            self.editing = None;
+        }
     }
 
     fn mentions_me(&self, m: &Message) -> bool {
@@ -962,6 +972,11 @@ impl State {
     }
 
     fn is_read_only_channel(&self) -> bool {
+        self.is_closed_channel() || self.closed_reason().is_some()
+    }
+
+    /// A forum, which only takes posts, or an archived or locked thread.
+    fn is_closed_channel(&self) -> bool {
         self.current_channel().is_some_and(|channel| {
             channel.is_forum()
                 || channel.is_thread()
@@ -991,7 +1006,7 @@ impl State {
 
     /// Unread, counting a forum's posts.
     fn has_unread(&self, c: &Channel) -> bool {
-        if self.is_muted(&c.id) {
+        if self.is_muted(&c.id) || !self.visible(c) {
             return false;
         }
         if c.is_forum() {
@@ -1392,7 +1407,7 @@ impl State {
     pub fn open_archived_threads(&mut self, tx: &mut Tx) {
         let Some(channel) = self
             .current_channel()
-            .filter(|channel| matches!(channel.kind, 0 | 5 | 15))
+            .filter(|channel| matches!(channel.kind, 0 | 5 | 15 | 16))
             .map(|channel| channel.id.clone())
         else {
             return;
@@ -1425,6 +1440,8 @@ impl State {
         self.creating_post = false;
         self.post_title.clear();
         self.post_body.clear();
+        self.attachments.clear();
+        self.thread_tools.post_tags.clear();
         self.post_error = None;
     }
 
@@ -1445,8 +1462,16 @@ impl State {
             self.post_error = Some("Post titles must be 1–100 characters.".into());
             return;
         }
-        if content.is_empty() {
+        if content.is_empty() && self.attachments.is_empty() {
             self.post_error = Some("Add a message to start the post.".into());
+            return;
+        }
+        if let Some(error) = self.tag_error() {
+            self.post_error = Some(error.into());
+            return;
+        }
+        if let Some(error) = self.attachments.iter().find_map(|f| self.attachment_error(f)) {
+            self.post_error = Some(error);
             return;
         }
         if content.chars().count() > 2000 {
@@ -1459,6 +1484,8 @@ impl State {
             forum,
             title,
             content,
+            tags: self.thread_tools.post_tags.iter().cloned().collect(),
+            files: self.upload_files(),
         });
     }
 
@@ -1575,7 +1602,7 @@ impl State {
     }
 
     pub fn can_send(&self) -> bool {
-        if self.channel.is_none() || self.uploading.is_some() {
+        if self.channel.is_none() || self.uploading.is_some() || self.slow_left() > 0 {
             return false;
         }
         let has_files = !self.attachments.is_empty();
@@ -1600,6 +1627,7 @@ impl State {
             && self.panel.is_none()
             && self.uploading.is_none()
             && !self.is_read_only_channel()
+            && self.channel.as_deref().is_some_and(|c| self.can(c, perm::ATTACH_FILES))
     }
 
     /// Asks for files to attach to the next message.
@@ -1728,20 +1756,23 @@ impl State {
         let Some(content) = self.message_or_command(tx) else {
             return;
         };
-        let files = self
-            .attachments
+        let files = self.upload_files();
+        self.post_message(content, files, tx);
+    }
+
+    /// Posts to the open channel, as a reply when one is being written. With files the box is
+    /// kept until the upload succeeds.
+    fn upload_files(&self) -> Vec<UploadFile> {
+        self.attachments
             .iter()
             .map(|file| UploadFile {
                 source: file.source.clone(),
                 filename: self.upload_name(file),
                 content_type: file.content_type.clone(),
             })
-            .collect();
-        self.post_message(content, files, tx);
+            .collect()
     }
 
-    /// Posts to the open channel, as a reply when one is being written. With files the box is
-    /// kept until the upload succeeds.
     fn post_message(&mut self, content: String, files: Vec<UploadFile>, tx: &mut Tx) {
         let Some(channel) = self.channel.clone() else {
             return;
@@ -1841,7 +1872,7 @@ impl State {
                 continue;
             }
             let channels = self.channels.get(&g.id).into_iter().flatten();
-            for c in channels.filter(|c| c.is_textual() || c.is_voice()) {
+            for c in channels.filter(|c| (c.is_textual() || c.is_voice()) && self.visible(c)) {
                 let target = |id: &str| Target::Channel {
                     guild: g.id.clone(),
                     id: id.to_owned(),
@@ -2032,7 +2063,7 @@ impl State {
         if self.is_ephemeral(id) {
             return self.dismiss_message(id);
         }
-        if self.is_read_only_channel() {
+        if self.is_closed_channel() {
             return;
         }
         if self.confirm_delete.as_deref() != Some(id) {
@@ -2090,7 +2121,7 @@ impl State {
 
     /// Adds our reaction, or removes it when we already reacted. The gateway echo updates the list.
     pub fn toggle_reaction(&mut self, message: &str, emoji: &Emoji) {
-        if self.is_read_only_channel() {
+        if self.is_closed_channel() {
             return;
         }
         let Some(channel) = self.channel.clone() else {
@@ -2313,6 +2344,7 @@ impl State {
                 self.apply_relationship(relationship);
             }
             Event::RelationshipRemove(id) => {
+                self.drop_other_relationship(&id);
                 self.friends.retain(|r| r.friend_id() != id);
                 self.friend_requests.retain(|r| r.friend_id() != id);
                 self.group_dm_selection.retain(|user| user.id != id);
@@ -2327,6 +2359,7 @@ impl State {
                 if self.profile_request == request
                     && self.profile_user.as_ref().is_some_and(|u| u.id == user_id)
                 {
+                    self.load_note(&user_id);
                     self.profile_user = Some(user);
                     self.profile_loading = false;
                     self.profile_error = None;
@@ -2517,6 +2550,8 @@ impl State {
                 self.creating_post = false;
                 self.post_title.clear();
                 self.post_body.clear();
+                self.attachments.clear();
+                self.thread_tools.post_tags.clear();
                 self.post_error = None;
                 if should_open {
                     self.open_channel(&thread_id, tx);
@@ -2789,7 +2824,7 @@ impl State {
                     .messages
                     .get(&channel_id)
                     .is_some_and(|list| list.iter().any(|existing| existing.id == message_id));
-                let marked_unread = is_new && self.mark_unread(&m);
+                let marked_unread = is_new && !self.is_hidden(&m.author.id) && self.mark_unread(&m);
                 let ephemeral = m.is_ephemeral();
                 if !ephemeral {
                     self.note_thread_message(&m, is_new);
@@ -2833,6 +2868,7 @@ impl State {
                 }
             }
             Event::Sent { nonce, message: m } => {
+                self.start_slowmode(&m.channel_id);
                 if self
                     .uploading
                     .as_ref()
@@ -2868,6 +2904,7 @@ impl State {
                     tx.scroll_to_bottom("messages");
                 }
             }
+            Event::Slowmode { channel, seconds } => self.note_slowmode_error(&channel, seconds),
             Event::SendFailed { nonce, error } => {
                 if self
                     .uploading
@@ -2916,14 +2953,7 @@ impl State {
                 self.take_gif_picker_preview(&url, bytes.as_ref());
                 self.apply_gif_preview(url, bytes)
             }
-            Event::MessageDelete { channel, id } => {
-                if let Some(l) = self.messages.get_mut(&channel) {
-                    l.retain(|m| m.id != id);
-                }
-                if self.editing.as_ref().is_some_and(|e| e.id == id) {
-                    self.editing = None;
-                }
-            }
+            Event::MessageDelete { channel, id } => self.remove_message(&channel, &id),
             Event::Reaction {
                 channel,
                 message,
@@ -2936,10 +2966,14 @@ impl State {
                 user,
                 name,
             } => {
-                if self.me.as_ref().is_some_and(|u| u.id == user) {
+                if self.me.as_ref().is_some_and(|u| u.id == user) || self.is_hidden(&user) {
                     return;
                 }
-                let name = name
+                let nick = self
+                    .channel_guild(&channel)
+                    .and_then(|g| self.member(g, &user)?.nick.clone());
+                let name = nick
+                    .or(name)
                     .or_else(|| {
                         self.dms
                             .iter()
@@ -3229,13 +3263,14 @@ impl State {
                 .filter_map(|r| r.user.as_ref().and_then(User::avatar_url)),
         );
         for c in &self.dms {
+            urls.extend(c.icon_url());
             if c.recipients.len() == 1 {
                 urls.extend(c.recipients[0].avatar_url());
             }
         }
         if let Some(list) = self.channel.as_ref().and_then(|c| self.messages.get(c)) {
             for m in list {
-                urls.extend(m.author.avatar_url());
+                urls.extend(self.avatar_url_here(&m.author));
                 Self::content_urls(m, &mut urls);
                 urls.extend(
                     m.attachments
@@ -3271,6 +3306,9 @@ impl State {
             urls.extend(user.banner_url());
         }
         urls.extend(self.picker_sticker_urls());
+        urls.extend(self.invite_icons());
+        urls.extend(self.forum_images());
+        self.request_invites();
         for url in urls {
             if self.requested.insert(url.clone()) {
                 self.cmd(Cmd::FetchImage { url });
@@ -4012,17 +4050,11 @@ fn nav_item(
             .grow(1.0),
     );
     if badge > 0 {
-        r = r.children(notify::badge_view(badge, p));
+        r = r.children(notify::badge_view(badge));
     } else if unread && !selected {
         r = r.child(el().size(sc(8.0), sc(8.0)).radius(sc(4.0)).fill(p.text));
     }
     r.on_press(on)
-}
-
-fn status_dot(online: bool, p: &Pal) -> El {
-    el().size(sc(10.0), sc(10.0))
-        .radius(sc(5.0))
-        .fill(if online { p.green } else { p.muted })
 }
 
 fn notification_banner(s: &State, p: &Pal) -> Option<El> {
@@ -4099,7 +4131,7 @@ fn rail_row(tile: El, selected: bool, unread: bool, badge: u64, p: &Pal) -> El {
         .center_y()
         .gap(sc(8.0))
         .child(mark)
-        .child(el().child(tile).children(notify::badge_view(badge, p).map(|b| {
+        .child(el().child(tile).children(notify::badge_view(badge).map(|b| {
             el().pin(None, None, Some(-sc(4.0)), Some(-sc(4.0))).child(b)
         })))
 }
@@ -4166,6 +4198,14 @@ fn folder_view(
         .center()
         .fill(color.alpha(0.3))
         .on_press(move |s: &mut State| s.toggle_folder(id))
+        .on_secondary_press(move |s: &mut State, at, _: &mut Tx| s.open_menu(at, s.folder_menu(id)))
+        .on_drag_payload(move |_: &State| Some(rune::DragPayload::new(servers::RailDrag::Folder(id))))
+        .drag_preview_label("Folder")
+        .on_payload_drop(move |s: &mut State, payload, _, _| {
+            if let Some(d) = payload.downcast_ref::<servers::RailDrag>() {
+                s.drop_on_rail(d, &servers::RailDrag::Folder(id));
+            }
+        })
         .child(glyph);
     let channels = || {
         members
@@ -4216,8 +4256,17 @@ fn rail_view(s: &State, p: &Pal, width: f32) -> El {
             tile
         } else {
             let id = id.to_owned();
+            let here = servers::RailDrag::Server(id.clone());
+            let dragged = here.clone();
             tile.on_secondary_press(move |s: &mut State, at, _: &mut Tx| {
                 s.open_menu(at, s.guild_menu(&id))
+            })
+            .on_drag_payload(move |_: &State| Some(rune::DragPayload::new(dragged.clone())))
+            .drag_preview_label(label.to_owned())
+            .on_payload_drop(move |s: &mut State, payload, _, _| {
+                if let Some(d) = payload.downcast_ref::<servers::RailDrag>() {
+                    s.drop_on_rail(d, &here);
+                }
             })
         };
         let tile = match icon {
@@ -4289,6 +4338,25 @@ fn rail_view(s: &State, p: &Pal, width: f32) -> El {
                 members,
             } => folder_view(s, p, id, folder, &members, server),
         });
+    }
+    if s.me.is_some() {
+        let tile = el()
+            .key("add-server")
+            .role("button")
+            .label("Join or create a server")
+            .help("Join or create a server")
+            .focusable(true)
+            .size(sc(48.0), sc(48.0))
+            .center()
+            .radius(sc(24.0))
+            .fill(tile_fill)
+            .hover(p.hover)
+            .child(rune::icon(&icons::PLUS, sc(22.0)).color(p.green))
+            .on_press(|s: &mut State, tx: &mut Tx| {
+                let at = tx.press_point().map_or(rune::PointerPress { x: 60.0, y: 300.0 }, |p| p.window());
+                s.open_menu(at, s.add_server_menu())
+            });
+        rail = rail.child(rail_row(tile, false, false, 0, p));
     }
     rail
 }
@@ -4363,8 +4431,11 @@ fn sidebar_view(s: &State, p: &Pal, width: f32) -> El {
                     .color(Color::WHITE),
             )
             .on_press(|s: &mut State| s.create_group_dm());
-        list = list.child(create);
-        for relationship in &s.friend_requests {
+        list = list.child(people::friends::tabs_view(s, p));
+        if s.friends_tab_is_list() {
+            list = list.child(create);
+        }
+        for relationship in s.friend_requests.iter().filter(|_| s.friends_tab_is_pending()) {
             let Some(user) = relationship.user.as_ref() else {
                 continue;
             };
@@ -4464,7 +4535,7 @@ fn sidebar_view(s: &State, p: &Pal, width: f32) -> El {
                     )
                     .child(retry),
             );
-        } else if s.friends.is_empty() && s.friend_requests.is_empty() {
+        } else if s.friends_tab_is_list() && s.friends.is_empty() {
             list = list.child(
                 text(if s.friends_loaded {
                     "No friends yet."
@@ -4476,17 +4547,25 @@ fn sidebar_view(s: &State, p: &Pal, width: f32) -> El {
                 .padding(sc(8.0)),
             );
         } else {
+            list = list.children(people::friends::others_view(s, p));
             for relationship in &s.friends {
                 let Some(user) = relationship.user.as_ref() else {
                     continue;
                 };
+                if !s.friend_listed(&user.id) {
+                    continue;
+                }
                 let (user, profile) = (user.clone(), user.clone());
-                let name = user.display().to_owned();
+                let name = relationship.nickname.clone().unwrap_or_else(|| user.display().to_owned());
                 let selected = s.group_dm_selection.iter().any(|u| u.id == user.id);
                 let group_user = user.clone();
                 list = list.child(
                     row()
                         .key(format!("friend-{}", user.id))
+                        .on_secondary_press({
+                            let user = user.clone();
+                            move |s: &mut State, at, _: &mut Tx| s.open_menu(at, s.user_menu(&user))
+                        })
                         .w_full()
                         .h(sc(44.0))
                         .gap(sc(4.0))
@@ -4503,13 +4582,8 @@ fn sidebar_view(s: &State, p: &Pal, width: f32) -> El {
                                 .center_y()
                                 .radius(sc(4.0))
                                 .hover(p.hover)
-                                .child(avatar(&name, &user.id, 30.0, s.avatar_image(&user), p))
-                                .child(
-                                    text(name.clone())
-                                        .font(style(15.0, 500.0))
-                                        .color(p.text)
-                                        .grow(1.0),
-                                )
+                                .child(people::status::face(s, &user, 30.0, p))
+                                .child(people::status::name_and_doing(&name, s.doing(&user.id), p.text, p))
                                 .on_press(move |s: &mut State, tx: &mut Tx| {
                                     s.open_dm_for(&user, tx)
                                 }),
@@ -4561,11 +4635,23 @@ fn sidebar_view(s: &State, p: &Pal, width: f32) -> El {
     }
     let ordered: Vec<&Channel> = if !friends_page && s.guild.as_deref().is_some_and(|g| g != DMS) {
         sidebar_order(chans, &s.collapsed)
+    } else if friends_page {
+        Vec::new()
     } else {
-        chans.iter().collect()
+        s.listed_dms()
     };
+    if let Some(g) = s.guild.as_deref().filter(|g| s.guilds.iter().any(|x| x.id == *g)) {
+        let count = s.upcoming(g).len();
+        if count > 0 {
+            let g = g.to_owned();
+            let label = if count == 1 { "1 event".to_owned() } else { format!("{count} events") };
+            list = list.child(nav_item("server-events".into(), label, Some("◷"), false, false, 0, false, p, None, move |s, _| {
+                s.open_events(&g)
+            }));
+        }
+    }
     for ch in ordered {
-        if s.hidden_by_mute(ch) {
+        if s.hidden_by_mute(ch) || !s.visible(ch) {
             continue;
         }
         let id = ch.id.clone();
@@ -4718,16 +4804,9 @@ fn sidebar_view(s: &State, p: &Pal, width: f32) -> El {
             }
             continue;
         }
-        let lead = ch.is_dm().then(|| {
-            avatar(
-                &ch.title(),
-                &ch.id,
-                28.0,
-                (ch.recipients.len() == 1)
-                    .then(|| s.avatar_image(&ch.recipients[0]))
-                    .flatten(),
-                p,
-            )
+        let lead = ch.is_dm().then(|| match &ch.recipients[..] {
+            [u] if ch.kind == 1 => people::status::face(s, u, 28.0, p),
+            _ => avatar(&ch.title(), &ch.id, 28.0, ch.icon_url().and_then(|u| s.images.get(&u)), p),
         });
         let glyph = if ch.is_forum() {
             Some("▤")
@@ -4754,6 +4833,23 @@ fn sidebar_view(s: &State, p: &Pal, width: f32) -> El {
             let id = ch.id.clone();
             move |s: &mut State, at, _: &mut Tx| s.open_menu(at, s.channel_menu(&id))
         }));
+        for t in s.sidebar_threads(&ch.id) {
+            let (id, menu) = (t.id.clone(), t.id.clone());
+            let item = nav_item(
+                format!("chan-{}", t.id),
+                t.title(),
+                Some("↳"),
+                s.channel.as_deref() == Some(t.id.as_str()),
+                s.channel_unread(&t.id) && !s.is_muted(&t.id),
+                s.badge(&t.id),
+                s.is_muted(&t.id),
+                p,
+                None,
+                move |s: &mut State, tx: &mut Tx| s.open_channel(&id, tx),
+            )
+            .on_secondary_press(move |s: &mut State, at, _: &mut Tx| s.open_menu(at, s.channel_menu(&menu)));
+            list = list.child(el().w_full().pl(sc(20.0)).child(item));
+        }
     }
     let (me, me_id) =
         s.me.as_ref()
@@ -4775,20 +4871,35 @@ fn sidebar_view(s: &State, p: &Pal, width: f32) -> El {
         ))
         .child(
             col()
+                .key("own-status")
+                .role("button")
+                .label("Set your status")
+                .focusable(true)
                 .grow(1.0)
+                .shrink()
                 .gap(sc(1.0))
+                .radius(sc(4.0))
+                .hover(p.hover)
                 .child(text(me).font(style(14.0, 600.0)).color(p.text))
                 .child(
                     row()
                         .gap(sc(6.0))
                         .center_y()
-                        .child(status_dot(s.online, p))
+                        .child(el().size(sc(8.0), sc(8.0)).radius(sc(4.0)).fill(if s.online {
+                            status_color(s.own_status(), p)
+                        } else {
+                            p.muted
+                        }))
                         .child(
-                            text(if s.online { "Online" } else { "Connecting…" })
+                            text(if s.online { s.own_line() } else { "Connecting…".into() })
                                 .font(style(12.0, 400.0))
                                 .color(p.muted),
                         ),
-                ),
+                )
+                .on_press(|s: &mut State, tx: &mut Tx| {
+                    let at = tx.press_point().map_or(rune::PointerPress { x: 90.0, y: 560.0 }, |p| p.window());
+                    s.open_menu(at, s.own_menu())
+                }),
         )
         .child(
             el().key("settings")
@@ -5296,6 +5407,8 @@ fn message_body(s: &State, m: &Message, p: &Pal) -> El {
             None => embed_view(s, &m.id, e, p),
         });
     }
+    body = body.children(components::view::message_components(s, m, p));
+    body = body.children(servers::invites::cards(s, m, p));
     if !m.reactions.is_empty() {
         let mut chips = row().gap(sc(6.0));
         for r in &m.reactions {
@@ -5324,7 +5437,8 @@ fn message_body(s: &State, m: &Message, p: &Pal) -> El {
                         .font(style(13.0, 600.0))
                         .color(if r.me { p.link } else { p.muted }),
                 );
-            if !s.is_read_only_channel() {
+            // Anyone may join a reaction that is already there.
+            if !s.is_closed_channel() {
                 chip = chip.on_press(move |s: &mut State| s.toggle_reaction(&id, &emoji));
             }
             chips = chips.child(reactions::chip_details(s, chip, &m.id, r));
@@ -5352,6 +5466,8 @@ fn pin_action_available(s: &State, m: &Message) -> bool {
     !m.id.is_empty()
         && !m.channel_id.is_empty()
         && s.channel.as_deref() == Some(m.channel_id.as_str())
+        && !s.is_closed_channel()
+        && (s.can(&m.channel_id, perm::PIN_MESSAGES) || s.can(&m.channel_id, perm::MANAGE_MESSAGES))
 }
 
 /// "Ann used /ping" above an application's reply to a command.
@@ -5399,7 +5515,7 @@ fn ephemeral_footer(m: &Message, p: &Pal) -> El {
 }
 
 /// The "replying to" line above a reply.
-fn reply_preview(m: &Message, p: &Pal) -> Option<El> {
+fn reply_preview(s: &State, m: &Message, p: &Pal) -> Option<El> {
     if m.kind == 21 {
         return None;
     }
@@ -5430,9 +5546,9 @@ fn reply_preview(m: &Message, p: &Pal) -> Option<El> {
             .center_y()
             .child(text("↳").font(style(13.0, 500.0)).color(p.muted))
             .child(
-                text(format!("@{}", r.author.display()))
+                text(format!("@{}", s.name_here(&r.author)))
                     .font(style(13.0, 600.0))
-                    .color(p.muted),
+                    .color(s.color_here(&r.author.id).unwrap_or(p.muted)),
             )
             .child(text(snippet).font(style(13.0, 400.0)).color(p.muted)),
     )
@@ -5472,7 +5588,23 @@ fn messages_view(s: &State, p: &Pal) -> El {
     let gutter = if cfg.compact { 0.0 } else { cfg.avatar_size };
     let divider = s.unread_divider().map(|(id, _)| id);
     let mut prev: Option<&Message> = None;
-    for m in list.into_iter().flatten() {
+    // The first message of the run of blocked people's messages being passed over.
+    let mut hidden: Option<&str> = None;
+    let all = list.map_or(&[][..], Vec::as_slice);
+    for (i, m) in all.iter().enumerate() {
+        if s.is_hidden(&m.author.id) {
+            let start = hidden.is_none();
+            let first = *hidden.get_or_insert(m.id.as_str());
+            if !s.run_shown(first) {
+                if start {
+                    let run = all[i..].iter().take_while(|m| s.is_hidden(&m.author.id)).count();
+                    msgs = msgs.child(people::friends::hidden_run(first, run, p));
+                }
+                continue;
+            }
+        } else {
+            hidden = None;
+        }
         let unread = divider == Some(m.id.as_str());
         let new_day = prev.is_none_or(|pm| pm.date_key() != m.date_key());
         if new_day && !m.date_label().is_empty() {
@@ -5494,9 +5626,9 @@ fn messages_view(s: &State, p: &Pal) -> El {
                     .hover(p.hover)
                     .radius(sc(3.0))
                     .child(
-                        text(author.display().to_owned())
+                        text(s.name_here(&author).to_owned())
                             .font(style(cfg.font_size, 600.0))
-                            .color(p.text),
+                            .color(s.color_here(&author.id).unwrap_or(p.text)),
                     )
                     .on_press(move |s: &mut State| s.show_profile(author.clone())),
             )
@@ -5522,7 +5654,7 @@ fn messages_view(s: &State, p: &Pal) -> El {
                     m.author.display(),
                     &m.author.id,
                     cfg.avatar_size,
-                    s.avatar_image(&m.author),
+                    s.avatar_url_here(&m.author).and_then(|url| s.images.get(&url)),
                     p,
                 ));
             }
@@ -5531,7 +5663,7 @@ fn messages_view(s: &State, p: &Pal) -> El {
                     .grow(1.0)
                     .shrink()
                     .gap(sc(2.0))
-                    .children(reply_preview(m, p))
+                    .children(reply_preview(s, m, p))
                     .children(invocation_line(m, p))
                     .child(if m.is_notice() { content::notice_view(m, p) } else { name_row })
                     .child(body),
@@ -5553,7 +5685,7 @@ fn messages_view(s: &State, p: &Pal) -> El {
                 col()
                     .grow(1.0)
                     .shrink()
-                    .children(reply_preview(m, p))
+                    .children(reply_preview(s, m, p))
                     .child(body),
             )
             .children(message_toolbar::view(s, m, p))
@@ -6278,7 +6410,7 @@ fn forum_view(s: &State, p: &Pal) -> El {
         let valid = !s.post_sending
             && !s.post_title.text.trim().is_empty()
             && s.post_title.text.chars().count() <= 100
-            && !s.post_body.text.trim().is_empty();
+            && (!s.post_body.text.trim().is_empty() || !s.attachments.is_empty());
         let mut form = col()
             .w_full()
             .gap(sc(8.0))
@@ -6286,7 +6418,8 @@ fn forum_view(s: &State, p: &Pal) -> El {
             .radius(sc(6.0))
             .fill(p.panel)
             .child(title_input)
-            .child(body_input);
+            .child(body_input)
+            .children(threads::forum::post_extras(s, forum, p));
         if let Some(error) = &s.post_error {
             form = form.child(
                 text(error.clone())
@@ -6376,6 +6509,9 @@ fn forum_view(s: &State, p: &Pal) -> El {
                 ),
         );
     }
+    if !s.creating_post {
+        list = list.child(threads::forum::filter_bar(s, forum, p));
+    }
     if s.forum_loading.contains(&forum_id) {
         list = list.child(
             text("Loading active posts…")
@@ -6384,7 +6520,7 @@ fn forum_view(s: &State, p: &Pal) -> El {
                 .padding(sc(20.0)),
         );
     } else {
-        let threads = s.threads.get(&forum_id).map(Vec::as_slice).unwrap_or(&[]);
+        let threads = s.listed_posts(forum);
         if threads.is_empty() {
             let label = if s.forum_loaded.contains(&forum_id) {
                 "No active posts in this forum."
@@ -6416,6 +6552,8 @@ fn forum_view(s: &State, p: &Pal) -> El {
                             }),
                     ),
             );
+        } else if s.is_gallery(forum) {
+            list = list.child(threads::forum::gallery(s, forum, p));
         } else {
             for thread in threads {
                 let id = thread.id.clone();
@@ -6468,6 +6606,10 @@ fn forum_view(s: &State, p: &Pal) -> El {
                                         .w_full()
                                         .wrap(),
                                 )
+                                .children(s.starter(&thread.id).filter(|m| !m.content.is_empty()).map(|m| {
+                                    let line: String = m.content.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(120).collect();
+                                    text(line).font(style(13.0, 400.0)).color(p.body).w_full()
+                                }))
                                 .child(
                                     text(details.join(" · "))
                                         .font(style(12.0, 400.0))
@@ -6483,7 +6625,14 @@ fn forum_view(s: &State, p: &Pal) -> El {
                                         .wrap()
                                 })),
                         )
-                        .on_press(move |s: &mut State, tx: &mut Tx| s.open_channel(&id, tx)),
+                        .children(s.post_picture(&thread.id).and_then(|u| s.images.get(&u)).map(|img| {
+                            el().size(sc(64.0), sc(64.0)).radius(sc(6.0)).pixels_fit(img.pixels(), SurfaceFit::Fill)
+                        }))
+                        .on_press(move |s: &mut State, tx: &mut Tx| s.open_channel(&id, tx))
+                        .on_secondary_press({
+                            let id = thread.id.clone();
+                            move |s: &mut State, at, _: &mut Tx| s.open_menu(at, s.channel_menu(&id))
+                        }),
                 );
                 list = list.child(divider(p.edge));
             }
@@ -6585,105 +6734,39 @@ fn main_view(s: &State, dark: bool, layout: ResponsiveLayout) -> El {
         }
     }
     if layout.members_available && s.guild.as_deref() != Some(FRIENDS) {
-        head = head.child(
-            el().key("members-toggle")
-                .role("button")
-                .label("Toggle members")
-                .h(sc(28.0))
-                .px(sc(10.0))
-                .center()
-                .radius(sc(4.0))
-                .hover(p.hover)
-                .child(text("Members").font(style(13.0, 600.0)).color(p.muted))
-                .on_press(|s: &mut State| tweak(s, |c| c.show_members = !c.show_members)),
-        );
+        let on = crate::config::get().show_members;
+        head = head.child(icons::icon_button("members-toggle", "Toggle members", &icons::PEOPLE, on, &p, |s, _| {
+            tweak(s, |c| c.show_members = !c.show_members)
+        }));
     }
     if s.current_search_target().is_some() {
-        head = head.child(
-            el().key("search-open")
-                .role("button")
-                .label("Search messages")
-                .h(sc(28.0))
-                .px(sc(10.0))
-                .center()
-                .radius(sc(4.0))
-                .fill(if s.panel == Some(ChannelPanel::Search) {
-                    p.selected
-                } else {
-                    Color::TRANSPARENT
-                })
-                .hover(p.hover)
-                .child(text("Search").font(style(13.0, 600.0)).color(
-                    if s.panel == Some(ChannelPanel::Search) {
-                        p.link
-                    } else {
-                        p.muted
-                    },
-                ))
-                .on_press(|s: &mut State, tx: &mut Tx| s.open_search(tx)),
-        );
+        let on = s.panel == Some(ChannelPanel::Search);
+        head = head.child(icons::icon_button("search-open", "Search messages", &icons::SEARCH, on, &p, |s, tx| s.open_search(tx)));
     }
     if s.channel.is_some() {
+        let on = s.panel == Some(ChannelPanel::Pins);
+        head = head.child(icons::icon_button("pins-open", "Pinned messages", &icons::PIN, on, &p, |s, tx| s.open_pins(tx)));
+    }
+    if cur.is_some_and(|channel| matches!(channel.kind, 0 | 5 | 15 | 16)) {
+        let on = s.panel == Some(ChannelPanel::ArchivedThreads);
+        head = head.child(icons::icon_button("archived-open", "Browse archived threads", &icons::THREADS, on, &p, |s, tx| s.open_archived_threads(tx)));
+    }
+    if let Some(c) = cur {
+        let id = c.id.clone();
+        head = head.child(icons::icon_button("channel-more", "More", &icons::MORE, false, &p, move |s, tx| {
+            let at = tx.press_point().map_or(rune::PointerPress { x: 700.0, y: 40.0 }, |p| p.window());
+            s.open_menu(at, s.channel_menu(&id))
+        }));
+    }
+    if !s.online {
         head = head.child(
-            el().key("pins-open")
-                .role("button")
-                .label("Pinned messages")
-                .h(sc(28.0))
-                .px(sc(10.0))
-                .center()
-                .radius(sc(4.0))
-                .fill(if s.panel == Some(ChannelPanel::Pins) {
-                    p.selected
-                } else {
-                    Color::TRANSPARENT
-                })
-                .hover(p.hover)
-                .child(text("Pins").font(style(13.0, 600.0)).color(
-                    if s.panel == Some(ChannelPanel::Pins) {
-                        p.link
-                    } else {
-                        p.muted
-                    },
-                ))
-                .on_press(|s: &mut State, tx: &mut Tx| s.open_pins(tx)),
+            row()
+                .gap(sc(6.0))
+                .center_y()
+                .child(el().size(sc(8.0), sc(8.0)).radius(sc(4.0)).fill(p.muted))
+                .child(text("Offline").font(style(13.0, 500.0)).color(p.muted)),
         );
     }
-    if cur.is_some_and(|channel| matches!(channel.kind, 0 | 5 | 15)) {
-        head = head.child(
-            el().key("archived-open")
-                .role("button")
-                .label("Browse archived threads")
-                .h(sc(28.0))
-                .px(sc(10.0))
-                .center()
-                .radius(sc(4.0))
-                .fill(if s.panel == Some(ChannelPanel::ArchivedThreads) {
-                    p.selected
-                } else {
-                    Color::TRANSPARENT
-                })
-                .hover(p.hover)
-                .child(text("Archived").font(style(13.0, 600.0)).color(
-                    if s.panel == Some(ChannelPanel::ArchivedThreads) {
-                        p.link
-                    } else {
-                        p.muted
-                    },
-                ))
-                .on_press(|s: &mut State, tx: &mut Tx| s.open_archived_threads(tx)),
-        );
-    }
-    head = head.child(
-        row()
-            .gap(sc(6.0))
-            .center_y()
-            .child(status_dot(s.online, &p))
-            .child(
-                text(if s.online { "Online" } else { "Offline" })
-                    .font(style(13.0, 500.0))
-                    .color(p.muted),
-            ),
-    );
 
     let mut main = col()
         .grow(1.0)
@@ -6713,6 +6796,7 @@ fn main_view(s: &State, dark: bool, layout: ResponsiveLayout) -> El {
                         .color(p.muted),
                 ),
         ),
+        None if s.age_gate().is_some() => main.children(s.age_gate().map(|c| servers::access::age_view(c, &p))),
         None if is_forum => main.child(forum_view(s, &p)),
         None => main.child(messages_view(s, &p)),
     };
@@ -6742,6 +6826,7 @@ fn main_view(s: &State, dark: bool, layout: ResponsiveLayout) -> El {
     }
     let can_send = s.can_send() && !read_only;
     let placeholder = match (&title, is_dm) {
+        _ if s.slow_left() > 0 => format!("Slowmode: wait {}", servers::access::span(s.slow_left())),
         (Some(t), true) => format!("Message @{t}"),
         (Some(t), false) => format!("Message #{t}"),
         _ => "Select a channel to chat".into(),
@@ -6768,21 +6853,28 @@ fn main_view(s: &State, dark: bool, layout: ResponsiveLayout) -> El {
             .radius(sc(8.0))
             .fill(p.composer)
             .child(
-                text(if is_thread {
+                text(if let Some(reason) = s.closed_reason() {
+                    reason
+                } else if is_thread {
                     if cur
                         .and_then(|channel| channel.thread_metadata.as_ref())
                         .is_some_and(|metadata| metadata.archived)
                     {
-                        "Archived threads are read-only."
+                        "Archived threads are read-only.".to_owned()
                     } else {
-                        "This thread is locked and read-only."
+                        "This thread is locked and read-only.".to_owned()
                     }
                 } else {
-                    "This channel is read-only."
+                    "This channel is read-only.".to_owned()
                 })
                 .font(style(13.0, 500.0))
-                .color(p.muted),
+                .color(p.muted)
+                .grow(1.0),
             )
+            .children(s.rules_wanted().map(|g| {
+                let g = g.to_owned();
+                dialog::button("read-rules", "Read the rules", dialog::Tone::Primary, &p, move |s, _| s.open_rules(&g))
+            }))
     } else {
         let text_style = body_style();
         let line = text_style.line_px();
@@ -7105,7 +7197,10 @@ fn profile_view(s: &State, dark: bool, viewport_height: f32) -> El {
                             .color(p.muted)
                             .w_full()
                             .wrap(),
-                        ),
+                        )
+                        .children(user.profile.as_deref().filter(|d| !d.pronouns.is_empty()).map(|d| {
+                            text(d.pronouns.clone()).font(style(13.0, 400.0)).color(p.muted)
+                        })),
                 ),
         );
     let mut details = col()
@@ -7177,6 +7272,11 @@ fn profile_view(s: &State, dark: bool, viewport_height: f32) -> El {
                 .wrap(),
         );
     }
+    details = details.children(people::profile::details_view(s, user, &p));
+    if let Some(day) = people::profile::created(&user.id) {
+        details = details.child(text(format!("On Discord since {day}")).font(style(13.0, 400.0)).color(p.muted));
+    }
+    details = details.children(people::profile::note_view(s, user, &p));
     let close = el()
         .key("profile-close")
         .role("button")
@@ -7188,7 +7288,16 @@ fn profile_view(s: &State, dark: bool, viewport_height: f32) -> El {
         .hover(p.hover)
         .child(text("Close").font(style(13.0, 600.0)).color(p.muted))
         .on_press(|s: &mut State| s.close_profile());
-    let mut actions = row().w_full().gap(sc(8.0)).justify_end().child(close);
+    let more = user.clone();
+    let mut actions = row()
+        .w_full()
+        .gap(sc(8.0))
+        .justify_end()
+        .child(dialog::button("profile-more", "More", dialog::Tone::Plain, &p, move |s, tx| {
+            let at = tx.press_point().map_or(rune::PointerPress { x: 520.0, y: 400.0 }, |p| p.window());
+            s.open_menu(at, s.user_menu(&more))
+        }))
+        .child(close);
     if can_message {
         let target = user.clone();
         actions = actions.child(
@@ -7290,12 +7399,12 @@ fn members_view(s: &State, p: &Pal, width: f32) -> Option<El> {
         Some(items) => {
             for item in items {
                 match item {
-                    MemberItem::Group { id, .. } if id == "offline" => break,
+                    MemberItem::Group { id, .. } if id == "offline" && !s.local.show_offline => break,
                     MemberItem::Group { id, count } => {
-                        let name = if id == "online" {
-                            "ONLINE".to_owned()
-                        } else {
-                            "MEMBERS".to_owned()
+                        let name = match id.as_str() {
+                            "online" => "ONLINE".to_owned(),
+                            "offline" => "OFFLINE".to_owned(),
+                            role => s.role(role).map_or("MEMBERS".into(), |r| r.name.to_uppercase()),
                         };
                         list = list.child(
                             text(format!("{name} — {count}"))
@@ -7304,7 +7413,7 @@ fn members_view(s: &State, p: &Pal, width: f32) -> Option<El> {
                                 .padding(sc(8.0)),
                         );
                     }
-                    MemberItem::Member { user, status } => {
+                    MemberItem::Member { user, .. } => {
                         let profile = user.clone();
                         list = list.child(
                             row()
@@ -7318,24 +7427,13 @@ fn members_view(s: &State, p: &Pal, width: f32) -> Option<El> {
                                 .center_y()
                                 .radius(sc(4.0))
                                 .hover(p.hover)
-                                .child(avatar(
+                                .child(people::status::face(s, user, 32.0, p))
+                                .child(people::status::name_and_doing(
                                     user.display(),
-                                    &user.id,
-                                    32.0,
-                                    s.avatar_image(user),
+                                    s.doing(&user.id),
+                                    s.role_color(guild, &user.id).unwrap_or(p.muted),
                                     p,
                                 ))
-                                .child(
-                                    text(user.display().to_owned())
-                                        .font(style(15.0, 500.0))
-                                        .color(p.muted)
-                                        .grow(1.0),
-                                )
-                                .child(
-                                    el().size(sc(8.0), sc(8.0))
-                                        .radius(sc(4.0))
-                                        .fill(status_color(status, p)),
-                                )
                                 .on_press(move |s: &mut State| s.show_profile(profile.clone()))
                                 .on_secondary_press({
                                     let user = user.clone();
@@ -7360,7 +7458,15 @@ fn members_view(s: &State, p: &Pal, width: f32) -> Option<El> {
                     .h(sc(48.0))
                     .px(sc(16.0))
                     .center_y()
-                    .child(text("Members").font(style(16.0, 700.0)).color(p.text)),
+                    .child(text("Members").font(style(16.0, 700.0)).color(p.text).grow(1.0))
+                    .child(icons::icon_button(
+                        "show-offline",
+                        "Show offline members",
+                        &icons::PEOPLE,
+                        s.local.show_offline,
+                        p,
+                        |s, _| s.local.show_offline = !s.local.show_offline,
+                    )),
             )
             .child(divider(p.edge))
             .child(
@@ -8002,6 +8108,7 @@ fn scene_main(s: &mut State) {
         cache.load(demo_png(32, 32, [240, 190, 40])),
     );
     s.cache = Some(cache);
+    people::status::scene_presences(s);
 }
 
 fn scene_voice(s: &mut State) {
@@ -8576,11 +8683,13 @@ fn scene_friends(s: &mut State) {
             id: bob.id.clone(),
             kind: 1,
             user: Some(bob),
+            nickname: None,
         },
         Relationship {
             id: cleo.id.clone(),
             kind: 1,
             user: Some(cleo),
+            nickname: None,
         },
     ];
 }
@@ -8790,6 +8899,20 @@ pub fn spec() -> AppSpec<State> {
             ("gif-search", scene_gif_search),
             ("menu", scene_menu),
             ("badges", notify::scene_badges),
+            ("components", components::view::scene_components),
+            ("components-v2", components::view::scene_layout),
+            ("modal", components::modal::scene_modal),
+            ("report", components::report::scene_report),
+            ("thread-menu", threads::scene_sidebar_threads),
+            ("forum-gallery", threads::forum::scene_gallery),
+            ("events", threads::events::scene_events),
+            ("age-gate", servers::access::scene_age_gate),
+            ("no-permission", servers::access::scene_no_permission),
+            ("invite", servers::invites::scene_invite),
+            ("server-rules", servers::invites::scene_rules),
+            ("status", people::status::scene_status),
+            ("friends-pending", people::friends::scene_pending),
+            ("blocked", people::friends::scene_blocked),
             ("mention-highlight", notify::scene_mention_highlight),
             ("notification-settings", notify::settings::scene_settings),
             ("attachments", media::scene_attachments),
@@ -9535,6 +9658,7 @@ mod tests {
             id: id.into(),
             kind,
             user: Some(demo_user(id, name)),
+            nickname: None,
         };
         s.apply(
             Event::Friends(vec![friend("2", "Bob", 1), friend("3", "Cleo", 2)]),
@@ -9576,6 +9700,7 @@ mod tests {
             id: "4".into(),
             kind: 3,
             user: Some(demo_user("4", "Dee")),
+            nickname: None,
         };
         s.apply(Event::Friends(vec![request]), &mut tx);
         assert_eq!(s.friend_requests.len(), 1);
@@ -9605,6 +9730,7 @@ mod tests {
                 id: "5".into(),
                 kind: 3,
                 user: Some(demo_user("5", "Eve")),
+                nickname: None,
             }]),
             &mut tx,
         );
@@ -11290,7 +11416,7 @@ mod tests {
         s.submit_forum_post();
         assert!(matches!(
             rx.try_recv(),
-            Ok(Cmd::CreateForumPost { forum, title, content })
+            Ok(Cmd::CreateForumPost { forum, title, content, .. })
                 if forum == "30" && title == "Shader question" && content == "How should I set up this shader?"
         ));
         s.apply(

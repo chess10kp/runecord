@@ -102,6 +102,8 @@ pub enum Cmd {
         forum: String,
         title: String,
         content: String,
+        tags: Vec<String>,
+        files: Vec<UploadFile>,
     },
     OpenChannel(String),
     /// Mark the newest visible message as read after channel history loaded.
@@ -429,6 +431,11 @@ pub enum Event {
         items: Vec<MemberItem>,
     },
     FilesInspected(Vec<InspectedFile>),
+    /// A slow channel refused a message: when it takes the next one.
+    Slowmode {
+        channel: String,
+        seconds: f64,
+    },
     SendFailed {
         nonce: String,
         error: String,
@@ -692,6 +699,21 @@ pub fn start(wake: Waker, api_base: String, gateway_url: String) -> Handle {
         cmds: cmd_tx,
         events: ev_rx,
     }
+}
+
+fn post_limits() -> UploadLimits {
+    let c = crate::config::get();
+    UploadLimits {
+        per_file_bytes: u64::from(c.upload_file_limit_mb) << 20,
+        total_bytes: u64::from(c.upload_total_limit_mb) << 20,
+    }
+}
+
+fn send_failed(out: &Out, channel: &str, nonce: String, e: &ApiError) {
+    if let Some(seconds) = e.slowmode() {
+        out.send(Event::Slowmode { channel: channel.to_owned(), seconds });
+    }
+    out.send(Event::SendFailed { nonce, error: e.to_string() });
 }
 
 fn report(out: &Out, e: ApiError) {
@@ -1151,13 +1173,26 @@ async fn handle(api: Api, cmd: Cmd, out: Out) {
             forum,
             title,
             content,
-        } => match api.create_forum_post(&forum, &title, &content).await {
-            Ok(thread) => out.send(Event::ForumPostCreated { forum, thread }),
-            Err(e) => out.send(Event::ForumPostFailed {
-                forum,
-                error: e.to_string(),
-            }),
-        },
+            tags,
+            files,
+        } => {
+            let limits = post_limits();
+            let parts = match files.is_empty() {
+                true => Ok(Vec::new()),
+                false => read_upload_files(files, limits.per_file_bytes, limits.total_bytes).await,
+            };
+            let created = match parts {
+                Ok(parts) => api.create_forum_post(&forum, &title, &content, &tags, parts, limits).await,
+                Err(e) => Err(e),
+            };
+            match created {
+                Ok(thread) => out.send(Event::ForumPostCreated { forum, thread }),
+                Err(e) => out.send(Event::ForumPostFailed {
+                    forum,
+                    error: e.to_string(),
+                }),
+            }
+        }
         Cmd::OpenChannel(channel) => match api.messages(&channel, 50).await {
             Ok(messages) => out.send(Event::History { channel, messages }),
             Err(e) => report(&out, e),
@@ -1389,7 +1424,7 @@ async fn handle(api: Api, cmd: Cmd, out: Out) {
             };
             match result {
                 Ok(message) => out.send(Event::Sent { nonce, message }),
-                Err(e) => out.send(Event::SendFailed { nonce, error: e.to_string() }),
+                Err(e) => send_failed(&out, &channel, nonce, &e),
             }
         }
         Cmd::Call { id, request } => {
@@ -1477,10 +1512,7 @@ async fn handle(api: Api, cmd: Cmd, out: Out) {
             };
             match result {
                 Ok(message) => out.send(Event::Sent { nonce, message }),
-                Err(e) => out.send(Event::SendFailed {
-                    nonce,
-                    error: e.to_string(),
-                }),
+                Err(e) => send_failed(&out, &channel, nonce, &e),
             }
         }
     }

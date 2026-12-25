@@ -12,6 +12,11 @@ pub struct Local {
     pub tone: usize,
     pub open_folders: HashSet<u64>,
     pub collapsed: HashSet<String>,
+    pub pinned_dms: HashSet<String>,
+    /// List offline members in the member panel.
+    pub show_offline: bool,
+    /// Age-restricted channels confirmed once.
+    pub adult: HashSet<String>,
 }
 
 /// The remembered state's file: beside the visit history, one per account.
@@ -57,7 +62,10 @@ impl State {
         let same = self.local_store.saved.open_folders == self.open_folders
             && self.local_store.saved.collapsed == self.collapsed
             && self.local_store.saved.emoji == self.local.emoji
-            && self.local_store.saved.tone == self.local.tone;
+            && self.local_store.saved.tone == self.local.tone
+            && self.local_store.saved.pinned_dms == self.local.pinned_dms
+            && self.local_store.saved.show_offline == self.local.show_offline
+            && self.local_store.saved.adult == self.local.adult;
         if same {
             return;
         }

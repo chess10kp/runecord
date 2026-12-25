@@ -33,6 +33,21 @@ pub enum ApiError {
     Captcha,
 }
 
+/// The error code of a message sent too soon in a slow channel.
+const SLOWMODE: &str = "20016";
+
+impl ApiError {
+    /// How long a slow channel wants us to wait, in seconds.
+    pub fn slowmode(&self) -> Option<f64> {
+        match self {
+            Self::Http(429, body) if body.contains(SLOWMODE) => {
+                serde_json::from_str::<serde_json::Value>(body).ok()?["retry_after"].as_f64()
+            }
+            _ => None,
+        }
+    }
+}
+
 impl std::fmt::Display for ApiError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
@@ -166,7 +181,8 @@ impl Api {
             match status {
                 200..=299 => return Ok(body),
                 401 => return Err(ApiError::Unauthorized),
-                429 if attempt == 0 => {
+                // Slowmode is for the user to wait out, not a rate limit.
+                429 if attempt == 0 && !body.contains(SLOWMODE) => {
                     let wait = serde_json::from_str::<serde_json::Value>(&body)
                         .ok()
                         .and_then(|v| v["retry_after"].as_f64())
@@ -350,41 +366,31 @@ impl Api {
         forum: &str,
         title: &str,
         content: &str,
+        tags: &[String],
+        files: Vec<UploadPart>,
+        limits: UploadLimits,
     ) -> Result<Channel, ApiError> {
         let url = format!("{}/channels/{forum}/threads", self.base);
-        let payload = serde_json::json!({
-            "name": title,
-            "message": { "content": content },
-        });
-        let response = self
-            .http
-            .post(url)
-            .header("Authorization", &self.token)
-            .json(&payload)
-            .send()
-            .await
-            .map_err(|e| ApiError::Net(e.to_string()))?;
-        let status = response.status().as_u16();
-        let body = response
-            .text()
-            .await
-            .map_err(|e| ApiError::Net(e.to_string()))?;
-        match status {
-            200..=299 => {
-                let mut thread: Channel = serde_json::from_str(&body)
-                    .map_err(|e| ApiError::Net(format!("decode created forum post: {e}")))?;
-                if thread.id.is_empty() || !thread.is_thread() {
-                    return Err(ApiError::Net(
-                        "forum post response did not contain a thread".into(),
-                    ));
-                }
-                thread.parent_id.get_or_insert_with(|| forum.to_owned());
-                thread.name.get_or_insert_with(|| title.to_owned());
-                Ok(thread)
-            }
-            401 => Err(ApiError::Unauthorized),
-            _ => Err(ApiError::Http(status, body.chars().take(2000).collect())),
+        let mut payload = serde_json::json!({ "name": title, "message": { "content": content } });
+        if !tags.is_empty() {
+            payload["applied_tags"] = serde_json::json!(tags);
         }
+        let body = if files.is_empty() {
+            self.send(|| self.http.post(&url).json(&payload)).await?
+        } else {
+            let listed = files.iter().enumerate();
+            let listed: Vec<_> = listed.map(|(id, f)| serde_json::json!({ "id": id, "filename": f.filename })).collect();
+            payload["message"]["attachments"] = listed.into();
+            self.post_multipart(&url, &payload, files, limits).await?
+        };
+        let mut thread: Channel = serde_json::from_str(&body)
+            .map_err(|e| ApiError::Net(format!("decode created forum post: {e}")))?;
+        if thread.id.is_empty() || !thread.is_thread() {
+            return Err(ApiError::Net("forum post response did not contain a thread".into()));
+        }
+        thread.parent_id.get_or_insert_with(|| forum.to_owned());
+        thread.name.get_or_insert_with(|| title.to_owned());
+        Ok(thread)
     }
 
     pub async fn dm_channels(&self) -> Result<Vec<Channel>, ApiError> {
@@ -404,8 +410,9 @@ impl Api {
     pub async fn profile(&self, user_id: &str, guild_id: Option<&str>) -> Result<User, ApiError> {
         let id = percent_encode(user_id);
         let path = guild_id
-            .map(|guild| format!("/users/{id}/profile?guild_id={}", percent_encode(guild)))
-            .unwrap_or_else(|| format!("/users/{id}/profile"));
+            .map(|guild| format!("&guild_id={}", percent_encode(guild)))
+            .unwrap_or_default();
+        let path = format!("/users/{id}/profile?with_mutual_guilds=true&with_mutual_friends=true{path}");
         let value: serde_json::Value = self.get(&path).await?;
         let user_value = value.get("user").cloned().unwrap_or_else(|| value.clone());
         let mut user: User = serde_json::from_value(user_value.clone())
@@ -471,12 +478,16 @@ impl Api {
                 })
             })
             .collect();
-        if !profile_roles.is_empty() || !mutual_guilds.is_empty() {
-            user.profile = Some(Box::new(crate::model::ProfileDetails {
-                roles: profile_roles,
-                mutual_guilds,
-            }));
-        }
+        let text = |v: &serde_json::Value| v.as_str().unwrap_or_default().to_owned();
+        let list = |k: &str| value[k].as_array().into_iter().flatten();
+        user.profile = Some(Box::new(crate::model::ProfileDetails {
+            roles: profile_roles,
+            mutual_guilds,
+            pronouns: text(&details["pronouns"]),
+            badges: list("badges").map(|b| text(&b["description"])).filter(|b| !b.is_empty()).collect(),
+            connections: list("connected_accounts").map(|c| (text(&c["type"]), text(&c["name"]))).collect(),
+            mutual_friends: list("mutual_friends").filter_map(|u| serde_json::from_value(u.clone()).ok()).collect(),
+        }));
         Ok(user)
     }
 
@@ -1096,6 +1107,10 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(requests.lock().unwrap().len(), 2);
+        // Slowmode is reported with its wait instead of being sat out.
+        let (base, requests) = ack_server(vec![(429, r#"{"code":20016,"retry_after":7.5}"#)]).await;
+        let refused = Api::new(base, "mock-auth").ack_message("20", "105").await.unwrap_err();
+        assert_eq!((refused.slowmode(), requests.lock().unwrap().len()), (Some(7.5), 1));
         let (base, _) = ack_server(vec![(403, r#"{"message":"denied"}"#)]).await;
         assert!(matches!(
             Api::new(base, "mock-auth").ack_message("20", "105").await,

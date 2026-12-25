@@ -312,7 +312,7 @@ impl State {
     }
 }
 
-fn option_row(key: String, role: &'static str, label: &str, on: bool, p: &Pal) -> El {
+pub(super) fn option_row(key: String, role: &'static str, label: &str, on: bool, p: &Pal) -> El {
     row()
         .key(key)
         .role(role)
@@ -327,10 +327,11 @@ fn option_row(key: String, role: &'static str, label: &str, on: bool, p: &Pal) -
         .hover(p.hover)
         .fill(if on { p.selected } else { Color::TRANSPARENT })
         .child(
-            text(if on { "✓" } else { "" })
-                .font(style(13.0, 700.0))
-                .color(p.link)
-                .w(sc(14.0)),
+            el().size(sc(16.0), sc(16.0))
+                .center()
+                .radius(sc(if role == "radio" { 8.0 } else { 4.0 }))
+                .border(1.0, if on { p.link } else { p.muted })
+                .child(text(if on { "✓" } else { "" }).font(style(11.0, 700.0)).color(p.link)),
         )
         .child(
             text(label.to_owned())
