@@ -2,8 +2,9 @@
 
 use crate::folders::{self, GuildFolder};
 use crate::model::{
-    Channel, Embed, MemberItem, Message, ReadState, Relationship, apply_member_ops,
+    Attachment, Channel, Embed, MemberItem, Message, ReadState, Relationship, apply_member_ops,
 };
+use crate::slash::{Choice, InteractionUpdate};
 use futures_util::{SinkExt, StreamExt};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -90,6 +91,16 @@ pub enum GatewayEvent {
         edited: Option<String>,
         pinned: Option<bool>,
         embeds: Option<Vec<Embed>>,
+        /// Clears "thinking" when a deferred application reply arrives.
+        flags: Option<u64>,
+        attachments: Option<Vec<Attachment>>,
+    },
+    /// The session id interactions are sent from.
+    Session(String),
+    Interaction(InteractionUpdate),
+    /// A server's application commands changed.
+    CommandIndexStale {
+        guild: String,
     },
     /// The server list layout, from READY or a settings change.
     GuildFolders(Vec<GuildFolder>),
@@ -228,6 +239,49 @@ fn parse_message_update(data: &Value) -> Option<GatewayEvent> {
         embeds: data
             .get("embeds")
             .and_then(|embeds| Vec::<Embed>::deserialize(embeds).ok()),
+        flags: data["flags"].as_u64(),
+        attachments: data
+            .get("attachments")
+            .and_then(|attachments| Vec::<Attachment>::deserialize(attachments).ok()),
+    })
+}
+
+/// Why Discord says an interaction failed.
+fn failure_reason(code: Option<u64>) -> &'static str {
+    match code {
+        Some(2) => "the application didn't respond",
+        Some(11) => "age-restricted commands aren't allowed here",
+        Some(12) => "your account doesn't meet the server's verification level",
+        Some(13) => "you don't have permission to use it",
+        _ => "Discord reported a failure",
+    }
+}
+
+/// Events about the interactions this session created.
+fn parse_interaction_dispatch(kind: &str, data: &Value) -> Option<InteractionUpdate> {
+    let id = data["id"].as_str().map(str::to_owned);
+    let nonce = match &data["nonce"] {
+        Value::String(s) => Some(s.clone()),
+        Value::Number(n) => Some(n.to_string()),
+        _ => None,
+    };
+    Some(match kind {
+        "INTERACTION_CREATE" => InteractionUpdate::Created {
+            id: id?,
+            nonce: nonce?,
+        },
+        "INTERACTION_SUCCESS" => InteractionUpdate::Succeeded { id, nonce },
+        "INTERACTION_FAILURE" => InteractionUpdate::Failed {
+            id,
+            nonce,
+            reason: failure_reason(data["reason_code"].as_u64()).into(),
+        },
+        "INTERACTION_MODAL_CREATE" => InteractionUpdate::Form { id, nonce },
+        "APPLICATION_COMMAND_AUTOCOMPLETE_RESPONSE" => InteractionUpdate::Choices {
+            nonce: nonce?,
+            choices: Vec::<Choice>::deserialize(&data["choices"]).ok()?,
+        },
+        _ => return None,
     })
 }
 
@@ -526,6 +580,9 @@ async fn connect_once(
                                 .as_str()
                                 .map(|u| format!("{u}/?v=9&encoding=json&compress=zlib-stream"));
                             *backoff = Duration::from_secs(1);
+                            if let Some(id) = &session.id {
+                                let _ = events.send(GatewayEvent::Session(id.clone()));
+                            }
                             let (private_channels, read_states, guild_channels) = parse_ready(&v["d"]);
                             let _ = events.send(GatewayEvent::Ready { private_channels, read_states, guild_channels });
                             if let Some(event) = folders_event(&v["d"]["user_settings_proto"], false) {
@@ -573,6 +630,17 @@ async fn connect_once(
                         Some("MESSAGE_UPDATE") => {
                             if let Some(event) = parse_message_update(&v["d"]) {
                                 let _ = events.send(event);
+                            }
+                        }
+                        Some(kind @ ("INTERACTION_CREATE" | "INTERACTION_SUCCESS" | "INTERACTION_FAILURE"
+                            | "INTERACTION_MODAL_CREATE" | "APPLICATION_COMMAND_AUTOCOMPLETE_RESPONSE")) => {
+                            if let Some(update) = parse_interaction_dispatch(kind, &v["d"]) {
+                                let _ = events.send(GatewayEvent::Interaction(update));
+                            }
+                        }
+                        Some("GUILD_APPLICATION_COMMAND_INDEX_UPDATE") => {
+                            if let Some(guild) = v["d"]["guild_id"].as_str() {
+                                let _ = events.send(GatewayEvent::CommandIndexStale { guild: guild.to_owned() });
                             }
                         }
                         Some("USER_SETTINGS_PROTO_UPDATE") => {
@@ -837,5 +905,34 @@ mod tests {
             .is_none()
         );
         assert!(parse_dm_channel_dispatch("CHANNEL_CREATE", &json!({"id":"","type":1})).is_none());
+    }
+
+    #[test]
+    fn interaction_dispatches_and_deferred_updates_parse() {
+        assert_eq!(
+            parse_interaction_dispatch(
+                "INTERACTION_FAILURE",
+                &json!({"id":"9","nonce":12,"reason_code":2})
+            ),
+            Some(InteractionUpdate::Failed {
+                id: Some("9".into()),
+                nonce: Some("12".into()),
+                reason: "the application didn't respond".into()
+            })
+        );
+        assert!(matches!(
+            parse_interaction_dispatch(
+                "APPLICATION_COMMAND_AUTOCOMPLETE_RESPONSE",
+                &json!({"nonce":"13","choices":[{"name":"One","value":1}]})
+            ),
+            Some(InteractionUpdate::Choices { nonce, choices }) if nonce == "13" && choices[0].value == 1
+        ));
+        assert!(parse_interaction_dispatch("INTERACTION_CREATE", &json!({"id":"9"})).is_none());
+        // The update that ends "thinking" brings the new flags and files.
+        assert!(matches!(
+            parse_message_update(&json!({"id":"1","channel_id":"2","flags":64,"attachments":[{"filename":"a.png"}]})),
+            Some(GatewayEvent::MessageUpdate { flags: Some(64), attachments: Some(files), content: None, .. })
+                if files.len() == 1
+        ));
     }
 }

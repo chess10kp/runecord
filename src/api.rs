@@ -4,6 +4,7 @@ use crate::model::{
     ActiveThreadResponse, Channel, Emoji, Guild, GuildRole, Message, Relationship, SearchResponse,
     User, MAX_GROUP_DM_RECIPIENTS, percent_encode,
 };
+use crate::slash::IndexSource;
 use serde::de::DeserializeOwned;
 use std::sync::Arc;
 use std::time::Duration;
@@ -684,6 +685,65 @@ impl Api {
                 "Choose at least one file to upload.".into(),
             ));
         }
+        let url = format!("{}/channels/{channel}/messages", self.base);
+        let mut payload = serde_json::json!({ "content": content, "nonce": nonce, "tts": false });
+        if let Some(id) = reply_to {
+            payload["message_reference"] = serde_json::json!({ "message_id": id, "channel_id": channel, "fail_if_not_exists": false });
+        }
+        payload["attachments"] = serde_json::Value::Array(
+            files
+                .iter()
+                .enumerate()
+                .map(|(id, file)| serde_json::json!({ "id": id, "filename": file.filename }))
+                .collect(),
+        );
+        let body = self.post_multipart(&url, &payload, files, limits).await?;
+        serde_json::from_str(&body).map_err(|e| ApiError::Net(format!("decode upload: {e}")))
+    }
+
+    /// The commands installed for a server, a conversation or this account.
+    pub async fn command_index(&self, source: &IndexSource) -> Result<serde_json::Value, ApiError> {
+        self.get(&source.path()).await
+    }
+
+    /// GIFs matching `query`, as the client's picker asks for them (an undocumented route).
+    pub async fn gif_search(&self, query: &str) -> Result<serde_json::Value, ApiError> {
+        let url = format!("{}/gifs/search", self.base);
+        let params = [
+            ("q", query),
+            ("media_format", "tinygif"),
+            ("locale", "en-US"),
+            ("limit", "20"),
+        ];
+        let body = self.send(|| self.http.get(&url).query(&params)).await?;
+        serde_json::from_str(&body).map_err(|e| ApiError::Net(format!("decode GIFs: {e}")))
+    }
+
+    /// Runs or autocompletes an application command. Discord answers 204 and reports the
+    /// outcome to the gateway session named in `payload`.
+    pub async fn interact(
+        &self,
+        payload: &serde_json::Value,
+        files: Vec<UploadPart>,
+        limits: UploadLimits,
+    ) -> Result<(), ApiError> {
+        let url = format!("{}/interactions", self.base);
+        if files.is_empty() {
+            self.send(|| self.http.post(&url).json(payload)).await?;
+        } else {
+            self.post_multipart(&url, payload, files, limits).await?;
+        }
+        Ok(())
+    }
+
+    /// A `payload_json` request with files, size-checked and sent once.
+    async fn post_multipart(
+        &self,
+        url: &str,
+        payload: &serde_json::Value,
+        files: Vec<UploadPart>,
+        limits: UploadLimits,
+    ) -> Result<String, ApiError> {
         let mut total = 0u64;
         for file in &files {
             let size = file.bytes.len() as u64;
@@ -705,19 +765,6 @@ impl Api {
             )));
         }
 
-        let url = format!("{}/channels/{channel}/messages", self.base);
-        let mut payload = serde_json::json!({ "content": content, "nonce": nonce, "tts": false });
-        if let Some(id) = reply_to {
-            payload["message_reference"] = serde_json::json!({ "message_id": id, "channel_id": channel, "fail_if_not_exists": false });
-        }
-        payload["attachments"] = serde_json::Value::Array(
-            files
-                .iter()
-                .enumerate()
-                .map(|(id, file)| serde_json::json!({ "id": id, "filename": file.filename }))
-                .collect(),
-        );
-
         let mut form = reqwest::multipart::Form::new().part(
             "payload_json",
             reqwest::multipart::Part::text(payload.to_string())
@@ -733,7 +780,7 @@ impl Api {
         }
         let resp = self
             .http
-            .post(&url)
+            .post(url)
             .header("Authorization", &self.token)
             .multipart(form)
             .send()
@@ -745,8 +792,7 @@ impl Api {
             .await
             .map_err(|e| ApiError::Net(e.to_string()))?;
         match status {
-            200..=299 => serde_json::from_str(&body)
-                .map_err(|e| ApiError::Net(format!("decode upload: {e}"))),
+            200..=299 => Ok(body),
             401 => Err(ApiError::Unauthorized),
             _ => Err(ApiError::Http(status, body.chars().take(200).collect())),
         }

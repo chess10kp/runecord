@@ -5,9 +5,11 @@ mod client;
 mod config;
 mod folders;
 mod gateway;
+mod gif;
 mod history;
 mod markdown;
 mod model;
+mod slash;
 #[cfg(test)]
 mod tests;
 mod worker;

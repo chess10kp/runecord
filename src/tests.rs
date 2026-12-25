@@ -3,6 +3,7 @@
 use crate::api::{Api, ApiError, UploadLimits, UploadPart};
 use crate::folders::tests::{SETTINGS, STATUS_ONLY};
 use crate::model::Emoji;
+use crate::slash::{IndexSource, InteractionUpdate};
 use crate::worker::{self, Cmd, Event, FileRequest, FileSource, SearchTarget, UploadFile};
 use flate2::{Compress, Compression, FlushCompress};
 use futures_util::{SinkExt, StreamExt};
@@ -83,7 +84,7 @@ async fn mock_http(log: Log) -> String {
                     .unwrap()
                     .push(format!("CONTENT_TYPE {content_type}"));
                 let is_message_post = method == "POST" && path.ends_with("/messages");
-                let is_upload = is_message_post
+                let is_upload = (is_message_post || path == "/interactions")
                     && lower.contains("content-type: multipart/form-data; boundary=");
                 let valid_content_type = if is_message_post
                     || method == "POST"
@@ -111,7 +112,7 @@ async fn mock_http(log: Log) -> String {
                         .unwrap()
                         .push(format!("BADHEADERS {method} {path}"));
                 }
-                if is_message_post {
+                if is_message_post || path == "/interactions" {
                     log.lock().unwrap().push(format!("BODY {req_body}"));
                 }
                 if (method == "POST" || method == "PUT") && path.starts_with("/users/@me/") {
@@ -121,6 +122,29 @@ async fn mock_http(log: Log) -> String {
                     log.lock().unwrap().push(format!("BODY {req_body}"));
                 }
                 let (status, body) = match (method, path.split('?').next().unwrap()) {
+                    ("GET", "/gifs/search") => (
+                        200,
+                        json!([{
+                            "id": "1", "url": "https://klipy.com/gifs/wave",
+                            "src": "https://static.klipy.com/wave.gif", "width": 220, "height": 160
+                        }]),
+                    ),
+                    ("GET", "/guilds/100/application-command-index") => (
+                        200,
+                        json!({
+                            "applications": [{"id": "500", "name": "ModBot", "bot_id": "500"}],
+                            "application_commands": [{
+                                "id": "501", "application_id": "500", "version": "502", "name": "ping",
+                                "description": "Pong",
+                                "options": [{"type": 11, "name": "file", "description": "Anything"}]
+                            }],
+                            "version": "503"
+                        }),
+                    ),
+                    ("POST", "/interactions") if req_body.contains("forbidden") => {
+                        (403, json!({"message": "Missing Access", "code": 50001}))
+                    }
+                    ("POST", "/interactions") => (204, json!({})),
                     ("POST", "/auth/login") if req_body.contains("mfa@x") => (
                         200,
                         json!({"mfa": true, "ticket": "tk", "totp": true, "sms": true, "token": null}),
@@ -2136,4 +2160,87 @@ fn pin_and_unpin_use_mock_rest_and_surface_permission_failures() {
             .any(|line| line.starts_with("DELETE /channels/22/messages/pins/12 good-token")),
         "{log:?}"
     );
+}
+
+#[test]
+fn slash_commands_are_listed_and_run_over_rest() {
+    let (h, http_log, _) = setup();
+    h.cmds.send(Cmd::Login("good-token".into())).unwrap();
+    recv_until(&h, |e| matches!(e, Event::Dms(_)));
+    h.cmds
+        .send(Cmd::CommandIndex(IndexSource::Guild("100".into())))
+        .unwrap();
+    let seen = recv_until(&h, |e| matches!(e, Event::CommandIndex { .. }));
+    let Some(Event::CommandIndex {
+        result: Ok(commands),
+        ..
+    }) = seen.last()
+    else {
+        panic!("{seen:#?}");
+    };
+    assert_eq!(
+        (commands[0].path.as_str(), commands[0].app_name.as_str()),
+        ("ping", "ModBot")
+    );
+
+    let interaction = |nonce: &str, marker: &str, files: Vec<UploadFile>| Cmd::Interaction {
+        payload: json!({"type": 2, "nonce": nonce, "marker": marker}),
+        files,
+        nonce: nonce.into(),
+        max_file_bytes: 1024,
+        max_total_bytes: 1024,
+    };
+    let file = UploadFile {
+        source: FileSource::Memory(Arc::from(&b"data"[..])),
+        filename: "a.txt".into(),
+        content_type: "text/plain".into(),
+    };
+    for cmd in [
+        interaction("1", "plain", vec![]),
+        interaction("2", "upload", vec![file]),
+        interaction("3", "forbidden", vec![]),
+    ] {
+        h.cmds.send(cmd).unwrap();
+    }
+    let seen = recv_until(&h, |e| matches!(e, Event::Interaction(_)));
+    assert!(
+        matches!(seen.last(), Some(Event::Interaction(InteractionUpdate::Failed { nonce: Some(n), reason, .. }))
+            if n == "3" && reason.contains("403")),
+        "{seen:#?}"
+    );
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    let log = loop {
+        let log = http_log.lock().unwrap().join("\n");
+        if log.matches("POST /interactions good-token").count() == 3 {
+            break log;
+        }
+        assert!(std::time::Instant::now() < deadline, "{log}");
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    assert!(log.contains(r#""marker":"plain""#), "{log}");
+    assert!(log.contains(r#"name="files[0]"; filename="a.txt""#), "{log}");
+    assert!(log.contains(r#"name="payload_json""#), "{log}");
+    assert!(!log.contains("BADHEADERS"), "{log}");
+}
+
+#[test]
+fn gif_search_asks_discord_for_small_gifs() {
+    let (h, http_log, _) = setup();
+    h.cmds.send(Cmd::Login("good-token".into())).unwrap();
+    recv_until(&h, |e| matches!(e, Event::Dms(_)));
+    h.cmds.send(Cmd::GifSearch("happy cat".into())).unwrap();
+    let seen = recv_until(&h, |e| matches!(e, Event::Gifs { .. }));
+    assert!(
+        matches!(seen.last(), Some(Event::Gifs { query, result: Ok(gifs) })
+            if query == "happy cat" && gifs.len() == 1 && gifs[0].url == "https://klipy.com/gifs/wave"),
+        "{seen:#?}"
+    );
+    let log = http_log.lock().unwrap().join("\n");
+    assert!(
+        log.contains(
+            "GET /gifs/search?q=happy+cat&media_format=tinygif&locale=en-US&limit=20 good-token"
+        ),
+        "{log}"
+    );
+    assert!(!log.contains("BADHEADERS"), "{log}");
 }

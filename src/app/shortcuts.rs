@@ -46,6 +46,9 @@ const HELP: &[(&str, &[(&str, &str)])] = &[
             ("Ctrl+Shift+S", "Strikethrough selection"),
             ("Shift+Tab", "Select messages"),
             ("Tab", "Back to the message box"),
+            ("/", "Commands"),
+            ("↑ / ↓, Tab, Enter", "Pick a command suggestion"),
+            ("/gif …", "Search GIFs; arrows or Tab, then Enter sends"),
         ],
     ),
     (
@@ -159,6 +162,9 @@ impl State {
         // Typing in a field ends message selection.
         if tx.text_focused() {
             self.selected_message = None;
+        }
+        if self.slash_key(ev, tx) {
+            return true;
         }
         if ev.key == Key::Escape {
             return self.escape_key(ev.mods.shift, tx);
@@ -401,14 +407,14 @@ impl State {
         }
     }
 
-    fn composer_available(&self) -> bool {
+    pub(super) fn composer_available(&self) -> bool {
         self.screen == Screen::Main
             && self.panel.is_none()
             && self.current_channel().is_some_and(|c| !c.is_forum())
             && !self.is_read_only_channel()
     }
 
-    fn current_messages(&self) -> &[Message] {
+    pub(super) fn current_messages(&self) -> &[Message] {
         self.channel
             .as_ref()
             .and_then(|c| self.messages.get(c))
@@ -492,8 +498,8 @@ impl State {
             return;
         };
         // The read marker goes just before the message: the previous one, or its snowflake - 1.
-        let before = match at.checked_sub(1) {
-            Some(i) => list[i].id.clone(),
+        let before = match list[..at].iter().rev().find(|m| !m.is_ephemeral()) {
+            Some(previous) => previous.id.clone(),
             None => id
                 .parse::<u64>()
                 .map_or_else(|_| "0".into(), |n| n.saturating_sub(1).to_string()),
@@ -891,6 +897,7 @@ impl State {
         self.guild_emojis.clear();
         self.guild_emoji_errors.clear();
         self.guild_emoji_requested.clear();
+        self.forget_commands();
         // Failed image downloads get another try.
         self.requested.retain(|url| self.images.contains_key(url));
         if let Some(guild) = self.guild.clone().filter(|g| g != DMS && g != FRIENDS) {

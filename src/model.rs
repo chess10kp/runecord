@@ -9,6 +9,9 @@ pub const MAX_GROUP_DM_RECIPIENTS: usize = 9;
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
 pub struct User {
     pub id: String,
+    /// Set on applications' bot accounts.
+    #[serde(default)]
+    pub bot: bool,
     #[serde(default)]
     pub username: String,
     #[serde(default)]
@@ -473,6 +476,20 @@ fn picture_preview_url(media: &EmbedMedia) -> Option<String> {
     Some(media_preview_url(proxy, if gif { "gif" } else { "png" }))
 }
 
+/// Message flag: only the person who ran the command sees it.
+const EPHEMERAL: u64 = 1 << 6;
+/// Message flag: an application's deferred reply, still "thinking".
+const LOADING: u64 = 1 << 7;
+
+/// Who ran which application command, on the reply to it.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+pub struct MessageInteraction {
+    #[serde(default)]
+    pub name: Option<String>,
+    #[serde(default)]
+    pub user: Option<User>,
+}
+
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
 pub struct Message {
     pub id: String,
@@ -507,6 +524,13 @@ pub struct Message {
     /// The message this one replies to, when Discord includes it.
     #[serde(default)]
     pub referenced_message: Option<Box<Message>>,
+    #[serde(default)]
+    pub flags: u64,
+    #[serde(default)]
+    pub interaction_metadata: Option<Box<MessageInteraction>>,
+    /// The older form of `interaction_metadata`, which some payloads carry instead.
+    #[serde(default)]
+    pub interaction: Option<Box<MessageInteraction>>,
 }
 
 /// Discord's guild-search response. Search results are grouped into pages by channel.
@@ -636,11 +660,33 @@ impl Message {
         prev.is_none_or(|p| {
             p.author.id != self.author.id
                 || self.referenced_message.is_some()
+                || self.invocation().is_some()
                 || self
                     .epoch_minutes()
                     .zip(p.epoch_minutes())
                     .is_some_and(|(a, b)| a - b > gap)
         })
+    }
+
+    pub fn is_ephemeral(&self) -> bool {
+        self.flags & EPHEMERAL != 0
+    }
+
+    pub fn is_loading(&self) -> bool {
+        self.flags & LOADING != 0
+    }
+
+    /// Who ran which command, when this is an application's reply to one.
+    pub fn invocation(&self) -> Option<(&User, &str)> {
+        let forms = move || {
+            [&self.interaction_metadata, &self.interaction]
+                .into_iter()
+                .filter_map(Option::as_deref)
+        };
+        Some((
+            forms().find_map(|i| i.user.as_ref())?,
+            forms().find_map(|i| i.name.as_deref())?,
+        ))
     }
 
     /// The send time in the viewer's local timezone.

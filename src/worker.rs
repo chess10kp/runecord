@@ -4,9 +4,12 @@
 use crate::api::{Api, ApiError, LoginStep, UploadLimits};
 use crate::folders::GuildFolder;
 use crate::gateway::{self, GatewayEvent, GwCmd};
+use crate::gif::{self, Gif};
 use crate::model::{
-    Channel, Embed, Emoji, Guild, MemberItem, Message, ReadState, Relationship, User,
+    Attachment, Channel, Embed, Emoji, Guild, GuildRole, MemberItem, Message, ReadState,
+    Relationship, User,
 };
+use crate::slash::{self, IndexSource, InteractionUpdate, SlashCommand};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender, channel};
@@ -186,10 +189,26 @@ pub enum Cmd {
         emoji_key: String,
         add: bool,
     },
+    /// List the slash commands installed for a server, a conversation or this account.
+    CommandIndex(IndexSource),
+    /// A server's roles, for role options.
+    GuildRoles(String),
+    /// Run or autocomplete an application command.
+    Interaction {
+        payload: serde_json::Value,
+        files: Vec<UploadFile>,
+        nonce: String,
+        max_file_bytes: u64,
+        max_total_bytes: u64,
+    },
     /// Download an avatar or attachment image from Discord's CDN.
     FetchImage {
         url: String,
     },
+    /// Search for GIFs for `/gif`.
+    GifSearch(String),
+    /// Fetch a search result's preview from the GIF provider.
+    GifPreview(String),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -368,7 +387,22 @@ pub enum Event {
         edited: Option<String>,
         pinned: Option<bool>,
         embeds: Option<Vec<Embed>>,
+        flags: Option<u64>,
+        attachments: Option<Vec<Attachment>>,
     },
+    /// The gateway session interactions are sent from.
+    Session(String),
+    CommandIndex {
+        source: IndexSource,
+        result: Result<Vec<Arc<SlashCommand>>, String>,
+    },
+    /// A server's application commands changed.
+    CommandIndexStale(String),
+    GuildRoles {
+        guild: String,
+        result: Result<Vec<GuildRole>, String>,
+    },
+    Interaction(InteractionUpdate),
     /// The server list layout from the account's settings.
     GuildFolders(Vec<GuildFolder>),
     MessageDelete {
@@ -401,6 +435,14 @@ pub enum Event {
     Online(bool),
     /// Raw bytes of an image, or None when it could not be fetched.
     Image {
+        url: String,
+        bytes: Option<Arc<[u8]>>,
+    },
+    Gifs {
+        query: String,
+        result: Result<Vec<Gif>, String>,
+    },
+    GifPreview {
         url: String,
         bytes: Option<Arc<[u8]>>,
     },
@@ -595,6 +637,8 @@ async fn login(
                     edited,
                     pinned,
                     embeds,
+                    flags,
+                    attachments,
                 } => fwd.send(Event::MessageUpdate {
                     channel,
                     id,
@@ -602,7 +646,14 @@ async fn login(
                     edited,
                     pinned,
                     embeds,
+                    flags,
+                    attachments,
                 }),
+                GatewayEvent::Session(id) => fwd.send(Event::Session(id)),
+                GatewayEvent::Interaction(update) => fwd.send(Event::Interaction(update)),
+                GatewayEvent::CommandIndexStale { guild } => {
+                    fwd.send(Event::CommandIndexStale(guild))
+                }
                 GatewayEvent::GuildFolders(folders) => fwd.send(Event::GuildFolders(folders)),
                 GatewayEvent::PinsChanged { channel } => fwd.send(Event::PinsChanged(channel)),
                 GatewayEvent::MessageDelete { channel, id } => {
@@ -917,9 +968,47 @@ async fn handle(api: Api, cmd: Cmd, out: Out) {
                 pinned: m.pinned,
                 // Link previews arrive over the gateway; this response can predate them.
                 embeds: None,
+                flags: None,
+                attachments: None,
             }),
             Err(e) => out.send(Event::Error(format!("Edit failed: {e}"))),
         },
+        Cmd::CommandIndex(source) => {
+            let result = api
+                .command_index(&source)
+                .await
+                .map(slash::parse_index)
+                .map_err(|e| e.to_string());
+            out.send(Event::CommandIndex { source, result });
+        }
+        Cmd::GuildRoles(guild) => {
+            let result = api.guild_roles(&guild).await.map_err(|e| e.to_string());
+            out.send(Event::GuildRoles { guild, result });
+        }
+        Cmd::Interaction {
+            payload,
+            files,
+            nonce,
+            max_file_bytes,
+            max_total_bytes,
+        } => {
+            let limits = UploadLimits {
+                per_file_bytes: max_file_bytes,
+                total_bytes: max_total_bytes,
+            };
+            let result = match read_upload_files(files, max_file_bytes, max_total_bytes).await {
+                Ok(parts) => api.interact(&payload, parts, limits).await,
+                Err(e) => Err(e),
+            };
+            // Success is reported over the gateway.
+            if let Err(e) = result {
+                out.send(Event::Interaction(InteractionUpdate::Failed {
+                    id: None,
+                    nonce: Some(nonce),
+                    reason: e.to_string(),
+                }));
+            }
+        }
         Cmd::DeleteMessage { channel, id } => match api.delete_message(&channel, &id).await {
             Ok(()) => out.send(Event::MessageDelete { channel, id }),
             Err(e) => out.send(Event::Error(format!("Delete failed: {e}"))),
@@ -944,6 +1033,22 @@ async fn handle(api: Api, cmd: Cmd, out: Out) {
                 None
             };
             out.send(Event::Image { url, bytes })
+        }
+        Cmd::GifSearch(query) => {
+            let result = api
+                .gif_search(&query)
+                .await
+                .map(|results| gif::parse(&results))
+                .map_err(|e| e.to_string());
+            out.send(Event::Gifs { query, result });
+        }
+        Cmd::GifPreview(url) => {
+            let bytes = if gif::is_preview_url(&url) {
+                fetch_bytes(&url).await
+            } else {
+                None
+            };
+            out.send(Event::GifPreview { url, bytes })
         }
         Cmd::Send {
             channel,

@@ -1,6 +1,7 @@
 //! UI state, event reduction and the Rune view.
 
 mod shortcuts;
+mod slash;
 
 use crate::auth;
 use crate::config::{Config, Mode, NotificationMode};
@@ -12,6 +13,7 @@ use crate::model::{
     Message, Reaction, ReadState, Relationship, ThreadMetadata, User, fit_box, sidebar_order,
     snowflake_cmp,
 };
+use crate::slash::{IndexSource, parse_index};
 use crate::worker::{self, Cmd, Event, FileRequest, FileSource, Handle, UploadFile};
 use rune::TextStyle;
 use rune::{
@@ -158,7 +160,8 @@ pub struct PendingAttachment {
 
 struct UploadInProgress {
     nonce: String,
-    content: String,
+    /// The box as sent, so a successful upload only clears text that hasn't changed since.
+    draft: String,
     reply_to: Option<String>,
 }
 
@@ -221,6 +224,8 @@ pub struct State {
     pub jump_request: u64,
     pub messages: HashMap<String, Vec<Message>>,
     pub draft: TextEdit,
+    /// Slash commands typed into `draft`.
+    pub slash: slash::Slash,
     /// Files selected for the next message.
     pub attachments: Vec<PendingAttachment>,
     pub next_attachment_id: u64,
@@ -418,7 +423,24 @@ impl State {
         self.request_guild_emojis(guild);
     }
 
+    /// Whether `id` in the open channel is an application's reply that only we can see.
+    fn is_ephemeral(&self, id: &str) -> bool {
+        self.current_messages()
+            .iter()
+            .any(|m| m.id == id && m.is_ephemeral())
+    }
+
+    /// Removes an ephemeral reply, which exists only here.
+    pub fn dismiss_message(&mut self, id: &str) {
+        if let Some(list) = self.channel.as_ref().and_then(|c| self.messages.get_mut(c)) {
+            list.retain(|m| m.id != id);
+        }
+    }
+
     pub fn toggle_emoji_picker(&mut self, message: &str, tx: &mut Tx) {
+        if self.is_ephemeral(message) {
+            return;
+        }
         if self
             .emoji_picker
             .as_ref()
@@ -655,6 +677,9 @@ impl State {
 
     /// Notes a live message in a channel that isn't open, unless it is our own.
     pub fn mark_unread(&mut self, m: &Message) -> bool {
+        if m.is_ephemeral() {
+            return false;
+        }
         self.observe_latest(&m.channel_id, &m.id);
         let mine = self.me.as_ref().is_some_and(|u| u.id == m.author.id);
         let open =
@@ -905,7 +930,8 @@ impl State {
         let Some(message) = self
             .messages
             .get(channel)
-            .and_then(|messages| messages.last())
+            // Ephemeral replies aren't stored by Discord, so they can't be acknowledged.
+            .and_then(|messages| messages.iter().rev().find(|m| !m.is_ephemeral()))
             .map(|m| m.id.clone())
         else {
             return;
@@ -1374,6 +1400,9 @@ impl State {
     }
 
     pub fn set_message_pin(&mut self, channel: &str, message: &str, pinned: bool) {
+        if self.is_ephemeral(message) {
+            return;
+        }
         self.cmd(Cmd::SetPin {
             channel: channel.to_owned(),
             message: message.to_owned(),
@@ -1704,14 +1733,10 @@ impl State {
         if !self.can_send() || self.is_read_only_channel() {
             return;
         }
-        let content = self.draft.text.trim().to_owned();
-        let Some(channel) = self.channel.clone() else {
+        let Some(content) = self.message_or_command(tx) else {
             return;
         };
-        self.next_nonce += 1;
-        let nonce = format!("{}", 1_000_000_000_000_000_000u64 + self.next_nonce);
-        let (max_file_bytes, max_total_bytes, _, _) = Self::upload_limits();
-        let files: Vec<UploadFile> = self
+        let files = self
             .attachments
             .iter()
             .map(|file| UploadFile {
@@ -1720,6 +1745,18 @@ impl State {
                 content_type: file.content_type.clone(),
             })
             .collect();
+        self.post_message(content, files, tx);
+    }
+
+    /// Posts to the open channel, as a reply when one is being written. With files the box is
+    /// kept until the upload succeeds.
+    fn post_message(&mut self, content: String, files: Vec<UploadFile>, tx: &mut Tx) {
+        let Some(channel) = self.channel.clone() else {
+            return;
+        };
+        self.next_nonce += 1;
+        let nonce = format!("{}", 1_000_000_000_000_000_000u64 + self.next_nonce);
+        let (max_file_bytes, max_total_bytes, _, _) = Self::upload_limits();
         let reply_to = self.replying.clone();
         if files.is_empty() {
             self.replying = None;
@@ -1727,7 +1764,7 @@ impl State {
         } else {
             self.uploading = Some(UploadInProgress {
                 nonce: nonce.clone(),
-                content: content.clone(),
+                draft: self.draft.text.trim().to_owned(),
                 reply_to: reply_to.clone(),
             });
         }
@@ -1921,7 +1958,7 @@ impl State {
     }
 
     pub fn start_reply(&mut self, id: &str, tx: &mut Tx) {
-        if self.is_read_only_channel() {
+        if self.is_read_only_channel() || self.is_ephemeral(id) {
             return;
         }
         self.replying = Some(id.to_owned());
@@ -1996,6 +2033,9 @@ impl State {
 
     /// First click arms the delete, the second sends it.
     pub fn delete_message(&mut self, id: &str) {
+        if self.is_ephemeral(id) {
+            return self.dismiss_message(id);
+        }
         if self.is_read_only_channel() {
             return;
         }
@@ -2169,7 +2209,10 @@ impl State {
     }
 
     fn insert_message(&mut self, m: Message) -> bool {
-        self.observe_latest(&m.channel_id, &m.id);
+        // Ephemeral replies exist only here: they never move read state.
+        if !m.is_ephemeral() {
+            self.observe_latest(&m.channel_id, &m.id);
+        }
         if let Some(pinned) = m.pinned {
             self.set_pin_state(&m.channel_id, &m.id, pinned);
         }
@@ -2746,9 +2789,12 @@ impl State {
                     .get(&channel_id)
                     .is_some_and(|list| list.iter().any(|existing| existing.id == message_id));
                 let marked_unread = is_new && self.mark_unread(&m);
-                self.note_thread_message(&m, is_new);
+                let ephemeral = m.is_ephemeral();
+                if !ephemeral {
+                    self.note_thread_message(&m, is_new);
+                }
                 let inserted = self.insert_message(m);
-                if is_dm {
+                if is_dm && !ephemeral {
                     self.note_dm_message(&channel_id, &message_id);
                 }
                 let blocked = {
@@ -2788,7 +2834,7 @@ impl State {
                 {
                     let upload = self.uploading.take().expect("matching upload");
                     self.attachments.clear();
-                    if self.draft.text.trim() == upload.content {
+                    if self.draft.text.trim() == upload.draft {
                         self.draft.clear();
                     }
                     if self.replying == upload.reply_to {
@@ -2827,7 +2873,32 @@ impl State {
                 edited,
                 pinned,
                 embeds,
-            } => self.apply_update(&channel, &id, content, edited, pinned, embeds),
+                flags,
+                attachments,
+            } => {
+                self.apply_update(&channel, &id, content, edited, pinned, embeds);
+                if let Some(m) = self
+                    .messages
+                    .get_mut(&channel)
+                    .and_then(|l| l.iter_mut().find(|m| m.id == id))
+                {
+                    if let Some(flags) = flags {
+                        m.flags = flags;
+                    }
+                    if let Some(attachments) = attachments {
+                        m.attachments = attachments;
+                    }
+                }
+            }
+            Event::Session(id) => self.slash.session = Some(id),
+            Event::CommandIndex { source, result } => {
+                self.apply_command_index(source, result);
+            }
+            Event::CommandIndexStale(guild) => self.drop_command_index(&guild),
+            Event::GuildRoles { guild, result } => self.apply_roles(guild, result),
+            Event::Interaction(update) => self.apply_interaction(update),
+            Event::Gifs { query, result } => self.apply_gifs(query, result),
+            Event::GifPreview { url, bytes } => self.apply_gif_preview(url, bytes),
             Event::MessageDelete { channel, id } => {
                 if let Some(l) = self.messages.get_mut(&channel) {
                     l.retain(|m| m.id != id);
@@ -2948,6 +3019,8 @@ impl State {
                 (n.expires_at - now).max(0.05),
             ));
         }
+        changed |= self.expire_commands(tx);
+        self.sync_commands(tx);
         // Tell Discord we're typing (at most every 8 s) while the draft is growing.
         let len = self.draft.text.len();
         if !self.is_read_only_channel()
@@ -4838,6 +4911,13 @@ fn message_body(s: &State, m: &Message, p: &Pal) -> El {
         );
     }
     let mut body = col().w_full().gap(sc(4.0));
+    if m.is_loading() && m.content.is_empty() && m.embeds.is_empty() && m.attachments.is_empty() {
+        body = body.child(
+            text(format!("{} is thinking…", m.author.display()))
+                .font(style(14.0, 400.0))
+                .color(p.muted),
+        );
+    }
     for block in markdown::blocks(&m.content) {
         let src = match block {
             markdown::Block::Code { lang, body: code } => {
@@ -4970,6 +5050,9 @@ fn message_body(s: &State, m: &Message, p: &Pal) -> El {
         .is_some_and(|picker| picker.message.as_deref() == Some(m.id.as_str()))
     {
         body = body.child(emoji_picker_view(s, p));
+    }
+    if m.is_ephemeral() {
+        body = body.child(ephemeral_footer(m, p));
     }
     body
 }
@@ -5131,7 +5214,7 @@ fn emoji_picker_view(s: &State, p: &Pal) -> El {
 
 /// Reply for every message; edit, delete and pin for our own.
 fn actions(s: &State, m: &Message, p: &Pal) -> Option<El> {
-    if s.editing.as_ref().is_some_and(|e| e.id == m.id) {
+    if m.is_ephemeral() || s.editing.as_ref().is_some_and(|e| e.id == m.id) {
         return None;
     }
     let id_r = m.id.clone();
@@ -5246,6 +5329,50 @@ fn pin_action_available(s: &State, m: &Message) -> bool {
     !m.id.is_empty()
         && !m.channel_id.is_empty()
         && s.channel.as_deref() == Some(m.channel_id.as_str())
+}
+
+/// "Ann used /ping" above an application's reply to a command.
+fn invocation_line(m: &Message, p: &Pal) -> Option<El> {
+    let (user, command) = m.invocation()?;
+    Some(
+        row()
+            .gap(sc(6.0))
+            .center_y()
+            .child(text("↳").font(style(13.0, 500.0)).color(p.muted))
+            .child(
+                text(format!("{} used", user.display()))
+                    .font(style(13.0, 500.0))
+                    .color(p.muted),
+            )
+            .child(
+                text(format!("/{command}"))
+                    .font(style(13.0, 600.0))
+                    .color(p.link),
+            ),
+    )
+}
+
+/// "Only you can see this · Dismiss" under an application's private reply.
+fn ephemeral_footer(m: &Message, p: &Pal) -> El {
+    let id = m.id.clone();
+    row()
+        .gap(sc(6.0))
+        .center_y()
+        .child(
+            text("Only you can see this ·")
+                .font(style(12.0, 400.0))
+                .color(p.muted),
+        )
+        .child(
+            el().key(format!("dismiss-{}", m.id))
+                .role("button")
+                .label("Dismiss message")
+                .focusable(true)
+                .radius(sc(3.0))
+                .hover(p.selected)
+                .child(text("Dismiss").font(style(12.0, 600.0)).color(p.link))
+                .on_press(move |s: &mut State| s.dismiss_message(&id)),
+        )
 }
 
 /// The "replying to" line above a reply.
@@ -5394,6 +5521,7 @@ fn messages_view(s: &State, p: &Pal) -> El {
                     .shrink()
                     .gap(sc(2.0))
                     .children(reply_preview(m, p))
+                    .children(invocation_line(m, p))
                     .child(name_row)
                     .child(body),
             )
@@ -6629,6 +6757,8 @@ fn main_view(s: &State, dark: bool, layout: ResponsiveLayout) -> El {
             .w_full()
             .padding(sc(12.0))
             .on_edit(|s: &mut State| &mut s.draft)
+            .on_input_change(|s: &mut State, tx: &mut Tx| s.sync_commands(tx))
+            .on_input_selection(|s: &mut State, tx: &mut Tx| s.sync_commands(tx))
             .on_input_paste(|s: &mut State, content, _| s.paste_attachments(content))
             .on_submit(|s: &mut State, tx: &mut Tx| s.send_draft(tx));
         // Grows with each wrapped or hard line, then scrolls with the caret kept in view. The
@@ -6726,11 +6856,14 @@ fn main_view(s: &State, dark: bool, layout: ResponsiveLayout) -> El {
                 .child(emoji_picker_view(s, &p)),
         );
     }
+    if let Some(popup) = slash::popup_view(s, &p) {
+        footer = footer.child(popup);
+    }
     footer = footer.child(bar);
     if !is_forum && !read_only {
         footer = footer.child(
             el().h(sc(20.0)).px(sc(4.0)).center_y().child(
-                text(s.typing_line())
+                text(s.command_status().unwrap_or_else(|| s.typing_line()))
                     .font(style(12.0, 600.0))
                     .color(p.muted),
             ),
@@ -8321,6 +8454,79 @@ fn scene_shortcuts(s: &mut State) {
     s.shortcuts_open = true;
 }
 
+/// A server's command index as Discord sends it, for the slash command scenes.
+fn demo_commands() -> serde_json::Value {
+    serde_json::json!({
+        "applications": [
+            {"id": "500", "name": "ModBot", "bot_id": "500"},
+            {"id": "600", "name": "Tools", "bot_id": "600"}
+        ],
+        "application_commands": [
+            {"id": "501", "application_id": "500", "version": "1", "name": "ban", "description": "Ban a member from the server",
+             "options": [
+                {"type": 6, "name": "user", "description": "Who to ban", "required": true},
+                {"type": 3, "name": "reason", "description": "Why, for the audit log"}]},
+            {"id": "601", "application_id": "600", "version": "1", "name": "ping", "description": "Check the bot is awake"},
+            {"id": "602", "application_id": "600", "version": "1", "name": "roll", "description": "Roll dice",
+             "options": [{"type": 4, "name": "sides", "description": "Sides per die", "min_value": 2, "max_value": 100}]}
+        ]
+    })
+}
+
+fn scene_slash(s: &mut State) {
+    scene_main(s);
+    s.replying = None;
+    let mut tx = Tx::default();
+    for (source, index) in [
+        (IndexSource::Guild("100".into()), demo_commands()),
+        (IndexSource::User, serde_json::json!({})),
+    ] {
+        let result = Ok(parse_index(index));
+        s.apply(Event::CommandIndex { source, result }, &mut tx);
+    }
+    s.draft.insert("/");
+}
+
+fn scene_slash_args(s: &mut State) {
+    scene_slash(s);
+    s.draft.clear();
+    s.draft.insert("/ban user:");
+}
+
+fn scene_gif_search(s: &mut State) {
+    scene_main(s);
+    s.replying = None;
+    let mut tx = Tx::default();
+    s.draft.insert("/gif cats");
+    s.sync_commands(&mut tx);
+    let colors = [
+        [200, 80, 80],
+        [80, 150, 200],
+        [110, 170, 90],
+        [170, 110, 200],
+        [210, 160, 70],
+        [90, 90, 180],
+    ];
+    let gifs: Vec<crate::gif::Gif> = (0..colors.len())
+        .map(|i| crate::gif::Gif {
+            url: format!("https://klipy.com/gifs/cat-{i}"),
+            preview: format!("https://static.klipy.com/cat-{i}.png"),
+        })
+        .collect();
+    s.apply(
+        Event::Gifs {
+            query: "cats".into(),
+            result: Ok(gifs.clone()),
+        },
+        &mut tx,
+    );
+    for (gif, color) in gifs.into_iter().zip(colors) {
+        let bytes = Some(demo_png(220, 160, color).into());
+        let url = gif.preview;
+        s.apply(Event::GifPreview { url, bytes }, &mut tx);
+    }
+}
+
 pub fn spec() -> AppSpec<State> {
     AppSpec {
         scenes: &[
@@ -8363,6 +8569,9 @@ pub fn spec() -> AppSpec<State> {
             ("forum-create", scene_forum_create),
             ("server-icons", scene_server_icons),
             ("shortcuts", scene_shortcuts),
+            ("slash", scene_slash),
+            ("slash-args", scene_slash_args),
+            ("gif-search", scene_gif_search),
         ],
         setup: Some(|s: &mut State, waker| {
             // RUNECORD_API / RUNECORD_GATEWAY point the app at a test server (see examples/mock_discord.rs);
@@ -8566,6 +8775,8 @@ mod tests {
                 edited: None,
                 pinned: Some(false),
                 embeds: None,
+                flags: None,
+                attachments: None,
             },
             &mut tx,
         );
@@ -9337,6 +9548,8 @@ mod tests {
                 edited: Some("t".into()),
                 pinned: Some(true),
                 embeds: None,
+                flags: None,
+                attachments: None,
             },
             &mut tx,
         );
@@ -10816,6 +11029,8 @@ mod tests {
                 edited: None,
                 pinned: None,
                 embeds: Some(serde_json::from_value(embeds).expect("embed payload")),
+                flags: None,
+                attachments: None,
             },
             &mut tx,
         );
@@ -11001,6 +11216,8 @@ mod tests {
                     edited: None,
                     pinned: None,
                     embeds,
+                    flags: None,
+                    attachments: None,
                 },
                 &mut tx,
             );

@@ -3,6 +3,9 @@
 
 use crate::model::Emoji;
 
+/// The shrug emoticon, which Discord shows with its arms rather than reading `\_` as an escape.
+pub const SHRUG: &str = r"¯\_(ツ)_/¯";
+
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Flags {
     pub bold: bool,
@@ -396,6 +399,11 @@ fn go(src: &str, flags: Flags, resolve: Resolve, out: &mut String, runs: &mut Ve
         let rest = &src[i..];
         let prev = src[..i].chars().next_back();
         let ch = rest.chars().next().unwrap();
+        if rest.starts_with(SHRUG) {
+            plain.push_str(SHRUG);
+            i += SHRUG.len();
+            continue;
+        }
         // Backslash escapes.
         if ch == '\\'
             && let Some(n) = rest[1..].chars().next().filter(char::is_ascii_punctuation)
