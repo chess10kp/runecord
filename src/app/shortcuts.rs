@@ -765,7 +765,7 @@ impl State {
     }
 
     /// Esc: show the newest messages and mark the channel read.
-    fn mark_channel_read(&mut self, tx: &mut Tx) -> bool {
+    pub(super) fn mark_channel_read(&mut self, tx: &mut Tx) -> bool {
         let Some(channel) = self.channel.clone() else {
             return false;
         };
@@ -814,7 +814,7 @@ impl State {
     }
 
     /// Shift+PageUp: the first message that was unread when the channel was opened.
-    fn jump_to_oldest_unread(&mut self, tx: &mut Tx) {
+    pub(super) fn jump_to_oldest_unread(&mut self, tx: &mut Tx) {
         let (Some(channel), Some(marker)) = (self.channel.clone(), self.unread_from.clone()) else {
             return;
         };
@@ -834,7 +834,7 @@ impl State {
     }
 
     /// Shift+PageDown: the newest messages, reloading if the view was around an older one.
-    fn jump_to_present(&mut self, tx: &mut Tx) {
+    pub(super) fn jump_to_present(&mut self, tx: &mut Tx) {
         let Some(channel) = self.channel.clone() else {
             return;
         };

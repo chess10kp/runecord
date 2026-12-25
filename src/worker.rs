@@ -355,6 +355,10 @@ pub enum Event {
         messages: Vec<Message>,
         done: bool,
     },
+    OlderFailed {
+        channel: String,
+        error: String,
+    },
     SearchResults {
         target: SearchTarget,
         request: u64,
@@ -1170,7 +1174,10 @@ async fn handle(api: Api, cmd: Cmd, out: Out) {
                         done,
                     })
                 }
-                Err(e) => report(&out, e),
+                Err(e) => out.send(Event::OlderFailed {
+                    channel,
+                    error: e.to_string(),
+                }),
             }
         }
         Cmd::InspectFiles {

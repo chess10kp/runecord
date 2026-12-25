@@ -15,11 +15,15 @@ pub struct Flags {
     pub code: bool,
     pub link: bool,
     pub mention: bool,
+    /// A `<t:…>` time.
+    pub time: bool,
+    /// Inside `||…||`: the spoiler's number in the text, from 1. 0 outside.
+    pub spoiler: u16,
 }
 
 impl Flags {
     fn any(self) -> bool {
-        self.bold || self.italic || self.underline || self.strike || self.code || self.link || self.mention
+        self.bold || self.italic || self.underline || self.strike || self.code || self.link || self.mention || self.time || self.spoiler != 0
     }
 }
 
@@ -28,7 +32,8 @@ pub struct Run {
     pub start: usize,
     pub end: usize,
     pub flags: Flags,
-    /// Target of a `[label](url)` link; bare URLs use their own text.
+    /// Target of a `[label](url)` link, or `mention:@id`, `mention:&id`, `mention:#id`, or the
+    /// Discord link a mention was made from. Bare URLs use their own text.
     pub href: Option<String>,
     /// Discord custom emoji replaced inline by the renderer when its CDN image is cached.
     pub emoji: Option<Emoji>,
@@ -36,16 +41,30 @@ pub struct Run {
 
 type Setter = fn(&mut Flags);
 
-/// Resolves \`<@id>\`-style tokens. \`kind\` is '@' (user), '&' (role) or '#' (channel).
+/// Resolves \`<@id>\`-style tokens. \`kind\` is '@' (user), '&' (role) or '#' (channel), or 'L'
+/// for a link to show as a mention.
 pub type Resolve<'a> = &'a dyn Fn(char, &str) -> Option<String>;
 
 /// A message is prose interleaved with blockquotes and fenced code blocks.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Block {
     Text(String),
-    /// Consecutive `> ` lines with their markers removed.
+    /// Consecutive `> ` lines, or everything after `>>> `, with the markers removed.
     Quote(String),
+    /// `# `, `## ` or `### `.
+    Heading(u8, String),
+    /// `-# `.
+    Subtext(String),
+    List(Vec<ListItem>),
     Code { lang: Option<String>, body: String },
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct ListItem {
+    pub depth: usize,
+    /// `•`, or a number such as `2.`.
+    pub marker: String,
+    pub text: String,
 }
 
 /// A lexical kind understood by the lightweight fenced-code highlighter.
@@ -265,36 +284,116 @@ fn quoted(line: &str) -> Option<&str> {
     }
 }
 
-/// Splits prose into text and quote blocks, grouping adjacent quoted lines. `line_start` is false
-/// when the prose continues the line of a closing code fence, so its first line cannot be a quote.
+/// What one line of prose is.
+enum Line<'a> {
+    Text(&'a str),
+    Quote(&'a str),
+    Heading(u8, &'a str),
+    Subtext(&'a str),
+    Item(ListItem),
+}
+
+/// The text after a marker and at least one space, unless blank.
+fn after_marker<'a>(line: &'a str, marker: &str) -> Option<&'a str> {
+    let rest = line.strip_prefix(marker)?.strip_prefix(' ')?.trim();
+    (!rest.is_empty()).then_some(rest)
+}
+
+fn list_item(line: &str) -> Option<ListItem> {
+    let body = line.trim_start_matches(' ');
+    let depth = ((line.len() - body.len()) / 2).min(10);
+    let digits = body.bytes().take_while(u8::is_ascii_digit).count();
+    let (marker, rest) = if (1..=9).contains(&digits) {
+        let rest = after_marker(&body[digits..], ".")?;
+        (body[..=digits].to_owned(), rest)
+    } else {
+        let rest = after_marker(body, "-").or_else(|| after_marker(body, "*"))?;
+        ("•".to_owned(), rest)
+    };
+    let text = rest.to_owned();
+    Some(ListItem { depth, marker, text })
+}
+
+fn classify(line: &str) -> Line<'_> {
+    if let Some(body) = quoted(line) {
+        return Line::Quote(body);
+    }
+    if let Some(rest) = after_marker(line, "-#") {
+        return Line::Subtext(rest);
+    }
+    for (n, marker) in [(1, "#"), (2, "##"), (3, "###")] {
+        if let Some(rest) = after_marker(line, marker) {
+            return Line::Heading(n, rest);
+        }
+    }
+    match list_item(line) {
+        Some(item) => Line::Item(item),
+        None => Line::Text(line),
+    }
+}
+
+/// Splits prose into blocks, grouping adjacent lines of text, quotes and list items.
+/// `line_start` is false when the prose continues the line of a closing code fence, so its first
+/// line is text.
 fn push_prose(out: &mut Vec<Block>, src: &str, line_start: bool) {
     if src.is_empty() {
         return;
     }
-    let mut group: Option<(bool, String)> = None;
-    let block = |(quote, body): (bool, String)| {
-        if quote {
-            Block::Quote(body)
-        } else {
-            Block::Text(body)
-        }
+    // Only blocks made here grow: prose after a fence never joins what's before it.
+    let first = out.len();
+    let join = |text: &mut String, line: &str| {
+        text.push('\n');
+        text.push_str(line);
     };
     for (n, line) in src.split('\n').enumerate() {
-        let body = quoted(line).filter(|_| n > 0 || line_start);
-        let (quote, line) = (body.is_some(), body.unwrap_or(line));
-        match &mut group {
-            Some((kind, text)) if *kind == quote => {
-                text.push('\n');
-                text.push_str(line);
+        let kind = if n > 0 || line_start { classify(line) } else { Line::Text(line) };
+        let last = out[first..].last_mut();
+        match (kind, last) {
+            (Line::Text(line), Some(Block::Text(text))) => join(text, line),
+            (Line::Quote(line), Some(Block::Quote(text))) => join(text, line),
+            (Line::Item(item), Some(Block::List(items))) => items.push(item),
+            // An indented line continues the item above it.
+            (Line::Text(line), Some(Block::List(items)))
+                if line.starts_with("  ") && !line.trim().is_empty() =>
+            {
+                if let Some(item) = items.last_mut() {
+                    join(&mut item.text, line.trim());
+                }
             }
-            _ => out.extend(group.replace((quote, line.to_owned())).map(block)),
+            (Line::Text(line), _) => out.push(Block::Text(line.to_owned())),
+            (Line::Quote(line), _) => out.push(Block::Quote(line.to_owned())),
+            (Line::Heading(level, line), _) => out.push(Block::Heading(level, line.to_owned())),
+            (Line::Subtext(line), _) => out.push(Block::Subtext(line.to_owned())),
+            (Line::Item(item), _) => out.push(Block::List(vec![item])),
         }
     }
-    out.extend(group.map(block));
+}
+
+/// Where a line starting with `>>> ` begins outside code fences.
+fn long_quote(src: &str) -> Option<usize> {
+    if !src.contains(">>> ") {
+        return None;
+    }
+    let (mut at, mut fenced) = (0, false);
+    for line in src.split_inclusive('\n') {
+        if !fenced && line.starts_with(">>> ") {
+            return Some(at);
+        }
+        // An unclosed fence is text, so it hides nothing.
+        fenced ^= line.matches("```").count() % 2 == 1 && (fenced || src[at..].matches("```").count() > 1);
+        at += line.len();
+    }
+    None
 }
 
 /// Splits out fenced code blocks (an unclosed fence stays text) and blockquotes.
 pub fn blocks(src: &str) -> Vec<Block> {
+    if let Some(at) = long_quote(src) {
+        let before = src[..at].trim_end_matches('\n');
+        let mut out = if before.is_empty() { Vec::new() } else { blocks(before) };
+        out.push(Block::Quote(src[at + 4..].trim_end_matches('\n').to_owned()));
+        return out;
+    }
     let mut out = Vec::new();
     let mut rest = src;
     let mut from = 0;
@@ -340,6 +439,21 @@ pub fn blocks(src: &str) -> Vec<Block> {
     out
 }
 
+/// Calls `f` with every piece of prose that [`parse`] styles, quotes included.
+pub fn each_text(src: &str, f: &mut impl FnMut(&str)) {
+    for block in blocks(src) {
+        match block {
+            Block::Text(t) | Block::Heading(_, t) | Block::Subtext(t) => f(&t),
+            Block::List(items) => items.iter().for_each(|i| f(&i.text)),
+            Block::Quote(q) => {
+                // `>>> ` can hold another quote, but never one that starts the same way.
+                each_text(&q, f)
+            }
+            Block::Code { .. } => {}
+        }
+    }
+}
+
 pub fn parse(src: &str, resolve: Resolve) -> (String, Vec<Run>) {
     let mut out = String::new();
     let mut runs = Vec::new();
@@ -355,7 +469,7 @@ fn emit(text: &str, flags: Flags, out: &mut String, runs: &mut Vec<Run>, emoji: 
     out.push_str(text);
     if flags.any() || emoji.is_some() {
         match runs.last_mut() {
-            Some(l) if emoji.is_none() && l.emoji.is_none() && l.end == start && l.flags == flags => l.end = out.len(),
+            Some(l) if emoji.is_none() && l.emoji.is_none() && !flags.mention && l.end == start && l.flags == flags && l.href.is_none() => l.end = out.len(),
             _ => runs.push(Run { start, end: out.len(), flags, href: None, emoji }),
         }
     }
@@ -446,6 +560,21 @@ fn go(src: &str, flags: Flags, resolve: Resolve, out: &mut String, runs: &mut Ve
             ("__", |f| f.underline = true),
             ("~~", |f| f.strike = true),
         ];
+        if rest.starts_with("||||") {
+            plain.push_str("||||");
+            i += 4;
+            continue;
+        }
+        if flags.spoiler == 0
+            && rest.starts_with("||")
+            && let Some(end) = rest[2..].find("||").filter(|&e| e > 0)
+        {
+            flush!();
+            let spoiler = runs.iter().map(|r| r.flags.spoiler).max().unwrap_or(0).saturating_add(1);
+            go(&rest[2..2 + end], Flags { spoiler, ..flags }, resolve, out, runs);
+            i += 4 + end;
+            continue;
+        }
         let mut hit = false;
         for (delim, set) in pairs {
             if rest.starts_with(delim)
@@ -495,7 +624,15 @@ fn go(src: &str, flags: Flags, resolve: Resolve, out: &mut String, runs: &mut Ve
             let end = rest.find(|c: char| c.is_whitespace() || c == '<' || c == '>').unwrap_or(rest.len());
             let url = rest[..end].trim_end_matches(['.', ',', ')', '!', '?', ';', ':']);
             flush!();
-            emit(url, Flags { link: true, ..flags }, out, runs, None);
+            match resolve('L', url) {
+                Some(name) => {
+                    emit(&name, Flags { mention: true, ..flags }, out, runs, None);
+                    if let Some(run) = runs.last_mut() {
+                        run.href = Some(url.to_owned());
+                    }
+                }
+                None => emit(url, Flags { link: true, ..flags }, out, runs, None),
+            }
             i += url.len();
             continue;
         }
@@ -510,18 +647,28 @@ fn go(src: &str, flags: Flags, resolve: Resolve, out: &mut String, runs: &mut Ve
                 i += end + 1;
                 continue;
             }
-            let shown = if let Some(id) = tok.strip_prefix("@&") {
-                Some(resolve('&', id).unwrap_or_else(|| "@role".into())).map(|n| format!("@{n}"))
-            } else if let Some(id) = tok.strip_prefix("@!").or_else(|| tok.strip_prefix('@')).filter(|x| x.bytes().all(|b| b.is_ascii_digit())) {
-                Some(format!("@{}", resolve('@', id).unwrap_or_else(|| "user".into())))
-            } else {
-                tok.strip_prefix('#').filter(|x| x.bytes().all(|b| b.is_ascii_digit()))
-                    .map(|id| format!("#{}", resolve('#', id).unwrap_or_else(|| "channel".into())))
-            };
-            if let Some(shown) = shown {
+            if let Some(shown) = timestamp(tok) {
                 flush!();
-                let is_emoji = shown.starts_with(':');
-                emit(&shown, Flags { mention: !is_emoji, ..flags }, out, runs, None);
+                emit(&shown, Flags { time: true, ..flags }, out, runs, None);
+                i += end + 1;
+                continue;
+            }
+            let digits = |id: &&str| !id.is_empty() && id.bytes().all(|b| b.is_ascii_digit());
+            let mention = if let Some(id) = tok.strip_prefix("@&").filter(digits) {
+                Some(('&', id, "unknown-role"))
+            } else if let Some(id) = tok.strip_prefix("@!").or_else(|| tok.strip_prefix('@')).filter(digits) {
+                Some(('@', id, "unknown-user"))
+            } else {
+                tok.strip_prefix('#').filter(digits).map(|id| ('#', id, "unknown"))
+            };
+            if let Some((kind, id, unknown)) = mention {
+                flush!();
+                let name = resolve(kind, id).unwrap_or_else(|| unknown.to_owned());
+                let sign = if kind == '#' { '#' } else { '@' };
+                emit(&format!("{sign}{name}"), Flags { mention: true, ..flags }, out, runs, None);
+                if let Some(run) = runs.last_mut() {
+                    run.href = Some(format!("mention:{kind}{id}"));
+                }
                 i += end + 1;
                 continue;
             }
@@ -530,6 +677,53 @@ fn go(src: &str, flags: Flags, resolve: Resolve, out: &mut String, runs: &mut Ve
         i += ch.len_utf8();
     }
     flush!();
+}
+
+/// The text of a `t:unix[:style]` token in local time.
+fn timestamp(tok: &str) -> Option<String> {
+    let mut parts = tok.strip_prefix("t:")?.split(':');
+    let at: i64 = parts.next()?.parse().ok()?;
+    let style = match parts.next() {
+        None => "f",
+        Some(s) => s,
+    };
+    if parts.next().is_some() {
+        return None;
+    }
+    let time = chrono::DateTime::from_timestamp(at, 0)?.with_timezone(&chrono::Local);
+    let format = match style {
+        "t" => "%H:%M",
+        "T" => "%H:%M:%S",
+        "d" => "%d/%m/%Y",
+        "D" => "%-d %B %Y",
+        "f" => "%-d %B %Y %H:%M",
+        "F" => "%A, %-d %B %Y %H:%M",
+        "R" => {
+            let now = chrono::Utc::now().timestamp();
+            return Some(relative(at - now));
+        }
+        _ => return None,
+    };
+    Some(time.format(format).to_string())
+}
+
+/// "in 3 hours", "2 days ago".
+pub fn relative(seconds: i64) -> String {
+    let n = seconds.unsigned_abs();
+    let (count, unit) = match n {
+        0..45 => (n, "second"),
+        45..2_700 => (n.div_ceil(60).max(1), "minute"),
+        2_700..79_200 => ((n + 1_800) / 3_600, "hour"),
+        79_200..2_246_400 => ((n + 43_200) / 86_400, "day"),
+        2_246_400..27_648_000 => ((n + 1_296_000) / 2_592_000, "month"),
+        _ => ((n + 15_768_000) / 31_536_000, "year"),
+    };
+    let plural = if count == 1 { "" } else { "s" };
+    match (seconds, count) {
+        (_, 0) => "now".into(),
+        (1.., _) => format!("in {count} {unit}{plural}"),
+        _ => format!("{count} {unit}{plural} ago"),
+    }
 }
 
 fn custom_emoji(tok: &str) -> Option<Emoji> {
@@ -568,6 +762,69 @@ mod tests {
         let (t, runs) = parse(s, &none);
         let runs = runs.into_iter().filter(|r| r.emoji.is_none()).map(|r| (t[r.start..r.end].to_owned(), r.flags)).collect();
         (t, runs)
+    }
+
+    #[test]
+    fn headings_subtext_and_lists_need_a_space_and_text() {
+        let item = |depth, marker: &str, text: &str| ListItem { depth, marker: marker.into(), text: text.into() };
+        assert_eq!(
+            blocks("# Big\n### Small\n-# note\n- one\n  more\n  - two\n3. three\nend"),
+            vec![
+                Block::Heading(1, "Big".into()),
+                Block::Heading(3, "Small".into()),
+                Block::Subtext("note".into()),
+                Block::List(vec![item(0, "•", "one\nmore"), item(1, "•", "two"), item(0, "3.", "three")]),
+                Block::Text("end".into()),
+            ]
+        );
+        for src in ["#nospace", "#### four", "# ", "-dash", "-5 degrees", "1.5 litres", "*bold*", "a - b"] {
+            assert_eq!(blocks(src), vec![Block::Text(src.into())], "{src}");
+        }
+    }
+
+    #[test]
+    fn long_quotes_take_the_rest_but_not_from_inside_code() {
+        assert_eq!(
+            blocks("hi\n>>> a\nb\n```\nc\n```"),
+            vec![Block::Text("hi".into()), Block::Quote("a\nb\n```\nc\n```".into())]
+        );
+        assert!(matches!(blocks("```\n>>> x\n```")[..], [Block::Code { .. }]));
+        assert!(matches!(blocks("``` open\n>>> x")[..], [Block::Text(_), Block::Quote(_)]));
+    }
+
+    #[test]
+    fn spoilers_are_numbered_and_keep_inner_styles() {
+        let (t, r) = p("a ||b **c**|| ||https://x.io|| |||| `||no||`");
+        assert_eq!(t, "a b c https://x.io |||| ||no||");
+        let spoilers: Vec<(&str, u16)> = r.iter().map(|r| (r.0.as_str(), r.1.spoiler)).collect();
+        assert_eq!(spoilers, [("b ", 1), ("c", 1), ("https://x.io", 2), ("||no||", 0)]);
+        assert!(r[1].1.bold && r[2].1.link);
+    }
+
+    #[test]
+    fn mentions_carry_their_target_and_stay_separate() {
+        let named = |kind: char, id: &str| (kind == 'L' && id.ends_with("/1/2")).then(|| "#general".to_owned());
+        let (t, runs) = parse("<@1><@!2> <#3> <@&4> https://discord.com/channels/1/2 <@x>", &named);
+        assert_eq!(t, "@unknown-user@unknown-user #unknown @unknown-role #general <@x>");
+        let targets: Vec<_> = runs.iter().filter_map(|r| r.href.as_deref()).collect();
+        assert_eq!(targets, ["mention:@1", "mention:@2", "mention:#3", "mention:&4", "https://discord.com/channels/1/2"]);
+    }
+
+    #[test]
+    fn times_take_every_style() {
+        let at = chrono::Local::now().timestamp();
+        for style in ["t", "T", "d", "D", "f", "F"] {
+            let (t, r) = p(&format!("<t:0:{style}>"));
+            assert!(r[0].1.time && t.contains(|c: char| c.is_ascii_digit()), "{style}: {t}");
+        }
+        assert_eq!(p("<t:0>").0, p("<t:0:f>").0);
+        assert_eq!(p(&format!("<t:{}:R>", at + 7_300)).0, "in 2 hours");
+        assert_eq!(p("<t:abc:R> <t:1:X>").0, "<t:abc:R> <t:1:X>");
+        let said: Vec<String> = [0, 30, 60, -60, -3_600, 86_400, -40 * 86_400, 800 * 86_400].map(relative).into();
+        assert_eq!(
+            said,
+            ["now", "in 30 seconds", "in 1 minute", "1 minute ago", "1 hour ago", "in 1 day", "1 month ago", "in 2 years"]
+        );
     }
 
     #[test]
@@ -763,7 +1020,7 @@ mod tests {
     fn mentions_and_emoji() {
         let named = |k: char, id: &str| (k == '@' && id == "9").then(|| "Bob".to_owned());
         let (t, r) = parse("hi <@9> <@!8> <#5> <:wave:123> <a:party:1>", &named);
-        assert_eq!(t, "hi @Bob @user #channel :wave: :party:");
+        assert_eq!(t, "hi @Bob @unknown-user #unknown :wave: :party:");
         assert_eq!(r.iter().filter(|r| r.flags.mention).count(), 3);
         assert_eq!(r.iter().filter(|r| r.emoji.is_some()).count(), 2);
     }

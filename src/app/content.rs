@@ -664,8 +664,7 @@ pub(super) fn notice_view(m: &Message, p: &Pal) -> El {
     let go: Option<(&str, Box<dyn Fn(&mut State, &mut Tx)>)> = match (m.kind, reference) {
         (6, Some(r)) => r.message_id.map(|id| {
             let channel = r.channel_id.unwrap_or_else(|| m.channel_id.clone());
-            let guild = r.guild_id;
-            let jump = move |s: &mut State, _: &mut Tx| s.jump_to_message(&channel, &id, guild.as_deref());
+            let jump = move |s: &mut State, tx: &mut Tx| s.go_to_message(&channel, &id, tx);
             ("Go to the pinned message", Box::new(jump) as Box<_>)
         }),
         (18, Some(r)) => r.channel_id.map(|id| {
@@ -737,7 +736,6 @@ fn forward_view(s: &State, m: &Message, forwarded: &SnapshotMessage, p: &Pal) ->
     let when = [copy.date_label(), copy.clock()].join(" ");
     quote = quote.child(match source {
         Some((channel, id)) if s.channel(&channel).is_some() => {
-            let guild = s.channel_guild(&channel).map(str::to_owned);
             el().key(format!("forward-source-{}", m.id))
                 .role("button")
                 .label("Go to the original message")
@@ -748,11 +746,7 @@ fn forward_view(s: &State, m: &Message, forwarded: &SnapshotMessage, p: &Pal) ->
                         .font(style(12.0, 600.0))
                         .color(p.link),
                 )
-                .on_press(move |s: &mut State| {
-                    let guild = guild.clone().unwrap_or_else(|| DMS.into());
-                    s.guild = Some(guild.clone());
-                    s.jump_to_message(&channel, &id, Some(&guild));
-                })
+                .on_press(move |s: &mut State, tx: &mut Tx| s.go_to(None, &channel, Some(&id), tx))
         }
         _ => text(when).font(style(12.0, 400.0)).color(p.muted),
     });

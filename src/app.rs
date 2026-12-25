@@ -1319,6 +1319,8 @@ impl State {
         self.selected_message = None;
         self.manual_unread = None;
         self.viewing_around = false;
+        self.loading_older = false;
+        self.reset_scroll_state();
         self.channel = Some(id.to_owned());
         self.record_visit();
         if self.channel(id).is_some_and(Channel::is_forum) {
@@ -1549,6 +1551,7 @@ impl State {
         self.replying = None;
         self.selected_message = None;
         self.viewing_around = true;
+        self.reset_scroll_state();
         self.record_visit();
         self.loading_older = false;
         self.exhausted.remove(channel);
@@ -2651,6 +2654,9 @@ impl State {
                 done,
             } => {
                 self.loading_older = false;
+                if self.channel.as_deref() == Some(channel.as_str()) {
+                    self.older_loaded(tx);
+                }
                 if done {
                     self.exhausted.insert(channel.clone());
                 }
@@ -2658,6 +2664,7 @@ impl State {
                     self.insert_message(m);
                 }
             }
+            Event::OlderFailed { channel, error } => self.older_failed(&channel, error),
             Event::SearchResults {
                 target,
                 request,
@@ -2848,7 +2855,14 @@ impl State {
                 if !ephemeral {
                     self.note_thread_message(&m, is_new);
                 }
-                let inserted = self.insert_message(m);
+                let mine = self.is_mine(&m);
+                // Around an older message the newest ones aren't loaded: adding this one would
+                // hide the gap. It loads on the way back to the present.
+                let away = here && self.viewing_around && !ephemeral;
+                if away {
+                    self.observe_latest(&channel_id, &message_id);
+                }
+                let inserted = !away && self.insert_message(m);
                 if is_dm && !ephemeral {
                     self.note_dm_message(&channel_id, &message_id);
                 }
@@ -2876,9 +2890,12 @@ impl State {
                     self.post_system_notification(&notification);
                     self.notification = Some(notification);
                 }
-                if here {
+                if here && !away {
                     self.request_ack(&channel_id);
-                    tx.scroll_to_bottom("messages");
+                    // The list follows its end by itself unless scrolled up to read.
+                    if mine {
+                        tx.scroll_to_bottom("messages");
+                    }
                 }
             }
             Event::Sent { nonce, message: m } => {
@@ -2900,7 +2917,11 @@ impl State {
                 let is_dm = self.is_dm_message(&m);
                 let channel_id = m.channel_id.clone();
                 let message_id = m.id.clone();
-                self.insert_message(m);
+                if here && self.viewing_around {
+                    self.jump_to_present(tx);
+                } else {
+                    self.insert_message(m);
+                }
                 if is_dm {
                     self.note_dm_message(&channel_id, &message_id);
                 }
@@ -4976,14 +4997,8 @@ fn code_color(kind: markdown::CodeKind, p: &Pal) -> Color {
 }
 
 /// Discord markdown as styled, link-aware text.
-fn markdown_el(s: &State, src: &str, mentions: &[User], p: &Pal) -> El {
-    let resolve = |kind: char, id: &str| match kind {
-        '@' => mentions
-            .iter()
-            .find(|u| u.id == id)
-            .map(|u| u.display().to_owned()),
-        _ => None,
-    };
+fn markdown_el(s: &State, scope: &str, src: &str, mentions: &[User], p: &Pal) -> El {
+    let resolve = |kind: char, id: &str| s.mention_name(kind, id, mentions);
     let (shown, runs) = markdown::parse(src, &resolve);
     let mut spans = Vec::new();
     let mut strikes = Vec::new();
@@ -4991,6 +5006,16 @@ fn markdown_el(s: &State, src: &str, mentions: &[User], p: &Pal) -> El {
     for r in &runs {
         let f = r.flags;
         let mut sp = Span::new(r.start, r.end);
+        if s.spoiler_hidden(scope, src, f.spoiler) {
+            // Invisible until pressed, links and mentions included.
+            spans.push(sp.color(Color::TRANSPARENT).bg(p.muted.alpha(0.55), 3.0));
+            let key = reading::spoiler_key(scope, src, f.spoiler);
+            links.push(Link::new(r.start..r.end, format!("spoiler:{key}")));
+            continue;
+        }
+        if f.spoiler != 0 || f.time {
+            sp = sp.bg(p.hover, 3.0);
+        }
         if f.bold {
             sp = sp.bold();
         }
@@ -5012,7 +5037,16 @@ fn markdown_el(s: &State, src: &str, mentions: &[User], p: &Pal) -> El {
             links.push(Link::new(r.start..r.end, url.clone()).href(url));
         }
         if f.mention {
-            sp = sp.color(p.link).bg(p.link.alpha(0.18), 1.0).weight(500.0);
+            let target = r.href.as_deref().unwrap_or("");
+            let color = target
+                .strip_prefix("mention:&")
+                .and_then(|id| s.role(id))
+                .filter(|role| role.color != 0)
+                .map_or(p.link, |role| rgb(role.color));
+            sp = sp.color(color).bg(color.alpha(0.18), 1.0).weight(500.0);
+            if !target.is_empty() && !target.starts_with("mention:&") {
+                links.push(Link::new(r.start..r.end, target.to_owned()));
+            }
         }
         if f.strike {
             strikes.push((r.start, r.end, None));
@@ -5024,7 +5058,8 @@ fn markdown_el(s: &State, src: &str, mentions: &[User], p: &Pal) -> El {
         .color(p.body)
         .w_full()
         .wrap_anywhere();
-    for r in runs.iter().filter(|r| r.emoji.is_some()) {
+    let hidden = |r: &markdown::Run| s.spoiler_hidden(scope, src, r.flags.spoiler);
+    for r in runs.iter().filter(|r| r.emoji.is_some() && !hidden(r)) {
         let emoji = r.emoji.as_ref().expect("filtered emoji run");
         if let Some(img) = emoji.image_url().and_then(|url| s.images.get(&url)) {
             let size = body_style().size * 1.1;
@@ -5038,9 +5073,7 @@ fn markdown_el(s: &State, src: &str, mentions: &[User], p: &Pal) -> El {
     for l in links {
         t = t.link(l);
     }
-    t = t.on_link(|_: &mut State, url: &str, tx: &mut Tx| {
-        let _ = tx.open_url(url);
-    });
+    t = t.on_link(|s: &mut State, url: &str, tx: &mut Tx| s.follow_link(url, tx));
     if !strikes.is_empty() {
         t = t.strikes(strikes);
     }
@@ -5084,14 +5117,12 @@ fn embed_view(s: &State, e: &Embed, p: &Pal) -> El {
         if let Some(url) = e.url.clone().filter(|u| is_web_url(u)) {
             title = title
                 .link(Link::new(0..t.len(), url.clone()).href(url))
-                .on_link(|_: &mut State, u: &str, tx: &mut Tx| {
-                    let _ = tx.open_url(u);
-                });
+                .on_link(|s: &mut State, u: &str, tx: &mut Tx| s.follow_link(u, tx));
         }
         inner = inner.child(title);
     }
     if let Some(d) = e.description.as_deref().filter(|d| !d.is_empty()) {
-        inner = inner.child(markdown_el(s, d, &[], p));
+        inner = inner.child(markdown_el(s, "embed", d, &[], p));
     }
     for f in &e.fields {
         inner = inner.child(
@@ -5105,7 +5136,7 @@ fn embed_view(s: &State, e: &Embed, p: &Pal) -> El {
                         .w_full()
                         .wrap(),
                 )
-                .child(markdown_el(s, &f.value, &[], p)),
+                .child(markdown_el(s, "embed", &f.value, &[], p)),
         );
     }
     if let Some(media) = embed_media(s, e, p) {
@@ -5335,65 +5366,14 @@ fn message_body(s: &State, m: &Message, p: &Pal) -> El {
     } else {
         (m.content.as_str(), m.embeds.as_slice())
     };
-    for block in markdown::blocks(content) {
-        let src = match block {
-            markdown::Block::Code { lang, body: code } => {
-                let mut card = col()
-                    .w_full()
-                    .gap(sc(4.0))
-                    .padding(sc(10.0))
-                    .radius(sc(6.0))
-                    .fill(p.rail)
-                    .border(1.0, p.hover);
-                if let Some(l) = lang.as_ref() {
-                    card = card.child(text(l.clone()).font(style(11.0, 600.0)).color(p.muted));
-                }
-                let mut code_style = style(cfg_code_size(), 400.0);
-                code_style.line_height = code_style.size * 1.4;
-                let mut spans = Vec::new();
-                if !code.is_empty() {
-                    spans.push(Span::new(0, code.len()).mono());
-                }
-                spans.extend(
-                    markdown::highlight_code(lang.as_deref(), &code)
-                        .into_iter()
-                        .map(|run| Span::new(run.start, run.end).color(code_color(run.kind, p))),
-                );
-                body = body.child(
-                    card.child(
-                        rich(code, spans)
-                            .font(code_style)
-                            .color(p.body)
-                            .w_full()
-                            .wrap_anywhere(),
-                    ),
-                );
-                continue;
-            }
-            markdown::Block::Quote(quote) => {
-                body = body.child(
-                    row()
-                        .role("blockquote")
-                        .w_full()
-                        .gap(sc(10.0))
-                        .child(el().w(sc(4.0)).h_full().radius(sc(2.0)).fill(p.muted))
-                        .child(col().grow(1.0).shrink().child(markdown_el(
-                            s,
-                            &quote,
-                            &m.mentions,
-                            p,
-                        ))),
-                );
-                continue;
-            }
-            markdown::Block::Text(t) if t.is_empty() => continue,
-            markdown::Block::Text(t) => t,
-        };
-        body = body.child(markdown_el(s, &src, &m.mentions, p));
-    }
+    body = body.children(reading::prose(s, &m.id, content, &m.mentions, p));
     body = body.children(content::parts(s, m, p));
     for e in embeds.iter().filter(|e| !e.is_empty()) {
-        body = body.child(embed_view(s, e, p));
+        let covered = e.url.as_deref().and_then(|url| s.spoilered_link(&m.id, content, url));
+        body = body.child(match covered {
+            Some(key) => reading::cover(key, p),
+            None => embed_view(s, e, p),
+        });
     }
     if !m.reactions.is_empty() {
         let mut chips = row().gap(sc(6.0));
@@ -5449,9 +5429,7 @@ fn message_body(s: &State, m: &Message, p: &Pal) -> El {
                 let url = format!("https://{url}");
                 name = name
                     .link(Link::new(0..a.filename.len(), url.clone()).href(url))
-                    .on_link(|_: &mut State, url: &str, tx: &mut Tx| {
-                        let _ = tx.open_url(url);
-                    });
+                    .on_link(|s: &mut State, url: &str, tx: &mut Tx| s.follow_link(url, tx));
             }
             body = body.child(
                 row()
@@ -5700,8 +5678,15 @@ fn reply_preview(m: &Message, p: &Pal) -> Option<El> {
         None if snippet.is_empty() && !r.attachments.is_empty() => "Click to see attachment".into(),
         None => snippet,
     };
+    let (channel, id) = (m.channel_id.clone(), r.id.clone());
     Some(
         row()
+            .key(format!("reply-to-{}", m.id))
+            .role("button")
+            .label(format!("Go to {}'s message", r.author.display()))
+            .radius(sc(3.0))
+            .hover(p.hover)
+            .on_press(move |s: &mut State, tx: &mut Tx| s.go_to_message(&channel, &id, tx))
             .gap(sc(6.0))
             .center_y()
             .child(text("↳").font(style(13.0, 500.0)).color(p.muted))
@@ -5743,45 +5728,21 @@ fn messages_view(s: &State, p: &Pal) -> El {
         );
     }
     if list.is_some_and(|l| !l.is_empty()) {
-        let done = s.channel.as_ref().is_some_and(|c| s.exhausted.contains(c));
-        msgs = msgs.child(if done {
-            row().w_full().center().py(sc(8.0)).child(
-                text("This is the start of the conversation.")
-                    .font(style(13.0, 500.0))
-                    .color(p.muted),
-            )
-        } else {
-            row().w_full().center().py(sc(8.0)).child(
-                el().key("load-older")
-                    .role("button")
-                    .disabled(s.loading_older)
-                    .h(sc(32.0))
-                    .px(sc(14.0))
-                    .center()
-                    .radius(sc(4.0))
-                    .fill(p.hover)
-                    .hover(p.selected)
-                    .child(
-                        text(if s.loading_older {
-                            "Loading…"
-                        } else {
-                            "Load older messages"
-                        })
-                        .font(style(13.0, 600.0))
-                        .color(p.link),
-                    )
-                    .on_press(|s: &mut State| s.load_older()),
-            )
-        });
+        msgs = msgs.child(reading::older_view(s, p));
     }
     let gutter = if cfg.compact { 0.0 } else { cfg.avatar_size };
+    let divider = s.unread_divider().map(|(id, _)| id);
     let mut prev: Option<&Message> = None;
     for m in list.into_iter().flatten() {
+        let unread = divider == Some(m.id.as_str());
         let new_day = prev.is_none_or(|pm| pm.date_key() != m.date_key());
         if new_day && !m.date_label().is_empty() {
             msgs = msgs.child(date_separator(&m.date_label(), p));
         }
-        let first = new_day || m.starts_group_after(prev, GROUP_MINUTES);
+        if unread {
+            msgs = msgs.child(reading::divider_view(p));
+        }
+        let first = new_day || unread || m.starts_group_after(prev, GROUP_MINUTES);
         prev = Some(m);
         let body = message_body(s, m, p);
         let author = m.author.clone();
@@ -5864,23 +5825,34 @@ fn messages_view(s: &State, p: &Pal) -> El {
         });
         msgs = msgs.child(if s.selected_message.as_deref() == Some(m.id.as_str()) {
             line.fill(p.selected)
+        } else if s.is_flashing(&m.id) {
+            line.fill(p.blurple.alpha(0.25))
         } else {
             line
         });
     }
-    col()
+    msgs = msgs.children(reading::newer_view(s, p));
+    let list = col()
         .key("messages")
         .w_full()
         .grow(1.0)
         .shrink()
-        .scroll(ScrollSpec { stick_bottom: true })
+        // Around an older message the end isn't the present, so it isn't followed.
+        .scroll(ScrollSpec { stick_bottom: !s.viewing_around })
         .scroll_edge_fade(16.0)
         .child(
             row()
                 .w_full()
                 .justify_center()
                 .child(msgs.w_full().max_w(sc(960.0))),
-        )
+        );
+    col()
+        .w_full()
+        .grow(1.0)
+        .shrink()
+        .min_h(0.0)
+        .children(reading::unread_bar(s, p))
+        .child(reading::observe_scroll(list))
 }
 
 /// Buttons at the end of the message box.
@@ -9142,6 +9114,9 @@ pub fn spec() -> AppSpec<State> {
             ("slash-args", scene_slash_args),
             ("gif-search", scene_gif_search),
             ("menu", scene_menu),
+            ("markdown", reading::scene_markdown),
+            ("mentions", reading::scene_mentions),
+            ("new-divider", reading::scene_new_divider),
             ("system-messages", content::scene_system_messages),
             ("stickers", content::scene_stickers),
             ("forward", content::scene_forward),
