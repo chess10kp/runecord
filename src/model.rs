@@ -116,6 +116,55 @@ pub struct GuildRole {
     pub id: String,
     #[serde(default)]
     pub name: String,
+    /// 0xRRGGBB, or 0 for no color.
+    #[serde(default, deserialize_with = "null_default")]
+    pub color: u32,
+    /// Listed as its own group in the member list.
+    #[serde(default, deserialize_with = "null_default")]
+    pub hoist: bool,
+    #[serde(default, deserialize_with = "null_default")]
+    pub position: i32,
+    #[serde(default, deserialize_with = "permission_bits")]
+    pub permissions: u64,
+    #[serde(default, deserialize_with = "null_default")]
+    pub mentionable: bool,
+}
+
+/// What a channel allows or denies one role or member.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+pub struct Overwrite {
+    pub id: String,
+    /// 0 a role, 1 a member.
+    #[serde(rename = "type", default, deserialize_with = "null_default")]
+    pub kind: u8,
+    #[serde(default, deserialize_with = "permission_bits")]
+    pub allow: u64,
+    #[serde(default, deserialize_with = "permission_bits")]
+    pub deny: u64,
+}
+
+/// A missing or `null` field as its default.
+pub fn null_default<'de, D, T>(d: D) -> Result<T, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Default + Deserialize<'de>,
+{
+    Ok(Option::<T>::deserialize(d)?.unwrap_or_default())
+}
+
+/// Permission sets arrive as decimal strings, or numbers in older payloads.
+fn permission_bits<'de, D: serde::Deserializer<'de>>(d: D) -> Result<u64, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Bits {
+        Text(String),
+        Number(u64),
+    }
+    Ok(match Option::<Bits>::deserialize(d)? {
+        Some(Bits::Text(s)) => s.parse().unwrap_or(0),
+        Some(Bits::Number(n)) => n,
+        None => 0,
+    })
 }
 
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
@@ -156,6 +205,13 @@ pub struct Channel {
     /// Resolved from a starter message when it is present in loaded history.
     #[serde(skip)]
     pub starter_author: Option<User>,
+    #[serde(default, deserialize_with = "null_default")]
+    pub permission_overwrites: Vec<Overwrite>,
+    /// Slowmode delay in seconds.
+    #[serde(default, deserialize_with = "null_default")]
+    pub rate_limit_per_user: u32,
+    #[serde(default, deserialize_with = "null_default")]
+    pub nsfw: bool,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
@@ -783,6 +839,13 @@ pub fn apply_member_ops(list: &mut Vec<MemberItem>, ops: &[serde_json::Value]) {
             _ => {}
         }
     }
+}
+
+/// Unix seconds of an RFC 3339 timestamp.
+pub fn epoch_seconds(timestamp: &str) -> Option<i64> {
+    chrono::DateTime::parse_from_rfc3339(timestamp)
+        .ok()
+        .map(|t| t.timestamp())
 }
 
 /// Snowflakes sort chronologically: by length, then lexically.

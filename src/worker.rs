@@ -3,6 +3,7 @@
 
 use crate::api::{Api, ApiError, LoginStep, UploadLimits};
 use crate::folders::GuildFolder;
+use crate::guild::GuildUpdate;
 use crate::gateway::{self, GatewayEvent, GwCmd};
 use crate::gif::{self, Gif};
 use crate::model::{
@@ -405,6 +406,8 @@ pub enum Event {
     Interaction(InteractionUpdate),
     /// The server list layout from the account's settings.
     GuildFolders(Vec<GuildFolder>),
+    /// Roles, our membership and server ownership.
+    Guild(GuildUpdate),
     MessageDelete {
         channel: String,
         id: String,
@@ -655,6 +658,7 @@ async fn login(
                     fwd.send(Event::CommandIndexStale(guild))
                 }
                 GatewayEvent::GuildFolders(folders) => fwd.send(Event::GuildFolders(folders)),
+                GatewayEvent::Guild(update) => fwd.send(Event::Guild(update)),
                 GatewayEvent::PinsChanged { channel } => fwd.send(Event::PinsChanged(channel)),
                 GatewayEvent::MessageDelete { channel, id } => {
                     fwd.send(Event::MessageDelete { channel, id })

@@ -6,6 +6,7 @@ mod config;
 mod folders;
 mod gateway;
 mod gif;
+mod guild;
 mod history;
 mod markdown;
 mod model;

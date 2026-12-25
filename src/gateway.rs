@@ -1,6 +1,7 @@
 //! Gateway connection: hello, heartbeat, identify/resume, dispatch, reconnect with backoff.
 
 use crate::folders::{self, GuildFolder};
+use crate::guild::{self, GuildUpdate};
 use crate::model::{
     Attachment, Channel, Embed, MemberItem, Message, ReadState, Relationship, apply_member_ops,
 };
@@ -147,6 +148,7 @@ pub enum GatewayEvent {
     },
     /// The token was rejected (close 4004).
     AuthFailed,
+    Guild(GuildUpdate),
 }
 
 /// Requests from the UI to the live connection.
@@ -384,6 +386,8 @@ struct Session {
     id: Option<String>,
     resume_url: Option<String>,
     seq: Option<u64>,
+    /// Our user id, from READY.
+    me: Option<String>,
 }
 
 enum Exit {
@@ -583,6 +587,8 @@ async fn connect_once(
                             if let Some(id) = &session.id {
                                 let _ = events.send(GatewayEvent::Session(id.clone()));
                             }
+                            session.me = v["d"]["user"]["id"].as_str().map(str::to_owned);
+                            let _ = events.send(GatewayEvent::Guild(GuildUpdate::Ready(guild::parse_ready(&v["d"]))));
                             let (private_channels, read_states, guild_channels) = parse_ready(&v["d"]);
                             let _ = events.send(GatewayEvent::Ready { private_channels, read_states, guild_channels });
                             if let Some(event) = folders_event(&v["d"]["user_settings_proto"], false) {
@@ -630,6 +636,14 @@ async fn connect_once(
                         Some("MESSAGE_UPDATE") => {
                             if let Some(event) = parse_message_update(&v["d"]) {
                                 let _ = events.send(event);
+                            }
+                        }
+                        Some(kind @ ("GUILD_CREATE" | "GUILD_UPDATE" | "GUILD_ROLE_CREATE" | "GUILD_ROLE_UPDATE"
+                            | "GUILD_ROLE_DELETE" | "GUILD_MEMBER_UPDATE")) => {
+                            if let Some(me) = session.me.as_deref()
+                                && let Some(update) = guild::parse_dispatch(kind, &v["d"], me)
+                            {
+                                let _ = events.send(GatewayEvent::Guild(update));
                             }
                         }
                         Some(kind @ ("INTERACTION_CREATE" | "INTERACTION_SUCCESS" | "INTERACTION_FAILURE"

@@ -26,8 +26,8 @@ pub struct Slash {
     /// The gateway session interactions are sent from and reported back to.
     pub(super) session: Option<String>,
     indexes: HashMap<IndexSource, Index>,
-    /// Server roles for role options; None while loading.
-    roles: HashMap<String, Option<Vec<GuildRole>>>,
+    /// Servers whose roles were fetched for role options.
+    roles_requested: HashSet<String>,
     /// The command picked from the list, as (id, path): settles same-named commands.
     chosen: Option<(String, String)>,
     picked: Vec<Picked>,
@@ -533,9 +533,9 @@ impl State {
             self.user_entities(&mut out);
         }
         if matches!(option.kind, slash::ROLE | slash::MENTIONABLE)
-            && let Some(Some(roles)) = self.command_guild().and_then(|g| self.slash.roles.get(g))
+            && let Some(info) = self.command_guild().and_then(|g| self.guild_info.get(g))
         {
-            out.extend(roles.iter().map(|r| Entity {
+            out.extend(info.roles.iter().map(|r| Entity {
                 id: r.id.clone(),
                 shown: if r.name.starts_with('@') {
                     r.name.clone()
@@ -905,10 +905,10 @@ impl State {
         let spec = &command.options[option];
         if matches!(spec.kind, slash::ROLE | slash::MENTIONABLE)
             && let Some(guild) = self.command_guild().map(str::to_owned)
-            && !self.slash.roles.contains_key(&guild)
+            && self.guild_info.get(&guild).is_none_or(|g| g.roles.is_empty())
+            && self.slash.roles_requested.insert(guild.clone())
         {
-            self.cmd(Cmd::GuildRoles(guild.clone()));
-            self.slash.roles.insert(guild, None);
+            self.cmd(Cmd::GuildRoles(guild));
         }
         if !spec.autocomplete
             || self
@@ -1218,17 +1218,16 @@ impl State {
     }
 
     pub(super) fn apply_roles(&mut self, guild: String, result: Result<Vec<GuildRole>, String>) {
-        let roles = result.unwrap_or_else(|e| {
-            self.notice = Some(format!("Couldn't load roles: {e}"));
-            Vec::new()
-        });
-        self.slash.roles.insert(guild, Some(roles));
+        match result {
+            Ok(roles) => self.guild_info.entry(guild).or_default().roles = roles,
+            Err(e) => self.notice = Some(format!("Couldn't load roles: {e}")),
+        }
     }
 
     /// Fetches command lists and roles again when next needed.
     pub(super) fn forget_commands(&mut self) {
         self.slash.indexes.clear();
-        self.slash.roles.clear();
+        self.slash.roles_requested.clear();
     }
 }
 

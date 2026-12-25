@@ -1,12 +1,14 @@
 //! UI state, event reduction and the Rune view.
 
 mod message_toolbar;
+mod guild;
 mod shortcuts;
 mod slash;
 
 use crate::auth;
 use crate::config::{Config, Mode, NotificationMode};
 use crate::folders::{self, GuildFolder, RailItem};
+use crate::guild::{GuildInfo, GuildUpdate, perm};
 use crate::history::{self, Trail, Visit};
 use crate::markdown;
 use crate::model::{
@@ -179,6 +181,8 @@ pub struct State {
     pub logging_in: bool,
     pub me: Option<User>,
     pub guilds: Vec<Guild>,
+    /// Roles, our membership and ownership of each server.
+    pub guild_info: HashMap<String, GuildInfo>,
     pub dms: Vec<Channel>,
     pub friends: Vec<Relationship>,
     pub friend_requests: Vec<Relationship>,
@@ -2289,6 +2293,7 @@ impl State {
                 folders::arrange(&mut self.guilds, &layout);
                 self.guild_folders = layout;
             }
+            Event::Guild(update) => self.apply_guild_update(update),
             Event::Dms(c) => {
                 self.observe_channels(&c);
                 self.dms = c;
