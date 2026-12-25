@@ -187,7 +187,7 @@ impl State {
         }}));
     }
 
-    fn set_status(&mut self, status: &str) {
+    pub(in crate::app) fn set_status(&mut self, status: &str) {
         let value = status.to_owned();
         if self.change_synced(Kind::General, STATUS, |m| m.set_wrapped(1, Wire::Bytes(value.into_bytes()))) {
             self.read_own_status();
@@ -215,7 +215,7 @@ impl State {
         }
     }
 
-    fn edit_custom_status(&mut self, tx: &mut Tx) {
+    pub(in crate::app) fn edit_custom_status(&mut self, tx: &mut Tx) {
         let c = self.people.own.custom.clone().unwrap_or_default();
         let shown = if c.emoji_id.is_some() { format!(":{}:", c.emoji) } else { c.emoji.clone() };
         let fields = vec![

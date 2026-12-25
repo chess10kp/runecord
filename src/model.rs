@@ -531,8 +531,8 @@ impl Embed {
     /// The still shown for a video: its thumbnail, or a frame the media proxy renders from it.
     pub fn poster_url(&self) -> Option<String> {
         self.thumb_preview_url().or_else(|| {
-            let proxy = self.video.as_ref()?.proxy_url.as_deref()?;
-            Some(media_preview_url(proxy, "jpg"))
+            let video = self.video.as_ref()?;
+            Some(media_preview_url(video.proxy_url.as_deref()?, "jpg", video.width.zip(video.height)))
         })
     }
 
@@ -564,7 +564,7 @@ impl Embed {
 fn picture_preview_url(media: &EmbedMedia) -> Option<String> {
     let proxy = media.proxy_url.as_deref()?;
     let gif = is_gif_url(proxy) || media.url.as_deref().is_some_and(is_gif_url);
-    Some(media_preview_url(proxy, if gif { "gif" } else { "png" }))
+    Some(media_preview_url(proxy, if gif { "gif" } else { "png" }, media.width.zip(media.height)))
 }
 
 /// Message flag: only the person who ran the command sees it.
@@ -863,7 +863,7 @@ impl Attachment {
         if self.is_image() {
             self.thumb_url()
         } else {
-            media_preview_url(&self.url, "jpg")
+            media_preview_url(&self.url, "jpg", self.width.zip(self.height))
         }
     }
 
@@ -893,7 +893,7 @@ impl Attachment {
     /// Discord's media proxy can downscale; this asks for a thumbnail no larger than needed.
     pub fn thumb_url(&self) -> String {
         let format = if self.is_animated_gif() { "gif" } else { "png" };
-        media_preview_url(&self.url, format)
+        media_preview_url(&self.url, format, self.width.zip(self.height))
     }
 
     pub fn is_animated_gif(&self) -> bool {
@@ -924,7 +924,9 @@ fn is_gif_url(url: &str) -> bool {
 
 /// A still (`png`, `jpg`) or `gif` rendition from Discord's media proxy, no larger than needed.
 /// Any stale `format` is removed first so an existing `format=png` cannot flatten an animation.
-fn media_preview_url(url: &str, format: &str) -> String {
+/// The proxy crops to the exact box asked for, so the box takes the shape of the original `size`;
+/// without one the picture comes at full size.
+fn media_preview_url(url: &str, format: &str, size: Option<(u32, u32)>) -> String {
     let url = match url.strip_prefix("https://cdn.discordapp.com/") {
         Some(path) => format!("https://media.discordapp.net/{path}"),
         None => url.to_owned(),
@@ -942,8 +944,11 @@ fn media_preview_url(url: &str, format: &str) -> String {
         })
         .collect();
     params.push(&format);
-    params.push("width=800");
-    params.push("height=600");
+    let bounds = size.filter(|(w, h)| *w > 0 && *h > 0).map(|(w, h)| {
+        let [w, h] = fit_box(w, h, 800.0, 600.0);
+        format!("width={w}&height={h}")
+    });
+    params.extend(bounds.as_deref());
     format!("{path}?{}", params.join("&"))
 }
 
@@ -1237,7 +1242,7 @@ mod tests {
         assert_eq!(
             e.embeds[0].image_preview_url().as_deref(),
             Some(
-                "https://images-ext-1.discordapp.net/external/x/a.png?format=png&width=800&height=600"
+                "https://images-ext-1.discordapp.net/external/x/a.png?format=png&width=640&height=360"
             )
         );
         let gif_embed: Embed = serde_json::from_value(serde_json::json!({
@@ -1252,7 +1257,7 @@ mod tests {
         assert_eq!(
             gif_embed.image_preview_url().as_deref(),
             Some(
-                "https://media.discordapp.net/attachments/1/2/loop.gif?format=gif&width=800&height=600"
+                "https://media.discordapp.net/attachments/1/2/loop.gif?format=gif&width=400&height=200"
             )
         );
         assert!(!e.embeds[0].is_empty());
@@ -1296,8 +1301,13 @@ mod tests {
         };
         assert_eq!(
             gif.thumb_url(),
-            "https://media.discordapp.net/attachments/1/2/loop.gif?ex=3&format=gif&width=800&height=600"
+            "https://media.discordapp.net/attachments/1/2/loop.gif?ex=3&format=gif&width=100&height=50"
         );
+        // Tall and wide pictures keep their shape: the proxy crops to the box it is given.
+        let sized = |width, height| Attachment { width, height, ..a.clone() }.thumb_url();
+        assert!(sized(Some(1080), Some(2400)).ends_with("?format=png&width=270&height=600"));
+        assert!(sized(Some(3000), Some(500)).ends_with("?format=png&width=800&height=133"));
+        assert!(sized(None, None).ends_with("?format=png"));
         let u: User = serde_json::from_str(r#"{"id":"7","username":"u","avatar":"abc"}"#).unwrap();
         assert_eq!(
             u.avatar_url().unwrap(),

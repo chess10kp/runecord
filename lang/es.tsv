@@ -117,6 +117,7 @@ At most 100 messages at once	Como máximo 100 mensajes a la vez
 Attach a file to fill in {name}	Adjunta un archivo para rellenar {name}
 Attach files	Adjuntar archivos
 Attach files and more	Adjuntar archivos y más
+Attach files and more (Ctrl+O uploads)	Adjuntar archivos y más (Ctrl+O para subir)
 Attach files to message	Adjuntar archivos al mensaje
 Attach files to the post	Adjuntar archivos a la publicación
 Attachment	Archivo adjunto
@@ -223,6 +224,8 @@ Code	Código
 Code, password, or your security key's PIN if it has one	Código, contraseña o el PIN de tu llave de seguridad si tiene
 Collapse / expand categories	Contraer / expandir categorías
 Combined attachments exceed the {total_mb} MiB client limit.	Los adjuntos superan juntos el límite de {total_mb} MiB.
+Command palette	Paleta de comandos
+Command palette (> commands, ! mentions, @ DMs, # channels, * servers)	Paleta de comandos (> comandos, ! menciones, @ MD, # canales, * servidores)
 Commands	Comandos
 Commands are still loading; send again in a moment.	Los comandos aún se están cargando; envía de nuevo en un momento.
 Compact messages	Mensajes compactos
@@ -265,6 +268,7 @@ Could not join: {e}	No se pudo unir: {e}
 Could not leave the thread: {e}	No se pudo salir del hilo: {e}
 Could not load forum posts: {error}	No se pudieron cargar las publicaciones: {error}
 Could not load friends: {error}	No se pudieron cargar los amigos: {error}
+Could not load mentions: {e}	No se pudieron cargar las menciones: {e}
 Could not load the audit log: {e}	No se pudo cargar el registro de auditoría: {e}
 Could not load the server's events: {e}	No se pudieron cargar los eventos del servidor: {e}
 Could not load the server's questions: {e}	No se pudieron cargar las preguntas del servidor: {e}
@@ -462,6 +466,7 @@ Friend removed	Amigo eliminado
 Friend request sent	Solicitud de amistad enviada
 Friends	Amigos
 Friends of friends can send you friend requests	Los amigos de amigos pueden enviarte solicitudes de amistad
+GIF picker	Selector de GIF
 GIF search failed: {e}	Falló la búsqueda de GIF: {e}
 GIFs are unavailable: {e}	Los GIF no están disponibles: {e}
 Get a new code	Obtener un código nuevo
@@ -469,6 +474,8 @@ Getting a code…	Obteniendo un código…
 Give it a name of 2 to 30 characters and a matching emoji.	Ponle un nombre de 2 a 30 caracteres y un emoji relacionado.
 Go Live	Transmitir
 Go back	Volver
+Go somewhere or run a command	Ve a un sitio o ejecuta un comando
+Go to	Ir a
 Go to the original message	Ir al mensaje original
 Go to the pinned message	Ir al mensaje fijado
 Go to {display}'s message	Ir al mensaje de {display}
@@ -508,7 +515,6 @@ Join thread	Unirse al hilo
 Join voice	Unirse a la voz
 Join with an invite	Unirse con una invitación
 Join {name}?	¿Unirse a {name}?
-Jump to	Ir a
 Jump to present	Ir al presente
 Key	Clave
 Keyboard shortcuts	Atajos de teclado
@@ -575,6 +581,7 @@ Manage threads	Gestionar hilos
 Manage webhooks	Gestionar webhooks
 Mark as read	Marcar como leído
 Mark as spoiler	Marcar como spoiler
+Mark channel read	Marcar canal como leído
 Mark server read	Marcar servidor como leído
 Mark unread	Marcar como no leído
 Matching emoji, like 😀	Emoji relacionado, como 😀
@@ -782,7 +789,6 @@ Pronouns	Pronombres
 Publish	Publicar
 Published	Publicado
 Question	Pregunta
-Quick switcher (@ DMs, # channels, * servers)	Selector rápido (@ MD, # canales, * servidores)
 Quit	Salir
 React {label}	Reaccionar con {label}
 Reactions	Reacciones
@@ -791,6 +797,7 @@ Read the rules	Leer las reglas
 Ready-made word lists	Listas de palabras predefinidas
 Reason (in the audit log)	Motivo (en el registro de auditoría)
 Reason: {r}	Motivo: {r}
+Recent mentions	Menciones recientes
 Record a voice message	Grabar un mensaje de voz
 Recording failed: {e}	Falló la grabación: {e}
 Recording{unwrap_or_default} {seconds}	Grabando{unwrap_or_default} {seconds}
@@ -915,6 +922,10 @@ Server settings	Ajustes del servidor
 Server transferred	Servidor transferido
 Set a custom status	Poner un estado personalizado
 Set a friend nickname	Poner un apodo al amigo
+Set status to do not disturb	Cambiar estado a no molestar
+Set status to idle	Cambiar estado a ausente
+Set status to invisible	Cambiar estado a invisible
+Set status to online	Cambiar estado a en línea
 Set your status	Cambiar tu estado
 Settings	Ajustes
 Several people are typing…	Varias personas están escribiendo…
@@ -945,6 +956,7 @@ Start event	Empezar evento
 Start the conversation	Empieza la conversación
 Started by {thread_author}	Iniciado por {thread_author}
 Starts (YYYY-MM-DD HH:MM)	Empieza (AAAA-MM-DD HH:MM)
+Sticker picker	Selector de stickers
 Stickers from other servers aren't allowed in this channel.	Los stickers de otros servidores no están permitidos en este canal.
 Stickers from other servers need Discord Nitro.	Los stickers de otros servidores necesitan Discord Nitro.
 Still connecting to Discord	Aún conectando con Discord
@@ -1054,6 +1066,7 @@ Unmuted {n} servers	Silencio quitado en {n} servidores
 Unpin	Desfijar
 Unpin from the top	Desfijar de arriba
 Unpin message	Desfijar mensaje
+Unread mentions	Menciones sin leer
 Until I turn it back on	Hasta que lo vuelva a activar
 Up to {room} more	Hasta {room} más
 Updating {name}'s friend request	Actualizando la solicitud de amistad de {name}
@@ -1097,7 +1110,6 @@ Welcome	Te damos la bienvenida
 Welcome back!	¡Hola de nuevo!
 What's happening?	¿Qué está pasando?
 Where	Dónde
-Where would you like to go?	¿Adónde quieres ir?
 Words in profiles	Palabras en los perfiles
 Words you choose	Palabras que elijas
 Words, separated by commas (* matches anything)	Palabras, separadas por comas (* coincide con cualquier cosa)

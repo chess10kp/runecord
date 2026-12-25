@@ -2,12 +2,14 @@
 
 use super::*;
 
+pub(super) mod palette;
+
 /// The Ctrl+/ list: sections of (keys, action).
 const HELP: &[(&str, &[(&str, &str)])] = &[
     (
         "Navigation",
         &[
-            ("Ctrl+K / Ctrl+T", "Quick switcher (@ DMs, # channels, * servers)"),
+            ("Ctrl+K / Ctrl+T", "Command palette (> commands, ! mentions, @ DMs, # channels, * servers)"),
             ("Ctrl+Alt+↑ / ↓", "Previous / next server"),
             ("Ctrl+Alt+→", "Switch between your server and DMs"),
             ("Ctrl+1 … 9", "DMs, then servers 1–8"),
@@ -31,7 +33,7 @@ const HELP: &[(&str, &[(&str, &str)])] = &[
             ("Ctrl+P", "Pinned messages"),
             ("Ctrl+U", "Member list"),
             ("Ctrl+E", "Emoji picker"),
-            ("Ctrl+Shift+U", "Upload a file"),
+            ("Ctrl+O / Ctrl+Shift+U", "Upload a file"),
             ("Ctrl+Shift+L", "Copy channel link"),
             ("Ctrl+Shift+A", "Collapse / expand categories"),
             ("Ctrl+Alt+Shift+N", "New forum post"),
@@ -213,42 +215,6 @@ impl State {
         self.selection_key(ev, tx) || self.navigation_key(ev, tx) || self.composer_key(ev, tx)
     }
 
-    fn switcher_key(&mut self, ev: &KeyEvent, tx: &mut Tx) -> bool {
-        if ev.is_command('k') || (ev.is_command('t') && !ev.mods.shift) {
-            self.switcher = None;
-            tx.focus("composer", false);
-            return true;
-        }
-        let entries = self.switcher_entries();
-        let sel = self
-            .switcher
-            .as_ref()
-            .map_or(0, |s| s.sel)
-            .min(entries.len().saturating_sub(1));
-        match &ev.key {
-            Key::Escape => {
-                self.switcher = None;
-                tx.focus("composer", false);
-            }
-            Key::Down | Key::Up => {
-                if let Some(sw) = &mut self.switcher {
-                    let n = entries.len().max(1);
-                    sw.sel = if ev.key == Key::Down {
-                        (sel + 1) % n
-                    } else {
-                        (sel + n - 1) % n
-                    };
-                }
-            }
-            Key::Enter => match entries.into_iter().nth(sel) {
-                Some(e) => self.pick(e.target, tx),
-                None => self.switcher = None,
-            },
-            _ => return false,
-        }
-        true
-    }
-
     /// Closes the topmost thing; with nothing open, marks the channel read (Shift: the server).
     fn escape_key(&mut self, shift: bool, tx: &mut Tx) -> bool {
         if self.profile_user.is_some() {
@@ -314,7 +280,8 @@ impl State {
             ('f', false, false) => self.search_channel(tx),
             ('f', true, false) => self.open_search(tx),
             ('e', false, false) => self.toggle_composer_emoji_picker(tx),
-            ('u', true, false) => self.pick_attachments(tx),
+            // Input methods often take Ctrl+Shift+U for typing Unicode.
+            ('o', false, false) | ('u', true, false) => self.pick_attachments(tx),
             ('u', false, false) => {
                 if !self.format_selection("__") {
                     tweak(self, |c| c.show_members = !c.show_members);
@@ -1134,7 +1101,7 @@ mod tests {
     use tokio::sync::mpsc::UnboundedReceiver;
 
     /// `mods`: any of c (Ctrl), a (Alt), s (Shift).
-    fn key(k: Key, mods: &str) -> KeyEvent {
+    pub(super) fn key(k: Key, mods: &str) -> KeyEvent {
         let mut ev = KeyEvent {
             key: k,
             mods: Default::default(),
@@ -1150,7 +1117,7 @@ mod tests {
         key(Key::Text(c.into()), "")
     }
 
-    fn ctrl(c: char) -> KeyEvent {
+    pub(super) fn ctrl(c: char) -> KeyEvent {
         key(Key::Command(c), "c")
     }
 
@@ -1164,7 +1131,7 @@ mod tests {
     }
 
     /// The main scene (Rune Club, #general open) plus a Rust Lang server, a DM and a command sink.
-    fn state() -> (State, UnboundedReceiver<Cmd>) {
+    pub(super) fn state() -> (State, UnboundedReceiver<Cmd>) {
         let (cmds, rx) = tokio::sync::mpsc::unbounded_channel();
         let (_, events) = std::sync::mpsc::channel();
         let mut s = State::default();
@@ -1184,11 +1151,11 @@ mod tests {
         (s, rx)
     }
 
-    fn sent(rx: &mut UnboundedReceiver<Cmd>) -> Vec<Cmd> {
+    pub(super) fn sent(rx: &mut UnboundedReceiver<Cmd>) -> Vec<Cmd> {
         std::iter::from_fn(|| rx.try_recv().ok()).collect()
     }
 
-    fn at(s: &State) -> (&str, &str) {
+    pub(super) fn at(s: &State) -> (&str, &str) {
         (
             s.guild.as_deref().unwrap_or(""),
             s.channel.as_deref().unwrap_or(""),

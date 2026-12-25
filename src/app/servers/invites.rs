@@ -118,31 +118,35 @@ impl State {
 
     pub(in crate::app) fn add_server_menu(&self) -> Vec<MenuItem> {
         vec![
-            MenuItem::new(tr("Join with an invite"), |s, tx| {
-                let fields = vec![Field::text("link", tr("Invite link or code"), "")];
-                s.open_dialog(Dialog::new(tr("Join a server"), tr("Continue"), fields, |s, v, _| {
-                    let typed = v.text("link").trim().to_owned();
-                    let code = parse_invite(&typed).unwrap_or(&typed);
-                    if code.is_empty() || !code.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
-                        return s.dialog_error(tr("Enter an invite like discord.gg/example."));
-                    }
-                    let code = code.to_owned();
-                    s.close_dialog();
-                    s.open_invite(&code);
-                }), tx);
-            }),
-            MenuItem::new(tr("Create a server"), |s, tx| {
-                let name = s.me.as_ref().map_or(String::new(), |m| tf!("{display}'s server", display = m.display()));
-                let fields = vec![Field::text("name", tr("Server name"), &name)];
-                s.open_dialog(Dialog::new(tr("Create a server"), tr("Create"), fields, |s, v, _| {
-                    let name = v.text("name").trim().to_owned();
-                    if !(2..=100).contains(&name.chars().count()) {
-                        return s.dialog_error(tr("A server name has 2 to 100 characters."));
-                    }
-                    s.submit_call(Request::post("/guilds", json!({"name": name})), |s, v, tx| s.await_guild(&v, tx));
-                }), tx);
-            }),
+            MenuItem::new(tr("Join with an invite"), |s, tx| s.ask_join_server(tx)),
+            MenuItem::new(tr("Create a server"), |s, tx| s.ask_create_server(tx)),
         ]
+    }
+
+    pub(in crate::app) fn ask_join_server(&mut self, tx: &mut Tx) {
+        let fields = vec![Field::text("link", tr("Invite link or code"), "")];
+        self.open_dialog(Dialog::new(tr("Join a server"), tr("Continue"), fields, |s, v, _| {
+            let typed = v.text("link").trim().to_owned();
+            let code = parse_invite(&typed).unwrap_or(&typed);
+            if code.is_empty() || !code.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
+                return s.dialog_error(tr("Enter an invite like discord.gg/example."));
+            }
+            let code = code.to_owned();
+            s.close_dialog();
+            s.open_invite(&code);
+        }), tx);
+    }
+
+    pub(in crate::app) fn ask_create_server(&mut self, tx: &mut Tx) {
+        let name = self.me.as_ref().map_or(String::new(), |m| tf!("{display}'s server", display = m.display()));
+        let fields = vec![Field::text("name", tr("Server name"), &name)];
+        self.open_dialog(Dialog::new(tr("Create a server"), tr("Create"), fields, |s, v, _| {
+            let name = v.text("name").trim().to_owned();
+            if !(2..=100).contains(&name.chars().count()) {
+                return s.dialog_error(tr("A server name has 2 to 100 characters."));
+            }
+            s.submit_call(Request::post("/guilds", json!({"name": name})), |s, v, tx| s.await_guild(&v, tx));
+        }), tx);
     }
 
     pub(super) fn membership_items(&self, guild: &str, items: &mut Vec<MenuItem>) {

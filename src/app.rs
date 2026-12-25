@@ -40,6 +40,7 @@ use crate::slash::{IndexSource, parse_index};
 use crate::i18n::{self, tf, tr};
 use crate::worker::{self, Cmd, Event, FileRequest, FileSource, Handle, UploadFile, VoiceStatus};
 pub use rest::Request;
+pub use shortcuts::palette::{Switcher, Target};
 use rune::TextStyle;
 use rune::{
     AnimationControl, AppSpec, ClipboardContent, Color, Cx, El, FileDialogOptions, Image,
@@ -86,13 +87,6 @@ pub struct Editing {
     pub edit: TextEdit,
 }
 
-/// Ctrl+K quick switcher.
-#[derive(Default)]
-pub struct Switcher {
-    pub query: TextEdit,
-    pub sel: usize,
-}
-
 /// An emoji picker anchored to one message (reacting), or to the message box (inserting).
 #[derive(Default)]
 pub struct EmojiPicker {
@@ -100,29 +94,11 @@ pub struct EmojiPicker {
     pub query: TextEdit,
 }
 
-/// Where a switcher entry leads.
-#[derive(Clone, Debug, PartialEq)]
-pub enum Target {
-    Guild(String),
-    Channel { guild: String, id: String },
-    MuteAllServers,
-    UnmuteAllServers,
-    /// Flip the muted state of one channel, DM or server id.
-    ToggleMute(String),
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ChannelPanel {
     Search,
     Pins,
     ArchivedThreads,
-}
-
-pub struct Entry {
-    pub label: String,
-    pub hint: String,
-    pub glyph: &'static str,
-    pub target: Target,
 }
 
 /// A short-lived in-app alert mirrored to the OS notification center when enabled.
@@ -288,6 +264,9 @@ pub struct State {
     pub next_nonce: u64,
     pub worker: Option<Handle>,
     pub switcher: Option<Switcher>,
+    /// Recent messages that mention us, newest first, as of the last time the palette opened.
+    mentions: Vec<Message>,
+    mentions_error: Option<String>,
     pub emoji_picker: Option<EmojiPicker>,
     pub guild_emojis: HashMap<String, Vec<Emoji>>,
     pub guild_emoji_errors: HashMap<String, String>,
@@ -1821,138 +1800,6 @@ impl State {
         tx.scroll_to_bottom("messages");
     }
 
-    /// Switcher results: DMs, servers, and the channels and threads of every server, plus mute
-    /// actions. Recently visited channels rank first. A leading `@`, `#` or `*` narrows the
-    /// results to DMs, channels or servers.
-    pub fn switcher_entries(&self) -> Vec<Entry> {
-        let Some(sw) = &self.switcher else {
-            return vec![];
-        };
-        let raw = sw.query.text.trim();
-        let (scope, rest) = match raw.chars().next() {
-            Some(c @ ('@' | '#' | '*')) => (Some(c), &raw[1..]),
-            _ => (None, raw),
-        };
-        let q = rest.trim().to_lowercase();
-        let recency: HashMap<&str, usize> = self
-            .recents
-            .iter()
-            .enumerate()
-            .map(|(i, v)| (v.channel.as_str(), i))
-            .collect();
-        let visited = |id: &str| recency.get(id).copied().unwrap_or(usize::MAX);
-        // Before anything is typed, the open channel is not somewhere to go.
-        let current = if q.is_empty() && scope.is_none() {
-            self.channel.as_deref()
-        } else {
-            None
-        };
-        let wanted = |kind: char| scope.is_none_or(|s| s == kind);
-        let mut found: Vec<((u8, usize), Entry)> = Vec::new();
-        let mut offer = |label: Cow<'_, str>,
-                         hint: &str,
-                         glyph: &'static str,
-                         recency: usize,
-                         target: &dyn Fn() -> Target| {
-            if let Some(rank) = match_rank(&q, &label, hint) {
-                let entry = Entry {
-                    label: label.into_owned(),
-                    hint: hint.to_owned(),
-                    glyph,
-                    target: target(),
-                };
-                found.push(((rank, recency), entry));
-            }
-        };
-        if wanted('@') {
-            for c in self.dms.iter().filter(|c| Some(c.id.as_str()) != current) {
-                offer(c.title_ref(), tr("Direct Message"), "@", visited(&c.id), &|| {
-                    Target::Channel {
-                        guild: DMS.into(),
-                        id: c.id.clone(),
-                    }
-                });
-            }
-        }
-        for g in &self.guilds {
-            if wanted('*') {
-                offer(Cow::Borrowed(&g.name), tr("Server"), "▣", usize::MAX, &|| {
-                    Target::Guild(g.id.clone())
-                });
-            }
-            if !wanted('#') {
-                continue;
-            }
-            let channels = self.channels.get(&g.id).into_iter().flatten();
-            for c in channels.filter(|c| (c.is_textual() || c.is_voice()) && self.visible(c)) {
-                let target = |id: &str| Target::Channel {
-                    guild: g.id.clone(),
-                    id: id.to_owned(),
-                };
-                if Some(c.id.as_str()) != current {
-                    offer(c.title_ref(), &g.name, if c.is_voice() { "♪" } else { "#" }, visited(&c.id), &|| target(&c.id));
-                }
-                if c.is_forum()
-                    && let Some(threads) = self.threads.get(&c.id)
-                {
-                    let hint = format!("{} · {}", g.name, c.title_ref());
-                    for t in threads.iter().filter(|t| Some(t.id.as_str()) != current) {
-                        offer(t.title_ref(), &hint, "↳", visited(&t.id), &|| target(&t.id));
-                    }
-                }
-            }
-        }
-        {
-            let verb = |id: &str| if self.is_muted(id) { tr("Unmute") } else { tr("Mute") };
-            if let Some(ch) = self.current_channel() {
-                let (what, name) = if ch.is_dm() {
-                    ("conversation", format!("@{}", ch.title_ref()))
-                } else {
-                    ("channel", format!("#{}", ch.title_ref()))
-                };
-                offer(
-                    format!("{} {what} {name}", verb(&ch.id)).into(),
-                    tr("Toggle notifications for the open conversation"),
-                    "⌀",
-                    usize::MAX,
-                    &|| Target::ToggleMute(ch.id.clone()),
-                );
-            }
-            if let Some(g) = self.guild.as_deref().and_then(|id| self.guilds.iter().find(|g| g.id == id)) {
-                offer(
-                    tf!("{id} server {name}", id = verb(&g.id), name = g.name).into(),
-                    tr("Toggle notifications for this server"),
-                    "⌀",
-                    usize::MAX,
-                    &|| Target::ToggleMute(g.id.clone()),
-                );
-            }
-        }
-        offer(
-            tr("Mute all servers").into(),
-            tr("Block notifications from every server"),
-            "⌀",
-            usize::MAX,
-            &|| Target::MuteAllServers,
-        );
-        offer(
-            tr("Unmute all servers").into(),
-            tr("Allow notifications from every server"),
-            "♪",
-            usize::MAX,
-            &|| Target::UnmuteAllServers,
-        );
-        found.sort_by_key(|(key, _)| *key);
-        found.into_iter().map(|(_, e)| e).take(8).collect()
-    }
-
-    pub fn open_switcher(&mut self, tx: &mut Tx) {
-        if self.screen == Screen::Main {
-            self.switcher = Some(Switcher::default());
-            tx.focus_when_shown("switcher-input", false);
-        }
-    }
-
     /// Blocks (or allows) notifications for every joined server. Channel and DM entries are untouched.
     pub fn set_all_servers_muted(&mut self, mute: bool) {
         let ids: Vec<String> = self.guilds.iter().map(|g| g.id.clone()).collect();
@@ -1966,38 +1813,6 @@ impl State {
             (false, 1) => tr("Unmuted 1 server").to_owned(),
             (false, n) => tf!("Unmuted {n} servers", n = n),
         });
-    }
-
-    pub fn pick(&mut self, target: Target, tx: &mut Tx) {
-        self.switcher = None;
-        match target {
-            Target::MuteAllServers => return self.set_all_servers_muted(true),
-            Target::UnmuteAllServers => return self.set_all_servers_muted(false),
-            Target::ToggleMute(id) => {
-                let mute = !self.is_muted(&id);
-                self.set_muted(&id, mute, None);
-                return self.toast(if mute { tr("Muted") } else { tr("Unmuted") });
-            }
-            Target::Guild(id) => self.visit_guild(&id, tx),
-            Target::Channel { guild, id } => {
-                let voice = self.channels.get(&guild)
-                    .and_then(|channels| channels.iter().find(|c| c.id == id))
-                    .is_some_and(Channel::is_voice);
-                if voice {
-                    self.visit_guild(&guild, tx);
-                    // Picking the call you are already in must not hang up, as a sidebar click would.
-                    if self.voice_channel.as_deref() != Some(id.as_str()) {
-                        self.join_voice_channel(Some(guild), id);
-                    }
-                } else {
-                    if self.guild.as_deref() != Some(guild.as_str()) {
-                        self.open_guild(&guild);
-                    }
-                    self.open_channel(&id, tx);
-                }
-            }
-        }
-        tx.focus("composer", false);
     }
 
     pub fn start_reply(&mut self, id: &str, tx: &mut Tx) {
@@ -7015,7 +6830,7 @@ fn main_view(s: &State, dark: bool, layout: ResponsiveLayout) -> El {
                 el().key("attach")
                     .role("button")
                     .label(tr("Attach files and more"))
-                    .help(tr("Attach files and more"))
+                    .help(tr("Attach files and more (Ctrl+O uploads)"))
                     .size(sc(32.0), sc(32.0))
                     .ml(6.0)
                     .center()
@@ -7141,82 +6956,6 @@ fn main_view(s: &State, dark: bool, layout: ResponsiveLayout) -> El {
         root = root.child(divider_v(p.edge)).child(members);
     }
     root
-}
-
-fn switcher_view(s: &State, dark: bool) -> El {
-    let p = pal(crate::config::get().theme, dark);
-    let Some(sw) = &s.switcher else { return el() };
-    let entries = s.switcher_entries();
-    let sel = sw.sel.min(entries.len().saturating_sub(1));
-    let mut list = col().w_full().gap(sc(2.0)).padding(sc(8.0));
-    if entries.is_empty() {
-        list = list.child(
-            text(tr("No matches"))
-                .font(style(14.0, 400.0))
-                .color(p.muted)
-                .padding(sc(8.0)),
-        );
-    }
-    for (i, e) in entries.into_iter().enumerate() {
-        let target = e.target.clone();
-        list = list.child(
-            row()
-                .key(format!("sw-{i}"))
-                .role("button")
-                .label(e.label.clone())
-                .w_full()
-                .h(sc(36.0))
-                .px(sc(10.0))
-                .gap(sc(10.0))
-                .center_y()
-                .radius(sc(4.0))
-                .fill(if i == sel {
-                    p.selected
-                } else {
-                    Color::TRANSPARENT
-                })
-                .hover(p.hover)
-                .child(
-                    text(e.glyph)
-                        .font(style(16.0, 500.0))
-                        .color(p.muted)
-                        .w(sc(18.0)),
-                )
-                .child(
-                    text(e.label)
-                        .font(style(15.0, 600.0))
-                        .color(p.text)
-                        .grow(1.0),
-                )
-                .child(text(e.hint).font(style(12.0, 500.0)).color(p.muted))
-                .on_press(move |s: &mut State, tx: &mut Tx| s.pick(target.clone(), tx)),
-        );
-    }
-    let input = text_input(&sw.query, body_style())
-        .key("switcher-input")
-        .label(tr("Jump to"))
-        .placeholder(tr("Where would you like to go?"), p.muted)
-        .color(p.text)
-        .w_full()
-        .h(sc(48.0))
-        .padding(sc(14.0))
-        .on_edit(|s: &mut State| &mut s.switcher.get_or_insert_with(Switcher::default).query);
-    let panel = col()
-        .w(sc(540.0))
-        .radius(sc(8.0))
-        .fill(p.side)
-        .border(1.0, p.hover)
-        .child(input)
-        .child(divider(p.edge))
-        .child(list);
-    col()
-        .key("switcher")
-        .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-        .fill(Color::BLACK.alpha(0.55))
-        .items_center()
-        .pt(sc(110.0))
-        .child(panel)
-        .on_press(|s: &mut State| s.switcher = None)
 }
 
 fn profile_layout(viewport_height: f32, scale: f32) -> (f32, f32) {
@@ -7462,7 +7201,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     if s.screen == Screen::Main && s.shortcuts_open {
         overlays.push(shortcuts::help_view(dark, height));
     } else if s.screen == Screen::Main && s.switcher.is_some() {
-        overlays.push(switcher_view(s, dark));
+        overlays.push(shortcuts::palette::view(s, dark, height));
     }
     overlays.extend(s.menu.as_ref().map(|menu| menu::view(menu, &p)));
     overlays.extend(s.toast.as_ref().map(|(message, _)| rest::toast_view(message, &p)));
@@ -8320,7 +8059,7 @@ fn demo_gif(frames: usize) -> Vec<u8> {
 fn scene_gif(s: &mut State) {
     scene_main(s);
     let url =
-        "https://media.discordapp.net/attachments/1/2/loop.gif?format=gif&width=800&height=600";
+        "https://media.discordapp.net/attachments/1/2/loop.gif?format=gif&width=320&height=180";
     let cache = s.cache.as_ref().expect("scene image cache");
     let data = demo_gif(2);
     let animated = cache.load_scaled_with_limits(data.clone(), 400.0, 2.0, GIF_DECODE_LIMITS);
@@ -8643,6 +8382,16 @@ fn scene_switcher(s: &mut State) {
     let mut sw = Switcher::default();
     sw.query.text = "r".into();
     s.switcher = Some(sw);
+}
+
+fn scene_palette(s: &mut State) {
+    scene_switcher(s);
+    s.switcher = Some(Switcher::default());
+    let mut m = s.messages["20"][0].clone();
+    (m.id, m.channel_id, m.guild_id) = ("900".into(), "22".into(), Some("100".into()));
+    m.content = "Ann, can you take a look?".into();
+    s.mention_unread.insert("22".into());
+    s.mentions = vec![m];
 }
 
 fn scene_mute_all(s: &mut State) {
@@ -8989,6 +8738,7 @@ pub fn spec() -> AppSpec<State> {
             ("settings", scene_settings),
             ("notifications", scene_notifications),
             ("switcher", scene_switcher),
+            ("palette", scene_palette),
             ("mute-all", scene_mute_all),
             ("embed", scene_embed),
             ("gif", scene_gif),
@@ -9748,6 +9498,8 @@ mod tests {
         // Prefix matches rank first.
         assert!(all[0].to_lowercase().starts_with('r'));
         s.switcher.as_mut().unwrap().query.text = "#gen".into();
+        assert_eq!(labels(&s), ["general"]);
+        s.switcher.as_mut().unwrap().query.text = "general".into();
         // The mute toggle for the open channel also matches by name; the channel itself ranks first.
         assert_eq!(labels(&s), ["general", "Mute channel #general"]);
         s.switcher.as_mut().unwrap().query.text = "bob".into();
@@ -11679,8 +11431,8 @@ mod tests {
             ("link", "Open video"),
             ("button", "Play video"),
         ];
-        let still = |file: &str, format: &str| {
-            format!("{}?format={format}&width=800&height=600", proxied(file))
+        let still = |file: &str, format: &str, w: u32, h: u32| {
+            format!("{}?format={format}&width={w}&height={h}", proxied(file))
         };
         // (link, embeds Discord sends for it, what is drawn, the picture fetched for it)
         let mut cases = Vec::new();
@@ -11699,7 +11451,7 @@ mod tests {
                 url,
                 embeds,
                 Some(("link", "Open image".to_owned())),
-                Some(still(file, format)),
+                Some(still(file, format, 640, 480)),
             ));
         }
         for file in ["a.mp4", "a.webm", "a.mov"] {
@@ -11711,7 +11463,7 @@ mod tests {
                 url,
                 embeds,
                 Some(("button", "Play video".to_owned())),
-                Some(still(file, "jpg")),
+                Some(still(file, "jpg", 800, 450)),
             ));
         }
         for file in ["a.mp3", "a.ogg", "a.wav", "a.flac", "a.m4a"] {
@@ -11728,7 +11480,7 @@ mod tests {
                 "thumbnail": {"url": "https://media.tenor.com/c.png", "proxy_url": proxied("c.png"), "width": 498, "height": 280},
                 "video": {"url": "https://media.tenor.com/c.mp4", "proxy_url": proxied("c.mp4"), "width": 498, "height": 280}}]),
             Some(("link", "GIF".to_owned())),
-            Some(still("c.png", "png")),
+            Some(still("c.png", "png", 498, 280)),
         ));
         // A page with its own video file.
         cases.push((
@@ -11737,7 +11489,7 @@ mod tests {
                 "thumbnail": {"url": "https://example.com/p.jpg", "proxy_url": proxied("p.jpg"), "width": 1280, "height": 720},
                 "video": {"url": "https://example.com/p.mp4", "proxy_url": proxied("p.mp4"), "width": 1280, "height": 720}}]),
             Some(("button", "Play video".to_owned())),
-            Some(still("p.jpg", "png")),
+            Some(still("p.jpg", "png", 800, 450)),
         ));
         // YouTube: the video is a player page, not a file.
         cases.push((
@@ -11747,7 +11499,7 @@ mod tests {
                 "thumbnail": {"url": "https://i.ytimg.com/x.jpg", "proxy_url": proxied("x.jpg"), "width": 1280, "height": 720},
                 "video": {"url": "https://www.youtube.com/embed/x", "width": 1280, "height": 720}}]),
             Some(("link", "Open video".to_owned())),
-            Some(still("x.jpg", "png")),
+            Some(still("x.jpg", "png", 800, 450)),
         ));
         // A web page: a card with a side thumbnail and no media controls.
         cases.push((
@@ -11755,7 +11507,7 @@ mod tests {
             json!([{"type": "article", "url": "https://example.com/article", "title": "Article",
                 "description": "Words", "thumbnail": {"url": "https://example.com/t.png", "proxy_url": proxied("t.png"), "width": 100, "height": 100}}]),
             Some(("link", "Article".to_owned())),
-            Some(still("t.png", "png")),
+            Some(still("t.png", "png", 100, 100)),
         ));
         // Discord makes no preview for these; the link itself stays clickable.
         for file in ["a.pdf", "a.txt", "a.zip", "a.svg", "a.mkv"] {
