@@ -18,3 +18,7 @@ The Linux screen-capture selection and PipeWire/X11 backend flow in `src/voice/c
 The voice-gateway WebSocket identify/resume/heartbeat, UDP discovery and session lifecycle in `src/voice/transport.rs`, and stream-watch WebSocket/RTP receive and mpv presentation in `src/voice/stream.rs`, are adapted from Concord `src/discord/voice/gateway.rs`, `src/discord/voice/stream.rs` and `src/discord/voice/broadcast.rs` (commit `79cc3c4`), GPL-3.0-only. These adaptations are distributed under this project's GPL-3.0-only license. Sources: https://github.com/chojs23/concord/blob/79cc3c4/src/discord/voice/gateway.rs, https://github.com/chojs23/concord/blob/79cc3c4/src/discord/voice/stream.rs, and https://github.com/chojs23/concord/blob/79cc3c4/src/discord/voice/broadcast.rs
 
 The media-socket keepalive ping in `src/voice/audio.rs`, login-time voice-state handling in `src/gateway.rs` and H.264 STAP-A/FU-A depacketization in `src/voice/stream.rs` follow Concord `src/discord/voice/gateway.rs`, `src/discord/gateway/parser/voice.rs` and `src/discord/voice/stream.rs` (commit `79cc3c4`), GPL-3.0-only.
+
+Emojibase data
+
+`src/emoji.tsv` is generated from emojibase-data 16.0.3 (compact.json and the JoyPixels and GitHub shortcode sets), Copyright (c) 2017-2019 Miles Johnson, MIT license. Source: https://github.com/milesj/emojibase

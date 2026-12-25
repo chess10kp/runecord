@@ -17,8 +17,15 @@ pub struct Gif {
     pub preview: String,
 }
 
-/// The usable entries of a `/gifs/search` response.
+/// The first entries of a `/gifs/search` response, for the grid of `/gif`.
 pub fn parse(results: &Value) -> Vec<Gif> {
+    let mut gifs = parse_all(results);
+    gifs.truncate(MAX_RESULTS);
+    gifs
+}
+
+/// The usable entries of a GIF list.
+pub fn parse_all(results: &Value) -> Vec<Gif> {
     results
         .as_array()
         .into_iter()
@@ -39,7 +46,6 @@ pub fn parse(results: &Value) -> Vec<Gif> {
                 preview,
             })
         })
-        .take(MAX_RESULTS)
         .collect()
 }
 

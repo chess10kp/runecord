@@ -3,6 +3,7 @@ mod app;
 mod auth;
 mod client;
 mod config;
+mod emoji;
 mod folders;
 mod gateway;
 mod gif;
@@ -10,6 +11,7 @@ mod guild;
 mod history;
 mod markdown;
 mod model;
+mod proto;
 mod slash;
 #[cfg(test)]
 mod tests;

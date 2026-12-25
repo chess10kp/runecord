@@ -193,7 +193,7 @@ impl State {
         if ev.key == Key::Tab && !ev.mods.shift && self.search_tab(tx) {
             return true;
         }
-        if self.slash_key(ev, tx) {
+        if self.hint_key(ev, tx) || self.slash_key(ev, tx) {
             return true;
         }
         if ev.key == Key::Escape {
@@ -251,7 +251,7 @@ impl State {
             self.close_profile();
             return true;
         }
-        if self.close_sticker_picker() {
+        if self.close_sticker_picker() || self.close_gif_picker() {
             tx.focus("composer", false);
             return true;
         }
@@ -264,6 +264,7 @@ impl State {
             return true;
         }
         if self.replying.take().is_some() || self.confirm_delete.take().is_some() {
+            self.composing.quiet_reply = false;
             return true;
         }
         if self.selected_message.take().is_some() {

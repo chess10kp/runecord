@@ -15,9 +15,11 @@ mod notify;
 mod people;
 mod reactions;
 mod reading;
+mod local;
 mod rest;
 mod search;
 mod servers;
+mod settings_proto;
 mod shortcuts;
 mod slash;
 mod threads;
@@ -60,29 +62,6 @@ const GIF_DECODE_LIMITS: ImageLimits = ImageLimits::new()
     .with_stream_animations_over(4 * 1024 * 1024);
 /// Messages from one author this close together share a header.
 const GROUP_MINUTES: i64 = 7;
-const UNICODE_EMOJI: &[(&str, &str)] = &[
-    ("👍", "thumbs up"),
-    ("👎", "thumbs down"),
-    ("❤️", "red heart"),
-    ("😂", "face with tears of joy"),
-    ("😄", "grinning face"),
-    ("😊", "smiling face"),
-    ("😍", "heart eyes"),
-    ("🥰", "smiling face with hearts"),
-    ("😭", "loudly crying"),
-    ("🙌", "raising hands"),
-    ("👏", "clapping hands"),
-    ("🙏", "folded hands"),
-    ("🔥", "fire"),
-    ("🎉", "party popper"),
-    ("✅", "check mark"),
-    ("❌", "cross mark"),
-    ("🚀", "rocket"),
-    ("👀", "eyes"),
-    ("🤔", "thinking face"),
-    ("💯", "hundred points"),
-];
-
 #[derive(Default, PartialEq, Debug, Clone, Copy)]
 pub enum Screen {
     #[default]
@@ -366,6 +345,9 @@ pub struct State {
     search: search::Search,
     reactions: reactions::Reactions,
     calls: rest::Calls,
+    local: local::Local,
+    local_store: local::Store,
+    synced: settings_proto::Synced,
     /// A short confirmation and when it goes away.
     pub toast: Option<(String, f64)>,
     pub menu: Option<menu::Menu>,
@@ -441,7 +423,7 @@ impl State {
         self.close_panel();
         self.jump_request = self.jump_request.wrapping_add(1);
         self.guild = Some(id.to_owned());
-        self.channel = None;
+        self.set_channel(None);
         self.players.clear();
         self.selected_message = None;
         if id != DMS && id != FRIENDS && !self.channels.contains_key(id) {
@@ -545,61 +527,6 @@ impl State {
     }
 
     /// Unicode defaults plus custom emoji available in this guild, or visible in this DM history.
-    fn picker_choices(&self) -> Vec<(Emoji, String)> {
-        let mut choices: Vec<(Emoji, String)> = UNICODE_EMOJI
-            .iter()
-            .map(|(glyph, name)| {
-                (
-                    Emoji {
-                        id: None,
-                        name: Some((*glyph).into()),
-                        animated: false,
-                    },
-                    (*name).into(),
-                )
-            })
-            .collect();
-        let custom: Vec<Emoji> = if let Some(guild) = self.guild.as_deref().filter(|g| *g != DMS) {
-            self.guild_emojis.get(guild).cloned().unwrap_or_default()
-        } else {
-            self.channel
-                .as_ref()
-                .and_then(|c| self.messages.get(c))
-                .into_iter()
-                .flatten()
-                .flat_map(|m| {
-                    m.reactions
-                        .iter()
-                        .map(|r| r.emoji.clone())
-                        .chain(markdown::inline_emojis(&m.content))
-                })
-                .filter(|e| e.id.is_some())
-                .collect()
-        };
-        let mut seen = HashSet::new();
-        for emoji in custom {
-            if seen.insert(emoji.api_key()) {
-                let name = emoji.name.clone().unwrap_or_else(|| "custom emoji".into());
-                choices.push((emoji, name));
-            }
-        }
-        let query = self
-            .emoji_picker
-            .as_ref()
-            .map(|p| p.query.text.trim().to_lowercase())
-            .unwrap_or_default();
-        if query.is_empty() {
-            return choices;
-        }
-        choices
-            .into_iter()
-            .filter(|(emoji, name)| {
-                name.to_lowercase().contains(&query)
-                    || emoji.label().to_lowercase().contains(&query)
-            })
-            .collect()
-    }
-
     pub fn load_friends(&mut self) {
         if self.friends_loading {
             return;
@@ -955,9 +882,9 @@ impl State {
         self.mention_counts.remove(id);
         self.typing.remove(id);
         if self.channel.as_deref() == Some(id) {
-            self.channel = None;
+            self.set_channel(None);
+            self.drop_draft(id);
             self.players.clear();
-            self.replying = None;
             self.editing = None;
             self.selected_message = None;
             self.pins.clear();
@@ -1164,9 +1091,8 @@ impl State {
             }
         }
         if self.channel.as_deref() == Some(id) {
-            self.channel = parent;
+            self.set_channel(parent);
             self.players.clear();
-            self.replying = None;
             self.editing = None;
         }
         self.unread.remove(id);
@@ -1314,14 +1240,15 @@ impl State {
             self.players.clear();
         }
         self.jump_request = self.jump_request.wrapping_add(1);
-        self.replying = None;
         self.emoji_picker = None;
+        self.close_gif_picker();
+        self.close_sticker_picker();
         self.selected_message = None;
         self.manual_unread = None;
         self.viewing_around = false;
         self.loading_older = false;
         self.reset_scroll_state();
-        self.channel = Some(id.to_owned());
+        self.set_channel(Some(id.to_owned()));
         self.record_visit();
         if self.channel(id).is_some_and(Channel::is_forum) {
             self.forum_loading.insert(id.to_owned());
@@ -1538,7 +1465,7 @@ impl State {
         if let Some(guild) = guild.filter(|g| *g != DMS) {
             if self.guild.as_deref() != Some(guild) {
                 self.guild = Some(guild.to_owned());
-                self.channel = None;
+                self.set_channel(None);
             }
             if !self.channels.contains_key(guild) {
                 self.cmd(Cmd::OpenGuild(guild.to_owned()));
@@ -1547,8 +1474,7 @@ impl State {
         if self.channel.as_deref() != Some(channel) {
             self.players.clear();
         }
-        self.channel = Some(channel.to_owned());
-        self.replying = None;
+        self.set_channel(Some(channel.to_owned()));
         self.selected_message = None;
         self.viewing_around = true;
         self.reset_scroll_state();
@@ -1801,6 +1727,8 @@ impl State {
         let nonce = format!("{}", 1_000_000_000_000_000_000u64 + self.next_nonce);
         let (max_file_bytes, max_total_bytes, _, _) = Self::upload_limits();
         let reply_to = self.replying.clone();
+        let (content, extra) = self.message_options(&content);
+        self.composing.quiet_reply = false;
         if files.is_empty() {
             self.replying = None;
             self.draft.clear();
@@ -1819,7 +1747,7 @@ impl State {
             files,
             max_file_bytes,
             max_total_bytes,
-            extra: serde_json::Value::Null,
+            extra,
         });
         tx.scroll_to_bottom("messages");
     }
@@ -2307,6 +2235,7 @@ impl State {
                 // A reload logs in again; stay where the user is.
                 self.guild.get_or_insert_with(|| DMS.into());
                 self.friends_loading = true;
+                self.load_local();
             }
             Event::LoginFailed(msg) => {
                 self.logging_in = false;
@@ -2812,10 +2741,7 @@ impl State {
                             .as_ref()
                             .map(|cache| cache.load_scaled(bytes, 64.0, 1.0))
                     });
-                    if let Some(file) = self
-                        .attachments
-                        .iter_mut()
-                        .find(|file| file.id == inspected.id)
+                    if let Some(file) = self.draft_files().find(|file| file.id == inspected.id)
                     {
                         file.name = inspected.name;
                         file.size = inspected.size;
@@ -2912,6 +2838,8 @@ impl State {
                     if self.replying == upload.reply_to {
                         self.replying = None;
                     }
+                } else if let Some(channel) = self.background_upload(&nonce) {
+                    self.end_background_upload(&channel, true);
                 }
                 let here = self.channel.as_deref() == Some(m.channel_id.as_str());
                 let is_dm = self.is_dm_message(&m);
@@ -2939,6 +2867,8 @@ impl State {
                     .is_some_and(|upload| upload.nonce == nonce)
                 {
                     self.uploading = None;
+                } else if let Some(channel) = self.background_upload(&nonce) {
+                    self.end_background_upload(&channel, false);
                 }
                 self.notice = Some(format!("Send failed: {error}"));
             }
@@ -2974,7 +2904,10 @@ impl State {
             Event::GuildRoles { guild, result } => self.apply_roles(guild, result),
             Event::Interaction(update) => self.apply_interaction(update),
             Event::Gifs { query, result } => self.apply_gifs(query, result),
-            Event::GifPreview { url, bytes } => self.apply_gif_preview(url, bytes),
+            Event::GifPreview { url, bytes } => {
+                self.take_gif_picker_preview(&url, bytes.as_ref());
+                self.apply_gif_preview(url, bytes)
+            }
             Event::MessageDelete { channel, id } => {
                 if let Some(l) = self.messages.get_mut(&channel) {
                     l.retain(|m| m.id != id);
@@ -3333,15 +3266,6 @@ impl State {
                 self.cmd(Cmd::FetchImage { url });
             }
         }
-        if self.emoji_picker.is_some() {
-            for (emoji, _) in self.picker_choices() {
-                if let Some(url) = emoji.image_url()
-                    && self.requested.insert(url.clone())
-                {
-                    self.cmd(Cmd::FetchImage { url });
-                }
-            }
-        }
     }
 
     /// Plays or pauses an embedded video (`audio` false) or sound, creating its player on the
@@ -3572,6 +3496,7 @@ fn match_rank(query: &str, label: &str, hint: &str) -> Option<u8> {
 }
 
 /// Discord's own palette (dark and light).
+#[derive(Clone)]
 pub struct Pal {
     rail: Color,
     side: Color,
@@ -5445,167 +5370,12 @@ fn message_body(s: &State, m: &Message, p: &Pal) -> El {
         .as_ref()
         .is_some_and(|picker| picker.message.as_deref() == Some(m.id.as_str()))
     {
-        body = body.child(emoji_picker_view(s, p));
+        body = body.child(composing::emoji::picker_view(s, p));
     }
     if m.is_ephemeral() {
         body = body.child(ephemeral_footer(m, p));
     }
     body
-}
-
-fn emoji_picker_view(s: &State, p: &Pal) -> El {
-    let Some(picker) = s.emoji_picker.as_ref() else {
-        return el();
-    };
-    let guild = s.guild.as_deref().filter(|g| *g != DMS).map(str::to_owned);
-    let composing = picker.message.is_none();
-    let choices = s.picker_choices();
-    let input = text_input(&picker.query, body_style())
-        .key("emoji-picker-search")
-        .label("Search emoji")
-        .placeholder("Search emoji", p.muted)
-        .color(p.text)
-        .w_full()
-        .h(sc(34.0))
-        .padding(sc(8.0))
-        .radius(sc(5.0))
-        .fill(p.input)
-        .on_edit(|s: &mut State| {
-            &mut s
-                .emoji_picker
-                .get_or_insert_with(EmojiPicker::default)
-                .query
-        });
-    let mut panel = col()
-        .key("emoji-picker")
-        .w_full()
-        .max_w(sc(350.0))
-        .gap(sc(8.0))
-        .padding(sc(10.0))
-        .radius(sc(8.0))
-        .fill(p.panel)
-        .border(1.0, p.edge)
-        .child(
-            row()
-                .w_full()
-                .center_y()
-                .child(
-                    text(if composing { "Insert emoji" } else { "Add reaction to this message" })
-                        .font(style(13.0, 700.0))
-                        .color(p.text)
-                        .grow(1.0),
-                )
-                .child(
-                    el().key("emoji-picker-close")
-                        .role("button")
-                        .label("Close emoji picker")
-                        .size(sc(26.0), sc(26.0))
-                        .center()
-                        .radius(sc(4.0))
-                        .hover(p.hover)
-                        .child(text("×").font(style(18.0, 500.0)).color(p.muted))
-                        .on_press(|s: &mut State, tx: &mut Tx| s.close_emoji_picker(tx)),
-                ),
-        )
-        .child(input);
-    if let Some(guild) = guild.as_deref() {
-        if let Some(error) = s.guild_emoji_errors.get(guild) {
-            let guild = guild.to_owned();
-            panel = panel.child(
-                row()
-                    .gap(sc(8.0))
-                    .center_y()
-                    .child(
-                        text(format!("Custom emoji unavailable: {error}"))
-                            .font(style(12.0, 400.0))
-                            .color(p.muted)
-                            .grow(1.0),
-                    )
-                    .child(
-                        el().key("emoji-picker-retry")
-                            .role("button")
-                            .label("Retry custom emoji load")
-                            .h(sc(26.0))
-                            .px(sc(8.0))
-                            .center()
-                            .radius(sc(4.0))
-                            .fill(p.hover)
-                            .child(text("Retry").font(style(12.0, 600.0)).color(p.link))
-                            .on_press(move |s: &mut State| s.retry_guild_emojis(&guild)),
-                    ),
-            );
-        } else if !s.guild_emojis.contains_key(guild) {
-            panel = panel.child(
-                text("Loading server emoji…")
-                    .font(style(12.0, 400.0))
-                    .color(p.muted),
-            );
-        } else if s.guild_emojis.get(guild).is_some_and(Vec::is_empty) {
-            panel = panel.child(
-                text("No custom emoji in this server.")
-                    .font(style(12.0, 400.0))
-                    .color(p.muted),
-            );
-        }
-    } else {
-        panel = panel.child(
-            text("Custom emoji from loaded messages only.")
-                .font(style(12.0, 400.0))
-                .color(p.muted),
-        );
-    }
-    if choices.is_empty() {
-        panel = panel.child(
-            text("No emoji matches.")
-                .font(style(12.0, 400.0))
-                .color(p.muted),
-        );
-        return panel;
-    }
-    for group in choices.chunks(7) {
-        let mut options = row().gap(sc(4.0)).center_y();
-        for (emoji, name) in group {
-            let key = emoji.api_key();
-            let custom = emoji.id.is_some();
-            let mut short_name: String = name.chars().take(5).collect();
-            if name.chars().count() > 5 {
-                short_name.push('…');
-            }
-            let fallback = if custom { short_name } else { emoji.label() };
-            let visual = emoji
-                .image_url()
-                .and_then(|url| s.images.get(&url))
-                .map(|img| {
-                    el().size(sc(24.0), sc(24.0))
-                        .pixels_fit(img.pixels(), SurfaceFit::Fit)
-                })
-                .unwrap_or_else(|| {
-                    text(fallback)
-                        .font(style(if custom { 10.0 } else { 18.0 }, 500.0))
-                        .color(p.text)
-                });
-            let selected = emoji.clone();
-            options = options.child(
-                el().key(format!("emoji-choice-{key}"))
-                    .role("button")
-                    .label(if composing {
-                        format!("Insert {name}")
-                    } else {
-                        format!("Add {name} reaction")
-                    })
-                    .size(sc(38.0), sc(34.0))
-                    .center()
-                    .radius(sc(5.0))
-                    .hover(p.hover)
-                    .child(visual)
-                    .on_press(move |s: &mut State, tx: &mut Tx| {
-                        s.select_picker_emoji(&selected, tx)
-                    }),
-            );
-        }
-        panel = panel.child(options);
-    }
-    panel
 }
 
 /// Anyone may attempt to pin; Discord enforces channel permissions on the request.
@@ -5865,6 +5635,20 @@ fn composer_tools(s: &State, p: &Pal) -> El {
         .child(icons::icon_button("composer-more", "Polls and more", &icons::PLUS, false, p, |s, tx| {
             s.create_poll(tx)
         }))
+        .child(
+            el().key("composer-gif")
+                .role("button")
+                .label("GIFs")
+                .help("GIFs")
+                .focusable(true)
+                .size(sc(32.0), sc(32.0))
+                .center()
+                .radius(sc(4.0))
+                .fill(if s.composing.gifs.is_some() { p.selected } else { Color::TRANSPARENT })
+                .hover(p.hover)
+                .child(text("GIF").font(style(11.0, 800.0)).color(p.muted))
+                .on_press(|s: &mut State, tx: &mut Tx| s.toggle_gif_picker(tx)),
+        )
         .child(icons::icon_button("composer-sticker", "Stickers", &icons::STICKER, s.sticker_picker_open(), p, |s, tx| {
             s.toggle_sticker_picker(tx)
         }))
@@ -7092,7 +6876,10 @@ fn main_view(s: &State, dark: bool, layout: ResponsiveLayout) -> El {
             .w_full()
             .padding(sc(12.0))
             .on_edit(|s: &mut State| &mut s.draft)
-            .on_input_change(|s: &mut State, tx: &mut Tx| s.sync_commands(tx))
+            .on_input_change(|s: &mut State, tx: &mut Tx| {
+                s.sync_commands(tx);
+                s.composer_edited();
+            })
             .on_input_selection(|s: &mut State, tx: &mut Tx| s.sync_commands(tx))
             .on_input_paste(|s: &mut State, content, _| s.paste_attachments(content))
             .on_submit(|s: &mut State, tx: &mut Tx| s.send_draft(tx));
@@ -7163,6 +6950,7 @@ fn main_view(s: &State, dark: bool, layout: ResponsiveLayout) -> El {
                         .color(p.muted)
                         .grow(1.0),
                 )
+                .child(composing::ping_toggle(s, &p))
                 .child(
                     el().key("reply-cancel")
                         .role("button")
@@ -7185,15 +6973,17 @@ fn main_view(s: &State, dark: bool, layout: ResponsiveLayout) -> El {
     }
     if s.emoji_picker.as_ref().is_some_and(|picker| picker.message.is_none()) {
         footer = footer.child(
-            col()
-                .w_full()
-                .max_h(sc(320.0))
-                .scroll(ScrollSpec::default())
-                .child(emoji_picker_view(s, &p)),
+            composing::emoji::picker_view(s, &p),
         );
     }
     if let Some(picker) = content::sticker_picker_view(s, &p) {
         footer = footer.child(picker);
+    }
+    if let Some(picker) = composing::gifs::picker_view(s, &p) {
+        footer = footer.child(picker);
+    }
+    if let Some(hints) = composing::hints_view(s, &p) {
+        footer = footer.child(hints);
     }
     if let Some(popup) = slash::popup_view(s, &p) {
         footer = footer.child(popup);
@@ -9114,6 +8904,10 @@ pub fn spec() -> AppSpec<State> {
             ("slash-args", scene_slash_args),
             ("gif-search", scene_gif_search),
             ("menu", scene_menu),
+            ("autocomplete", composing::scene_autocomplete),
+            ("reply-ping", composing::scene_reply_ping),
+            ("emoji-picker", composing::emoji::scene_emoji_picker),
+            ("gif-picker", composing::gifs::scene_gif_picker),
             ("markdown", reading::scene_markdown),
             ("mentions", reading::scene_mentions),
             ("new-divider", reading::scene_new_divider),
@@ -10497,7 +10291,7 @@ mod tests {
             worker: Some(Handle { cmds, events }),
             channel: Some("20".into()),
             guild: Some("100".into()),
-            messages: HashMap::from([("20".into(), vec![first.clone(), target.clone()])]),
+            messages: HashMap::from([("20".into(), vec![first, target])]),
             guild_emojis: HashMap::from([(
                 "100".into(),
                 vec![Emoji {
@@ -10514,12 +10308,7 @@ mod tests {
             s.emoji_picker.as_ref().and_then(|p| p.message.as_deref()),
             Some("2")
         );
-        assert!(
-            s.picker_choices()
-                .iter()
-                .any(|(e, _)| e.id.as_deref() == Some("5"))
-        );
-        while rx.try_recv().is_ok() {} // Opening the picker queues custom-emoji image fetches.
+        while rx.try_recv().is_ok() {}
         let wave = Emoji {
             id: Some("5".into()),
             name: Some("wave".into()),
@@ -10541,16 +10330,7 @@ mod tests {
         assert!(
             matches!(rx.try_recv(), Ok(Cmd::React { message, emoji_key, add: true, .. }) if message == "2" && emoji_key == "%F0%9F%91%8D")
         );
-        let mut dm = first;
-        dm.content = "A visible <a:party:22> in this DM".into();
-        s.guild = Some(DMS.into());
-        s.messages.insert("20".into(), vec![dm, target]);
         s.toggle_emoji_picker("2", &mut tx);
-        assert!(
-            s.picker_choices()
-                .iter()
-                .any(|(e, _)| e.id.as_deref() == Some("22") && e.animated)
-        );
         let escape = KeyEvent {
             key: Key::Escape,
             mods: Default::default(),

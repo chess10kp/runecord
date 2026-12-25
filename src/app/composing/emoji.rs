@@ -1,0 +1,481 @@
+//! The emoji picker: every Unicode emoji, every server's own, and the ones used most.
+
+use super::*;
+use crate::emoji::{self, GROUPS, Info, TONES};
+use std::rc::Rc;
+
+const COLUMNS: usize = 9;
+const CELL: f32 = 36.0;
+
+/// One emoji in the picker.
+#[derive(Clone)]
+struct Choice {
+    emoji: Emoji,
+    name: String,
+    /// Its server, for custom emoji.
+    guild: Option<String>,
+}
+
+enum Row {
+    Heading(String),
+    Emoji(Vec<Choice>),
+}
+
+/// Loads `url` when the element comes into view.
+pub(in crate::app) fn wanting(frame: El, url: String) -> El {
+    frame.on_visible(move |s: &mut State, on, _: &mut Tx| {
+        if on && s.requested.insert(url.clone()) {
+            s.cmd(Cmd::FetchImage { url: url.clone() });
+        }
+    })
+}
+
+fn unicode(glyph: &str) -> Emoji {
+    Emoji {
+        id: None,
+        name: Some(glyph.to_owned()),
+        animated: false,
+    }
+}
+
+impl State {
+    fn unicode_choice(&self, info: &Info) -> Choice {
+        Choice {
+            emoji: unicode(&info.toned(self.local.tone)),
+            name: info.names[0].to_owned(),
+            guild: None,
+        }
+    }
+
+    /// Why an emoji can't be used in the open channel, if it can't.
+    fn emoji_blocked(&self, emoji: &Emoji, guild: Option<&str>) -> Option<&'static str> {
+        let guild = guild?;
+        let nitro = self.me.as_ref().is_some_and(|me| me.premium_type != 0);
+        let here = self.guild.as_deref() == Some(guild);
+        if emoji.animated && !nitro {
+            return Some("Animated emoji need Discord Nitro.");
+        }
+        if here {
+            return None;
+        }
+        if !nitro {
+            return Some("Emoji from other servers need Discord Nitro.");
+        }
+        let channel = self.channel.as_deref()?;
+        (!self.can(channel, perm::USE_EXTERNAL_EMOJIS))
+            .then_some("Emoji from other servers aren't allowed in this channel.")
+    }
+
+    /// Every server's own emoji, the open server's first.
+    fn custom_emoji(&self) -> impl Iterator<Item = (&Guild, &Emoji)> {
+        let here = self.guild.as_deref();
+        let mut guilds: Vec<&Guild> = self.guilds.iter().collect();
+        guilds.sort_by_key(|g| Some(g.id.as_str()) != here);
+        guilds
+            .into_iter()
+            .flat_map(|g| self.guild_emojis.get(&g.id).into_iter().flatten().map(move |e| (g, e)))
+    }
+
+    /// The text for `:name:`: a usable custom emoji, else a Unicode one.
+    pub(super) fn emoji_named(&self, name: &str) -> Option<String> {
+        self.custom_emoji()
+            .find(|(g, e)| e.name.as_deref() == Some(name) && self.emoji_blocked(e, Some(&g.id)).is_none())
+            .map(|(_, e)| emoji_markup(e))
+            .or_else(|| emoji::by_name(name).map(|i| i.toned(self.local.tone).into_owned()))
+    }
+
+    pub(super) fn emoji_hints(&self, typed: &str) -> Vec<Hint> {
+        let mut found: Vec<(u8, Hint)> = self
+            .custom_emoji()
+            .filter(|(g, e)| self.emoji_blocked(e, Some(&g.id)).is_none())
+            .filter_map(|(g, e)| {
+                let name = e.name.as_deref()?;
+                let lower = name.to_lowercase();
+                let rank = u8::from(!lower.starts_with(typed));
+                lower.contains(typed).then(|| {
+                    let hint = Hint {
+                        label: format!(":{name}:"),
+                        detail: g.name.clone(),
+                        insert: emoji_markup(e),
+                        image: e.image_url(),
+                    };
+                    (rank, hint)
+                })
+            })
+            .collect();
+        found.extend(emoji::all().iter().filter_map(|i| {
+            let rank = i.rank(typed)?;
+            // The name that matched, so typing it and picking it agree.
+            let name = i.names.iter().find(|n| n.starts_with(typed)).unwrap_or(&i.names[0]);
+            let hint = Hint {
+                label: format!(":{name}:"),
+                detail: String::new(),
+                insert: i.toned(self.local.tone).into_owned(),
+                image: None,
+            };
+            Some((rank, hint))
+        }));
+        found.sort_by_key(|f| f.0);
+        found.into_iter().take(10).map(|f| f.1).collect()
+    }
+
+    pub(in crate::app) fn note_emoji_used(&mut self, markup: &str) {
+        *self.local.emoji.entry(markup.to_owned()).or_default() += 1;
+    }
+
+    /// The most used emoji that still exist.
+    fn frequent_emoji(&self) -> Vec<Choice> {
+        let mut used: Vec<(&String, &u32)> = self.local.emoji.iter().collect();
+        used.sort_by(|a, b| b.1.cmp(a.1).then(a.0.cmp(b.0)));
+        used.into_iter()
+            .filter_map(|(markup, _)| {
+                if let Some((g, e)) = self.custom_emoji().find(|(_, e)| emoji_markup(e) == *markup) {
+                    return Some(Choice {
+                        emoji: e.clone(),
+                        name: e.name.clone().unwrap_or_default(),
+                        guild: Some(g.id.clone()),
+                    });
+                }
+                if markup.starts_with('<') {
+                    return None;
+                }
+                Some(Choice {
+                    emoji: unicode(markup),
+                    name: markup.clone(),
+                    guild: None,
+                })
+            })
+            .take(COLUMNS * 2)
+            .collect()
+    }
+
+    fn picker_rows(&self) -> Vec<Row> {
+        let query = self
+            .emoji_picker
+            .as_ref()
+            .map(|p| p.query.text.trim().trim_matches(':').to_lowercase())
+            .unwrap_or_default();
+        let mut rows = Vec::new();
+        let mut section = |title: String, choices: Vec<Choice>| {
+            if !choices.is_empty() {
+                rows.push(Row::Heading(title));
+                rows.extend(choices.chunks(COLUMNS).map(|c| Row::Emoji(c.to_vec())));
+            }
+        };
+        let custom = |(g, e): (&Guild, &Emoji)| Choice {
+            emoji: e.clone(),
+            name: e.name.clone().unwrap_or_default(),
+            guild: Some(g.id.clone()),
+        };
+        if !query.is_empty() {
+            let mut found: Vec<(u8, Choice)> = self
+                .custom_emoji()
+                .map(custom)
+                .filter_map(|c| {
+                    let name = c.name.to_lowercase();
+                    name.contains(&query).then(|| (u8::from(!name.starts_with(&query)), c))
+                })
+                .collect();
+            found.extend(emoji::all().iter().filter_map(|i| Some((i.rank(&query)?, self.unicode_choice(i)))));
+            found.sort_by_key(|f| f.0);
+            section("Results".into(), found.into_iter().map(|f| f.1).collect());
+            return rows;
+        }
+        section("Frequently used".into(), self.frequent_emoji());
+        let here = self.guild.as_deref();
+        let mut guilds: Vec<&Guild> = self.guilds.iter().collect();
+        guilds.sort_by_key(|g| Some(g.id.as_str()) != here);
+        for g in guilds {
+            let list = self.guild_emojis.get(&g.id).into_iter().flatten();
+            section(g.name.clone(), list.map(|e| custom((g, e))).collect());
+        }
+        for (i, (title, _)) in GROUPS.iter().enumerate() {
+            let group = emoji::all().iter().filter(|e| e.group == i);
+            section((*title).into(), group.map(|e| self.unicode_choice(e)).collect());
+        }
+        rows
+    }
+
+    fn use_emoji(&mut self, choice: &Choice, tx: &mut Tx) {
+        if let Some(why) = self.emoji_blocked(&choice.emoji, choice.guild.as_deref()) {
+            self.toast(why);
+            return;
+        }
+        let markup = if choice.emoji.id.is_some() {
+            emoji_markup(&choice.emoji)
+        } else {
+            choice.emoji.label()
+        };
+        self.note_emoji_used(&markup);
+        self.select_picker_emoji(&choice.emoji, tx);
+    }
+
+    /// The first emoji found, for Enter in the search box.
+    pub(in crate::app) fn use_first_emoji(&mut self, tx: &mut Tx) {
+        let first = self.picker_rows().into_iter().find_map(|r| match r {
+            Row::Emoji(choices) => choices.into_iter().next(),
+            Row::Heading(_) => None,
+        });
+        if let Some(choice) = first {
+            self.use_emoji(&choice, tx);
+        }
+    }
+}
+
+fn cell(s: &State, c: &Choice, composing: bool, p: &Pal) -> El {
+    let blocked = s.emoji_blocked(&c.emoji, c.guild.as_deref());
+    let picture = match c.emoji.image_url() {
+        Some(url) => {
+            let frame = el().size(sc(26.0), sc(26.0));
+            match s.images.get(&url) {
+                Some(img) => frame.pixels_fit(img.pixels(), SurfaceFit::Fit),
+                None => wanting(frame.radius(sc(4.0)).fill(p.hover), url),
+            }
+        }
+        None => text(c.emoji.label()).font(style(21.0, 500.0)).color(p.text),
+    };
+    let choice = c.clone();
+    let opacity = if blocked.is_some() { 0.35 } else { 1.0 };
+    el().key(format!("emoji-choice-{}", c.emoji.api_key()))
+        .role("button")
+        .label(if composing {
+            format!("Insert {}", c.name)
+        } else {
+            format!("Add {} reaction", c.name)
+        })
+        .help(blocked.map_or_else(|| format!(":{}:", c.name), str::to_owned))
+        .size(sc(CELL), sc(CELL))
+        .center()
+        .radius(sc(5.0))
+        .hover(p.hover)
+        .group_opacity(opacity, opacity)
+        .child(picture)
+        .on_press(move |s: &mut State, tx: &mut Tx| s.use_emoji(&choice, tx))
+}
+
+pub(in crate::app) fn picker_view(s: &State, p: &Pal) -> El {
+    let Some(picker) = s.emoji_picker.as_ref() else {
+        return el();
+    };
+    let composing = picker.message.is_none();
+    let input = text_input(&picker.query, body_style())
+        .key("emoji-picker-search")
+        .label("Search emoji")
+        .placeholder("Search emoji", p.muted)
+        .color(p.text)
+        .grow(1.0)
+        .h(sc(34.0))
+        .padding(sc(8.0))
+        .radius(sc(5.0))
+        .fill(p.input)
+        .on_edit(|s: &mut State| &mut s.emoji_picker.get_or_insert_with(EmojiPicker::default).query)
+        .on_submit(|s: &mut State, tx: &mut Tx| s.use_first_emoji(tx));
+    let tone = s.local.tone;
+    let hand = emoji::by_name("raised_hand").map_or("✋".into(), |i| i.toned(tone));
+    let tone_button = el()
+        .key("emoji-tone")
+        .role("button")
+        .label("Change skin tone")
+        .help("Change skin tone")
+        .size(sc(34.0), sc(34.0))
+        .center()
+        .radius(sc(5.0))
+        .hover(p.hover)
+        .child(text(hand).font(style(20.0, 500.0)).color(p.text))
+        .on_press(|s: &mut State| s.local.tone = (s.local.tone + 1) % (TONES.len() + 1));
+    let close = el()
+        .key("emoji-picker-close")
+        .role("button")
+        .label("Close emoji picker")
+        .size(sc(26.0), sc(26.0))
+        .center()
+        .radius(sc(4.0))
+        .hover(p.hover)
+        .child(text("×").font(style(18.0, 500.0)).color(p.muted))
+        .on_press(|s: &mut State, tx: &mut Tx| s.close_emoji_picker(tx));
+    let mut panel = col()
+        .key("emoji-picker")
+        .w_full()
+        .max_w(sc(COLUMNS as f32 * CELL + 28.0))
+        .gap(sc(6.0))
+        .padding(sc(10.0))
+        .radius(sc(8.0))
+        .fill(p.panel)
+        .border(1.0, p.edge)
+        .child(row().w_full().gap(sc(6.0)).center_y().child(input).child(tone_button).child(close));
+    if let Some((guild, error)) = s
+        .guild
+        .as_ref()
+        .and_then(|g| Some((g.clone(), s.guild_emoji_errors.get(g)?)))
+    {
+        panel = panel.child(
+            row()
+                .gap(sc(8.0))
+                .center_y()
+                .child(
+                    text(format!("Custom emoji unavailable: {error}"))
+                        .font(style(12.0, 400.0))
+                        .color(p.muted)
+                        .grow(1.0),
+                )
+                .child(
+                    el().key("emoji-picker-retry")
+                        .role("button")
+                        .label("Retry custom emoji load")
+                        .h(sc(26.0))
+                        .px(sc(8.0))
+                        .center()
+                        .radius(sc(4.0))
+                        .fill(p.hover)
+                        .child(text("Retry").font(style(12.0, 600.0)).color(p.link))
+                        .on_press(move |s: &mut State| s.retry_guild_emojis(&guild)),
+                ),
+        );
+    }
+    let rows = Rc::new(s.picker_rows());
+    if rows.is_empty() {
+        return panel.child(text("No emoji matches.").font(style(12.0, 400.0)).color(p.muted));
+    }
+    if picker.query.text.trim().is_empty() {
+        let mut bar = row().w_full().gap(sc(1.0));
+        for (title, glyph) in GROUPS {
+            let at = rows.iter().position(|r| matches!(r, Row::Heading(t) if t == title));
+            bar = bar.child(
+                el().key(format!("emoji-group-{title}"))
+                    .role("button")
+                    .label(title)
+                    .help(title)
+                    .w(sc(0.0))
+                    .grow(1.0)
+                    .h(sc(28.0))
+                    .center()
+                    .radius(sc(4.0))
+                    .hover(p.hover)
+                    .child(text(glyph).font(style(16.0, 500.0)).color(p.text))
+                    .on_press(move |_: &mut State, tx: &mut Tx| {
+                        tx.scroll_to_y("emoji-grid", at.unwrap_or(0) as f32 * sc(CELL))
+                    }),
+            );
+        }
+        panel = panel.child(bar);
+    }
+    let count = rows.len();
+    let colors = p.clone();
+    let height = (count as f32 * CELL).min(260.0);
+    panel.child(
+        col()
+            .key("emoji-grid")
+            .w_full()
+            .h(sc(height))
+            .scroll(ScrollSpec::default())
+            .child(col().key("emoji-rows").w_full().growth(rune::GrowthSpec::default()).virtual_rows(
+                count,
+                sc(CELL),
+                |_: &State, i| format!("emoji-row-{i}").into(),
+                move |s: &State, i| {
+                    let p = &colors;
+                    let line = row().w_full().h(sc(CELL)).center_y();
+                    match rows.get(i) {
+                        Some(Row::Heading(t)) => {
+                            line.child(text(t.to_uppercase()).font(style(11.0, 700.0)).color(p.muted))
+                        }
+                        Some(Row::Emoji(choices)) => {
+                            line.children(choices.iter().map(|c| cell(s, c, composing, p)))
+                        }
+                        None => line,
+                    }
+                },
+            )),
+    )
+}
+
+pub(in crate::app) fn scene_emoji_picker(s: &mut State) {
+    scene_main(s);
+    s.replying = None;
+    s.local.emoji = [("👍", 9), ("🎉", 4), ("😂", 2)].map(|(e, n)| (e.to_owned(), n)).into();
+    let custom = |id: &str, name: &str, animated| Emoji {
+        id: Some(id.into()),
+        name: Some(name.into()),
+        animated,
+    };
+    s.guild_emojis.insert("100".into(), vec![custom("1", "blob", false), custom("2", "dance", true)]);
+    s.emoji_picker = Some(EmojiPicker::default());
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::super::rest::testing;
+    use super::*;
+
+    fn custom(id: &str, name: &str, animated: bool) -> Emoji {
+        Emoji {
+            id: Some(id.into()),
+            name: Some(name.into()),
+            animated,
+        }
+    }
+
+    fn titles(s: &State) -> Vec<String> {
+        s.picker_rows()
+            .into_iter()
+            .filter_map(|r| match r {
+                Row::Heading(t) => Some(t),
+                Row::Emoji(_) => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn sections_run_from_used_to_servers_to_categories() {
+        let (mut s, _rx) = testing::state();
+        s.guild_emojis.insert("101".into(), vec![custom("9", "crab", false)]);
+        s.guild_emojis.insert("100".into(), vec![custom("1", "blob", false)]);
+        s.note_emoji_used("🎉");
+        s.note_emoji_used("<:gone:404>");
+        s.emoji_picker = Some(EmojiPicker::default());
+        let t = titles(&s);
+        assert_eq!(t[..4], ["Frequently used", "Rune Club", "Rust Lang", "Smileys"]);
+        assert_eq!(s.frequent_emoji().len(), 1, "an emoji that no longer exists is left out");
+        s.emoji_picker.as_mut().unwrap().query = TextEdit::new("crab");
+        let Some(Row::Emoji(found)) = s.picker_rows().into_iter().nth(1) else { panic!() };
+        assert!(found[0].guild.is_some() && found.iter().any(|c| c.emoji.label() == "🦀"));
+    }
+
+    #[test]
+    fn a_pressed_emoji_goes_in_the_box_and_only_rows_in_view_are_built() {
+        let mut s = State::default();
+        scene_emoji_picker(&mut s);
+        let mut rt = rune::Runtime::new(s, view, (1040.0, 700.0), rune::Env::new(true, 1.0));
+        for _ in 0..3 {
+            rt.settle_all();
+            rt.frame(1.0 / 60.0);
+        }
+        assert!(rt.elements().iter().filter(|e| e.role == "button").count() < 250);
+        rt.click("emoji-choice-%F0%9F%8E%89");
+        assert_eq!(rt.state.draft.text, "🎉");
+    }
+
+    #[test]
+    fn nitro_emoji_are_locked_without_it() {
+        let (mut s, _rx) = testing::state();
+        let mut tx = Tx::default();
+        s.emoji_picker = Some(EmojiPicker::default());
+        let far = Choice { emoji: custom("9", "crab", false), name: "crab".into(), guild: Some("101".into()) };
+        s.use_emoji(&far, &mut tx);
+        assert!(s.draft.text.is_empty() && s.toast.is_some());
+        assert!(s.emoji_blocked(&custom("1", "a", true), Some("100")).is_some());
+        assert!(s.emoji_blocked(&custom("1", "a", false), Some("100")).is_none());
+        s.me.as_mut().unwrap().premium_type = 2;
+        s.use_emoji(&far, &mut tx);
+        assert_eq!(s.draft.text, "<:crab:9>");
+        assert_eq!(s.local.emoji["<:crab:9>"], 1);
+    }
+
+    #[test]
+    fn the_skin_tone_applies_to_people_only() {
+        let (mut s, _rx) = testing::state();
+        s.local.tone = 2;
+        assert_eq!(s.emoji_named("thumbsup").as_deref(), Some("👍🏼"));
+        assert_eq!(s.emoji_named("fire").as_deref(), Some("🔥"));
+    }
+}

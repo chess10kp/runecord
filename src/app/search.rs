@@ -46,7 +46,7 @@ pub struct Search {
     /// The pages up to the shown one.
     pages: Vec<Cursor>,
     /// Members looked up for a name being typed, by server and user id.
-    members: HashMap<String, HashMap<String, User>>,
+    pub(super) members: HashMap<String, HashMap<String, User>>,
     looked_up: HashSet<(String, String)>,
 }
 
@@ -486,10 +486,15 @@ impl State {
         if !matches!(name.to_lowercase().as_str(), "from" | "mentions") || typed.len() < 2 {
             return;
         }
+        self.look_up_members(&typed);
+    }
+
+    /// Asks the gateway for members of the open server whose name starts with `typed`.
+    pub(super) fn look_up_members(&mut self, typed: &str) {
         let Some(guild) = self.search_guild().map(str::to_owned) else {
             return;
         };
-        if self.search.looked_up.insert((guild.clone(), typed.clone())) {
+        if typed.len() >= 2 && self.search.looked_up.insert((guild.clone(), typed.to_owned())) {
             self.gateway_send(json!({
                 "op": 8,
                 "d": {"guild_id": [guild], "query": typed, "limit": 10, "presences": false}
@@ -511,7 +516,7 @@ impl State {
                 known.insert(user.id.clone(), user);
             }
         }
-        self.panel == Some(ChannelPanel::Search) && known.len() != before
+        known.len() != before
     }
 }
 
