@@ -477,11 +477,15 @@ impl State {
     }
 
     fn copy_selected_message(&mut self, tx: &mut Tx) -> bool {
-        let Some(m) = self
-            .selected_message
-            .as_ref()
-            .and_then(|id| self.current_messages().iter().find(|m| &m.id == id))
-        else {
+        match &self.selected_message {
+            Some(id) => self.copy_message_text(id, tx),
+            None => false,
+        }
+    }
+
+    /// Copies a loaded message's text; false when it isn't loaded.
+    pub(super) fn copy_message_text(&self, id: &str, tx: &mut Tx) -> bool {
+        let Some(m) = self.current_messages().iter().find(|m| m.id == id) else {
             return false;
         };
         tx.copy(m.content.clone());
@@ -489,7 +493,7 @@ impl State {
     }
 
     /// Alt+Enter: the channel is unread from this message on.
-    fn mark_unread_from(&mut self, id: &str) {
+    pub(super) fn mark_unread_from(&mut self, id: &str) {
         let Some(channel) = self.channel.clone() else {
             return;
         };
@@ -845,12 +849,22 @@ impl State {
         }
     }
 
-    fn copy_channel_link(&mut self, tx: &mut Tx) {
-        let (Some(guild), Some(channel)) = (&self.guild, &self.channel) else {
-            return;
-        };
+    fn channel_link(&self) -> Option<String> {
+        let (guild, channel) = (self.guild.as_deref()?, self.channel.as_deref()?);
         let guild = if guild == DMS { "@me" } else { guild };
-        tx.copy(format!("https://discord.com/channels/{guild}/{channel}"));
+        Some(format!("https://discord.com/channels/{guild}/{channel}"))
+    }
+
+    fn copy_channel_link(&mut self, tx: &mut Tx) {
+        if let Some(link) = self.channel_link() {
+            tx.copy(link);
+        }
+    }
+
+    pub(super) fn copy_message_link(&self, id: &str, tx: &mut Tx) {
+        if let Some(link) = self.channel_link() {
+            tx.copy(format!("{link}/{id}"));
+        }
     }
 
     /// Ctrl+Shift+A: collapse every category of the server, or expand them all.

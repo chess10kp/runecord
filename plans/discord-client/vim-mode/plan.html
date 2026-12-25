@@ -54,7 +54,7 @@ svg path{fill:none;stroke:var(--muted);stroke-width:1.5}
 <h2 id="today">What exists today</h2>
 <ul>
 <li><kbd>Shift+Tab</kbd> selects a message; <kbd>↑</kbd>/<kbd>↓</kbd> move; <kbd>E</kbd> edit, <kbd>Backspace</kbd>×2 delete, <kbd>R</kbd> reply, <kbd>P</kbd> pin, <kbd>+</kbd> react, <kbd>Ctrl+C</kbd> copy, <kbd>Alt+Enter</kbd> mark unread (<code>src/app/shortcuts.rs</code> <code>selection_key</code>, <code>message_action</code>).</li>
-<li>Hover toolbar: reply, pin, react, edit, delete (<code>src/app.rs</code> <code>actions</code>).</li>
+<li>Hover toolbar floating at the message's top-right: react, reply, edit, pin, copy text, copy link, mark unread, delete (<code>src/app/message_toolbar.rs</code>).</li>
 <li><kbd>Esc</kbd> closes things, then marks the channel read. Typing with nothing focused goes to the composer.</li>
 </ul>
 <p>Vim mode builds on the same selected-message cursor and the same <code>State</code> methods (<code>start_reply</code>, <code>start_edit</code>, <code>delete_message</code>, <code>toggle_reaction</code>, <code>set_message_pin</code>, <code>jump_to_message</code>, <code>open_dm_for</code>).</p>

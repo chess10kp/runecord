@@ -1,5 +1,6 @@
 //! UI state, event reduction and the Rune view.
 
+mod message_toolbar;
 mod shortcuts;
 mod slash;
 
@@ -5212,118 +5213,6 @@ fn emoji_picker_view(s: &State, p: &Pal) -> El {
     panel
 }
 
-/// Reply for every message; edit, delete and pin for our own.
-fn actions(s: &State, m: &Message, p: &Pal) -> Option<El> {
-    if m.is_ephemeral() || s.editing.as_ref().is_some_and(|e| e.id == m.id) {
-        return None;
-    }
-    let id_r = m.id.clone();
-    let armed = s.confirm_delete.as_deref() == Some(m.id.as_str());
-    let mut r = row()
-        .gap(sc(4.0))
-        .center_y()
-        .group_opacity(
-            if armed || s.selected_message.as_deref() == Some(m.id.as_str()) {
-                1.0
-            } else {
-                0.0
-            },
-            1.0,
-        )
-        .child(
-            el().key(format!("reply-{}", m.id))
-                .role("button")
-                .label("Reply")
-                .focusable(true)
-                .h(sc(24.0))
-                .px(sc(6.0))
-                .center()
-                .radius(sc(4.0))
-                .hover(p.selected)
-                .child(text("↩").font(style(15.0, 500.0)).color(p.muted))
-                .on_press(move |s: &mut State, tx: &mut Tx| s.start_reply(&id_r, tx)),
-        );
-    let pin_id = m.id.clone();
-    let pin_channel = m.channel_id.clone();
-    if pin_action_available(s, m) {
-        let pinned = s.is_pinned(m);
-        r = r.child(
-            el().key(format!("pin-{}", m.id))
-                .role("button")
-                .label(if pinned {
-                    "Unpin message"
-                } else {
-                    "Pin message"
-                })
-                .focusable(true)
-                .h(sc(24.0))
-                .px(sc(6.0))
-                .center()
-                .radius(sc(4.0))
-                .hover(p.selected)
-                .child(
-                    text(if pinned { "Unpin" } else { "📌" })
-                        .font(style(13.0, 500.0))
-                        .color(p.muted),
-                )
-                .on_press(move |s: &mut State| s.set_message_pin(&pin_channel, &pin_id, !pinned)),
-        );
-    }
-    let picker_id = m.id.clone();
-    r = r.child(
-        el().key(format!("reaction-picker-{}", m.id))
-            .role("button")
-            .label("Add reaction")
-            .h(sc(24.0))
-            .px(sc(6.0))
-            .center()
-            .radius(sc(4.0))
-            .hover(p.selected)
-            .child(text("☺+").font(style(14.0, 500.0)).color(p.muted))
-            .on_press(move |s: &mut State, tx: &mut Tx| s.toggle_emoji_picker(&picker_id, tx)),
-    );
-    if s.is_mine(m) {
-        let (id_e, id_d) = (m.id.clone(), m.id.clone());
-        r = r
-            .child(
-                el().key(format!("edit-{}", m.id))
-                    .role("button")
-                    .label("Edit message")
-                    .focusable(true)
-                    .h(sc(24.0))
-                    .px(sc(6.0))
-                    .center()
-                    .radius(sc(4.0))
-                    .hover(p.selected)
-                    .child(text("✎").font(style(15.0, 500.0)).color(p.muted))
-                    .on_press(move |s: &mut State, tx: &mut Tx| s.start_edit(&id_e, tx)),
-            )
-            .child(
-                el().key(format!("del-{}", m.id))
-                    .role("button")
-                    .label("Delete message")
-                    .focusable(true)
-                    .h(sc(24.0))
-                    .px(sc(6.0))
-                    .center()
-                    .radius(sc(4.0))
-                    .fill(if armed {
-                        p.danger.alpha(0.2)
-                    } else {
-                        Color::TRANSPARENT
-                    })
-                    .hover(p.danger.alpha(0.2))
-                    .child(
-                        text(if armed { "Sure?" } else { "✕" })
-                            .font(style(if armed { 12.0 } else { 14.0 }, 600.0))
-                            .color(p.danger),
-                    )
-                    .on_press(move |s: &mut State| s.delete_message(&id_d)),
-            );
-    }
-    Some(r)
-}
-
 /// Anyone may attempt to pin; Discord enforces channel permissions on the request.
 fn pin_action_available(s: &State, m: &Message) -> bool {
     !m.id.is_empty()
@@ -5525,11 +5414,7 @@ fn messages_view(s: &State, p: &Pal) -> El {
                     .child(name_row)
                     .child(body),
             )
-            .children(
-                (!s.is_read_only_channel())
-                    .then(|| actions(s, m, p))
-                    .flatten(),
-            )
+            .children(message_toolbar::view(s, m, p))
         } else {
             let mut r = row()
                 .key(format!("msg-{}", m.id))
@@ -5549,11 +5434,7 @@ fn messages_view(s: &State, p: &Pal) -> El {
                     .children(reply_preview(m, p))
                     .child(body),
             )
-            .children(
-                (!s.is_read_only_channel())
-                    .then(|| actions(s, m, p))
-                    .flatten(),
-            )
+            .children(message_toolbar::view(s, m, p))
         };
         msgs = msgs.child(if s.selected_message.as_deref() == Some(m.id.as_str()) {
             line.fill(p.selected)
