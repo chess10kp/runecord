@@ -809,9 +809,36 @@ pub struct Attachment {
     pub width: Option<u32>,
     #[serde(default)]
     pub height: Option<u32>,
+    #[serde(default, deserialize_with = "null_default")]
+    pub size: u64,
+    /// Alt text.
+    #[serde(default)]
+    pub description: Option<String>,
+    /// Bit 3 marks a spoiler.
+    #[serde(default, deserialize_with = "null_default")]
+    pub flags: u64,
+    /// Base64 loudness of a voice message.
+    #[serde(default)]
+    pub waveform: Option<String>,
+    #[serde(default)]
+    pub duration_secs: Option<f64>,
 }
 
 impl Attachment {
+    /// A still of a picture or video.
+    pub fn still_url(&self) -> String {
+        if self.is_image() {
+            self.thumb_url()
+        } else {
+            media_preview_url(&self.url, "jpg")
+        }
+    }
+
+    pub fn has_still(&self) -> bool {
+        let video = self.content_type.as_deref().is_some_and(|t| t.starts_with("video/"));
+        self.is_image() || video && self.width.is_some() && !self.url.is_empty()
+    }
+
     pub fn is_image(&self) -> bool {
         self.content_type
             .as_deref()
@@ -1232,6 +1259,7 @@ mod tests {
             content_type: Some("image/gif".into()),
             width: Some(100),
             height: Some(50),
+            ..Default::default()
         };
         assert_eq!(
             gif.thumb_url(),

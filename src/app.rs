@@ -11,7 +11,7 @@ mod icons;
 mod media;
 mod menu;
 mod message_toolbar;
-mod notify;
+pub mod notify;
 mod people;
 mod reactions;
 mod reading;
@@ -685,6 +685,7 @@ impl State {
             return false;
         }
         self.unread.insert(m.channel_id.clone());
+        self.count_mention(m);
         if self.mentions_me(m) {
             self.mention_unread.insert(m.channel_id.clone());
         }
@@ -692,11 +693,17 @@ impl State {
     }
 
     fn mentions_me(&self, m: &Message) -> bool {
-        m.mention_everyone
+        let guild = m.guild_id.as_deref().or_else(|| self.channel_guild(&m.channel_id));
+        let settings = guild.and_then(|g| self.notify.settings.get(g));
+        let role = |id: &String| {
+            guild.and_then(|g| self.guild_info.get(g)).is_some_and(|info| info.my_roles.contains(id))
+        };
+        m.mention_everyone && !settings.is_some_and(|s| s.suppress_everyone)
             || self
                 .me
                 .as_ref()
                 .is_some_and(|me| m.mentions.iter().any(|u| u.id == me.id))
+            || !settings.is_some_and(|s| s.suppress_roles) && m.mention_roles.iter().any(role)
     }
 
     fn is_dm_message(&self, m: &Message) -> bool {
@@ -984,6 +991,9 @@ impl State {
 
     /// Unread, counting a forum's posts.
     fn has_unread(&self, c: &Channel) -> bool {
+        if self.is_muted(&c.id) {
+            return false;
+        }
         if c.is_forum() {
             self.forum_has_unread(&c.id)
         } else {
@@ -1219,7 +1229,7 @@ impl State {
     }
 
     pub fn dms_unread(&self) -> bool {
-        self.dms.iter().any(|c| self.channel_unread(&c.id))
+        self.dms.iter().any(|c| self.channel_unread(&c.id) && !self.is_muted(&c.id))
     }
 
     pub fn open_channel(&mut self, id: &str, tx: &mut Tx) {
@@ -1593,6 +1603,19 @@ impl State {
     }
 
     /// Asks for files to attach to the next message.
+    /// What the button beside the message box offers.
+    fn attach_menu(&self) -> Vec<menu::MenuItem> {
+        use menu::MenuItem;
+        let mut items = vec![
+            MenuItem::new("Attach files", |s, tx| s.pick_attachments(tx)),
+            MenuItem::new("Create a poll", |s, tx| s.create_poll(tx)),
+        ];
+        if self.can_record() {
+            items.push(MenuItem::new("Record a voice message", |s, tx| s.start_recording(tx)));
+        }
+        items
+    }
+
     fn pick_attachments(&mut self, tx: &mut Tx) {
         if !self.can_attach() {
             return;
@@ -1710,7 +1733,7 @@ impl State {
             .iter()
             .map(|file| UploadFile {
                 source: file.source.clone(),
-                filename: file.name.clone(),
+                filename: self.upload_name(file),
                 content_type: file.content_type.clone(),
             })
             .collect();
@@ -1727,7 +1750,10 @@ impl State {
         let nonce = format!("{}", 1_000_000_000_000_000_000u64 + self.next_nonce);
         let (max_file_bytes, max_total_bytes, _, _) = Self::upload_limits();
         let reply_to = self.replying.clone();
-        let (content, extra) = self.message_options(&content);
+        let (content, mut extra) = self.message_options(&content);
+        if let Some(described) = self.upload_descriptions().filter(|_| !files.is_empty()) {
+            extra["attachments"] = described;
+        }
         self.composing.quiet_reply = false;
         if files.is_empty() {
             self.replying = None;
@@ -1834,8 +1860,7 @@ impl State {
             }
         }
         {
-            let cfg = crate::config::get();
-            let verb = |id: &str| if cfg.muted.iter().any(|m| m == id) { "Unmute" } else { "Mute" };
+            let verb = |id: &str| if self.is_muted(id) { "Unmute" } else { "Mute" };
             if let Some(ch) = self.current_channel() {
                 let (what, name) = if ch.is_dm() {
                     ("conversation", format!("@{}", ch.title_ref()))
@@ -1888,12 +1913,12 @@ impl State {
     /// Blocks (or allows) notifications for every joined server. Channel and DM entries are untouched.
     pub fn set_all_servers_muted(&mut self, mute: bool) {
         let ids: Vec<String> = self.guilds.iter().map(|g| g.id.clone()).collect();
-        let mut changed = 0usize;
-        let res = crate::config::update(|c| changed = apply_server_mute(&mut c.muted, &ids, mute));
-        self.notice = Some(match res {
-            Ok(()) => format!("{} {changed} server{}", if mute { "Muted" } else { "Unmuted" }, if changed == 1 { "" } else { "s" }),
-            Err(e) => e,
-        });
+        let changing: Vec<String> = ids.into_iter().filter(|id| self.is_muted(id) != mute).collect();
+        for id in &changing {
+            self.set_muted(id, mute, None);
+        }
+        let (n, verb) = (changing.len(), if mute { "Muted" } else { "Unmuted" });
+        self.toast(format!("{verb} {n} server{}", if n == 1 { "" } else { "s" }));
     }
 
     pub fn pick(&mut self, target: Target, tx: &mut Tx) {
@@ -1902,21 +1927,9 @@ impl State {
             Target::MuteAllServers => return self.set_all_servers_muted(true),
             Target::UnmuteAllServers => return self.set_all_servers_muted(false),
             Target::ToggleMute(id) => {
-                let mut now_muted = false;
-                let res = crate::config::update(|c| match c.muted.iter().position(|m| *m == id) {
-                    Some(i) => {
-                        c.muted.remove(i);
-                    }
-                    None => {
-                        c.muted.push(id.clone());
-                        now_muted = true;
-                    }
-                });
-                self.notice = Some(match res {
-                    Ok(()) => (if now_muted { "Notifications blocked" } else { "Notifications allowed" }).into(),
-                    Err(e) => e,
-                });
-                return;
+                let mute = !self.is_muted(&id);
+                self.set_muted(&id, mute, None);
+                return self.toast(if mute { "Muted" } else { "Unmuted" });
             }
             Target::Guild(id) => self.visit_guild(&id, tx),
             Target::Channel { guild, id } => {
@@ -2792,14 +2805,9 @@ impl State {
                 if is_dm && !ephemeral {
                     self.note_dm_message(&channel_id, &message_id);
                 }
-                let blocked = {
-                    let cfg = crate::config::get();
-                    cfg.muted.contains(&channel_id)
-                        || guild_id.as_ref().is_some_and(|g| cfg.muted.contains(g))
-                };
                 if inserted
                     && marked_unread
-                    && !blocked
+                    && self.may_alert(&channel_id, is_mention, is_dm)
                     && self.notification_mode.includes(is_dm, is_mention)
                 {
                     let notification = IncomingNotification {
@@ -3003,6 +3011,8 @@ impl State {
             }
             Event::VoiceServer { .. } => {}
             Event::VoiceStatus(status) => self.voice_status = Some(status),
+            Event::Download { id, progress } => self.apply_download(id, progress),
+            Event::Text { url, result } => self.apply_text(&url, result),
             Event::Called { id, result } => self.answer_call(id, result, tx),
             Event::Dispatch { kind, data } => {
                 self.apply_dispatch(&kind, &data, tx);
@@ -3021,7 +3031,7 @@ impl State {
                 }
             }
             Event::Image { url, bytes } => {
-                if self.take_lottie(&url, bytes.as_deref()) {
+                if self.take_lottie(&url, bytes.as_deref()) || self.take_original(&url, bytes.as_ref()) {
                     return;
                 }
                 if let (Some(bytes), Some(cache)) = (bytes, &self.cache) {
@@ -3230,8 +3240,8 @@ impl State {
                 urls.extend(
                     m.attachments
                         .iter()
-                        .filter(|a| a.is_image())
-                        .map(|a| a.thumb_url()),
+                        .filter(|a| a.has_still())
+                        .map(|a| a.still_url()),
                 );
                 urls.extend(m.reactions.iter().filter_map(|r| r.emoji.image_url()));
                 urls.extend(
@@ -3961,8 +3971,9 @@ fn nav_item(
     glyph: Option<&str>,
     selected: bool,
     unread: bool,
-    mention: bool,
-    dm_unread: bool,
+    // Mentions to count.
+    badge: u64,
+    muted: bool,
     p: &Pal,
     lead: Option<El>,
     on: impl Fn(&mut State, &mut Tx) + 'static,
@@ -3997,27 +4008,11 @@ fn nav_item(
     r = r.child(
         text(label)
             .font(style(16.0, if unread { 700.0 } else { 500.0 }))
-            .color(if strong { p.text } else { p.muted })
+            .color(if strong { p.text } else if muted { p.muted.alpha(0.5) } else { p.muted })
             .grow(1.0),
     );
-    if mention {
-        r = r.child(
-            el().h(sc(18.0))
-                .px(sc(5.0))
-                .center()
-                .radius(sc(4.0))
-                .fill(p.blurple)
-                .child(text("@").font(style(12.0, 700.0)).color(Color::WHITE)),
-        );
-    } else if dm_unread {
-        r = r.child(
-            el().h(sc(18.0))
-                .px(sc(5.0))
-                .center()
-                .radius(sc(4.0))
-                .fill(p.blurple.alpha(0.24))
-                .child(text("DM").font(style(10.0, 700.0)).color(p.blurple)),
-        );
+    if badge > 0 {
+        r = r.children(notify::badge_view(badge, p));
     } else if unread && !selected {
         r = r.child(el().size(sc(8.0), sc(8.0)).radius(sc(4.0)).fill(p.text));
     }
@@ -4087,7 +4082,7 @@ fn notification_banner(s: &State, p: &Pal) -> Option<El> {
 }
 
 /// A rail tile beside its pill: tall when selected, short when unread.
-fn rail_row(tile: El, selected: bool, unread: bool, mention: bool, p: &Pal) -> El {
+fn rail_row(tile: El, selected: bool, unread: bool, badge: u64, p: &Pal) -> El {
     let mark = el()
         .w(sc(4.0))
         .h(if selected {
@@ -4098,13 +4093,15 @@ fn rail_row(tile: El, selected: bool, unread: bool, mention: bool, p: &Pal) -> E
             0.0
         })
         .radius(sc(2.0))
-        .fill(if mention { p.blurple } else { p.text });
+        .fill(p.text);
     row()
         .w_full()
         .center_y()
         .gap(sc(8.0))
         .child(mark)
-        .child(tile)
+        .child(el().child(tile).children(notify::badge_view(badge, p).map(|b| {
+            el().pin(None, None, Some(-sc(4.0)), Some(-sc(4.0))).child(b)
+        })))
 }
 
 fn ready_icon<'a>(s: &'a State, g: &Guild) -> Option<&'a Image> {
@@ -4182,7 +4179,7 @@ fn folder_view(
                 .iter()
                 .any(|g| s.guild.as_deref() == Some(g.id.as_str())),
         !open && channels().any(|c| s.has_unread(c)),
-        !open && channels().any(|c| s.has_mention(c)),
+        if open { 0 } else { members.iter().map(|g| s.guild_badge(&g.id)).sum() },
         p,
     );
     if !open {
@@ -4206,7 +4203,7 @@ fn rail_view(s: &State, p: &Pal, width: f32) -> El {
                icon: Option<&Image>,
                selected: bool,
                unread: bool,
-               mention: bool| {
+               badge: u64| {
         let picked = id.to_owned();
         let tile = el()
             .key(format!("guild-{id}"))
@@ -4241,7 +4238,7 @@ fn rail_view(s: &State, p: &Pal, width: f32) -> El {
                     )
             }
         };
-        rail_row(tile, selected, unread, mention, p)
+        rail_row(tile, selected, unread, badge, p)
     };
     let server = |g: &Guild| {
         let chans = s.channels.get(&g.id).map_or(&[][..], Vec::as_slice);
@@ -4251,7 +4248,7 @@ fn rail_view(s: &State, p: &Pal, width: f32) -> El {
             ready_icon(s, g),
             s.guild.as_deref() == Some(g.id.as_str()),
             chans.iter().any(|c| s.has_unread(c)),
-            chans.iter().any(|c| s.has_mention(c)),
+            s.guild_badge(&g.id),
         )
     };
     let mut rail = col()
@@ -4267,16 +4264,15 @@ fn rail_view(s: &State, p: &Pal, width: f32) -> El {
         None,
         s.guild.as_deref() == Some(FRIENDS),
         false,
-        false,
+        0,
     ));
-    let dm_mention = s.dms.iter().any(|c| s.mention_unread.contains(&c.id));
     rail = rail.child(btn(
         DMS,
         "Direct Messages",
         None,
         s.guild.as_deref() == Some(DMS),
         s.dms_unread(),
-        dm_mention,
+        s.dms_badge(),
     ));
     rail = rail.child(
         row()
@@ -4569,6 +4565,9 @@ fn sidebar_view(s: &State, p: &Pal, width: f32) -> El {
         chans.iter().collect()
     };
     for ch in ordered {
+        if s.hidden_by_mute(ch) {
+            continue;
+        }
         let id = ch.id.clone();
         if ch.is_category() {
             let shut = s.collapsed.contains(&ch.id);
@@ -4738,15 +4737,15 @@ fn sidebar_view(s: &State, p: &Pal, width: f32) -> El {
             Some("#")
         };
         let unread = s.has_unread(ch);
-        let mention = s.has_mention(ch);
+        let badge = s.channel_badge(ch);
         list = list.child(nav_item(
             format!("chan-{}", ch.id),
             ch.title(),
             glyph,
             s.channel.as_deref() == Some(ch.id.as_str()),
             unread,
-            mention,
-            ch.is_dm() && unread,
+            badge,
+            s.is_muted(&ch.id),
             p,
             lead,
             move |s: &mut State, tx: &mut Tx| s.open_channel(&id, tx),
@@ -5015,9 +5014,9 @@ fn is_web_url(url: &str) -> bool {
 
 /// A rich embed: colour bar, author/provider, title link, description, fields, media. Media
 /// with no text of its own (a bare image, GIF, video or audio link) is drawn without the card.
-fn embed_view(s: &State, e: &Embed, p: &Pal) -> El {
+fn embed_view(s: &State, message: &str, e: &Embed, p: &Pal) -> El {
     if e.is_bare()
-        && let Some(media) = embed_media(s, e, p)
+        && let Some(media) = embed_media(s, message, e, p)
     {
         return media;
     }
@@ -5064,7 +5063,7 @@ fn embed_view(s: &State, e: &Embed, p: &Pal) -> El {
                 .child(markdown_el(s, "embed", &f.value, &[], p)),
         );
     }
-    if let Some(media) = embed_media(s, e, p) {
+    if let Some(media) = embed_media(s, message, e, p) {
         inner = inner.child(media);
     }
     if let Some(t) = e.footer.as_ref().and_then(|f| f.text.as_deref()) {
@@ -5093,7 +5092,7 @@ fn embed_view(s: &State, e: &Embed, p: &Pal) -> El {
 
 /// The embed's audio player, video or large picture. A thumbnail counts as the picture only when
 /// the embed is nothing but media; on cards it is drawn small at the side.
-fn embed_media(s: &State, e: &Embed, p: &Pal) -> Option<El> {
+fn embed_media(s: &State, message: &str, e: &Embed, p: &Pal) -> Option<El> {
     let link = e.url.as_deref().filter(|u| is_web_url(u));
     if let Some(url) = e.audio.as_ref().and_then(media_source) {
         return Some(audio_player(s, url, link, p));
@@ -5121,10 +5120,7 @@ fn embed_media(s: &State, e: &Embed, p: &Pal) -> Option<El> {
         None => return None,
     };
     let frame = media_frame(media.width, media.height, image_pixels(s, &url), p);
-    Some(match link {
-        Some(link) => frame.href(link).label("Open image"),
-        None => frame,
-    })
+    Some(media::viewable(frame, message, url, "Open image"))
 }
 
 /// The address a video or sound plays from: Discord's media proxy only, like pictures.
@@ -5297,7 +5293,7 @@ fn message_body(s: &State, m: &Message, p: &Pal) -> El {
         let covered = e.url.as_deref().and_then(|url| s.spoilered_link(&m.id, content, url));
         body = body.child(match covered {
             Some(key) => reading::cover(key, p),
-            None => embed_view(s, e, p),
+            None => embed_view(s, &m.id, e, p),
         });
     }
     if !m.reactions.is_empty() {
@@ -5338,34 +5334,7 @@ fn message_body(s: &State, m: &Message, p: &Pal) -> El {
     if m.edited_timestamp.is_some() {
         body = body.child(text("(edited)").font(style(11.0, 400.0)).color(p.muted));
     }
-    for a in &m.attachments {
-        if a.is_image() {
-            let [w, h] = a.fit(400.0, 300.0);
-            let frame = el().w(sc(w)).h(sc(h)).radius(sc(8.0)).fill(p.hover);
-            body = body.child(match image_pixels(s, &a.thumb_url()) {
-                Some(pixels) => frame.pixels_fit(&pixels, SurfaceFit::Fit),
-                None => frame,
-            });
-        } else {
-            let mut name = text(a.filename.clone())
-                .font(style(14.0, 500.0))
-                .color(p.link);
-            if let Some(url) = a.url.strip_prefix("https://") {
-                let url = format!("https://{url}");
-                name = name
-                    .link(Link::new(0..a.filename.len(), url.clone()).href(url))
-                    .on_link(|s: &mut State, url: &str, tx: &mut Tx| s.follow_link(url, tx));
-            }
-            body = body.child(
-                row()
-                    .px(sc(10.0))
-                    .py(sc(6.0))
-                    .radius(sc(4.0))
-                    .fill(p.hover)
-                    .child(name),
-            );
-        }
-    }
+    body = body.children(m.attachments.iter().map(|a| media::attachment_view(s, m, a, p)));
     if s.emoji_picker
         .as_ref()
         .is_some_and(|picker| picker.message.as_deref() == Some(m.id.as_str()))
@@ -5595,6 +5564,10 @@ fn messages_view(s: &State, p: &Pal) -> El {
         });
         msgs = msgs.child(if s.selected_message.as_deref() == Some(m.id.as_str()) {
             line.fill(p.selected)
+        } else if s.mentions_me(m) && !s.is_flashing(&m.id) {
+            line.fill(c("#f0b232").alpha(0.1)).child(
+                el().pin(Some(0.0), Some(0.0), None, Some(0.0)).w(sc(3.0)).fill(c("#f0b232")),
+            )
         } else if s.is_flashing(&m.id) {
             line.fill(p.blurple.alpha(0.25))
         } else {
@@ -5632,9 +5605,6 @@ fn composer_tools(s: &State, p: &Pal) -> El {
         .gap(sc(2.0))
         .mr(6.0)
         .center_y()
-        .child(icons::icon_button("composer-more", "Polls and more", &icons::PLUS, false, p, |s, tx| {
-            s.create_poll(tx)
-        }))
         .child(
             el().key("composer-gif")
                 .role("button")
@@ -5727,7 +5697,7 @@ fn composer_attachments(s: &State, p: &Pal) -> Option<El> {
             .child(icon)
             .child(detail);
         if s.uploading.is_none() {
-            row = row.child(
+            row = row.child(media::pending_buttons(s, id, p)).child(
                 el().key(format!("remove-upload-{}", file.id))
                     .role("button")
                     .label(format!("Remove {}", file.name))
@@ -6614,58 +6584,6 @@ fn main_view(s: &State, dark: bool, layout: ResponsiveLayout) -> El {
             );
         }
     }
-    {
-        let cfg = crate::config::get();
-        let mut targets: Vec<(&'static str, &'static str, String)> = Vec::new();
-        if let Some(ch) = s.channel.clone().filter(|_| title.is_some()) {
-            targets.push((
-                "mute-channel",
-                if s.guild.as_deref() == Some(DMS) {
-                    "conversation"
-                } else {
-                    "channel"
-                },
-                ch,
-            ));
-        }
-        if let Some(g) = s.guild.clone().filter(|g| g != DMS && g != FRIENDS) {
-            targets.push(("mute-server", "server", g));
-        }
-        for (key, what, id) in targets {
-            let muted = cfg.muted.contains(&id);
-            head = head.child(
-                el().key(key)
-                    .role("button")
-                    .label(format!(
-                        "{} notifications for this {what}",
-                        if muted { "Unblock" } else { "Block" }
-                    ))
-                    .h(sc(28.0))
-                    .px(sc(10.0))
-                    .center()
-                    .radius(sc(4.0))
-                    .fill(if muted {
-                        p.danger.alpha(0.18)
-                    } else {
-                        Color::TRANSPARENT
-                    })
-                    .hover(p.hover)
-                    .child(
-                        text(if muted {
-                            format!("Muted {what}")
-                        } else {
-                            format!("Mute {what}")
-                        })
-                        .font(style(13.0, 600.0))
-                        .color(if muted { p.danger } else { p.muted }),
-                    )
-                    .on_press(move |s: &mut State| {
-                        let id = id.clone();
-                        tweak(s, move |c| toggle_mute(c, &id))
-                    }),
-            );
-        }
-    }
     if layout.members_available && s.guild.as_deref() != Some(FRIENDS) {
         head = head.child(
             el().key("members-toggle")
@@ -6903,15 +6821,18 @@ fn main_view(s: &State, dark: bool, layout: ResponsiveLayout) -> El {
             bar = bar.child(
                 el().key("attach")
                     .role("button")
-                    .label("Attach files")
-                    .w(sc(58.0))
-                    .h(sc(32.0))
+                    .label("Attach files and more")
+                    .help("Attach files and more")
+                    .size(sc(32.0), sc(32.0))
                     .ml(6.0)
                     .center()
                     .radius(sc(4.0))
                     .hover(p.hover)
-                    .child(text("Attach").font(style(12.0, 600.0)).color(p.muted))
-                    .on_press(|s: &mut State, tx: &mut Tx| s.pick_attachments(tx)),
+                    .child(rune::icon(&icons::PLUS, sc(20.0)).color(p.muted))
+                    .on_press(|s: &mut State, tx: &mut Tx| {
+                        let at = tx.press_point().map_or(rune::PointerPress { x: 320.0, y: 560.0 }, |p| p.window());
+                        s.open_menu(at, s.attach_menu())
+                    }),
             );
         }
         bar = bar.child(composer);
@@ -6988,6 +6909,7 @@ fn main_view(s: &State, dark: bool, layout: ResponsiveLayout) -> El {
     if let Some(popup) = slash::popup_view(s, &p) {
         footer = footer.child(popup);
     }
+    let bar = media::recording_view(s, &p).unwrap_or(bar);
     footer = footer.child(bar);
     if !is_forum && !read_only {
         footer = footer.child(
@@ -7325,6 +7247,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         overlays.push(profile_view(s, dark, height));
     }
     overlays.extend(s.pages.last().map(|page| dialog::page_view(s, page, &p)));
+    overlays.extend(media::viewer_view(s, &p, [width, height]));
     overlays.extend(s.dialog.as_ref().map(|d| dialog::dialog_view(d, &p, height)));
     if s.screen == Screen::Main && s.shortcuts_open {
         overlays.push(shortcuts::help_view(dark, height));
@@ -7454,14 +7377,6 @@ fn members_view(s: &State, p: &Pal, width: f32) -> Option<El> {
 fn tweak(s: &mut State, f: impl FnOnce(&mut Config)) {
     if let Err(e) = crate::config::update(f) {
         s.notice = Some(e);
-    }
-}
-
-fn toggle_mute(config: &mut Config, id: &str) {
-    if let Some(index) = config.muted.iter().position(|muted| muted == id) {
-        config.muted.remove(index);
-    } else {
-        config.muted.push(id.to_owned());
     }
 }
 
@@ -7818,6 +7733,7 @@ fn settings_view(s: &State, dark: bool) -> El {
                 .color(p.muted)
                 .padding(sc(4.0)),
         )
+        .children(notify::tray::settings_rows(&p))
         .child(setting_row(
             &format!("Logged in as {me}"),
             "Removes the saved login from the OS keyring.",
@@ -8015,6 +7931,7 @@ fn scene_main(s: &mut State) {
             content_type: Some("image/png".into()),
             width: Some(1200),
             height: Some(700),
+            ..Default::default()
         },
         crate::model::Attachment {
             filename: "notes.txt".into(),
@@ -8022,6 +7939,7 @@ fn scene_main(s: &mut State) {
             content_type: Some("text/plain".into()),
             width: None,
             height: None,
+            ..Default::default()
         },
     ];
     let thumb = list[4].attachments[0].thumb_url();
@@ -8191,6 +8109,7 @@ fn scene_gif(s: &mut State) {
         content_type: Some("image/gif".into()),
         width: Some(320),
         height: Some(180),
+        ..Default::default()
     });
     if let Some(embed) = list[2].embeds.first_mut() {
         embed.image = Some(crate::model::EmbedMedia {
@@ -8263,40 +8182,6 @@ fn scene_emoji_target(s: &mut State) -> Message {
 }
 
 /// Adds (or removes) the given server ids in `muted`, leaving every other entry alone. Returns how many changed.
-fn apply_server_mute(muted: &mut Vec<String>, ids: &[String], mute: bool) -> usize {
-    let mut changed = 0;
-    for id in ids {
-        match (mute, muted.iter().position(|m| m == id)) {
-            (true, None) => {
-                muted.push(id.clone());
-                changed += 1;
-            }
-            (false, Some(i)) => {
-                muted.remove(i);
-                changed += 1;
-            }
-            _ => {}
-        }
-    }
-    changed
-}
-
-#[cfg(test)]
-mod mute_all_tests {
-    use super::apply_server_mute;
-
-    #[test]
-    fn mute_all_adds_servers_once_and_unmute_keeps_channels() {
-        let servers: Vec<String> = vec!["1".into(), "2".into()];
-        let mut muted: Vec<String> = vec!["2".into(), "chan".into()];
-        assert_eq!(apply_server_mute(&mut muted, &servers, true), 1);
-        assert_eq!(muted, ["2", "chan", "1"]);
-        assert_eq!(apply_server_mute(&mut muted, &servers, true), 0);
-        assert_eq!(apply_server_mute(&mut muted, &servers, false), 2);
-        assert_eq!(muted, ["chan"]);
-    }
-}
-
 fn scene_code(s: &mut State) {
     scene_main(s);
     let list = s.messages.get_mut("20").expect("scene messages");
@@ -8904,6 +8789,11 @@ pub fn spec() -> AppSpec<State> {
             ("slash-args", scene_slash_args),
             ("gif-search", scene_gif_search),
             ("menu", scene_menu),
+            ("badges", notify::scene_badges),
+            ("mention-highlight", notify::scene_mention_highlight),
+            ("notification-settings", notify::settings::scene_settings),
+            ("attachments", media::scene_attachments),
+            ("image-viewer", media::scene_image_viewer),
             ("autocomplete", composing::scene_autocomplete),
             ("reply-ping", composing::scene_reply_ping),
             ("emoji-picker", composing::emoji::scene_emoji_picker),
@@ -8944,8 +8834,20 @@ pub fn spec() -> AppSpec<State> {
             if !headless {
                 s.media_waker = Some(waker.clone());
             }
+            // A closed window isn't polled: its events are taken in through the app's handle.
+            let wake: Waker = Arc::new(move || {
+                waker();
+                if let Some(app) = notify::tray::APP.get()
+                    && !app.is_visible()
+                {
+                    app.update(|s, tx| {
+                        let now = tx.clock();
+                        s.tick(now, tx);
+                    });
+                }
+            });
             s.worker = Some(worker::start(
-                waker,
+                wake,
                 api.unwrap_or_else(|| crate::api::DEFAULT_BASE.into()),
                 gateway.unwrap_or_else(|| crate::gateway::DEFAULT_URL.into()),
             ));
@@ -8991,20 +8893,6 @@ mod tests {
         assert!(is_gif_media_url(
             "https://cdn.discordapp.com/a.webp?format=gif"
         ));
-    }
-
-    #[test]
-    fn mute_control_toggles_channel_or_guild_without_affecting_other_targets() {
-        let mut config = Config {
-            muted: vec!["100".into()],
-            ..Config::default()
-        };
-        toggle_mute(&mut config, "20");
-        assert_eq!(config.muted, ["100", "20"]);
-        toggle_mute(&mut config, "20");
-        assert_eq!(config.muted, ["100"]);
-        toggle_mute(&mut config, "100");
-        assert!(config.muted.is_empty());
     }
 
     #[test]

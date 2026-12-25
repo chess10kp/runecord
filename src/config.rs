@@ -87,7 +87,7 @@ pub struct Config {
     pub theme: Mode,
     /// Temporary in-app alerts for messages outside the open channel.
     pub notification_mode: NotificationMode,
-    /// Channel, DM and server ids whose notifications are blocked.
+    /// Mutes from before they were kept on the account; moved there at the next login.
     pub muted: Vec<String>,
     /// Multiplies every size: text, spacing, avatars and panels.
     pub scale: f32,
@@ -104,6 +104,8 @@ pub struct Config {
     pub compact: bool,
     /// Show the online members panel on the right.
     pub show_members: bool,
+    /// Closing the window leaves runecord running in the tray.
+    pub close_to_tray: bool,
     /// Maximum size of one composer attachment, in MiB.
     pub upload_file_limit_mb: u32,
     /// Maximum combined size of composer attachments, in MiB.
@@ -127,6 +129,7 @@ impl Default for Config {
             message_spacing: 16.0,
             compact: false,
             show_members: true,
+            close_to_tray: false,
             upload_file_limit_mb: 8,
             upload_total_limit_mb: 25,
             dark: Colors::default(),

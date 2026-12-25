@@ -6,6 +6,7 @@ use crate::model::{
 };
 use crate::slash::IndexSource;
 use crate::worker::SearchTarget;
+use crate::worker::recorder::VoiceMessage;
 use serde::de::DeserializeOwned;
 use std::sync::Arc;
 use std::time::Duration;
@@ -817,6 +818,57 @@ impl Api {
             401 => Err(ApiError::Unauthorized),
             _ => Err(ApiError::Http(status, body.chars().take(2000).collect())),
         }
+    }
+
+    /// Uploads a recording and posts it. Discord takes voice messages only through its
+    /// two-step upload: a slot for the file first, then the message naming it.
+    pub async fn send_voice_message(
+        &self,
+        channel: &str,
+        message: VoiceMessage,
+        reply_to: Option<&str>,
+        nonce: &str,
+    ) -> Result<Message, ApiError> {
+        use base64::Engine;
+        const NAME: &str = "voice-message.ogg";
+        let slot: serde_json::Value = self
+            .post(
+                &format!("/channels/{channel}/attachments"),
+                &serde_json::json!({"files": [{"id": "0", "filename": NAME, "file_size": message.ogg.len()}]}),
+            )
+            .await?;
+        let slot = &slot["attachments"][0];
+        let (Some(url), Some(uploaded)) = (slot["upload_url"].as_str(), slot["upload_filename"].as_str()) else {
+            return Err(ApiError::Net("Discord gave no place to upload the recording".into()));
+        };
+        // The storage host authorizes by the URL itself; the account token stays out of it.
+        let stored = self
+            .http
+            .put(url)
+            .header("content-type", "audio/ogg")
+            .body(message.ogg)
+            .send()
+            .await
+            .map_err(|e| ApiError::Net(e.without_url().to_string()))?;
+        if !stored.status().is_success() {
+            return Err(ApiError::Http(stored.status().as_u16(), "the recording was not stored".into()));
+        }
+        let mut payload = serde_json::json!({
+            "content": "",
+            "nonce": nonce,
+            "flags": 1 << 13,
+            "attachments": [{
+                "id": "0",
+                "filename": NAME,
+                "uploaded_filename": uploaded,
+                "duration_secs": message.seconds,
+                "waveform": base64::engine::general_purpose::STANDARD.encode(message.waveform),
+            }],
+        });
+        if let Some(id) = reply_to {
+            payload["message_reference"] = serde_json::json!({ "message_id": id, "channel_id": channel, "fail_if_not_exists": false });
+        }
+        self.post(&format!("/channels/{channel}/messages"), &payload).await
     }
 
     /// Any endpoint, for features without a method of their own. Returns `Null` for an empty body.

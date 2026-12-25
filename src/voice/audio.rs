@@ -25,8 +25,8 @@ use super::{
     transport::log,
 };
 
-const RATE: u32 = 48_000;
-const CHANNELS: usize = 2;
+pub(super) const RATE: u32 = 48_000;
+pub(super) const CHANNELS: usize = 2;
 const FRAME_SAMPLES: usize = 960 * CHANNELS;
 const INPUT_QUEUE: usize = 8;
 /// Discord echoes these on the media socket. Sending them keeps the NAT mapping open while muted.
@@ -224,6 +224,21 @@ fn start_devices(
     let output_stream = with_sample_type!(supported.sample_format(), playback_stream(&output_device, config, channels, output, playback_enabled))
         .map_err(|e| format!("could not build speaker stream: {e}"))?;
     Ok((input_stream, output_stream, config.sample_rate))
+}
+
+/// The default microphone as 48 kHz stereo, until the stream is dropped.
+pub(super) fn open_microphone(tx: mpsc::Sender<Vec<f32>>) -> Result<Stream, String> {
+    let input = cpal::default_host()
+        .default_input_device()
+        .ok_or("no default microphone is available")?;
+    let supported = input.default_input_config().map_err(|e| format!("microphone config unavailable: {e}"))?;
+    let channels = usize::from(supported.channels());
+    let config = low_latency(supported.config());
+    let enabled = Arc::new(AtomicBool::new(true));
+    let stream = with_sample_type!(supported.sample_format(), capture_stream(&input, config, channels, tx, enabled))
+        .map_err(|e| format!("could not build microphone stream: {e}"))?;
+    stream.play().map_err(|e| format!("could not start the microphone: {e}"))?;
+    Ok(stream)
 }
 
 /// 20 ms device periods: the PulseAudio server default is seconds long, too slow for a call.

@@ -11,6 +11,8 @@ pub(crate) mod rtp;
 pub(crate) mod opus;
 #[path = "voice/audio.rs"]
 pub(crate) mod audio;
+#[path = "voice/recorder.rs"]
+pub mod recorder;
 #[path = "voice/dave.rs"]
 pub(crate) mod dave;
 #[path = "voice/video.rs"]

@@ -227,7 +227,8 @@ mod tests {
             let long = (0..30)
                 .map(|i| Message {
                     id: (100 + i).to_string(),
-                    content: format!("{i}\n2\n3\n4\n5\n6\n7\n8"),
+                    content: format!("{i}\n2\n3\n4\n5\n6\n7\n8\n9\n10\n11\n12"),
+                    attachments: Vec::new(),
                     ..template.clone()
                 })
                 .collect();

@@ -30,9 +30,19 @@ fn main() {
         rune_notify::prepare();
     }
     let app = rune::App::new(app::spec())
-        .on_key_capture(|s: &mut app::State, ev: &rune::KeyEvent, tx: &mut rune::Tx| s.on_key(ev, tx));
+        .on_key_capture(|s: &mut app::State, ev: &rune::KeyEvent, tx: &mut rune::Tx| s.on_key(ev, tx))
+        .keep_running()
+        .on_close(|_: &mut app::State, tx: &mut rune::Tx| {
+            if !app::notify::tray::keeps_running() {
+                tx.quit();
+            }
+        });
+    // Without "Close to tray" there would be no way to open a hidden window.
+    let hidden = std::env::args().any(|a| a == "--hidden") && config::get().close_to_tray;
+    let app = if hidden { app.windowless() } else { app };
     if !headless {
         let handle = app.handle();
+        let _ = app::notify::tray::APP.set(handle.clone());
         rune_notify::on_click(move |click| {
             let Some(channel) = click.get("channel").map(str::to_owned) else { return };
             let guild = click.get("guild").map(str::to_owned);

@@ -3,7 +3,7 @@
 
 #[path = "voice.rs"]
 mod voice;
-pub use voice::VoiceStatus;
+pub use voice::{VoiceStatus, recorder};
 
 use crate::app::Request;
 use crate::api::{Api, ApiError, LoginStep, UploadLimits};
@@ -66,6 +66,13 @@ pub enum SearchTarget {
         channel: String,
     },
     Channel(String),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Download {
+    Progress { done: u64, total: Option<u64> },
+    Done(PathBuf),
+    Failed(String),
 }
 
 pub enum Cmd {
@@ -221,6 +228,23 @@ pub enum Cmd {
     StartBroadcast { guild: String, channel: String },
     StopBroadcast { stream_key: String },
     FetchStreamPreview { stream_key: String },
+    /// Save a file from Discord's servers, reporting `Event::Download`.
+    Download {
+        id: u64,
+        url: String,
+        path: PathBuf,
+    },
+    /// Read a small text file from Discord's servers.
+    FetchText {
+        url: String,
+    },
+    /// Encode a recording (48 kHz stereo) and send it as a voice message.
+    SendVoiceMessage {
+        channel: String,
+        pcm: Vec<f32>,
+        reply_to: Option<String>,
+        nonce: String,
+    },
     /// A REST request answered by `Event::Called`.
     Call {
         id: u64,
@@ -494,6 +518,14 @@ pub enum Event {
         endpoint: Option<String>,
     },
     Online(bool),
+    Download {
+        id: u64,
+        progress: Download,
+    },
+    Text {
+        url: String,
+        result: Result<String, String>,
+    },
     Called {
         id: u64,
         result: Result<serde_json::Value, String>,
@@ -1332,6 +1364,34 @@ async fn handle(api: Api, cmd: Cmd, out: Out) {
                 out.send(Event::Error(format!("Reaction failed: {e}")))
             }
         }
+        Cmd::Download { id, url, path } => {
+            let progress = |done, total| out.send(Event::Download { id, progress: Download::Progress { done, total } });
+            let progress = match download(&url, &path, progress).await {
+                Ok(()) => Download::Done(path),
+                Err(e) => Download::Failed(e),
+            };
+            out.send(Event::Download { id, progress });
+        }
+        Cmd::FetchText { url } => {
+            let bytes = if is_cdn(&url) { fetch_bytes(&url).await } else { None };
+            let result = match bytes {
+                Some(b) => Ok(String::from_utf8_lossy(&b).into_owned()),
+                None => Err("it couldn't be downloaded".to_owned()),
+            };
+            out.send(Event::Text { url, result });
+        }
+        Cmd::SendVoiceMessage { channel, pcm, reply_to, nonce } => {
+            let encoded = tokio::task::spawn_blocking(move || recorder::encode(&pcm)).await;
+            let result = match encoded {
+                Ok(Ok(message)) => api.send_voice_message(&channel, message, reply_to.as_deref(), &nonce).await,
+                Ok(Err(e)) => Err(ApiError::UploadLimit(e)),
+                Err(e) => Err(ApiError::UploadLimit(e.to_string())),
+            };
+            match result {
+                Ok(message) => out.send(Event::Sent { nonce, message }),
+                Err(e) => out.send(Event::SendFailed { nonce, error: e.to_string() }),
+            }
+        }
         Cmd::Call { id, request } => {
             let Request { method, path, body, reason, files } = request;
             let result = match read_upload_files(files, CALL_LIMITS.per_file_bytes, CALL_LIMITS.total_bytes).await {
@@ -1599,6 +1659,50 @@ pub fn is_cdn(url: &str) -> bool {
 const MAX_IMAGE_BYTES: usize = 12 * 1024 * 1024;
 
 /// Plain GET (no credentials) with a size cap. None on any failure.
+/// Streams a file to a temporary one beside `path`, then puts it in place, so a failed download
+/// never leaves half a file there.
+async fn download(url: &str, path: &std::path::Path, progress: impl Fn(u64, Option<u64>)) -> Result<(), String> {
+    use std::io::Write;
+    if !is_cdn(url) {
+        return Err("only files on Discord's servers can be saved".into());
+    }
+    let http = reqwest::Client::builder()
+        .connect_timeout(std::time::Duration::from_secs(20))
+        .read_timeout(std::time::Duration::from_secs(60))
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .map_err(|e| e.to_string())?;
+    let mut response = http.get(url).send().await.map_err(|e| e.without_url().to_string())?;
+    if !response.status().is_success() {
+        return Err(format!("the server answered {}", response.status()));
+    }
+    let total = response.content_length();
+    let mut name = path.file_name().unwrap_or_default().to_owned();
+    name.push(".part");
+    let part = path.with_file_name(name);
+    let mut file = std::fs::File::create(&part).map_err(|e| format!("{}: {e}", part.display()))?;
+    let written = async {
+        let (mut done, mut told) = (0u64, 0u64);
+        while let Some(chunk) = response.chunk().await.map_err(|e| e.without_url().to_string())? {
+            file.write_all(&chunk).map_err(|e| e.to_string())?;
+            done += chunk.len() as u64;
+            // A few updates per file, not one per packet.
+            if done - told >= total.map_or(1 << 20, |t| (t / 20).max(1 << 18)) {
+                told = done;
+                progress(done, total);
+            }
+        }
+        file.flush().map_err(|e| e.to_string())
+    }
+    .await;
+    drop(file);
+    let placed = written.and_then(|()| std::fs::rename(&part, path).map_err(|e| e.to_string()));
+    if placed.is_err() {
+        let _ = std::fs::remove_file(&part);
+    }
+    placed
+}
+
 pub async fn fetch_bytes(url: &str) -> Option<Arc<[u8]>> {
     static HTTP: std::sync::OnceLock<reqwest::Client> = std::sync::OnceLock::new();
     let http = HTTP.get_or_init(|| {

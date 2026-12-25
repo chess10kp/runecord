@@ -494,7 +494,7 @@ pub(super) fn observe_scroll(list: El) -> El {
 }
 
 /// A fenced code block.
-fn code_view(lang: Option<&str>, code: String, p: &Pal) -> El {
+pub(super) fn code_view(lang: Option<&str>, code: String, p: &Pal) -> El {
     let mut card = col()
         .w_full()
         .gap(sc(4.0))

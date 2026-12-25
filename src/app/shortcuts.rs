@@ -149,6 +149,9 @@ impl State {
             self.notice = res.err();
             return true;
         }
+        if self.viewer_key(ev, tx) {
+            return true;
+        }
         if self.menu.is_some() {
             self.menu_key(ev, tx);
             return true;
@@ -675,12 +678,11 @@ impl State {
                 here as i32 - step.max(0)
             }
         };
-        let cfg = crate::config::get();
         let visit = (1..=len)
             .map(|n| all[(start + n * step).rem_euclid(len) as usize])
-            .find(|(guild, c)| {
+            .find(|(_, c)| {
                 Some(c.id.as_str()) != self.channel.as_deref()
-                    && !cfg.muted.iter().any(|m| m == guild || *m == c.id)
+                    && !self.is_muted(&c.id)
                     && if mentions_only {
                         self.has_mention(c) || c.is_dm() && self.has_unread(c)
                     } else {

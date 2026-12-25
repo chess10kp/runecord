@@ -206,7 +206,6 @@ impl State {
                 let id = id.to_owned();
                 items.push(MenuItem::new("Mark as read", move |s, _| s.mark_read([id.clone()])));
             }
-            items.push(self.mute_item(id));
         }
         if let Some(user) = c.recipients.first().filter(|_| c.kind == 1) {
             items.push(MenuItem::Separator);
@@ -231,7 +230,6 @@ impl State {
             let ids = s.guild_channel_ids(&guild);
             s.mark_read(ids);
         }));
-        items.push(self.mute_item(id));
         items.push(MenuItem::Separator);
         self.feature_guild_items(id, &mut items);
         items.push(MenuItem::Separator);
@@ -299,15 +297,6 @@ impl State {
         self.threads_guild_items(guild, items);
         self.admin_guild_items(guild, items);
         self.account_guild_items(guild, items);
-    }
-
-    fn mute_item(&self, id: &str) -> MenuItem {
-        let muted = crate::config::get().muted.iter().any(|m| m == id);
-        let id = id.to_owned();
-        MenuItem::new(if muted { "Unmute" } else { "Mute" }, move |s, _| {
-            let id = id.clone();
-            tweak(s, move |c| toggle_mute(c, &id));
-        })
     }
 }
 
