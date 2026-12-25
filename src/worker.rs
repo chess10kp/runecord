@@ -1,6 +1,11 @@
 //! Background side: a tokio runtime on its own thread. The UI sends `Cmd`s in and drains `Event`s
 //! out; every event wakes the UI so an idle window draws nothing.
 
+#[path = "voice.rs"]
+mod voice;
+pub use voice::VoiceStatus;
+
+use crate::app::Request;
 use crate::api::{Api, ApiError, LoginStep, UploadLimits};
 use crate::folders::GuildFolder;
 use crate::guild::GuildUpdate;
@@ -14,7 +19,7 @@ use crate::slash::{self, IndexSource, InteractionUpdate, SlashCommand};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender, channel};
-use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
+use tokio::sync::mpsc::{UnboundedSender, WeakUnboundedSender, unbounded_channel};
 
 const OLDER_PAGE: u32 = 50;
 
@@ -202,6 +207,25 @@ pub enum Cmd {
         max_file_bytes: u64,
         max_total_bytes: u64,
     },
+    /// Set voice channel; `None` disconnects. Gateway state is reported separately.
+    VoiceStateUpdate {
+        guild: Option<String>,
+        channel: Option<String>,
+        self_mute: bool,
+        self_deaf: bool,
+    },
+    WatchStream { stream_key: String },
+    StopWatching { stream_key: String },
+    StartBroadcast { guild: String, channel: String },
+    StopBroadcast { stream_key: String },
+    FetchStreamPreview { stream_key: String },
+    /// A REST request answered by `Event::Called`.
+    Call {
+        id: u64,
+        request: Request,
+    },
+    /// A raw payload for the gateway; dropped while disconnected.
+    Gateway(serde_json::Value),
     /// Download an avatar or attachment image from Discord's CDN.
     FetchImage {
         url: String,
@@ -435,7 +459,42 @@ pub enum Event {
         user: String,
         name: Option<String>,
     },
+    VoiceState {
+        guild: Option<String>,
+        channel: Option<String>,
+        user: String,
+        session: String,
+        self_mute: bool,
+        self_deaf: bool,
+        self_stream: bool,
+        /// The state of this client, not of another one signed in to the same account.
+        local: bool,
+    },
+    /// Media connection progress for the voice channel this client is in.
+    VoiceStatus(VoiceStatus),
+    StreamCreate(serde_json::Value),
+    StreamUpdate(serde_json::Value),
+    StreamServerUpdate(serde_json::Value),
+    StreamDelete(serde_json::Value),
+    StreamWatchEnded {
+        stream_key: String,
+        error: Option<String>,
+    },
+    VoiceServer {
+        guild: Option<String>,
+        token: String,
+        endpoint: Option<String>,
+    },
     Online(bool),
+    Called {
+        id: u64,
+        result: Result<serde_json::Value, String>,
+    },
+    /// Every gateway dispatch as Discord sent it, after its typed event if it has one.
+    Dispatch {
+        kind: String,
+        data: serde_json::Value,
+    },
     /// Raw bytes of an image, or None when it could not be fetched.
     Image {
         url: String,
@@ -449,6 +508,7 @@ pub enum Event {
         url: String,
         bytes: Option<Arc<[u8]>>,
     },
+    StreamPreview { stream_key: String, bytes: Option<Arc<[u8]>> },
     Error(String),
     /// config.toml changed on disk.
     ConfigChanged,
@@ -555,6 +615,30 @@ pub fn start(wake: Waker, api_base: String, gateway_url: String) -> Handle {
                                 let _ = g.send(GwCmd::SubscribeMembers { guild, channel });
                             }
                         }
+                        Cmd::VoiceStateUpdate {
+                            guild,
+                            channel,
+                            self_mute,
+                            self_deaf,
+                        } => {
+                            if let Some(g) = &gw {
+                                let _ = g.send(GwCmd::VoiceStateUpdate {
+                                    guild,
+                                    channel,
+                                    self_mute,
+                                    self_deaf,
+                                });
+                            }
+                        }
+                        Cmd::Gateway(payload) => {
+                            if let Some(g) = &gw {
+                                let _ = g.send(GwCmd::Raw(payload));
+                            }
+                        }
+                        Cmd::WatchStream { stream_key } => if let Some(g) = &gw { let _ = g.send(GwCmd::StreamWatch { stream_key }); },
+                        Cmd::StopWatching { stream_key } => if let Some(g) = &gw { let _ = g.send(GwCmd::StreamStopWatch { stream_key }); },
+                        Cmd::StartBroadcast { guild, channel } => if let Some(g) = &gw { let _ = g.send(GwCmd::StreamCreate { guild, channel, preferred_region: None }); },
+                        Cmd::StopBroadcast { stream_key } => if let Some(g) = &gw { let _ = g.send(GwCmd::StreamDelete { stream_key }); },
                         other => {
                             let Some(a) = api.clone() else { continue };
                             tokio::spawn(handle(a, other, out.clone()));
@@ -577,7 +661,8 @@ fn report(out: &Out, e: ApiError) {
 /// Fetches the account's lists and opens a gateway connection for them.
 fn session(api: Api, gateway_url: &str, out: &Out) -> UnboundedSender<GwCmd> {
     let (gw_tx, gw_rx) = unbounded_channel();
-    tokio::spawn(login(api, gateway_url.to_owned(), out.clone(), gw_rx));
+    // Weak, so dropping the returned sender still ends this session's gateway.
+    tokio::spawn(login(api, gateway_url.to_owned(), out.clone(), gw_rx, gw_tx.downgrade()));
     gw_tx
 }
 
@@ -586,51 +671,204 @@ async fn login(
     gateway_url: String,
     out: Out,
     gw_cmds: tokio::sync::mpsc::UnboundedReceiver<GwCmd>,
+    gw_commands: WeakUnboundedSender<GwCmd>,
 ) {
     let user = match api.me().await {
         Ok(u) => u,
-        Err(ApiError::Unauthorized) => {
-            return out.send(Event::LoginFailed("Discord rejected that token.".into()));
-        }
+        Err(ApiError::Unauthorized) => return out.send(Event::LoginFailed("Discord rejected that token.".into())),
         Err(e) => return out.send(Event::LoginFailed(e.to_string())),
     };
-    out.send(Event::LoggedIn {
-        user,
-        token: api.token().to_owned(),
-    });
-
-    let (gw_tx, mut gw_rx) = unbounded_channel();
-    tokio::spawn(gateway::run(
-        api.token().to_owned(),
-        gateway_url,
-        gw_tx,
-        gw_cmds,
-    ));
+    let user_id = user.id.clone();
+    out.send(Event::LoggedIn { user, token: api.token().to_owned() });
+    let (events_tx, mut gw_rx) = unbounded_channel();
+    tokio::spawn(gateway::run(api.token().to_owned(), gateway_url, events_tx, gw_cmds));
     let fwd = out.clone();
+    let voice_api = api.clone();
     tokio::spawn(async move {
+        let mut pairer = voice::VoicePairer::new(user_id.clone());
+        let mut voice_task: Option<tokio::task::JoinHandle<()>> = None;
+        let mut cancel_tx: Option<tokio::sync::watch::Sender<bool>> = None;
+        let mut parent_info: Option<voice::VoiceConnectionInfo> = None;
+        let mut stream_data = std::collections::HashMap::<String, voice::stream::StreamWatchData>::new();
+        let mut stream_watch: Option<(String, tokio::task::JoinHandle<Result<(), String>>)> = None;
+        let mut stream_broadcast: Option<(String, tokio::task::JoinHandle<Result<(), String>>)> = None;
+        let mut wanted_stream: Option<String> = None;
+        let mut requested_broadcast: Option<(String, String)> = None;
+        let (audio_control_tx, audio_control_rx) = tokio::sync::watch::channel(voice::audio::VoiceAudioControl::default());
+        let mut own_session: Option<String> = None;
+        let status_out = fwd.clone();
+        let voice_status: voice::transport::StatusSink =
+            std::sync::Arc::new(move |status| status_out.send(Event::VoiceStatus(status)));
         while let Some(ev) = gw_rx.recv().await {
             match ev {
-                GatewayEvent::Connected => fwd.send(Event::Online(true)),
-                GatewayEvent::Ready {
-                    private_channels,
-                    read_states,
-                    guild_channels,
-                } => fwd.send(Event::Ready {
-                    private_channels,
-                    read_states,
-                    guild_channels,
-                }),
-                GatewayEvent::GuildChannelUpsert { guild, channel } => {
-                    fwd.send(Event::GuildChannelUpsert { guild, channel })
-                }
-                GatewayEvent::GuildChannelDelete { guild, id } => {
-                    fwd.send(Event::GuildChannelDelete { guild, id })
-                }
-                GatewayEvent::Disconnected(why) => {
-                    if std::env::var_os("RUNECORD_DEBUG").is_some() {
-                        eprintln!("gateway disconnected: {why}");
+                GatewayEvent::VoiceRequest { guild, channel, self_mute, self_deaf } => {
+                    let _ = audio_control_tx.send(voice::audio::VoiceAudioControl { self_mute, self_deaf });
+                    let changed = pairer.request(guild, channel);
+                    if changed {
+                        parent_info = None;
+                        wanted_stream = None;
+                        requested_broadcast = None;
+                        if let Some((_, task)) = stream_watch.take() { task.abort(); }
+                        if let Some((_, task)) = stream_broadcast.take() { task.abort(); }
+                        if let Some(cancel) = cancel_tx.take() { let _ = cancel.send(true); }
+                        if let Some(task) = voice_task.take() { task.abort(); }
                     }
-                    fwd.send(Event::Online(false))
+                }
+                GatewayEvent::Dispatch { kind, data } => fwd.send(Event::Dispatch { kind, data }),
+                GatewayEvent::Session(id) => {
+                    own_session = Some(id.clone());
+                    fwd.send(Event::Session(id))
+                }
+                GatewayEvent::VoiceState { guild, channel, user, session, self_mute, self_deaf, self_stream } => {
+                    // Another client signed in to this account has its own session id.
+                    let local = pairer.is_self(&user) && own_session.as_deref() == Some(session.as_str());
+                    if local {
+                        let _ = audio_control_tx.send(voice::audio::VoiceAudioControl { self_mute, self_deaf });
+                    }
+                    let taken_over = pairer.is_self(&user) && !local && channel.is_some() && voice_task.is_some();
+                    let info = if local { pairer.state(guild.clone(), channel.clone(), &user, session.clone()) } else { None };
+                    if let Some(info) = info {
+                        parent_info = Some(info.clone());
+                        if let Some((_, task)) = stream_broadcast.take() { task.abort(); }
+                        if let Some((_, task)) = stream_watch.take() { task.abort(); }
+                        if let Some(cancel) = cancel_tx.take() { let _ = cancel.send(true); }
+                        if let Some(task) = voice_task.take() { task.abort(); }
+                        let (tx, rx) = tokio::sync::watch::channel(false);
+                        voice_task = Some(tokio::spawn(voice::transport::run(info.clone(), rx, audio_control_rx.clone(), voice_status.clone())));
+                        cancel_tx = Some(tx);
+                        activate_stream_data(&stream_data, &wanted_stream, &requested_broadcast, &info, &mut stream_watch, &mut stream_broadcast, &fwd, &gw_commands, &voice_api);
+                    } else if taken_over || (local && channel.is_none() && pairer.is_idle()) {
+                        pairer.reset();
+                        parent_info = None;
+                        requested_broadcast = None;
+                        if let Some((_, task)) = stream_broadcast.take() { task.abort(); }
+                        if let Some((_, task)) = stream_watch.take() { task.abort(); }
+                        if let Some(cancel) = cancel_tx.take() { let _ = cancel.send(true); }
+                        if let Some(task) = voice_task.take() { task.abort(); }
+                    }
+                    fwd.send(Event::VoiceState { guild, channel, user, session, self_mute, self_deaf, self_stream, local });
+                }
+                GatewayEvent::VoiceServer { guild, token, endpoint } => {
+                    if endpoint.as_deref().is_none_or(|endpoint| endpoint.trim().is_empty()) {
+                        if pairer.clear_server(guild.as_deref()) {
+                            parent_info = None;
+                            if let Some((_, task)) = stream_broadcast.take() { task.abort(); }
+                            if let Some((_, task)) = stream_watch.take() { task.abort(); }
+                            if let Some(cancel) = cancel_tx.take() { let _ = cancel.send(true); }
+                            if let Some(task) = voice_task.take() { task.abort(); }
+                            voice_status(voice::VoiceStatus::Connecting);
+                        }
+                    } else if let Some(info) = pairer.server(guild.clone(), token.clone(), endpoint.clone()) {
+                        parent_info = Some(info.clone());
+                        if let Some((_, task)) = stream_broadcast.take() { task.abort(); }
+                        if let Some((_, task)) = stream_watch.take() { task.abort(); }
+                        if let Some(cancel) = cancel_tx.take() { let _ = cancel.send(true); }
+                        if let Some(task) = voice_task.take() { task.abort(); }
+                        let (tx, rx) = tokio::sync::watch::channel(false);
+                        voice_task = Some(tokio::spawn(voice::transport::run(info.clone(), rx, audio_control_rx.clone(), voice_status.clone())));
+                        cancel_tx = Some(tx);
+                        activate_stream_data(&stream_data, &wanted_stream, &requested_broadcast, &info, &mut stream_watch, &mut stream_broadcast, &fwd, &gw_commands, &voice_api);
+                    }
+                    fwd.send(Event::VoiceServer { guild, token, endpoint });
+                }
+                GatewayEvent::StreamCreateRequested { guild, channel } => {
+                    requested_broadcast = Some((guild, channel.clone()));
+                    stream_data.retain(|key, _| !(key.rsplit(':').next() == Some(user_id.as_str()) && key.rsplit(':').nth(1) == Some(channel.as_str())));
+                }
+                GatewayEvent::StreamWatchRequested(key) => {
+                    wanted_stream = Some(key.clone());
+                    if let Some((_, task)) = stream_watch.take() { task.abort(); }
+                    if let (Some(data), Some(parent)) = (stream_data.get(&key), parent_info.as_ref()) {
+                        if let Some(watch) = launch_stream_watch(&key, data, parent, &fwd) { stream_watch = Some(watch); }
+                    }
+                }
+                GatewayEvent::StreamDeleteRequested(key) => {
+                    if stream_broadcast.as_ref().is_some_and(|(current, _)| current == &key) {
+                        if let Some((_, task)) = stream_broadcast.take() { task.abort(); }
+                    }
+                    if wanted_stream.as_deref() == Some(&key) {
+                        wanted_stream = None;
+                        if let Some((_, task)) = stream_watch.take() { task.abort(); }
+                    }
+                    if requested_broadcast.as_ref().is_some_and(|(_, channel)| key.rsplit(':').next() == Some(user_id.as_str()) && key.rsplit(':').nth(1) == Some(channel.as_str())) {
+                        requested_broadcast = None;
+                    }
+                }
+                GatewayEvent::StreamCreate(stream) => {
+                    if let Some(key) = voice::stream::StreamWatchData::key(&stream).map(str::to_owned) {
+                        let data = stream_data.entry(key.clone()).or_default();
+                        data.apply_create(stream.clone());
+                        if wanted_stream.as_deref() == Some(&key) {
+                            if let Some((_, task)) = stream_watch.take() { task.abort(); }
+                            if let Some(parent) = parent_info.as_ref() {
+                                if let Some(watch) = launch_stream_watch(&key, data, parent, &fwd) { stream_watch = Some(watch); }
+                            }
+                        }
+                        if let Some(parent) = parent_info.as_ref() {
+                            replace_stream_broadcast(&key, data, parent, &requested_broadcast, &mut stream_broadcast, &fwd, &gw_commands, &voice_api);
+                        }
+                    }
+                    fwd.send(Event::StreamCreate(stream));
+                }
+                GatewayEvent::StreamUpdate(stream) => fwd.send(Event::StreamUpdate(stream)),
+                GatewayEvent::StreamServerUpdate(stream) => {
+                    if std::env::var_os("RUNECORD_DEBUG").is_some() {
+                        eprintln!("screen-share: STREAM_SERVER_UPDATE received stream_key={}", stream["stream_key"].as_str().unwrap_or("<missing>"));
+                    }
+                    if let Some(key) = voice::stream::StreamWatchData::key(&stream).map(str::to_owned) {
+                        let data = stream_data.entry(key.clone()).or_default();
+                        data.apply_server(stream.clone());
+                        if wanted_stream.as_deref() == Some(&key) {
+                            if let Some((_, task)) = stream_watch.take() { task.abort(); }
+                            if let Some(parent) = parent_info.as_ref() {
+                                if let Some(watch) = launch_stream_watch(&key, data, parent, &fwd) { stream_watch = Some(watch); }
+                            }
+                        }
+                        if let Some(parent) = parent_info.as_ref() {
+                            replace_stream_broadcast(&key, data, parent, &requested_broadcast, &mut stream_broadcast, &fwd, &gw_commands, &voice_api);
+                        }
+                    }
+                    fwd.send(Event::StreamServerUpdate(stream));
+                }
+                GatewayEvent::StreamDelete(stream) => {
+                    if let Some(key) = voice::stream::StreamWatchData::key(&stream) {
+                        stream_data.remove(key);
+                        if wanted_stream.as_deref() == Some(key) {
+                            wanted_stream = None;
+                            if let Some((_, task)) = stream_watch.take() { task.abort(); }
+                        }
+                        if stream_broadcast.as_ref().is_some_and(|(current, _)| current == key) {
+                            if let Some((_, task)) = stream_broadcast.take() { task.abort(); }
+                        }
+                        if requested_broadcast.as_ref().is_some_and(|(_, channel)| key.rsplit(':').next() == Some(user_id.as_str()) && key.rsplit(':').nth(1) == Some(channel.as_str())) {
+                            requested_broadcast = None;
+                        }
+                    }
+                    fwd.send(Event::StreamDelete(stream));
+                }
+                GatewayEvent::StreamWatchCancelled(key) => {
+                    if wanted_stream.as_deref() == Some(&key) {
+                        wanted_stream = None;
+                        if let Some((_, task)) = stream_watch.take() { task.abort(); }
+                    }
+                }
+                GatewayEvent::Connected => fwd.send(Event::Online(true)),
+                GatewayEvent::Ready { private_channels, read_states, guild_channels } => {
+                    fwd.send(Event::Ready { private_channels, read_states, guild_channels })
+                }
+                GatewayEvent::GuildChannelUpsert { guild, channel } => fwd.send(Event::GuildChannelUpsert { guild, channel }),
+                GatewayEvent::GuildChannelDelete { guild, id } => fwd.send(Event::GuildChannelDelete { guild, id }),
+                GatewayEvent::Disconnected(why) => {
+                    if std::env::var_os("RUNECORD_DEBUG").is_some() { eprintln!("gateway disconnected: {why}"); }
+                    fwd.send(Event::Online(false));
+                    pairer.reset();
+                    parent_info = None;
+                    wanted_stream = None;
+                    requested_broadcast = None;
+                    if let Some((_, task)) = stream_watch.take() { task.abort(); }
+                    if let Some((_, task)) = stream_broadcast.take() { task.abort(); }
+                    if let Some(cancel) = cancel_tx.take() { let _ = cancel.send(true); }
+                    if let Some(task) = voice_task.take() { task.abort(); }
                 }
                 GatewayEvent::MessageCreate(m) => fwd.send(Event::Message(*m)),
                 GatewayEvent::MessageUpdate {
@@ -652,7 +890,6 @@ async fn login(
                     flags,
                     attachments,
                 }),
-                GatewayEvent::Session(id) => fwd.send(Event::Session(id)),
                 GatewayEvent::Interaction(update) => fwd.send(Event::Interaction(update)),
                 GatewayEvent::CommandIndexStale { guild } => {
                     fwd.send(Event::CommandIndexStale(guild))
@@ -660,56 +897,28 @@ async fn login(
                 GatewayEvent::GuildFolders(folders) => fwd.send(Event::GuildFolders(folders)),
                 GatewayEvent::Guild(update) => fwd.send(Event::Guild(update)),
                 GatewayEvent::PinsChanged { channel } => fwd.send(Event::PinsChanged(channel)),
-                GatewayEvent::MessageDelete { channel, id } => {
-                    fwd.send(Event::MessageDelete { channel, id })
-                }
+                GatewayEvent::MessageDelete { channel, id } => fwd.send(Event::MessageDelete { channel, id }),
                 GatewayEvent::DmChannelCreate(channel) => fwd.send(Event::DmChannelUpsert(channel)),
                 GatewayEvent::DmChannelDelete { id } => fwd.send(Event::DmChannelDelete { id }),
-                GatewayEvent::Typing {
-                    channel,
-                    user,
-                    name,
-                } => fwd.send(Event::Typing {
-                    channel,
-                    user,
-                    name,
-                }),
-                GatewayEvent::Reaction {
-                    channel,
-                    message,
-                    emoji,
-                    user,
-                    add,
-                } => fwd.send(Event::Reaction {
-                    channel,
-                    message,
-                    emoji,
-                    user,
-                    add,
-                }),
+                GatewayEvent::Typing { channel, user, name } => fwd.send(Event::Typing { channel, user, name }),
+                GatewayEvent::Reaction { channel, message, emoji, user, add } => fwd.send(Event::Reaction { channel, message, emoji, user, add }),
                 GatewayEvent::Members { guild, items } => fwd.send(Event::Members { guild, items }),
                 GatewayEvent::RelationshipAdd(r) => fwd.send(Event::RelationshipAdd(r)),
                 GatewayEvent::RelationshipUpdate(r) => fwd.send(Event::RelationshipUpdate(r)),
                 GatewayEvent::RelationshipRemove(id) => fwd.send(Event::RelationshipRemove(id)),
                 GatewayEvent::ThreadCreate(thread) => fwd.send(Event::ThreadCreate(thread)),
                 GatewayEvent::ThreadUpdate(thread) => fwd.send(Event::ThreadUpdate(thread)),
-                GatewayEvent::ThreadDelete { id, parent } => {
-                    fwd.send(Event::ThreadDelete { id, parent })
-                }
-                GatewayEvent::ThreadListSync {
-                    guild,
-                    channel_ids,
-                    threads,
-                } => fwd.send(Event::ThreadListSync {
-                    guild,
-                    channel_ids,
-                    threads,
-                }),
+                GatewayEvent::ThreadDelete { id, parent } => fwd.send(Event::ThreadDelete { id, parent }),
+                GatewayEvent::ThreadListSync { guild, channel_ids, threads } => fwd.send(Event::ThreadListSync { guild, channel_ids, threads }),
                 GatewayEvent::AuthFailed => fwd.send(Event::LoggedOut),
             }
         }
+        // The session was replaced (Ctrl+R) or ended: nothing of its call may outlive it.
+        if let Some(cancel) = cancel_tx { let _ = cancel.send(true); }
+        if let Some(task) = voice_task { task.abort(); }
+        if let Some((_, task)) = stream_watch { task.abort(); }
+        if let Some((_, task)) = stream_broadcast { task.abort(); }
     });
-
     match api.guilds().await {
         Ok(g) => out.send(Event::Guilds(g)),
         Err(e) => report(&out, e),
@@ -717,13 +926,7 @@ async fn login(
     match api.dm_channels().await {
         Ok(c) => {
             let by_kind = |k: u8| c.iter().filter(|x| x.kind == k).count();
-            eprintln!(
-                "dm channels: {} total, {} one-to-one, {} group, {} without recipients",
-                c.len(),
-                by_kind(1),
-                by_kind(3),
-                c.iter().filter(|x| x.recipients.is_empty()).count()
-            );
+            eprintln!("dm channels: {} total, {} one-to-one, {} group, {} without recipients", c.len(), by_kind(1), by_kind(3), c.iter().filter(|x| x.recipients.is_empty()).count());
             out.send(Event::Dms(c))
         }
         Err(e) => report(&out, e),
@@ -733,12 +936,107 @@ async fn login(
         Err(e) => out.send(Event::FriendsFailed(e.to_string())),
     }
 }
+fn launch_stream_watch(
+    key: &str,
+    data: &voice::stream::StreamWatchData,
+    parent: &voice::VoiceConnectionInfo,
+    out: &Out,
+) -> Option<(String, tokio::task::JoinHandle<Result<(), String>>)> {
+    if !data.ready() || !voice::stream::stream_key_matches_parent(key, parent) { return None; }
+    let owner_id = key.rsplit(':').next()?.parse().ok()?;
+    let create = data.create.clone()?;
+    let server = data.server.clone()?;
+    let stream_key = key.to_owned();
+    let notify_key = stream_key.clone();
+    let out = out.clone();
+    let parent = parent.clone();
+    let task = tokio::spawn(async move {
+        let result = voice::stream::watch(parent, create, server, owner_id).await;
+        out.send(Event::StreamWatchEnded { stream_key: notify_key, error: result.as_ref().err().cloned() });
+        result
+    });
+    Some((stream_key, task))
+}
+
+fn replace_stream_broadcast(
+    key: &str,
+    data: &voice::stream::StreamWatchData,
+    parent: &voice::VoiceConnectionInfo,
+    requested: &Option<(String, String)>,
+    active: &mut Option<(String, tokio::task::JoinHandle<Result<(), String>>)>,
+    out: &Out,
+    gateway: &WeakUnboundedSender<GwCmd>,
+    api: &Api,
+) {
+    if active.as_ref().is_some_and(|(current, task)| current == key && !task.is_finished()) { return; }
+    let Some((guild, channel)) = requested else { return };
+    if !data.ready() || !voice::stream::stream_key_matches_parent(key, parent) || key.rsplit(':').next() != Some(parent.user_id.as_str()) { return; }
+    if parent.guild_id.as_deref() != Some(guild.as_str()) || parent.channel_id != *channel { return; }
+    let (Some(create), Some(server)) = (data.create.clone(), data.server.clone()) else { return };
+    if let Some((_, task)) = active.take() { task.abort(); }
+    let parent = parent.clone();
+    let key = key.to_owned();
+    let out = out.clone();
+    let gateway = gateway.clone();
+    let cleanup_key = key.clone();
+    let api = api.clone();
+    let preview_out = out.clone();
+    if std::env::var_os("RUNECORD_DEBUG").is_some() { eprintln!("screen-share: starting broadcast"); }
+    let task = tokio::spawn(async move {
+        let notify = std::sync::Arc::new(move |stream_key, bytes| {
+            preview_out.send(Event::StreamPreview { stream_key, bytes: Some(bytes) });
+        });
+        let result = voice::broadcast::broadcast(parent, create, server, api, cleanup_key.clone(), notify).await;
+        if let Err(error) = &result {
+            out.send(Event::Error(format!("Screen-share broadcast failed: {error}")));
+            if let Some(gateway) = gateway.upgrade() {
+                let _ = gateway.send(GwCmd::StreamDelete { stream_key: cleanup_key.clone() });
+            }
+        }
+        result
+    });
+    *active = Some((key, task));
+}
+fn activate_stream_data(
+    streams: &std::collections::HashMap<String, voice::stream::StreamWatchData>,
+    wanted: &Option<String>,
+    requested: &Option<(String, String)>,
+    parent: &voice::VoiceConnectionInfo,
+    watch: &mut Option<(String, tokio::task::JoinHandle<Result<(), String>>)>,
+    broadcast: &mut Option<(String, tokio::task::JoinHandle<Result<(), String>>)>,
+    out: &Out,
+    gateway: &WeakUnboundedSender<GwCmd>,
+    api: &Api,
+) {
+    if let Some(key) = wanted {
+        if let Some(data) = streams.get(key) {
+            if let Some((_, task)) = watch.take() { task.abort(); }
+            if let Some(active) = launch_stream_watch(key, data, parent, out) { *watch = Some(active); }
+        }
+    }
+    for (key, data) in streams {
+        replace_stream_broadcast(key, data, parent, requested, broadcast, out, gateway, api);
+    }
+}
+
+
+/// Bounds memory for files sent with `Cmd::Call`; Discord enforces its own lower limits.
+const CALL_LIMITS: UploadLimits = UploadLimits {
+    per_file_bytes: 100 << 20,
+    total_bytes: 200 << 20,
+};
 
 async fn handle(api: Api, cmd: Cmd, out: Out) {
     match cmd {
         Cmd::Login(_)
         | Cmd::Reload
+        | Cmd::Gateway(_)
         | Cmd::Members { .. }
+        | Cmd::VoiceStateUpdate { .. }
+        | Cmd::WatchStream { .. }
+        | Cmd::StopWatching { .. }
+        | Cmd::StartBroadcast { .. }
+        | Cmd::StopBroadcast { .. }
         | Cmd::PasswordLogin { .. }
         | Cmd::Mfa { .. }
         | Cmd::SendSms { .. } => {}
@@ -1030,6 +1328,15 @@ async fn handle(api: Api, cmd: Cmd, out: Out) {
                 out.send(Event::Error(format!("Reaction failed: {e}")))
             }
         }
+        Cmd::Call { id, request } => {
+            let Request { method, path, body, reason, files } = request;
+            let result = match read_upload_files(files, CALL_LIMITS.per_file_bytes, CALL_LIMITS.total_bytes).await {
+                Ok(parts) => api.call(method, &path, body.as_ref(), reason.as_deref(), parts, CALL_LIMITS).await,
+                Err(e) => Err(e),
+            };
+            let result = result.map_err(|e| e.to_string());
+            out.send(Event::Called { id, result });
+        }
         Cmd::FetchImage { url } => {
             let bytes = if is_cdn(&url) {
                 fetch_bytes(&url).await
@@ -1053,6 +1360,23 @@ async fn handle(api: Api, cmd: Cmd, out: Out) {
                 None
             };
             out.send(Event::GifPreview { url, bytes })
+        }
+        Cmd::FetchStreamPreview { stream_key } => {
+            let bytes = match api.stream_preview(&stream_key).await {
+                Ok(Some(url)) if is_cdn(&url) => fetch_bytes(&url).await,
+                Ok(None) => None,
+                Ok(Some(url)) => {
+                    eprintln!("stream preview on an unexpected host: {}", url.split('?').next().unwrap_or(""));
+                    None
+                }
+                Err(error) => {
+                    if std::env::var_os("RUNECORD_DEBUG").is_some() {
+                        eprintln!("stream preview fetch failed: {error}");
+                    }
+                    None
+                }
+            };
+            out.send(Event::StreamPreview { stream_key, bytes });
         }
         Cmd::Send {
             channel,

@@ -38,6 +38,18 @@ const HELP: &[(&str, &[(&str, &str)])] = &[
         ],
     ),
     (
+        "Voice and screen share",
+        &[
+            ("Ctrl+Shift+M", "Toggle mute"),
+            ("Ctrl+Shift+D", "Toggle deafen"),
+            ("Ctrl+'", "Join / leave the open DM call"),
+            ("Ctrl+Shift+E", "Disconnect from voice"),
+            ("Ctrl+Shift+G", "Start / stop screen sharing"),
+            ("Ctrl+Shift+W", "Watch / stop watching a live stream"),
+            ("Ctrl+Shift+O", "Toggle AMOLED theme"),
+        ],
+    ),
+    (
         "Message box",
         &[
             ("Enter / Shift+Enter", "Send / new line"),
@@ -135,6 +147,21 @@ impl State {
                 }
             });
             self.notice = res.err();
+            return true;
+        }
+        if self.menu.is_some() {
+            self.menu_key(ev, tx);
+            return true;
+        }
+        if self.switcher.is_none() && (self.dialog.is_some() || !self.pages.is_empty()) {
+            if ev.key != Key::Escape {
+                return false;
+            }
+            if self.dialog.is_some() {
+                self.close_dialog();
+            } else {
+                self.close_page();
+            }
             return true;
         }
         if self.screen == Screen::Settings {
@@ -255,6 +282,13 @@ impl State {
     /// Ctrl chords.
     fn command_key(&mut self, c: char, ev: &KeyEvent, tx: &mut Tx) -> bool {
         match (c, ev.mods.shift, ev.mods.alt) {
+            ('m', true, false) => self.toggle_voice_mute(),
+            ('d', true, false) => self.toggle_voice_deafen(),
+            ('e', true, false) => self.disconnect_voice(),
+            ('g', true, false) => self.toggle_screen_share(),
+            ('w', true, false) => self.toggle_stream_watch(),
+            ('o', true, false) => self.toggle_amoled_theme(),
+            ('\'', false, false) => self.join_open_dm_call(),
             ('k', _, false) | ('t', false, false) => self.open_switcher(tx),
             ('t', true, false) => self.new_group_dm(tx),
             ('/' | '?', _, false) => {
@@ -464,7 +498,7 @@ impl State {
         true
     }
 
-    fn toggle_pin(&mut self, id: &str) {
+    pub(super) fn toggle_pin(&mut self, id: &str) {
         let Some((channel, pinned)) = self
             .current_messages()
             .iter()
@@ -742,26 +776,34 @@ impl State {
         let Some(guild) = self.guild.clone().filter(|g| g != FRIENDS) else {
             return false;
         };
-        let ids: Vec<String> = if guild == DMS {
-            self.dms.iter().map(|c| c.id.clone()).collect()
-        } else {
-            self.channels
-                .get(&guild)
-                .into_iter()
-                .flatten()
-                .flat_map(|c| {
-                    std::iter::once(&c.id)
-                        .chain(self.threads.get(&c.id).into_iter().flatten().map(|t| &t.id))
-                })
-                .cloned()
-                .collect()
-        };
+        let ids = self.guild_channel_ids(&guild);
         self.manual_unread = None;
+        self.mark_read(ids);
+        true
+    }
+
+    /// Every channel and loaded thread of a server, or every DM.
+    pub(super) fn guild_channel_ids(&self, guild: &str) -> Vec<String> {
+        if guild == DMS {
+            return self.dms.iter().map(|c| c.id.clone()).collect();
+        }
+        self.channels
+            .get(guild)
+            .into_iter()
+            .flatten()
+            .flat_map(|c| {
+                std::iter::once(&c.id)
+                    .chain(self.threads.get(&c.id).into_iter().flatten().map(|t| &t.id))
+            })
+            .cloned()
+            .collect()
+    }
+
+    pub(super) fn mark_read(&mut self, ids: impl IntoIterator<Item = String>) {
         let reads = self.unread_reads(ids);
         if !reads.is_empty() {
             self.cmd(Cmd::AckBulk(reads));
         }
-        true
     }
 
     /// Shift+PageUp: the first message that was unread when the channel was opened.
@@ -848,6 +890,111 @@ impl State {
             tx.focus_when_shown("forum-post-title", false);
         }
     }
+    pub(super) fn voice_state(&self, guild: Option<String>, channel: Option<String>, mute: bool, deaf: bool) -> bool {
+        self.worker.as_ref().is_some_and(|worker| worker.cmds.send(Cmd::VoiceStateUpdate {
+            guild,
+            channel,
+            self_mute: mute,
+            self_deaf: deaf,
+        }).is_ok())
+    }
+
+    pub(super) fn toggle_voice_mute(&mut self) {
+        if self.voice_channel.is_none() { return; }
+        let mute = !self.voice_muted;
+        if self.voice_state(self.voice_guild.clone(), self.voice_channel.clone(), mute, self.voice_deafened) {
+            self.voice_muted = mute;
+        }
+    }
+
+    pub(super) fn toggle_voice_deafen(&mut self) {
+        if self.voice_channel.is_none() { return; }
+        let deaf = !self.voice_deafened;
+        if self.voice_state(self.voice_guild.clone(), self.voice_channel.clone(), self.voice_muted, deaf) {
+            self.voice_deafened = deaf;
+        }
+    }
+
+    pub(super) fn disconnect_voice(&mut self) {
+        if self.voice_channel.is_some() {
+            self.voice_state(self.voice_guild.clone(), None, self.voice_muted, self.voice_deafened);
+        }
+    }
+
+    pub(super) fn join_voice_channel(&mut self, guild: Option<String>, channel: String) {
+        if self.voice_channel.as_deref() == Some(channel.as_str()) {
+            self.disconnect_voice();
+        } else {
+            self.voice_state(guild, Some(channel), self.voice_muted, self.voice_deafened);
+        }
+    }
+
+    pub(super) fn join_open_dm_call(&mut self) {
+        if self.guild.as_deref() != Some(DMS) {
+            return;
+        }
+        let Some(channel) = self.channel.clone() else { return; };
+        let available = self.voice_channel.as_deref() == Some(channel.as_str())
+            || self.voice_sessions.values().any(|(voice, ..)| voice.as_deref() == Some(channel.as_str()));
+        if available {
+            self.join_voice_channel(None, channel);
+        }
+    }
+
+    pub(super) fn toggle_screen_share(&self) {
+        let (Some(guild), Some(channel), Some(worker)) =
+            (self.voice_guild.clone(), self.voice_channel.clone(), self.worker.as_ref())
+        else { return; };
+        let command = if self.self_stream {
+            let user = self.me.as_ref().map_or("", |me| me.id.as_str());
+            Cmd::StopBroadcast { stream_key: format!("guild:{guild}:{channel}:{user}") }
+        } else {
+            Cmd::StartBroadcast { guild, channel }
+        };
+        let _ = worker.cmds.send(command);
+    }
+
+    pub(super) fn toggle_watch_key(&mut self, key: &str) {
+        let Some(worker) = self.worker.as_ref() else { return; };
+        if self.watching_stream.as_deref() == Some(key) {
+            self.watching_stream = None;
+            let _ = worker.cmds.send(Cmd::StopWatching { stream_key: key.to_owned() });
+        } else {
+            self.watching_stream = Some(key.to_owned());
+            let _ = worker.cmds.send(Cmd::WatchStream { stream_key: key.to_owned() });
+        }
+    }
+
+    pub(super) fn toggle_stream_watch(&mut self) {
+        let (Some(channel), Some(guild)) = (self.voice_channel.as_deref(), self.voice_guild.as_deref()) else {
+            return;
+        };
+        let Some(user) = self.voice_sessions.iter().find_map(|(user, (voice_channel, ..))| {
+            (voice_channel.as_deref() == Some(channel) && self.live.contains(user)
+                && !self.me.as_ref().is_some_and(|me| me.id == *user)).then_some(user.as_str())
+        }) else { return; };
+        let key = format!("guild:{guild}:{channel}:{user}");
+        self.toggle_watch_key(&key);
+    }
+
+    pub(super) fn set_theme(&mut self, mode: crate::config::Mode) {
+        let current = crate::config::get().theme;
+        if mode == crate::config::Mode::Amoled && current != mode {
+            self.theme_before_amoled = Some(current);
+        }
+        tweak(self, |c| c.theme = mode);
+    }
+    pub(super) fn toggle_amoled_theme(&mut self) {
+        let mode = crate::config::get().theme;
+        let restore = self.theme_before_amoled.unwrap_or(crate::config::Mode::Dark);
+        if mode != crate::config::Mode::Amoled {
+            self.theme_before_amoled = Some(mode);
+        }
+        tweak(self, |c| c.theme = if mode == crate::config::Mode::Amoled {
+            restore
+        } else { crate::config::Mode::Amoled });
+    }
+
 
     fn channel_link(&self) -> Option<String> {
         let (guild, channel) = (self.guild.as_deref()?, self.channel.as_deref()?);
@@ -894,7 +1041,8 @@ impl State {
             return;
         }
         self.cmd(Cmd::Reload);
-        self.online = false;
+        // Also ends any call here: the old gateway session goes away with the reload.
+        self.apply(Event::Online(false), tx);
         self.notice = None;
         self.messages.clear();
         self.history_loaded.clear();
@@ -925,7 +1073,7 @@ impl State {
 }
 
 pub(super) fn help_view(dark: bool, viewport_height: f32) -> El {
-    let p = pal(dark);
+    let p = pal(crate::config::get().theme, dark);
     let mut list = col()
         .w_full()
         .gap(sc(4.0))
@@ -1370,5 +1518,36 @@ mod tests {
             &mut tx,
         );
         assert_eq!(s.channel, None);
+    }
+
+    #[test]
+    fn voice_shortcuts_act_on_the_current_call() {
+        let (mut s, mut rx) = state();
+        let mut tx = Tx::default();
+        let chord = |c| key(Key::Command(c), "cs");
+        s.on_key(&chord('m'), &mut tx);
+        assert!(sent(&mut rx).is_empty(), "nothing to mute outside a call");
+
+        s.voice_guild = Some("100".into());
+        s.voice_channel = Some("12".into());
+        for user in ["1", "9"] {
+            s.voice_sessions.insert(user.into(), (Some("12".into()), "s".into(), false, false));
+        }
+        s.live.insert("9".into());
+        for c in ['m', 'd', 'g', 'w', 'w', 'e'] {
+            s.on_key(&chord(c), &mut tx);
+        }
+        let cmds = sent(&mut rx);
+        assert!(matches!(
+            &cmds[..],
+            [
+                Cmd::VoiceStateUpdate { self_mute: true, self_deaf: false, .. },
+                Cmd::VoiceStateUpdate { self_mute: true, self_deaf: true, .. },
+                Cmd::StartBroadcast { .. },
+                Cmd::WatchStream { stream_key },
+                Cmd::StopWatching { .. },
+                Cmd::VoiceStateUpdate { channel: None, .. },
+            ] if stream_key == "guild:100:12:9"
+        ));
     }
 }

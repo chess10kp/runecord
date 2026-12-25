@@ -316,7 +316,7 @@ impl Channel {
         self.kind == 4
     }
 
-    /// Voice and stage channels: listed, but runecord has no voice.
+    /// Voice and stage channels.
     pub fn is_voice(&self) -> bool {
         matches!(self.kind, 2 | 13)
     }

@@ -1,9 +1,23 @@
 //! UI state, event reduction and the Rune view.
 
-mod message_toolbar;
+mod account;
+mod admin;
+mod components;
+mod composing;
+mod content;
+mod dialog;
 mod guild;
+mod media;
+mod menu;
+mod message_toolbar;
+mod notify;
+mod people;
+mod reading;
+mod rest;
+mod servers;
 mod shortcuts;
 mod slash;
+mod threads;
 
 use crate::auth;
 use crate::config::{Config, Mode, NotificationMode};
@@ -17,7 +31,8 @@ use crate::model::{
     snowflake_cmp,
 };
 use crate::slash::{IndexSource, parse_index};
-use crate::worker::{self, Cmd, Event, FileRequest, FileSource, Handle, UploadFile};
+use crate::worker::{self, Cmd, Event, FileRequest, FileSource, Handle, UploadFile, VoiceStatus};
+pub use rest::Request;
 use rune::TextStyle;
 use rune::{
     AnimationControl, AppSpec, ClipboardContent, Color, Cx, El, FileDialogOptions, Image,
@@ -259,6 +274,24 @@ pub struct State {
     /// Channels whose full history is loaded.
     pub exhausted: HashSet<String>,
     pub loading_older: bool,
+    /// Active voice channel selected through the sidebar.
+    pub voice_channel: Option<String>,
+    pub voice_guild: Option<String>,
+    pub voice_muted: bool,
+    pub voice_deafened: bool,
+    /// Media connection of `voice_channel`; `None` until the voice server is reached.
+    pub voice_status: Option<VoiceStatus>,
+    /// Theme to restore when leaving AMOLED.
+    pub(super) theme_before_amoled: Option<crate::config::Mode>,
+    pub self_stream: bool,
+    /// Users sharing their screen, according to their voice states.
+    pub live: HashSet<String>,
+    pub watching_stream: Option<String>,
+    /// Stream thumbnails and when each was last fetched, keyed by the sharer's user ID.
+    pub stream_previews: HashMap<String, Image>,
+    stream_preview_requested_at: HashMap<String, f64>,
+    /// Last observed voice sessions, keyed by user ID.
+    pub voice_sessions: HashMap<String, (Option<String>, String, bool, bool)>,
     pub online: bool,
     pub notice: Option<String>,
     pub persist_token: bool,
@@ -316,6 +349,25 @@ pub struct State {
     /// The search panel is limited to the open channel (Ctrl+F).
     search_in_channel: bool,
     shortcuts_open: bool,
+    content: content::Content,
+    components: components::Components,
+    reading: reading::Reading,
+    composing: composing::Composing,
+    media: media::Media,
+    notify: notify::Notify,
+    people: people::People,
+    servers: servers::Servers,
+    thread_tools: threads::Threads,
+    admin: admin::Admin,
+    account: account::Account,
+    calls: rest::Calls,
+    /// A short confirmation and when it goes away.
+    pub toast: Option<(String, f64)>,
+    pub menu: Option<menu::Menu>,
+    pub dialog: Option<dialog::Dialog>,
+    pub pages: Vec<dialog::Page>,
+    scratch: TextEdit,
+    scratch_secret: SecretInput,
 }
 
 impl State {
@@ -1848,13 +1900,13 @@ impl State {
                 continue;
             }
             let channels = self.channels.get(&g.id).into_iter().flatten();
-            for c in channels.filter(|c| c.is_textual()) {
+            for c in channels.filter(|c| c.is_textual() || c.is_voice()) {
                 let target = |id: &str| Target::Channel {
                     guild: g.id.clone(),
                     id: id.to_owned(),
                 };
                 if Some(c.id.as_str()) != current {
-                    offer(c.title_ref(), &g.name, "#", visited(&c.id), &|| target(&c.id));
+                    offer(c.title_ref(), &g.name, if c.is_voice() { "♪" } else { "#" }, visited(&c.id), &|| target(&c.id));
                 }
                 if c.is_forum()
                     && let Some(threads) = self.threads.get(&c.id)
@@ -1953,10 +2005,21 @@ impl State {
             }
             Target::Guild(id) => self.visit_guild(&id, tx),
             Target::Channel { guild, id } => {
-                if self.guild.as_deref() != Some(guild.as_str()) {
-                    self.open_guild(&guild);
+                let voice = self.channels.get(&guild)
+                    .and_then(|channels| channels.iter().find(|c| c.id == id))
+                    .is_some_and(Channel::is_voice);
+                if voice {
+                    self.visit_guild(&guild, tx);
+                    // Picking the call you are already in must not hang up, as a sidebar click would.
+                    if self.voice_channel.as_deref() != Some(id.as_str()) {
+                        self.join_voice_channel(Some(guild), id);
+                    }
+                } else {
+                    if self.guild.as_deref() != Some(guild.as_str()) {
+                        self.open_guild(&guild);
+                    }
+                    self.open_channel(&id, tx);
                 }
-                self.open_channel(&id, tx);
             }
         }
         tx.focus("composer", false);
@@ -2944,7 +3007,79 @@ impl State {
                     None => list.push((user, name, until)),
                 }
             }
-            Event::Online(on) => self.online = on,
+            Event::VoiceState {
+                guild,
+                channel,
+                user,
+                session,
+                self_mute,
+                self_deaf,
+                self_stream,
+                local,
+            } => {
+                // A join on another client takes the call over. A leave counts only for the
+                // server we are connected in: switching servers reports the old one late.
+                if self.me.as_ref().is_some_and(|me| me.id == user)
+                    && (channel.is_some() || (local && self.voice_guild == guild))
+                {
+                    let connected = channel.clone().filter(|_| local);
+                    if self.voice_channel != connected {
+                        self.voice_status = None;
+                    }
+                    self.voice_channel = connected;
+                    self.self_stream = local && self_stream;
+                    if local {
+                        self.voice_guild = guild;
+                        self.voice_muted = self_mute;
+                        self.voice_deafened = self_deaf;
+                    }
+                }
+                if self_stream && channel.is_some() {
+                    self.live.insert(user.clone());
+                } else {
+                    self.live.remove(&user);
+                }
+                if let Some(channel) = channel {
+                    self.voice_sessions
+                        .insert(user, (Some(channel), session, self_mute, self_deaf));
+                } else {
+                    self.voice_sessions.remove(&user);
+                }
+            }
+            // Streamers come from voice states; these carry nothing the UI shows.
+            Event::StreamCreate(_) | Event::StreamUpdate(_) | Event::StreamServerUpdate(_) => {}
+            Event::StreamDelete(stream) => {
+                if self.watching_stream.as_deref() == stream["stream_key"].as_str() {
+                    self.watching_stream = None;
+                }
+            }
+            Event::StreamWatchEnded { stream_key, error } => {
+                if self.watching_stream.as_deref() == Some(stream_key.as_str()) {
+                    self.watching_stream = None;
+                }
+                if let Some(error) = error {
+                    self.notice = Some(format!("Screen-share watch failed: {error}"));
+                }
+            }
+            Event::VoiceServer { .. } => {}
+            Event::VoiceStatus(status) => self.voice_status = Some(status),
+            Event::Called { id, result } => self.answer_call(id, result, tx),
+            Event::Dispatch { kind, data } => {
+                self.apply_dispatch(&kind, &data, tx);
+            }
+            Event::Online(on) => {
+                self.online = on;
+                if !on {
+                    self.voice_sessions.clear();
+                    self.live.clear();
+                    self.voice_channel = None;
+                    self.voice_guild = None;
+                    self.voice_muted = false;
+                    self.voice_deafened = false;
+                    self.voice_status = None;
+                    self.watching_stream = None;
+                }
+            }
             Event::Image { url, bytes } => {
                 if let (Some(bytes), Some(cache)) = (bytes, &self.cache) {
                     let size = match url.strip_prefix("https://cdn.discordapp.com/") {
@@ -2986,6 +3121,14 @@ impl State {
                     }
                 }
             }
+            Event::StreamPreview { stream_key, bytes } => {
+                let Some(sharer) = stream_key.rsplit(':').next() else { return };
+                if let (Some(bytes), Some(cache)) = (bytes, &self.cache) {
+                    self.stream_previews.insert(sharer.to_owned(), cache.load_scaled(bytes, 400.0, 2.0));
+                } else {
+                    self.stream_previews.remove(sharer);
+                }
+            }
             Event::Error(e) => self.notice = Some(e),
             Event::ConfigChanged => match crate::config::reload() {
                 Ok(()) => {
@@ -2997,10 +3140,38 @@ impl State {
         }
     }
 
+    /// Thumbnails of the live shares in our voice channel, refetched every minute while live.
+    /// Our own comes from the capture itself.
+    fn refresh_stream_previews(&mut self, now: f64, tx: &mut Tx) {
+        let (live, sessions, channel) = (&self.live, &self.voice_sessions, self.voice_channel.as_deref());
+        let shown = |user: &String| {
+            live.contains(user)
+                && sessions.get(user).is_some_and(|(at, ..)| channel.is_some() && at.as_deref() == channel)
+        };
+        self.stream_previews.retain(|user, _| shown(user));
+        self.stream_preview_requested_at.retain(|user, _| shown(user));
+        let (Some(guild), Some(channel)) = (self.voice_guild.as_deref(), channel) else { return };
+        let me = self.me.as_ref().map(|me| me.id.as_str());
+        let due: Vec<(String, String)> = live
+            .iter()
+            .filter(|user| Some(user.as_str()) != me && shown(user))
+            .filter(|user| self.stream_preview_requested_at.get(*user).is_none_or(|last| now - last >= 60.0))
+            .map(|user| (user.clone(), format!("guild:{guild}:{channel}:{user}")))
+            .collect();
+        for (user, stream_key) in due {
+            self.stream_preview_requested_at.insert(user, now);
+            self.cmd(Cmd::FetchStreamPreview { stream_key });
+        }
+        if !self.stream_preview_requested_at.is_empty() {
+            tx.wake_after(std::time::Duration::from_secs(60));
+        }
+    }
+
     /// Per-frame work: events, typing expiry, and announcing our own typing.
     pub fn tick(&mut self, now: f64, tx: &mut Tx) -> bool {
         self.now = now;
         let mut changed = self.drain(tx);
+        self.refresh_stream_previews(now, tx);
         for list in self.typing.values_mut() {
             let before = list.len();
             list.retain(|t| t.2 > now);
@@ -3014,6 +3185,14 @@ impl State {
             self.notification = None;
             changed = true;
         }
+        if let Some((_, until)) = &self.toast {
+            if *until <= now {
+                self.toast = None;
+                changed = true;
+            } else {
+                tx.wake_after(std::time::Duration::from_secs_f64(until - now));
+            }
+        }
         let playing = self.players.values().filter(|p| p.is_playing()).count();
         changed |= playing != self.playing;
         self.playing = playing;
@@ -3026,6 +3205,7 @@ impl State {
             ));
         }
         changed |= self.expire_commands(tx);
+        changed |= self.feature_tick(tx);
         self.sync_commands(tx);
         // Tell Discord we're typing (at most every 8 s) while the draft is growing.
         let len = self.draft.text.len();
@@ -3068,9 +3248,16 @@ impl State {
                 events.push(ev);
             }
         }
-        let any = !events.is_empty();
+        let mut any = false;
         for ev in events {
-            self.apply(ev, tx);
+            match ev {
+                // Presence and the like arrive constantly; only what shows redraws the window.
+                Event::Dispatch { kind, data } => any |= self.apply_dispatch(&kind, &data, tx),
+                ev => {
+                    self.apply(ev, tx);
+                    any = true;
+                }
+            }
         }
         if any {
             self.request_images();
@@ -3370,7 +3557,7 @@ fn match_rank(query: &str, label: &str, hint: &str) -> Option<u8> {
 }
 
 /// Discord's own palette (dark and light).
-struct Pal {
+pub struct Pal {
     rail: Color,
     side: Color,
     chat: Color,
@@ -3395,10 +3582,14 @@ fn c(h: &str) -> Color {
     rune::hex(h).unwrap_or(Color::TRANSPARENT)
 }
 
-fn pal(dark: bool) -> Pal {
+fn pal(mode: Mode, dark: bool) -> Pal {
     let cfg = crate::config::get();
     let shared = |mut p: Pal| {
-        let o = if dark { &cfg.dark } else { &cfg.light };
+        let o = if matches!(mode, Mode::Dark | Mode::Amoled) || (mode == Mode::Auto && dark) {
+            &cfg.dark
+        } else {
+            &cfg.light
+        };
         let set = |slot: &mut Color, v: &Option<String>| {
             if let Some(col) = v.as_deref().and_then(rune::hex) {
                 *slot = col;
@@ -3431,7 +3622,28 @@ fn pal(dark: bool) -> Pal {
         c("#ed4245"),
         c("#eb459e"),
     ];
-    if dark {
+    if mode == Mode::Amoled {
+        shared(Pal {
+            rail: c("#000000"),
+            side: c("#000000"),
+            chat: c("#000000"),
+            panel: c("#08090b"),
+            input: c("#0b0c0e"),
+            composer: c("#111214"),
+            hover: c("#17181b"),
+            selected: c("#202126"),
+            text: c("#f2f3f5"),
+            body: c("#dbdee1"),
+            muted: c("#949ba4"),
+            edge: c("#1b1c1f"),
+            blurple: c("#5865f2"),
+            blurple_hover: c("#4752c4"),
+            green: c("#23a55a"),
+            danger: c("#fa777c"),
+            link: c("#00a8fc"),
+            avatars,
+        })
+    } else if dark {
         shared(Pal {
             rail: c("#1e1f22"),
             side: c("#2b2d31"),
@@ -3591,7 +3803,7 @@ fn link_button(key: &str, label: &str, p: &Pal, on: impl Fn(&mut State) + 'stati
 }
 
 fn login_view(s: &State, dark: bool) -> El {
-    let p = pal(dark);
+    let p = pal(crate::config::get().theme, dark);
     let submit = |s: &mut State| s.submit_login();
     let can = s.can_submit_login();
     let busy = s.logging_in;
@@ -4047,6 +4259,8 @@ fn folder_view(
 }
 
 fn rail_view(s: &State, p: &Pal, width: f32) -> El {
+    // Where the chat and rail colours match (AMOLED), tiles need their own shade to show.
+    let tile_fill = if p.chat == p.rail { p.composer } else { p.chat };
     let btn = |id: &str,
                label: &str,
                icon: Option<&Image>,
@@ -4061,8 +4275,16 @@ fn rail_view(s: &State, p: &Pal, width: f32) -> El {
             .size(sc(48.0), sc(48.0))
             .radius(sc(if selected { 16.0 } else { 24.0 }))
             .on_press(move |s: &mut State, tx: &mut Tx| s.visit_guild(&picked, tx));
+        let tile = if id == DMS || id == FRIENDS {
+            tile
+        } else {
+            let id = id.to_owned();
+            tile.on_secondary_press(move |s: &mut State, at, _: &mut Tx| {
+                s.open_menu(at, s.guild_menu(&id))
+            })
+        };
         let tile = match icon {
-            Some(img) => tile.fill(p.chat).pixels_fit(img.pixels(), SurfaceFit::Fill),
+            Some(img) => tile.fill(tile_fill).pixels_fit(img.pixels(), SurfaceFit::Fill),
             None => {
                 let initial = match id {
                     DMS => "DM".to_owned(),
@@ -4070,7 +4292,7 @@ fn rail_view(s: &State, p: &Pal, width: f32) -> El {
                     _ => initials(label),
                 };
                 tile.center()
-                    .fill(if selected { p.blurple } else { p.chat })
+                    .fill(if selected { p.blurple } else { tile_fill })
                     .hover(p.blurple)
                     .child(
                         text(initial)
@@ -4134,6 +4356,33 @@ fn rail_view(s: &State, p: &Pal, width: f32) -> El {
     }
     rail
 }
+
+fn voice_display_name(s: &State, id: &str) -> String {
+    if let Some(user) = s.me.as_ref().filter(|user| user.id == id) {
+        return user.display().to_owned();
+    }
+    if let Some(user) = s
+        .members
+        .values()
+        .flatten()
+        .find_map(|item| match item {
+            crate::model::MemberItem::Member { user, .. } if user.id == id => Some(user),
+            _ => None,
+        })
+    {
+        return user.display().to_owned();
+    }
+    if let Some(user) = s
+        .dms
+        .iter()
+        .flat_map(|channel| channel.recipients.iter())
+        .find(|user| user.id == id)
+    {
+        return user.display().to_owned();
+    }
+    id.to_owned()
+}
+
 
 fn sidebar_view(s: &State, p: &Pal, width: f32) -> El {
     let friends_page = s.guild.as_deref() == Some(FRIENDS);
@@ -4415,28 +4664,119 @@ fn sidebar_view(s: &State, p: &Pal, width: f32) -> El {
             continue;
         }
         if ch.is_voice() {
+            let id = ch.id.clone();
+            let guild = s.guild.clone();
+            let active = s.voice_channel.as_deref() == Some(id.as_str());
+            let command_id = id.clone();
             list = list.child(
                 row()
-                    .key(format!("voice-{}", ch.id))
-                    .label(format!("{} (voice, unsupported)", ch.title()))
+                    .key(format!("voice-{id}"))
+                    .role("button")
+                    .label(format!("{} ({})", ch.title(), if active { "leave" } else { "join" }))
                     .w_full()
                     .h(sc(34.0))
                     .px(sc(8.0))
                     .gap(sc(8.0))
                     .center_y()
                     .child(
-                        text("♪")
+                        text(if active { "◉" } else { "♪" })
                             .font(style(18.0, 500.0))
-                            .color(p.muted.alpha(0.6))
+                            .color(if active { p.green } else { p.muted })
                             .w(sc(22.0)),
                     )
                     .child(
                         text(ch.title())
                             .font(style(16.0, 500.0))
-                            .color(p.muted.alpha(0.6))
+                            .color(if active { p.text } else { p.muted })
                             .grow(1.0),
-                    ),
+                    )
+                    .on_press(move |s: &mut State| {
+                        s.join_voice_channel(guild.clone(), command_id.clone());
+                    }),
             );
+            for (user, (channel, _, muted, deafened)) in &s.voice_sessions {
+                if channel.as_deref() == Some(id.as_str()) {
+                    let name = voice_display_name(s, user);
+                    let flags = match (*muted, *deafened) {
+                        (_, true) => " · deafened",
+                        (true, false) => " · muted",
+                        _ => "",
+                    };
+                    list = list.child(
+                        row()
+                            .key(format!("voice-participant-{id}-{user}"))
+                            .label(format!("Voice participant {name}{flags}"))
+                            .w_full()
+                            .h(sc(26.0))
+                            .px(sc(34.0))
+                            .center_y()
+                            .child(
+                                text(format!("{name}{flags}"))
+                                    .font(style(12.0, 400.0))
+                                    .color(p.muted),
+                            ),
+                    );
+                    if let Some(image) = s.stream_previews.get(user) {
+                        list = list.child(
+                            el().key(format!("stream-preview-{user}"))
+                                .w(sc(160.0)).h(sc(90.0)).ml(sc(34.0))
+                                .pixels_fit(image.pixels(), SurfaceFit::Fit),
+                        );
+                    }
+                }
+            }
+            if active {
+                if s.worker.is_some() && s.voice_guild.is_some() {
+                    let start = !s.self_stream;
+                    list = list.child(
+                        row()
+                            .key(format!("stream-local-{id}"))
+                            .gap(sc(6.0))
+                            .child(
+                                el()
+                                    .role("button")
+                                    .label(if start { "Go Live" } else { "Stop sharing" })
+                                    .px(sc(8.0))
+                                    .h(sc(28.0))
+                                    .center_y()
+                                    .radius(sc(4.0))
+                                    .hover(p.hover)
+                                    .child(text(if start { "Go Live" } else { "Stop sharing" }).font(style(12.0, 600.0)).color(p.link))
+                                    .on_press(|s: &mut State| s.toggle_screen_share()),
+                            ),
+                    );
+                }
+            }
+            // Discord sends stream details only once asked, so offer what voice states announce.
+            if active && s.worker.is_some() {
+                for (user, (channel, ..)) in &s.voice_sessions {
+                    if channel.as_deref() != Some(id.as_str())
+                        || !s.live.contains(user)
+                        || s.me.as_ref().is_some_and(|me| me.id == *user)
+                    {
+                        continue;
+                    }
+                    let guild = s.voice_guild.as_deref().unwrap_or_default();
+                    let key = format!("guild:{guild}:{id}:{user}");
+                    let watching = s.watching_stream.as_deref() == Some(key.as_str());
+                    let name = voice_display_name(s, user);
+                    let label = if watching { format!("Stop watching {name}") } else { format!("Watch {name}") };
+                    let shown = format!("{} {label}", if watching { "■" } else { "▶" });
+                    list = list.child(
+                        el()
+                            .key(format!("stream-watch-{user}"))
+                            .role("button")
+                            .label(label)
+                            .px(sc(8.0))
+                            .h(sc(28.0))
+                            .center_y()
+                            .radius(sc(4.0))
+                            .hover(p.hover)
+                            .child(text(shown).font(style(12.0, 500.0)).color(p.link))
+                            .on_press(move |s: &mut State| s.toggle_watch_key(&key)),
+                    );
+                }
+            }
             continue;
         }
         let lead = ch.is_dm().then(|| {
@@ -4470,7 +4810,11 @@ fn sidebar_view(s: &State, p: &Pal, width: f32) -> El {
             p,
             lead,
             move |s: &mut State, tx: &mut Tx| s.open_channel(&id, tx),
-        ));
+        )
+        .on_secondary_press({
+            let id = ch.id.clone();
+            move |s: &mut State, at, _: &mut Tx| s.open_menu(at, s.channel_menu(&id))
+        }));
     }
     let (me, me_id) =
         s.me.as_ref()
@@ -4519,7 +4863,52 @@ fn sidebar_view(s: &State, p: &Pal, width: f32) -> El {
                 .child(text("Settings").font(style(13.0, 500.0)).color(p.muted))
                 .on_press(|s: &mut State| s.screen = Screen::Settings),
         );
-    let panel = col().w_full().fill(p.panel).child(user_row).child(
+    let voice_controls = if s.voice_channel.is_some() && s.worker.is_some()
+    {
+        Some(
+            row()
+                .w_full()
+                .px(sc(8.0))
+                .gap(sc(6.0))
+                .child(
+                    el()
+                        .key("voice-mute")
+                        .role("button")
+                        .label(if s.voice_muted { "Unmute microphone" } else { "Mute microphone" })
+                        .grow(1.0)
+                        .h(sc(28.0))
+                        .center()
+                        .radius(sc(4.0))
+                        .hover(p.hover)
+                        .child(
+                            text(if s.voice_muted { "Unmute" } else { "Mute" })
+                                .font(style(12.0, 500.0))
+                                .color(p.text),
+                        )
+                        .on_press(|s: &mut State| s.toggle_voice_mute()),
+                )
+                .child(
+                    el()
+                        .key("voice-deafen")
+                        .role("button")
+                        .label(if s.voice_deafened { "Undeafen" } else { "Deafen" })
+                        .grow(1.0)
+                        .h(sc(28.0))
+                        .center()
+                        .radius(sc(4.0))
+                        .hover(p.hover)
+                        .child(
+                            text(if s.voice_deafened { "Undeafen" } else { "Deafen" })
+                                .font(style(12.0, 500.0))
+                                .color(p.text),
+                        )
+                        .on_press(|s: &mut State| s.toggle_voice_deafen()),
+                ),
+        )
+    } else {
+        None
+    };
+    let mut panel = col().w_full().fill(p.panel).child(user_row).child(
         row().w_full().px(sc(8.0)).pb(sc(8.0)).child(
             el().key("panel-logout")
                 .role("button")
@@ -4534,6 +4923,23 @@ fn sidebar_view(s: &State, p: &Pal, width: f32) -> El {
                 .on_press(|s: &mut State| s.logout()),
         ),
     );
+    if let Some(controls) = voice_controls {
+        let (status, tone) = match &s.voice_status {
+            None | Some(VoiceStatus::Connecting) => ("Voice connecting…".to_owned(), p.muted),
+            Some(VoiceStatus::Connected) => ("Voice connected".to_owned(), p.green),
+            Some(VoiceStatus::Retrying(why)) => (format!("Voice reconnecting: {why}"), p.danger),
+            Some(VoiceStatus::Failed(why)) => (format!("Voice failed: {why}"), p.danger),
+        };
+        panel = panel
+            .child(
+                row()
+                    .w_full()
+                    .px(sc(8.0))
+                    .pb(sc(4.0))
+                    .child(text(status).font(style(12.0, 500.0)).color(tone).w_full().wrap()),
+            )
+            .child(controls);
+    }
     col()
         .w(width)
         .h_full()
@@ -5441,6 +5847,10 @@ fn messages_view(s: &State, p: &Pal) -> El {
             )
             .children(message_toolbar::view(s, m, p))
         };
+        let id = m.id.clone();
+        let line = line.on_secondary_press(move |s: &mut State, at, _: &mut Tx| {
+            s.open_menu(at, s.message_menu(&id))
+        });
         msgs = msgs.child(if s.selected_message.as_deref() == Some(m.id.as_str()) {
             line.fill(p.selected)
         } else {
@@ -6327,7 +6737,7 @@ fn forum_view(s: &State, p: &Pal) -> El {
 }
 
 fn main_view(s: &State, dark: bool, layout: ResponsiveLayout) -> El {
-    let p = pal(dark);
+    let p = pal(crate::config::get().theme, dark);
     let cur = s.current_channel();
     let title = cur.map(|c| c.title());
     let is_dm = cur.is_some_and(|c| c.is_dm());
@@ -6381,6 +6791,38 @@ fn main_view(s: &State, dark: bool, layout: ResponsiveLayout) -> El {
                 .color(p.muted)
                 .grow(1.0),
         );
+    if is_dm && let Some(channel) = cur {
+        let channel_id = channel.id.clone();
+        let active = s.voice_channel.as_deref() == Some(channel_id.as_str());
+        let call_available = s
+            .voice_sessions
+            .values()
+            .any(|(voice_channel, _, _, _)| voice_channel.as_deref() == Some(channel_id.as_str()));
+        if active || call_available {
+            let action = if active { "Leave call" } else { "Join call" };
+            head = head.child(
+                el().key("private-voice")
+                    .role("button")
+                    .label(action)
+                    .h(sc(28.0))
+                    .px(sc(10.0))
+                    .center()
+                    .radius(sc(4.0))
+                    .fill(if active {
+                        p.selected
+                    } else {
+                        Color::TRANSPARENT
+                    })
+                    .hover(p.hover)
+                    .child(
+                        text(action)
+                            .font(style(13.0, 600.0))
+                            .color(if active { p.link } else { p.muted }),
+                    )
+                    .on_press(move |s: &mut State| s.join_voice_channel(None, channel_id.clone())),
+            );
+        }
+    }
     {
         let cfg = crate::config::get();
         let mut targets: Vec<(&'static str, &'static str, String)> = Vec::new();
@@ -6786,7 +7228,7 @@ fn main_view(s: &State, dark: bool, layout: ResponsiveLayout) -> El {
 }
 
 fn switcher_view(s: &State, dark: bool) -> El {
-    let p = pal(dark);
+    let p = pal(crate::config::get().theme, dark);
     let Some(sw) = &s.switcher else { return el() };
     let entries = s.switcher_entries();
     let sel = sw.sel.min(entries.len().saturating_sub(1));
@@ -6869,7 +7311,7 @@ fn profile_layout(viewport_height: f32, scale: f32) -> (f32, f32) {
 }
 
 fn profile_view(s: &State, dark: bool, viewport_height: f32) -> El {
-    let p = pal(dark);
+    let p = pal(crate::config::get().theme, dark);
     let Some(user) = s.profile_user.as_ref() else {
         return el();
     };
@@ -7063,7 +7505,7 @@ fn profile_view(s: &State, dark: bool, viewport_height: f32) -> El {
 pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     let dark = match crate::config::get().theme {
         crate::config::Mode::Auto => cx.system_dark(),
-        crate::config::Mode::Dark => true,
+        crate::config::Mode::Dark | crate::config::Mode::Amoled => true,
         crate::config::Mode::Light => false,
     };
     let cfg = crate::config::get();
@@ -7071,26 +7513,29 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         .layout_size("app-root")
         .unwrap_or([1040.0, 700.0]);
     let layout = responsive_layout(width, &cfg);
-    match s.screen {
+    let base = match s.screen {
         Screen::Login => login_view(s, dark),
-        Screen::Main if s.shortcuts_open => el()
-            .w_full()
-            .h_full()
-            .child(main_view(s, dark, layout))
-            .child(shortcuts::help_view(dark, height)),
-        Screen::Main if s.switcher.is_some() => el()
-            .w_full()
-            .h_full()
-            .child(main_view(s, dark, layout))
-            .child(switcher_view(s, dark)),
-        Screen::Main if s.profile_user.is_some() => el()
-            .w_full()
-            .h_full()
-            .child(main_view(s, dark, layout))
-            .child(profile_view(s, dark, height)),
         Screen::Main => main_view(s, dark, layout),
         Screen::Settings => settings_view(s, dark),
+    };
+    let p = pal(cfg.theme, dark);
+    let mut overlays = Vec::new();
+    if s.screen == Screen::Main && s.profile_user.is_some() {
+        overlays.push(profile_view(s, dark, height));
     }
+    overlays.extend(s.pages.last().map(|page| dialog::page_view(s, page, &p)));
+    overlays.extend(s.dialog.as_ref().map(|d| dialog::dialog_view(d, &p, height)));
+    if s.screen == Screen::Main && s.shortcuts_open {
+        overlays.push(shortcuts::help_view(dark, height));
+    } else if s.screen == Screen::Main && s.switcher.is_some() {
+        overlays.push(switcher_view(s, dark));
+    }
+    overlays.extend(s.menu.as_ref().map(|menu| menu::view(menu, &p)));
+    overlays.extend(s.toast.as_ref().map(|(message, _)| rest::toast_view(message, &p)));
+    if overlays.is_empty() {
+        return base;
+    }
+    el().w_full().h_full().child(base).children(overlays)
 }
 
 fn status_color(status: &str, p: &Pal) -> Color {
@@ -7167,7 +7612,13 @@ fn members_view(s: &State, p: &Pal, width: f32) -> Option<El> {
                                         .radius(sc(4.0))
                                         .fill(status_color(status, p)),
                                 )
-                                .on_press(move |s: &mut State| s.show_profile(profile.clone())),
+                                .on_press(move |s: &mut State| s.show_profile(profile.clone()))
+                                .on_secondary_press({
+                                    let user = user.clone();
+                                    move |s: &mut State, at, _: &mut Tx| {
+                                        s.open_menu(at, s.user_menu(&user))
+                                    }
+                                }),
                         );
                     }
                 }
@@ -7267,6 +7718,78 @@ fn stepper(
         .child(segment(&format!("{key}-plus"), "+", false, p, plus))
 }
 
+fn mini_theme_preview(p: &Pal, width: f32) -> El {
+    row()
+        .size(sc(width), sc(38.0))
+        .radius(sc(3.0))
+        .fill(p.chat)
+        .child(el().w(sc(6.0)).h_full().fill(p.rail))
+        .child(
+            col()
+                .w(sc(20.0))
+                .h_full()
+                .padding(sc(3.0))
+                .gap(sc(3.0))
+                .fill(p.side)
+                .child(el().w(sc(10.0)).h(sc(2.0)).fill(p.muted))
+                .child(el().w(sc(12.0)).h(sc(2.0)).fill(p.body)),
+        )
+        .child(
+            col()
+                .grow(1.0)
+                .h_full()
+                .padding(sc(4.0))
+                .gap(sc(3.0))
+                .child(
+                    row()
+                        .w_full()
+                        .gap(sc(3.0))
+                        .child(el().w(sc(3.0)).h(sc(8.0)).fill(p.blurple))
+                        .child(el().w(sc(24.0)).h(sc(2.0)).fill(p.body)),
+                )
+                .child(el().w(sc(34.0)).h(sc(2.0)).fill(p.muted)),
+        )
+}
+
+fn theme_preview_tile(
+    mode: Mode,
+    label: &str,
+    selected: bool,
+    light: &Pal,
+    dark: &Pal,
+    p: &Pal,
+) -> El {
+    let preview = if mode == Mode::Auto {
+        row()
+            .gap(sc(2.0))
+            .child(mini_theme_preview(light, 62.0))
+            .child(mini_theme_preview(dark, 62.0))
+    } else {
+        let palette = if mode == Mode::Light { light } else { dark };
+        row().child(mini_theme_preview(palette, 126.0))
+    };
+    el()
+        .key(format!("theme-preview-{}", label.to_lowercase()))
+        .role("button")
+        .label(format!("Select {label} theme"))
+        .w(sc(140.0))
+        .h(sc(70.0))
+        .padding(sc(5.0))
+        .radius(sc(5.0))
+        .fill(p.panel)
+        .hover(p.hover)
+        .border(if selected { 2.0 } else { 1.0 }, if selected { p.blurple } else { p.edge })
+        .child(
+            col()
+                .w_full()
+                .gap(sc(4.0))
+                .items_center()
+                .child(text(label.to_owned()).font(style(12.0, 600.0)).color(p.text))
+                .child(preview),
+        )
+        .on_press(move |s: &mut State| s.set_theme(mode))
+}
+
 fn setting_row(label: &str, hint: &str, p: &Pal, control: El) -> El {
     row()
         .w_full()
@@ -7292,13 +7815,11 @@ fn setting_row(label: &str, hint: &str, p: &Pal, control: El) -> El {
 }
 
 fn settings_view(s: &State, dark: bool) -> El {
-    let p = pal(dark);
     let cfg = crate::config::get();
-    let mode = |key: &str, label: &str, m: Mode| {
-        segment(key, label, cfg.theme == m, &p, move |s: &mut State| {
-            tweak(s, |c| c.theme = m)
-        })
-    };
+    let p = pal(cfg.theme, dark);
+    let light_preview = pal(Mode::Light, false);
+    let dark_preview = pal(Mode::Dark, true);
+    let amoled_preview = pal(Mode::Amoled, true);
     let swatches = [
         "#5865f2", "#3ba55d", "#eb459e", "#faa61a", "#ed4245", "#00a8fc",
     ];
@@ -7361,11 +7882,48 @@ fn settings_view(s: &State, dark: bool) -> El {
             "Theme",
             "Follow the system or force one.",
             &p,
-            row()
+            col()
                 .gap(sc(6.0))
-                .child(mode("theme-auto", "Auto", Mode::Auto))
-                .child(mode("theme-dark", "Dark", Mode::Dark))
-                .child(mode("theme-light", "Light", Mode::Light)),
+                .child(
+                    row()
+                        .gap(sc(6.0))
+                        .child(theme_preview_tile(
+                            Mode::Auto,
+                            "Auto",
+                            cfg.theme == Mode::Auto,
+                            &light_preview,
+                            &dark_preview,
+                            &p,
+                        ))
+                        .child(theme_preview_tile(
+                            Mode::Dark,
+                            "Dark",
+                            cfg.theme == Mode::Dark,
+                            &light_preview,
+                            &dark_preview,
+                            &p,
+                        )),
+                )
+                .child(
+                    row()
+                        .gap(sc(6.0))
+                        .child(theme_preview_tile(
+                            Mode::Amoled,
+                            "AMOLED",
+                            cfg.theme == Mode::Amoled,
+                            &light_preview,
+                            &amoled_preview,
+                            &p,
+                        ))
+                        .child(theme_preview_tile(
+                            Mode::Light,
+                            "Light",
+                            cfg.theme == Mode::Light,
+                            &light_preview,
+                            &dark_preview,
+                            &p,
+                        )),
+                ),
         ))
         .child(divider(p.edge))
         .child(setting_row(
@@ -7726,6 +8284,50 @@ fn scene_main(s: &mut State) {
     );
     s.cache = Some(cache);
 }
+
+fn scene_voice(s: &mut State) {
+    scene_main(s);
+    s.voice_channel = Some("12".into());
+    s.voice_guild = Some("100".into());
+    s.voice_status = Some(VoiceStatus::Connected);
+    s.voice_sessions.insert(
+        "1".into(),
+        (Some("12".into()), "local-session".into(), false, false),
+    );
+    s.voice_sessions.insert(
+        "9".into(),
+        (Some("12".into()), "remote-session".into(), true, false),
+    );
+    s.voice_sessions.insert(
+        "8".into(),
+        (Some("12".into()), "deafened-session".into(), false, true),
+    );
+    // Bob is sharing, with a thumbnail.
+    s.live.insert("9".into());
+    let cache = s.cache.as_ref().expect("scene image cache");
+    s.stream_previews.insert("9".into(), cache.load(demo_png(320, 180, [60, 140, 210])));
+}
+fn scene_voice_error(s: &mut State) {
+    scene_voice(s);
+    s.voice_status = Some(VoiceStatus::Retrying("voice heartbeat was not acknowledged".into()));
+}
+fn scene_voice_dm(s: &mut State) {
+    scene_main(s);
+    s.dms = vec![Channel {
+        id: "7".into(),
+        kind: 3,
+        name: Some("Game Night".into()),
+        recipients: vec![demo_user("9", "Bob"), demo_user("8", "Cleo")],
+        ..Default::default()
+    }];
+    s.guild = Some(DMS.into());
+    s.channel = Some("7".into());
+    s.voice_sessions.insert(
+        "9".into(),
+        (Some("7".into()), "remote-call".into(), false, false),
+    );
+}
+
 
 fn scene_login_error(s: &mut State) {
     s.login_error = Some("Login or password is invalid.".into());
@@ -8136,6 +8738,20 @@ fn scene_settings(s: &mut State) {
     s.notification_mode = NotificationMode::Priority;
 }
 
+fn scene_amoled(s: &mut State) {
+    scene_main(s);
+    let mut cfg = (*crate::config::get()).clone();
+    cfg.theme = Mode::Amoled;
+    crate::config::set(cfg);
+}
+
+fn scene_settings_themes(s: &mut State) {
+    scene_settings(s);
+    let mut cfg = (*crate::config::get()).clone();
+    cfg.theme = Mode::Amoled;
+    crate::config::set(cfg);
+}
+
 fn scene_notifications(s: &mut State) {
     scene_main(s);
     s.dms = vec![Channel {
@@ -8413,10 +9029,38 @@ fn scene_gif_search(s: &mut State) {
     }
 }
 
+fn scene_menu(s: &mut State) {
+    scene_main(s);
+    let id = s.current_messages().last().map(|m| m.id.clone());
+    let items = s.message_menu(&id.unwrap_or_default());
+    s.open_menu(rune::PointerPress { x: 520.0, y: 220.0 }, items);
+}
+
+fn scene_dialog(s: &mut State) {
+    use dialog::{Dialog, Field};
+    scene_main(s);
+    s.dialog = Some(Dialog::new(
+        "Edit channel",
+        "Save",
+        vec![
+            Field::text("name", "Channel name", "general"),
+            Field::area("topic", "Topic", "Anything goes"),
+            Field::toggle("nsfw", "Age-restricted", true),
+            Field::choice("slow", "Slowmode", [("0", "Off"), ("5", "5 seconds")], "5"),
+        ],
+        |s, _, _| s.close_dialog(),
+    ));
+}
+
 pub fn spec() -> AppSpec<State> {
     AppSpec {
         scenes: &[
             ("main", scene_main),
+            ("amoled", scene_amoled),
+            ("settings-themes", scene_settings_themes),
+            ("voice", scene_voice),
+            ("voice-dm", scene_voice_dm),
+            ("voice-error", scene_voice_error),
             ("unread", scene_unread),
             ("login-error", scene_login_error),
             ("login-mfa", scene_login_mfa),
@@ -8458,6 +9102,8 @@ pub fn spec() -> AppSpec<State> {
             ("slash", scene_slash),
             ("slash-args", scene_slash_args),
             ("gif-search", scene_gif_search),
+            ("menu", scene_menu),
+            ("dialog", scene_dialog),
         ],
         setup: Some(|s: &mut State, waker| {
             // RUNECORD_API / RUNECORD_GATEWAY point the app at a test server (see examples/mock_discord.rs);
@@ -8544,6 +9190,152 @@ mod tests {
         assert_eq!(config.muted, ["100"]);
         toggle_mute(&mut config, "100");
         assert!(config.muted.is_empty());
+    }
+
+    #[test]
+    fn voice_state_reducer_tracks_self_leave_and_clears_sessions_on_disconnect() {
+        let mut s = State {
+            me: Some(demo_user("1", "Ann")),
+            ..State::default()
+        };
+        let mut tx = Tx::default();
+        s.apply(
+            Event::VoiceState {
+                guild: Some("100".into()),
+                channel: Some("12".into()),
+                user: "1".into(),
+                session: "self-session".into(),
+                self_mute: true,
+                self_deaf: false,
+                self_stream: true,
+                local: true,
+            },
+            &mut tx,
+        );
+        s.apply(
+            Event::VoiceState {
+                guild: Some("100".into()),
+                channel: Some("12".into()),
+                user: "9".into(),
+                session: "remote-session".into(),
+                self_mute: true,
+                self_deaf: false,
+                self_stream: false,
+                local: false,
+            },
+            &mut tx,
+        );
+        assert_eq!(s.voice_channel.as_deref(), Some("12"));
+        assert_eq!(s.voice_guild.as_deref(), Some("100"));
+        assert!(s.voice_muted);
+        assert!(s.self_stream);
+        assert_eq!(
+            s.voice_sessions.get("9"),
+            Some(&(Some("12".into()), "remote-session".into(), true, false))
+        );
+        s.apply(
+            Event::VoiceState {
+                guild: Some("100".into()),
+                channel: None,
+                user: "9".into(),
+                session: "remote-session".into(),
+                self_mute: false,
+                self_deaf: false,
+                self_stream: false,
+                local: false,
+            },
+            &mut tx,
+        );
+        assert!(!s.voice_sessions.contains_key("9"));
+        s.apply(
+            Event::VoiceState {
+                guild: Some("100".into()),
+                channel: None,
+                user: "1".into(),
+                session: "self-session".into(),
+                self_mute: false,
+                self_deaf: false,
+                self_stream: false,
+                local: true,
+            },
+            &mut tx,
+        );
+        assert_eq!(s.voice_channel, None);
+        assert!(!s.voice_muted);
+        assert!(!s.voice_deafened);
+        assert!(!s.self_stream);
+        s.apply(
+            Event::VoiceState {
+                guild: Some("100".into()),
+                channel: Some("12".into()),
+                user: "8".into(),
+                session: "late-session".into(),
+                self_mute: false,
+                self_deaf: false,
+                self_stream: false,
+                local: false,
+            },
+            &mut tx,
+        );
+        s.apply(Event::Online(false), &mut tx);
+        assert!(s.voice_sessions.is_empty());
+        assert_eq!(s.voice_guild, None);
+    }
+
+    #[test]
+    fn voice_on_another_device_does_not_look_connected_here() {
+        let mut s = State {
+            me: Some(demo_user("1", "Ann")),
+            ..State::default()
+        };
+        let mut tx = Tx::default();
+        s.apply(
+            Event::VoiceState {
+                guild: Some("100".into()),
+                channel: Some("12".into()),
+                user: "1".into(),
+                session: "phone".into(),
+                self_mute: false,
+                self_deaf: false,
+                self_stream: false,
+                local: false,
+            },
+            &mut tx,
+        );
+        // The mute button would otherwise pull the call onto this client.
+        assert_eq!(s.voice_channel, None);
+        assert!(s.voice_sessions.contains_key("1"));
+    }
+    #[test]
+    fn a_participant_going_live_is_offered_until_they_stop() {
+        let mut s = State::default();
+        let mut tx = Tx::default();
+        let state = |self_stream| Event::VoiceState {
+            guild: Some("1".into()),
+            channel: Some("voice".into()),
+            user: "3".into(),
+            session: "friend".into(),
+            self_mute: false,
+            self_deaf: false,
+            self_stream,
+            local: false,
+        };
+        s.apply(state(true), &mut tx);
+        assert!(s.live.contains("3"));
+        s.apply(state(false), &mut tx);
+        assert!(!s.live.contains("3"));
+    }
+
+    #[test]
+    fn watch_failure_clears_the_selection() {
+        let mut s = State { watching_stream: Some("guild:1:voice:owner".into()), ..State::default() };
+        let mut tx = Tx::default();
+        s.apply(Event::StreamWatchEnded {
+            stream_key: "guild:1:voice:owner".into(),
+            error: Some("connection refused".into()),
+        }, &mut tx);
+        assert_eq!(s.watching_stream, None);
+        assert_eq!(s.notice.as_deref(), Some("Screen-share watch failed: connection refused"));
     }
 
     #[test]

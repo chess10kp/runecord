@@ -1,0 +1,211 @@
+//! REST requests answered by a closure, for features that need no worker state of their own,
+//! and gateway events and commands passed through as JSON.
+
+use super::*;
+use serde_json::Value;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+type Answer = Box<dyn FnOnce(&mut State, Result<Value, String>, &mut Tx)>;
+
+/// Requests waiting for their answer. Logging out drops them.
+#[derive(Default)]
+pub struct Calls(HashMap<u64, Answer>);
+
+/// One REST request. `path` starts with `/` and holds already encoded segments and query.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Request {
+    pub method: &'static str,
+    pub path: String,
+    pub body: Option<Value>,
+    /// Shown in the server's audit log.
+    pub reason: Option<String>,
+    /// Sent as `files[n]` beside `payload_json`.
+    pub files: Vec<UploadFile>,
+}
+
+impl Request {
+    pub fn new(method: &'static str, path: impl Into<String>) -> Self {
+        Self {
+            method,
+            path: path.into(),
+            body: None,
+            reason: None,
+            files: Vec::new(),
+        }
+    }
+
+    pub fn get(path: impl Into<String>) -> Self {
+        Self::new("GET", path)
+    }
+
+    pub fn post(path: impl Into<String>, body: Value) -> Self {
+        Self::new("POST", path).body(body)
+    }
+
+    pub fn patch(path: impl Into<String>, body: Value) -> Self {
+        Self::new("PATCH", path).body(body)
+    }
+
+    pub fn put(path: impl Into<String>, body: Value) -> Self {
+        Self::new("PUT", path).body(body)
+    }
+
+    pub fn delete(path: impl Into<String>) -> Self {
+        Self::new("DELETE", path)
+    }
+
+    pub fn body(mut self, body: Value) -> Self {
+        self.body = Some(body);
+        self
+    }
+
+    pub fn reason(mut self, reason: &str) -> Self {
+        self.reason = Some(reason.trim().to_owned()).filter(|r| !r.is_empty());
+        self
+    }
+}
+
+impl State {
+    /// Sends a request; `then` runs on the UI thread with the decoded answer (`Null` when the
+    /// body is empty).
+    pub fn call(
+        &mut self,
+        request: Request,
+        then: impl FnOnce(&mut State, Result<Value, String>, &mut Tx) + 'static,
+    ) {
+        static NEXT: AtomicU64 = AtomicU64::new(1);
+        let id = NEXT.fetch_add(1, Ordering::Relaxed);
+        self.calls.0.insert(id, Box::new(then));
+        self.cmd(Cmd::Call { id, request });
+    }
+
+    /// [`State::call`] for actions whose effect arrives over the gateway: only a failure shows,
+    /// as "`what` failed: …".
+    pub fn call_or_notice(&mut self, what: &'static str, request: Request) {
+        self.call(request, move |s, result, _| {
+            if let Err(e) = result {
+                s.notice = Some(format!("{what} failed: {e}"));
+            }
+        });
+    }
+
+    pub(super) fn answer_call(&mut self, id: u64, result: Result<Value, String>, tx: &mut Tx) {
+        if let Some(then) = self.calls.0.remove(&id) {
+            then(self, result, tx);
+        }
+    }
+
+    /// Sends a raw gateway payload; dropped while disconnected.
+    pub fn gateway_send(&self, payload: Value) {
+        self.cmd(Cmd::Gateway(payload));
+    }
+
+    /// Every gateway dispatch as Discord sent it, after its typed event if it has one. Returns
+    /// whether anything visible changed.
+    pub(super) fn apply_dispatch(&mut self, kind: &str, data: &Value, tx: &mut Tx) -> bool {
+        let mut changed = false;
+        changed |= self.content_dispatch(kind, data, tx);
+        changed |= self.components_dispatch(kind, data, tx);
+        changed |= self.reading_dispatch(kind, data, tx);
+        changed |= self.composing_dispatch(kind, data, tx);
+        changed |= self.media_dispatch(kind, data, tx);
+        changed |= self.notify_dispatch(kind, data, tx);
+        changed |= self.people_dispatch(kind, data, tx);
+        changed |= self.servers_dispatch(kind, data, tx);
+        changed |= self.threads_dispatch(kind, data, tx);
+        changed |= self.admin_dispatch(kind, data, tx);
+        changed |= self.account_dispatch(kind, data, tx);
+        changed
+    }
+
+    pub(super) fn feature_tick(&mut self, tx: &mut Tx) -> bool {
+        let mut changed = false;
+        changed |= self.content_tick(tx);
+        changed |= self.components_tick(tx);
+        changed |= self.reading_tick(tx);
+        changed |= self.composing_tick(tx);
+        changed |= self.media_tick(tx);
+        changed |= self.notify_tick(tx);
+        changed |= self.people_tick(tx);
+        changed |= self.servers_tick(tx);
+        changed |= self.threads_tick(tx);
+        changed |= self.admin_tick(tx);
+        changed |= self.account_tick(tx);
+        changed
+    }
+
+    /// A short confirmation at the bottom of the window.
+    pub fn toast(&mut self, message: impl Into<String>) {
+        self.toast = Some((message.into(), self.now + 4.0));
+    }
+}
+
+pub(super) fn toast_view(message: &str, p: &Pal) -> El {
+    col()
+        .pin(None, Some(0.0), Some(sc(72.0)), Some(0.0))
+        .items_center()
+        .child(
+            el().key("toast")
+                .role("status")
+                .label(message.to_owned())
+                .px(sc(14.0))
+                .py(sc(9.0))
+                .radius(sc(8.0))
+                .fill(p.panel)
+                .border(1.0, p.edge)
+                .child(text(message.to_owned()).font(style(14.0, 500.0)).color(p.text)),
+        )
+}
+
+#[cfg(test)]
+pub(super) mod testing {
+    use super::*;
+    use tokio::sync::mpsc::UnboundedReceiver;
+
+    /// A logged-in state whose worker commands land in the receiver.
+    pub fn state() -> (State, UnboundedReceiver<Cmd>) {
+        let (cmds, rx) = tokio::sync::mpsc::unbounded_channel();
+        let (_, events) = std::sync::mpsc::channel();
+        let mut s = State {
+            worker: Some(Handle { cmds, events }),
+            ..State::default()
+        };
+        scene_main(&mut s);
+        (s, rx)
+    }
+
+    /// The next REST call sent, with its id for `answer_call`; other commands are skipped.
+    pub fn next_call(rx: &mut UnboundedReceiver<Cmd>) -> Option<(u64, Request)> {
+        while let Ok(cmd) = rx.try_recv() {
+            if let Cmd::Call { id, request } = cmd {
+                return Some((id, request));
+            }
+        }
+        None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn answers_reach_their_own_call_once_and_logout_drops_them() {
+        let (mut s, mut rx) = testing::state();
+        let mut tx = Tx::default();
+        s.call(Request::get("/a"), |s, r, _| s.toast(format!("a {}", r.unwrap())));
+        s.call_or_notice("Kick", Request::delete("/b").reason("  spam "));
+        let (a, _) = testing::next_call(&mut rx).unwrap();
+        let (b, request) = testing::next_call(&mut rx).unwrap();
+        assert_eq!(request.reason.as_deref(), Some("spam"));
+
+        s.answer_call(b, Err("missing permission".into()), &mut tx);
+        assert_eq!(s.notice.as_deref(), Some("Kick failed: missing permission"));
+        s.answer_call(a, Ok(json!(1)), &mut tx);
+        assert_eq!(s.toast.as_ref().unwrap().0, "a 1");
+        s.toast = None;
+        s.answer_call(a, Ok(json!(2)), &mut tx);
+        assert!(s.toast.is_none());
+    }
+}

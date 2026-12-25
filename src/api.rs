@@ -35,8 +35,8 @@ impl std::fmt::Display for ApiError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Unauthorized => write!(f, "token rejected (401)"),
-            Self::Http(code, body) if *code == 400 => write!(f, "{body}"),
-            Self::Http(code, body) => write!(f, "HTTP {code}: {body}"),
+            Self::Http(code, body) if *code == 400 => write!(f, "{}", readable(body)),
+            Self::Http(code, body) => write!(f, "HTTP {code}: {}", readable(body)),
             Self::Net(e) => write!(f, "network error: {e}"),
             Self::UploadLimit(e) => write!(f, "{e}"),
             Self::Captcha => write!(
@@ -69,6 +69,23 @@ pub enum LoginStep {
         totp: bool,
         sms: bool,
     },
+}
+
+/// What a Discord error body says: its first field error, however deeply nested, else its
+/// message. Bodies of another shape are shown as they are, shortened.
+fn readable(body: &str) -> String {
+    fn field_error(v: &serde_json::Value) -> Option<&str> {
+        let fields = v.as_object()?;
+        fields
+            .get("_errors")
+            .and_then(|e| e[0]["message"].as_str())
+            .or_else(|| fields.values().find_map(field_error))
+    }
+    let v: serde_json::Value = serde_json::from_str(body).unwrap_or_default();
+    match field_error(&v["errors"]).or_else(|| v["message"].as_str()) {
+        Some(message) => message.to_owned(),
+        None => body.chars().take(200).collect(),
+    }
 }
 
 /// Pulls a human message out of a Discord error body.
@@ -141,7 +158,7 @@ impl Api {
                         .clamp(0.0, 30.0);
                     tokio::time::sleep(Duration::from_secs_f64(wait)).await;
                 }
-                _ => return Err(ApiError::Http(status, body.chars().take(200).collect())),
+                _ => return Err(ApiError::Http(status, body.chars().take(2000).collect())),
             }
         }
         Err(ApiError::Http(429, "rate limited".into()))
@@ -350,7 +367,7 @@ impl Api {
                 Ok(thread)
             }
             401 => Err(ApiError::Unauthorized),
-            _ => Err(ApiError::Http(status, body.chars().take(200).collect())),
+            _ => Err(ApiError::Http(status, body.chars().take(2000).collect())),
         }
     }
 
@@ -794,8 +811,44 @@ impl Api {
         match status {
             200..=299 => Ok(body),
             401 => Err(ApiError::Unauthorized),
-            _ => Err(ApiError::Http(status, body.chars().take(200).collect())),
+            _ => Err(ApiError::Http(status, body.chars().take(2000).collect())),
         }
+    }
+
+    /// Any endpoint, for features without a method of their own. Returns `Null` for an empty body.
+    pub async fn call(
+        &self,
+        method: &'static str,
+        path: &str,
+        body: Option<&serde_json::Value>,
+        reason: Option<&str>,
+        files: Vec<UploadPart>,
+        limits: UploadLimits,
+    ) -> Result<serde_json::Value, ApiError> {
+        let url = format!("{}{path}", self.base);
+        let text = if files.is_empty() {
+            let method = reqwest::Method::from_bytes(method.as_bytes())
+                .map_err(|e| ApiError::Net(e.to_string()))?;
+            self.send(|| {
+                let mut request = self.http.request(method.clone(), &url);
+                if let Some(body) = body {
+                    request = request.json(body);
+                }
+                if let Some(reason) = reason {
+                    request = request.header("x-audit-log-reason", percent_encode(reason));
+                }
+                request
+            })
+            .await?
+        } else {
+            let empty = serde_json::json!({});
+            self.post_multipart(&url, body.unwrap_or(&empty), files, limits)
+                .await?
+        };
+        if text.trim().is_empty() {
+            return Ok(serde_json::Value::Null);
+        }
+        serde_json::from_str(&text).map_err(|e| ApiError::Net(format!("decode {path}: {e}")))
     }
 
     pub async fn edit_message(
@@ -889,6 +942,24 @@ impl Api {
         self.send(|| self.http.post(&url).json(&payload))
             .await
             .map(|_| ())
+    }
+    pub async fn stream_preview(&self, stream_key: &str) -> Result<Option<String>, ApiError> {
+        let url = format!("{}/streams/{stream_key}/preview", self.base);
+        let resp = self.http.get(url).header("Authorization", &self.token).send().await
+            .map_err(|e| ApiError::Net(e.to_string()))?;
+        if resp.status() == reqwest::StatusCode::NOT_FOUND { return Ok(None); }
+        let status = resp.status().as_u16();
+        let body = resp.text().await.map_err(|e| ApiError::Net(e.to_string()))?;
+        if !(200..300).contains(&status) { return Err(ApiError::Http(status, body.chars().take(2000).collect())); }
+        let value: serde_json::Value = serde_json::from_str(&body)
+            .map_err(|e| ApiError::Net(format!("decode stream preview: {e}")))?;
+        Ok(value["url"].as_str().map(str::to_owned))
+    }
+
+    pub async fn upload_stream_preview(&self, stream_key: &str, thumbnail: &str) -> Result<(), ApiError> {
+        let url = format!("{}/streams/{stream_key}/preview", self.base);
+        self.send(|| self.http.post(&url).json(&serde_json::json!({ "thumbnail": thumbnail })))
+            .await.map(|_| ())
     }
 }
 

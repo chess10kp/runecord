@@ -11,6 +11,8 @@ pub enum Mode {
     /// Follow the system light/dark setting.
     #[default]
     Auto,
+    /// True-black surfaces with the dark theme's text and accents.
+    Amoled,
     Dark,
     Light,
 }
@@ -150,7 +152,7 @@ impl Config {
 
 pub const DEFAULT_FILE: &str = r##"# runecord configuration. Saved changes apply immediately, no restart needed.
 
-# "auto" follows the system, or force "dark" / "light".
+# "auto" follows the system, or force "dark", "amoled" or "light".
 theme = "auto"
 notification_mode = "all" # "all", "priority" (DMs and mentions), or "off"
 muted = []                # channel, DM or server ids with notifications blocked (use the Mute buttons)

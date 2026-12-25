@@ -9,7 +9,7 @@ use crate::slash::{Choice, InteractionUpdate};
 use futures_util::{SinkExt, StreamExt};
 use serde::Deserialize;
 use serde_json::{Value, json};
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::time::Duration;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
 use tokio_tungstenite::tungstenite::Message as Ws;
@@ -68,6 +68,9 @@ pub const DEFAULT_URL: &str = "wss://gateway.discord.gg/?v=9&encoding=json&compr
 pub enum GatewayEvent {
     Connected,
     Disconnected(String),
+    /// Our gateway session id: it tags the voice state that belongs to this client, and
+    /// interactions are sent from it.
+    Session(String),
     Ready {
         private_channels: Vec<Channel>,
         read_states: Vec<ReadState>,
@@ -96,8 +99,6 @@ pub enum GatewayEvent {
         flags: Option<u64>,
         attachments: Option<Vec<Attachment>>,
     },
-    /// The session id interactions are sent from.
-    Session(String),
     Interaction(InteractionUpdate),
     /// A server's application commands changed.
     CommandIndexStale {
@@ -146,9 +147,43 @@ pub enum GatewayEvent {
         channel_ids: Option<Vec<String>>,
         threads: Vec<Channel>,
     },
+    VoiceState {
+        guild: Option<String>,
+        channel: Option<String>,
+        user: String,
+        session: String,
+        self_mute: bool,
+        self_deaf: bool,
+        self_stream: bool,
+    },
+    StreamCreateRequested { guild: String, channel: String },
+    StreamCreate(Value),
+    StreamUpdate(Value),
+    StreamServerUpdate(Value),
+    StreamDelete(Value),
+    StreamWatchRequested(String),
+    StreamWatchCancelled(String),
+    StreamDeleteRequested(String),
+    VoiceServer {
+        guild: Option<String>,
+        token: String,
+        endpoint: Option<String>,
+    },
+    VoiceRequest {
+        guild: Option<String>,
+        channel: Option<String>,
+        self_mute: bool,
+        self_deaf: bool,
+    },
+
     /// The token was rejected (close 4004).
     AuthFailed,
     Guild(GuildUpdate),
+    /// Every dispatch as Discord sent it, after its typed event if it has one.
+    Dispatch {
+        kind: String,
+        data: Value,
+    },
 }
 
 /// Requests from the UI to the live connection.
@@ -156,6 +191,19 @@ pub enum GatewayEvent {
 pub enum GwCmd {
     /// Ask for the member list of a guild, as seen from one of its channels.
     SubscribeMembers { guild: String, channel: String },
+    /// Join, move, or leave a guild voice channel or private call.
+    VoiceStateUpdate {
+        guild: Option<String>,
+        channel: Option<String>,
+        self_mute: bool,
+        self_deaf: bool,
+    },
+    StreamCreate { guild: String, channel: String, preferred_region: Option<String> },
+    StreamDelete { stream_key: String },
+    StreamWatch { stream_key: String },
+    StreamStopWatch { stream_key: String },
+    /// Sent as is; dropped until the session is ready.
+    Raw(Value),
 }
 
 fn subscribe_payload(guild: &str, channel: &str) -> Value {
@@ -229,6 +277,53 @@ fn relationship_event(kind: &str, data: &Value) -> Option<GatewayEvent> {
             .map(|id| GatewayEvent::RelationshipRemove(id.to_owned())),
         _ => None,
     }
+}
+fn parse_stream_dispatch(kind: &str, data: &Value) -> Option<GatewayEvent> {
+    match kind {
+        "STREAM_CREATE" => Some(GatewayEvent::StreamCreate(data.clone())),
+        "STREAM_UPDATE" => Some(GatewayEvent::StreamUpdate(data.clone())),
+        "STREAM_SERVER_UPDATE" => Some(GatewayEvent::StreamServerUpdate(data.clone())),
+        "STREAM_DELETE" => Some(GatewayEvent::StreamDelete(data.clone())),
+        _ => None,
+    }
+}
+fn stream_create_payload(guild: &str, channel: &str, preferred_region: Option<&str>) -> Value {
+    json!({"op":18,"d":{"type":"guild","guild_id":guild,"channel_id":channel,"preferred_region":preferred_region}})
+}
+
+fn stream_key_payload(op: u8, stream_key: &str) -> Value {
+    json!({"op":op,"d":{"stream_key":stream_key}})
+}
+
+fn parse_voice_dispatch(kind: &str, data: &Value) -> Option<GatewayEvent> {
+    match kind {
+        "VOICE_STATE_UPDATE" => Some(GatewayEvent::VoiceState {
+            guild: data["guild_id"].as_str().map(str::to_owned),
+            channel: data["channel_id"].as_str().map(str::to_owned),
+            user: data["user_id"].as_str()?.to_owned(),
+            session: data["session_id"].as_str().unwrap_or_default().to_owned(),
+            self_mute: data["self_mute"].as_bool().unwrap_or(false),
+            self_deaf: data["self_deaf"].as_bool().unwrap_or(false),
+            self_stream: data["self_stream"].as_bool().unwrap_or(false),
+        }),
+        "VOICE_SERVER_UPDATE" => Some(GatewayEvent::VoiceServer {
+            guild: data["guild_id"].as_str().map(str::to_owned),
+            token: data["token"].as_str()?.to_owned(),
+            endpoint: data["endpoint"].as_str().map(str::to_owned),
+        }),
+        _ => None,
+    }
+}
+
+/// Voice states already present in a guild payload, which names the guild only once.
+fn guild_voice_states(guild: &Value) -> impl Iterator<Item = GatewayEvent> + '_ {
+    guild["voice_states"].as_array().into_iter().flatten().filter_map(|state| {
+        let mut event = parse_voice_dispatch("VOICE_STATE_UPDATE", state)?;
+        if let GatewayEvent::VoiceState { guild: id, .. } = &mut event {
+            *id = guild["id"].as_str().map(str::to_owned);
+        }
+        Some(event)
+    })
 }
 
 fn parse_message_update(data: &Value) -> Option<GatewayEvent> {
@@ -390,6 +485,98 @@ struct Session {
     me: Option<String>,
 }
 
+#[derive(Clone)]
+enum PendingStreamCommand {
+    Create { guild: String, channel: String, preferred_region: Option<String> },
+    Delete(String),
+    Watch(String),
+}
+#[derive(Clone)]
+struct PendingVoiceState {
+    guild: Option<String>,
+    channel: Option<String>,
+    self_mute: bool,
+    self_deaf: bool,
+}
+
+impl PendingVoiceState {
+    fn payload(&self) -> Value {
+        json!({
+            "op": 4,
+            "d": {
+                "guild_id": self.guild,
+                "channel_id": self.channel,
+                "self_mute": self.self_mute,
+                "self_deaf": self.self_deaf
+            }
+        })
+    }
+
+    fn event(&self) -> GatewayEvent {
+        GatewayEvent::VoiceRequest {
+            guild: self.guild.clone(),
+            channel: self.channel.clone(),
+            self_mute: self.self_mute,
+            self_deaf: self.self_deaf,
+        }
+    }
+}
+
+async fn flush_stream_commands<S>(
+    ws: &mut S,
+    events: &UnboundedSender<GatewayEvent>,
+    pending: &mut VecDeque<PendingStreamCommand>,
+) -> Result<(), String>
+where
+    S: futures_util::Sink<Ws> + Unpin,
+    S::Error: std::fmt::Display,
+{
+    while let Some(command) = pending.front().cloned() {
+        let (payload, event) = match command {
+            PendingStreamCommand::Create { guild, channel, preferred_region } => (
+                stream_create_payload(&guild, &channel, preferred_region.as_deref()),
+                Some(GatewayEvent::StreamCreateRequested { guild, channel }),
+            ),
+            PendingStreamCommand::Delete(key) => (stream_key_payload(19, &key), None),
+            PendingStreamCommand::Watch(key) => (stream_key_payload(20, &key), Some(GatewayEvent::StreamWatchRequested(key))),
+        };
+        ws.send(Ws::text(payload.to_string())).await.map_err(|e| format!("stream command send failed: {e}"))?;
+        pending.pop_front();
+        if let Some(event) = event { let _ = events.send(event); }
+    }
+    Ok(())
+}
+async fn flush_pending_voice<S>(
+    ws: &mut S,
+    events: &UnboundedSender<GatewayEvent>,
+    pending: &mut Option<PendingVoiceState>,
+) -> Result<(), String>
+where
+    S: futures_util::Sink<Ws> + Unpin,
+    S::Error: std::fmt::Display,
+{
+    let Some(request) = pending.take() else { return Ok(()); };
+    if let Err(error) = ws.send(Ws::text(request.payload().to_string())).await {
+        *pending = Some(request);
+        return Err(format!("voice state send failed: {error}"));
+    }
+    let _ = events.send(request.event());
+    Ok(())
+}
+
+fn clear_pending_stream_watches(pending: &mut VecDeque<PendingStreamCommand>) {
+    pending.retain(|command| !matches!(command, PendingStreamCommand::Watch(_)));
+}
+
+fn queue_pending_stream_watch(pending: &mut VecDeque<PendingStreamCommand>, key: String) {
+    clear_pending_stream_watches(pending);
+    pending.push_back(PendingStreamCommand::Watch(key));
+}
+
+fn cancel_pending_stream_watch(pending: &mut VecDeque<PendingStreamCommand>, key: &str) {
+    pending.retain(|command| !matches!(command, PendingStreamCommand::Watch(wanted) if wanted == key));
+}
+
 enum Exit {
     /// Reconnect and try to resume.
     Resume(String),
@@ -408,6 +595,8 @@ pub async fn run(
 ) {
     let mut session = Session::default();
     let mut wanted: Option<(String, String)> = None;
+    let mut pending_voice = None;
+    let mut pending_stream = VecDeque::new();
     let mut first_connect = true;
     let mut backoff = Duration::from_secs(1);
     loop {
@@ -422,6 +611,8 @@ pub async fn run(
             &mut backoff,
             &mut cmds,
             &mut wanted,
+            &mut pending_stream,
+            &mut pending_voice,
         )
         .await
         {
@@ -470,6 +661,8 @@ async fn connect_once(
     backoff: &mut Duration,
     cmds: &mut UnboundedReceiver<GwCmd>,
     wanted: &mut Option<(String, String)>,
+    pending_stream: &mut VecDeque<PendingStreamCommand>,
+    pending_voice: &mut Option<PendingVoiceState>,
 ) -> Exit {
     let mut request = match url.into_client_request() {
         Ok(r) => r,
@@ -499,12 +692,72 @@ async fn connect_once(
         };
         tokio::select! {
             cmd = cmds.recv() => {
-                let Some(GwCmd::SubscribeMembers { guild, channel }) = cmd else { return Exit::Stop };
-                *wanted = Some((guild.clone(), channel.clone()));
-                if ready {
-                    lists.remove(&guild);
-                    if ws.send(Ws::text(subscribe_payload(&guild, &channel).to_string())).await.is_err() {
-                        return Exit::Resume("send failed".into());
+                let Some(cmd) = cmd else { return Exit::Stop };
+                match cmd {
+                    GwCmd::Raw(payload) => {
+                        if ready && ws.send(Ws::text(payload.to_string())).await.is_err() {
+                            return Exit::Resume("send failed".into());
+                        }
+                    }
+                    GwCmd::SubscribeMembers { guild, channel } => {
+                        *wanted = Some((guild.clone(), channel.clone()));
+                        if ready {
+                            lists.remove(&guild);
+                            if ws.send(Ws::text(subscribe_payload(&guild, &channel).to_string())).await.is_err() {
+                                return Exit::Resume("send failed".into());
+                            }
+                        }
+                    }
+                    GwCmd::StreamCreate { guild, channel, preferred_region } => {
+                        if ready {
+                            if ws.send(Ws::text(stream_create_payload(&guild, &channel, preferred_region.as_deref()).to_string())).await.is_err() {
+                                pending_stream.push_back(PendingStreamCommand::Create { guild, channel, preferred_region });
+                                return Exit::Resume("stream create send failed".into());
+                            }
+                            let _ = events.send(GatewayEvent::StreamCreateRequested { guild, channel });
+                        } else {
+                            pending_stream.push_back(PendingStreamCommand::Create { guild, channel, preferred_region });
+                        }
+                    }
+                    GwCmd::StreamDelete { stream_key } => {
+                        let _ = events.send(GatewayEvent::StreamDeleteRequested(stream_key.clone()));
+                        if ready {
+                            if ws.send(Ws::text(stream_key_payload(19, &stream_key).to_string())).await.is_err() {
+                                pending_stream.push_back(PendingStreamCommand::Delete(stream_key));
+                                return Exit::Resume("stream delete send failed".into());
+                            }
+                        } else {
+                            pending_stream.push_back(PendingStreamCommand::Delete(stream_key));
+                        }
+                    }
+                    GwCmd::StreamWatch { stream_key } => {
+                        clear_pending_stream_watches(pending_stream);
+                        if ready {
+                            if ws.send(Ws::text(stream_key_payload(20, &stream_key).to_string())).await.is_err() {
+                                queue_pending_stream_watch(pending_stream, stream_key);
+                                return Exit::Resume("stream watch send failed".into());
+                            }
+                            let _ = events.send(GatewayEvent::StreamWatchRequested(stream_key));
+                        } else {
+                            queue_pending_stream_watch(pending_stream, stream_key);
+                        }
+                    }
+                    GwCmd::StreamStopWatch { stream_key } => {
+                        cancel_pending_stream_watch(pending_stream, &stream_key);
+                        let _ = events.send(GatewayEvent::StreamWatchCancelled(stream_key));
+                    }
+                    GwCmd::VoiceStateUpdate { guild, channel, self_mute, self_deaf } => {
+                        let request = PendingVoiceState { guild, channel, self_mute, self_deaf };
+                        let _ = events.send(request.event());
+                        if ready {
+                            if ws.send(Ws::text(request.payload().to_string())).await.is_err() {
+                                *pending_voice = Some(request);
+                                return Exit::Resume("voice state send failed".into());
+                            }
+                            *pending_voice = None;
+                        } else {
+                            *pending_voice = Some(request);
+                        }
                     }
                 }
             }
@@ -539,7 +792,7 @@ async fn connect_once(
                     Some(Err(e)) => return Exit::Resume(format!("read error: {e}")),
                     None => return Exit::Resume("stream ended".into()),
                 };
-                let Ok(v) = serde_json::from_str::<Value>(&text) else { continue };
+                let Ok(mut v) = serde_json::from_str::<Value>(&text) else { continue };
                 if let Some(s) = v["s"].as_u64() {
                     session.seq = Some(s);
                 }
@@ -577,7 +830,8 @@ async fn connect_once(
                             Exit::Fresh("invalid session".into())
                         };
                     }
-                    Some(0) => match v["t"].as_str() {
+                    Some(0) => {
+                        match v["t"].as_str() {
                         Some("READY") => {
                             session.id = v["d"]["session_id"].as_str().map(str::to_owned);
                             session.resume_url = v["d"]["resume_gateway_url"]
@@ -594,8 +848,17 @@ async fn connect_once(
                             if let Some(event) = folders_event(&v["d"]["user_settings_proto"], false) {
                                 let _ = events.send(event);
                             }
+                            for state in v["d"]["guilds"].as_array().into_iter().flatten().flat_map(|guild| guild_voice_states(guild)) {
+                                let _ = events.send(state);
+                            }
                             let _ = events.send(GatewayEvent::Connected);
                             ready = true;
+                            if let Err(error) = flush_pending_voice(&mut ws, events, pending_voice).await {
+                                return Exit::Resume(error);
+                            }
+                            if let Err(error) = flush_stream_commands(&mut ws, events, pending_stream).await {
+                                return Exit::Resume(error);
+                            }
                             if let Some((guild, channel)) = wanted.clone()
                                 && ws.send(Ws::text(subscribe_payload(&guild, &channel).to_string())).await.is_err()
                             {
@@ -605,7 +868,18 @@ async fn connect_once(
                         Some("RESUMED") => {
                             *backoff = Duration::from_secs(1);
                             ready = true;
+                            if let Err(error) = flush_pending_voice(&mut ws, events, pending_voice).await {
+                                return Exit::Resume(error);
+                            }
+                            if let Err(error) = flush_stream_commands(&mut ws, events, pending_stream).await {
+                                return Exit::Resume(error);
+                            }
                             let _ = events.send(GatewayEvent::Connected);
+                        }
+                        Some("READY_SUPPLEMENTAL") => {
+                            for state in v["d"]["guilds"].as_array().into_iter().flatten().flat_map(|guild| guild_voice_states(guild)) {
+                                let _ = events.send(state);
+                            }
                         }
                         Some("GUILD_MEMBER_LIST_UPDATE") => {
                             if let Some(guild) = v["d"]["guild_id"].as_str() {
@@ -614,6 +888,16 @@ async fn connect_once(
                                     apply_member_ops(list, ops);
                                 }
                                 let _ = events.send(GatewayEvent::Members { guild: guild.to_owned(), items: list.clone() });
+                            }
+                        }
+                        Some(kind @ ("STREAM_CREATE" | "STREAM_UPDATE" | "STREAM_SERVER_UPDATE" | "STREAM_DELETE")) => {
+                            if let Some(event) = parse_stream_dispatch(kind, &v["d"]) {
+                                let _ = events.send(event);
+                            }
+                        }
+                        Some(kind @ ("VOICE_STATE_UPDATE" | "VOICE_SERVER_UPDATE")) => {
+                            if let Some(event) = parse_voice_dispatch(kind, &v["d"]) {
+                                let _ = events.send(event);
                             }
                         }
                         Some(kind @ ("RELATIONSHIP_ADD" | "RELATIONSHIP_UPDATE" | "RELATIONSHIP_REMOVE")) => {
@@ -640,6 +924,11 @@ async fn connect_once(
                         }
                         Some(kind @ ("GUILD_CREATE" | "GUILD_UPDATE" | "GUILD_ROLE_CREATE" | "GUILD_ROLE_UPDATE"
                             | "GUILD_ROLE_DELETE" | "GUILD_MEMBER_UPDATE")) => {
+                            if kind == "GUILD_CREATE" {
+                                for state in guild_voice_states(&v["d"]) {
+                                    let _ = events.send(state);
+                                }
+                            }
                             if let Some(me) = session.me.as_deref()
                                 && let Some(update) = guild::parse_dispatch(kind, &v["d"], me)
                             {
@@ -710,7 +999,11 @@ async fn connect_once(
                             }
                         }
                         _ => {}
-                    },
+                        }
+                        if let Some(kind) = v["t"].as_str().map(str::to_owned) {
+                            let _ = events.send(GatewayEvent::Dispatch { kind, data: v["d"].take() });
+                        }
+                    }
                     _ => {}
                 }
             }
@@ -755,6 +1048,164 @@ mod tests {
             .unwrap();
         let mut inf = Inflater::new();
         assert_eq!(inf.push(&out).unwrap().as_deref(), Some(big.as_str()));
+    }
+
+    #[test]
+    fn voice_gateway_dispatches_decode_join_leave_and_server_payloads() {
+        assert_eq!(
+            parse_voice_dispatch(
+                "VOICE_STATE_UPDATE",
+                &json!({
+                    "guild_id":"1","channel_id":"2","user_id":"3",
+                    "session_id":"session","self_mute":true,"self_deaf":false,"self_stream":true
+                })
+            ),
+            Some(GatewayEvent::VoiceState {
+                guild: Some("1".into()),
+                channel: Some("2".into()),
+                user: "3".into(),
+                session: "session".into(),
+                self_mute: true,
+                self_deaf: false,
+                self_stream: true,
+            })
+        );
+        assert!(matches!(
+            parse_voice_dispatch(
+                "VOICE_STATE_UPDATE",
+                &json!({"guild_id":"1","channel_id":null,"user_id":"3"})
+            ),
+            Some(GatewayEvent::VoiceState { channel: None, session, .. }) if session.is_empty()
+        ));
+        assert!(matches!(
+            parse_voice_dispatch(
+                "VOICE_SERVER_UPDATE",
+                &json!({"guild_id":"1","token":"opaque","endpoint":"voice.example"})
+            ),
+            Some(GatewayEvent::VoiceServer {
+                guild: Some(guild),
+                token,
+                endpoint: Some(endpoint),
+            }) if guild == "1" && token == "opaque" && endpoint == "voice.example"
+        ));
+        assert!(parse_voice_dispatch("VOICE_STATE_UPDATE", &json!({})).is_none());
+        assert!(parse_voice_dispatch("VOICE_SERVER_UPDATE", &json!({})).is_none());
+    }
+
+    #[test]
+    fn guild_payload_voice_states_take_the_guild_id() {
+        let payload = json!({"id":"1","voice_states":[{"channel_id":"2","user_id":"3","session_id":"s"}]});
+        let states: Vec<_> = guild_voice_states(&payload).collect();
+        assert!(matches!(
+            states.as_slice(),
+            [GatewayEvent::VoiceState { guild: Some(guild), channel: Some(channel), user, .. }]
+                if guild == "1" && channel == "2" && user == "3"
+        ));
+    }
+
+    #[test]
+    fn stream_events_and_gateway_operation_payloads_match_protocol() {
+        assert_eq!(
+            parse_stream_dispatch("STREAM_CREATE", &json!({"stream_key":"guild:1:2:3"})),
+            Some(GatewayEvent::StreamCreate(json!({"stream_key":"guild:1:2:3"})))
+        );
+        assert_eq!(
+            parse_stream_dispatch("STREAM_SERVER_UPDATE", &json!({"stream_key":"k","endpoint":"e"})),
+            Some(GatewayEvent::StreamServerUpdate(json!({"stream_key":"k","endpoint":"e"})))
+        );
+        assert_eq!(stream_create_payload("1", "2", None)["op"], 18);
+        assert_eq!(stream_create_payload("1", "2", None)["d"]["type"], "guild");
+        assert_eq!(stream_key_payload(19, "guild:1:2:3")["d"]["stream_key"], "guild:1:2:3");
+        assert_eq!(stream_key_payload(20, "guild:1:2:3")["op"], 20);
+        assert!(parse_stream_dispatch("STREAM_DELETE", &json!({"stream_key":"k"})).is_some());
+    }
+
+    #[tokio::test]
+    async fn deferred_stream_create_watch_and_delete_commands_flush_after_ready() {
+        use tokio::net::TcpListener;
+        use tokio_tungstenite::{accept_async, connect_async};
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let (tcp, _) = listener.accept().await.unwrap();
+            let mut ws = accept_async(tcp).await.unwrap();
+            let mut ops = Vec::new();
+            for _ in 0..3 {
+                let message = ws.next().await.unwrap().unwrap();
+                let text = message.into_text().unwrap();
+                ops.push(serde_json::from_str::<Value>(&text).unwrap());
+            }
+            ops
+        });
+        let (ws, _) = connect_async(format!("ws://{addr}")).await.unwrap();
+        let (mut sink, _) = ws.split();
+        let (events, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let mut pending = VecDeque::from([
+            PendingStreamCommand::Create { guild: "1".into(), channel: "voice".into(), preferred_region: None },
+            PendingStreamCommand::Watch("guild:1:voice:2".into()),
+            PendingStreamCommand::Delete("guild:1:voice:2".into()),
+        ]);
+        flush_stream_commands(&mut sink, &events, &mut pending).await.unwrap();
+        assert!(pending.is_empty());
+        assert!(matches!(rx.recv().await, Some(GatewayEvent::StreamCreateRequested { guild, channel }) if guild == "1" && channel == "voice"));
+        assert_eq!(rx.recv().await, Some(GatewayEvent::StreamWatchRequested("guild:1:voice:2".into())));
+        let ops = server.await.unwrap();
+        assert_eq!(ops.iter().map(|op| op["op"].as_u64().unwrap()).collect::<Vec<_>>(), [18, 20, 19]);
+    }
+
+    #[test]
+    fn pending_stream_watch_replaces_stale_watch_and_stop_cancels_queued_watch() {
+        let mut pending = VecDeque::from([
+            PendingStreamCommand::Delete("guild:1:voice:2".into()),
+            PendingStreamCommand::Watch("guild:1:old:2".into()),
+        ]);
+        queue_pending_stream_watch(&mut pending, "guild:1:new:2".into());
+        assert!(pending.iter().any(|command| matches!(command, PendingStreamCommand::Watch(key) if key == "guild:1:new:2")));
+        assert!(!pending.iter().any(|command| matches!(command, PendingStreamCommand::Watch(key) if key == "guild:1:old:2")));
+        cancel_pending_stream_watch(&mut pending, "guild:1:new:2");
+        assert!(!pending.iter().any(|command| matches!(command, PendingStreamCommand::Watch(_))));
+        assert_eq!(pending.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn pending_voice_state_flushes_after_gateway_ready_and_replays_worker_request() {
+        use tokio::net::TcpListener;
+        use tokio_tungstenite::{accept_async, connect_async};
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let (tcp, _) = listener.accept().await.unwrap();
+            let mut ws = accept_async(tcp).await.unwrap();
+            let message = ws.next().await.unwrap().unwrap();
+            serde_json::from_str::<Value>(&message.into_text().unwrap()).unwrap()
+        });
+        let (ws, _) = connect_async(format!("ws://{addr}")).await.unwrap();
+        let (mut sink, _) = ws.split();
+        let (events, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let mut pending = Some(PendingVoiceState {
+            guild: None,
+            channel: Some("call-channel".into()),
+            self_mute: true,
+            self_deaf: false,
+        });
+        flush_pending_voice(&mut sink, &events, &mut pending).await.unwrap();
+        assert!(pending.is_none());
+        assert_eq!(
+            rx.recv().await,
+            Some(GatewayEvent::VoiceRequest {
+                guild: None,
+                channel: Some("call-channel".into()),
+                self_mute: true,
+                self_deaf: false,
+            })
+        );
+        let payload = server.await.unwrap();
+        assert_eq!(payload["op"], 4);
+        assert_eq!(payload["d"]["guild_id"], Value::Null);
+        assert_eq!(payload["d"]["channel_id"], "call-channel");
+        assert_eq!(payload["d"]["self_mute"], true);
     }
 
     #[test]

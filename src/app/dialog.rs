@@ -1,0 +1,563 @@
+//! Modal forms, full-window pages, and the buttons they share.
+
+use super::rest::Request;
+use super::*;
+use serde_json::Value;
+use std::rc::Rc;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum Tone {
+    Plain,
+    Primary,
+    Danger,
+}
+
+/// A compact labelled button.
+pub(super) fn button(
+    key: impl Into<String>,
+    label: &str,
+    tone: Tone,
+    p: &Pal,
+    on: impl Fn(&mut State, &mut Tx) + 'static,
+) -> El {
+    let (fill, hover, color) = match tone {
+        Tone::Plain => (p.hover, p.selected, p.text),
+        Tone::Primary => (p.blurple, p.blurple_hover, Color::WHITE),
+        Tone::Danger => (p.danger, p.danger.alpha(0.8), Color::WHITE),
+    };
+    el().key(key.into())
+        .role("button")
+        .label(label.to_owned())
+        .focusable(true)
+        .h(sc(32.0))
+        .px(sc(12.0))
+        .center()
+        .radius(sc(4.0))
+        .fill(fill)
+        .hover(hover)
+        .child(text(label.to_owned()).font(style(13.0, 600.0)).color(color))
+        .on_press(on)
+}
+
+pub enum FieldKind {
+    Text(TextEdit),
+    /// Several lines; Enter adds one.
+    Area(TextEdit),
+    Secret(SecretInput),
+    Toggle(bool),
+    /// One of `(value, label)`.
+    Choice(Vec<(String, String)>, usize),
+    /// Any of `(value, label, checked)`.
+    Checks(Vec<(String, String, bool)>),
+    /// A line of explanation; it has no value.
+    Note,
+}
+
+pub struct Field {
+    pub key: &'static str,
+    pub label: String,
+    pub kind: FieldKind,
+}
+
+impl Field {
+    fn new(key: &'static str, label: impl Into<String>, kind: FieldKind) -> Self {
+        Self {
+            key,
+            label: label.into(),
+            kind,
+        }
+    }
+
+    pub fn text(key: &'static str, label: impl Into<String>, value: &str) -> Self {
+        Self::new(key, label, FieldKind::Text(TextEdit::new(value)))
+    }
+
+    pub fn area(key: &'static str, label: impl Into<String>, value: &str) -> Self {
+        Self::new(key, label, FieldKind::Area(TextEdit::new(value)))
+    }
+
+    pub fn secret(key: &'static str, label: impl Into<String>) -> Self {
+        Self::new(key, label, FieldKind::Secret(SecretInput::default()))
+    }
+
+    pub fn toggle(key: &'static str, label: impl Into<String>, on: bool) -> Self {
+        Self::new(key, label, FieldKind::Toggle(on))
+    }
+
+    /// `selected` is a value; an unknown one selects the first option.
+    pub fn choice<V: Into<String>, L: Into<String>>(
+        key: &'static str,
+        label: impl Into<String>,
+        options: impl IntoIterator<Item = (V, L)>,
+        selected: &str,
+    ) -> Self {
+        let options: Vec<(String, String)> = options
+            .into_iter()
+            .map(|(v, l)| (v.into(), l.into()))
+            .collect();
+        let at = options.iter().position(|o| o.0 == selected).unwrap_or(0);
+        Self::new(key, label, FieldKind::Choice(options, at))
+    }
+
+    pub fn checks(
+        key: &'static str,
+        label: impl Into<String>,
+        options: Vec<(String, String, bool)>,
+    ) -> Self {
+        Self::new(key, label, FieldKind::Checks(options))
+    }
+
+    pub fn note(label: impl Into<String>) -> Self {
+        Self::new("", label, FieldKind::Note)
+    }
+}
+
+/// What was entered, by field key.
+pub struct Values(Vec<(&'static str, Vec<String>)>);
+
+impl Values {
+    pub fn many(&self, key: &str) -> &[String] {
+        self.0.iter().find(|v| v.0 == key).map_or(&[], |v| &v.1)
+    }
+
+    /// The trimmed text, secret or chosen value; empty when there is no such field.
+    pub fn text(&self, key: &str) -> &str {
+        self.many(key).first().map_or("", |v| v.trim())
+    }
+
+    pub fn on(&self, key: &str) -> bool {
+        !self.many(key).is_empty()
+    }
+}
+
+type Submit = Rc<dyn Fn(&mut State, &Values, &mut Tx)>;
+
+/// A form over the window. `submit` runs on its button (or Enter in a one-line field) and
+/// either calls [`State::submit_call`] or closes the dialog itself.
+pub struct Dialog {
+    id: u64,
+    title: String,
+    fields: Vec<Field>,
+    action: String,
+    tone: Tone,
+    submit: Submit,
+    pub error: Option<String>,
+    pub busy: bool,
+}
+
+impl Dialog {
+    pub fn new(
+        title: impl Into<String>,
+        action: impl Into<String>,
+        fields: Vec<Field>,
+        submit: impl Fn(&mut State, &Values, &mut Tx) + 'static,
+    ) -> Self {
+        static NEXT: AtomicU64 = AtomicU64::new(1);
+        Self {
+            id: NEXT.fetch_add(1, Ordering::Relaxed),
+            title: title.into(),
+            fields,
+            action: action.into(),
+            tone: Tone::Primary,
+            submit: Rc::new(submit),
+            error: None,
+            busy: false,
+        }
+    }
+
+    /// A yes/no question about something that can't be undone.
+    pub fn confirm(
+        title: impl Into<String>,
+        question: impl Into<String>,
+        action: impl Into<String>,
+        submit: impl Fn(&mut State, &Values, &mut Tx) + 'static,
+    ) -> Self {
+        let mut d = Self::new(title, action, vec![Field::note(question)], submit);
+        d.tone = Tone::Danger;
+        d
+    }
+
+    pub fn danger(mut self) -> Self {
+        self.tone = Tone::Danger;
+        self
+    }
+
+    fn values(&self) -> Values {
+        Values(
+            self.fields
+                .iter()
+                .map(|f| {
+                    let v = match &f.kind {
+                        FieldKind::Text(e) | FieldKind::Area(e) => vec![e.text.clone()],
+                        FieldKind::Secret(e) => vec![e.expose_secret(|p| p.to_owned())],
+                        FieldKind::Toggle(on) => on.then(|| "true".to_owned()).into_iter().collect(),
+                        FieldKind::Choice(options, at) => {
+                            options.get(*at).map(|o| o.0.clone()).into_iter().collect()
+                        }
+                        FieldKind::Checks(options) => {
+                            options.iter().filter(|o| o.2).map(|o| o.0.clone()).collect()
+                        }
+                        FieldKind::Note => Vec::new(),
+                    };
+                    (f.key, v)
+                })
+                .collect(),
+        )
+    }
+}
+
+/// A page covering the main window, under dialogs and menus.
+pub struct Page {
+    title: String,
+    view: Rc<dyn Fn(&State, &Pal) -> El>,
+}
+
+impl State {
+    pub fn open_dialog(&mut self, dialog: Dialog, tx: &mut Tx) {
+        self.menu = None;
+        if let Some(i) = dialog
+            .fields
+            .iter()
+            .position(|f| matches!(f.kind, FieldKind::Text(_) | FieldKind::Area(_) | FieldKind::Secret(_)))
+        {
+            tx.focus(format!("dialog-{i}"), false);
+        }
+        self.dialog = Some(dialog);
+    }
+
+    pub fn close_dialog(&mut self) {
+        self.dialog = None;
+    }
+
+    pub fn submit_dialog(&mut self, tx: &mut Tx) {
+        let Some(d) = self.dialog.as_mut().filter(|d| !d.busy) else {
+            return;
+        };
+        d.error = None;
+        let (submit, values) = (d.submit.clone(), d.values());
+        submit(self, &values, tx);
+    }
+
+    /// Shows `error` in the open dialog.
+    pub fn dialog_error(&mut self, error: impl Into<String>) {
+        if let Some(d) = &mut self.dialog {
+            d.error = Some(error.into());
+            d.busy = false;
+        }
+    }
+
+    /// Sends the open dialog's request: it closes and `then` runs on success, and stays open
+    /// with the reason on failure.
+    pub fn submit_call(
+        &mut self,
+        request: Request,
+        then: impl FnOnce(&mut State, Value, &mut Tx) + 'static,
+    ) {
+        let id = self.dialog.as_mut().map(|d| {
+            d.busy = true;
+            d.id
+        });
+        self.call(request, move |s, result, tx| {
+            let open = s.dialog.as_ref().map(|d| d.id) == id;
+            match result {
+                Ok(v) => {
+                    if open {
+                        s.dialog = None;
+                    }
+                    then(s, v, tx);
+                }
+                Err(e) if open && id.is_some() => s.dialog_error(e),
+                Err(e) => s.notice = Some(e),
+            }
+        });
+    }
+
+    /// Opens a page over the window; pages stack and Escape closes the top one.
+    pub fn open_page(
+        &mut self,
+        title: impl Into<String>,
+        view: impl Fn(&State, &Pal) -> El + 'static,
+    ) {
+        self.menu = None;
+        self.pages.push(Page {
+            title: title.into(),
+            view: Rc::new(view),
+        });
+    }
+
+    pub fn close_page(&mut self) {
+        self.pages.pop();
+    }
+
+    fn dialog_field(&mut self, i: usize) -> Option<&mut FieldKind> {
+        Some(&mut self.dialog.as_mut()?.fields.get_mut(i)?.kind)
+    }
+
+    fn dialog_edit(&mut self, i: usize) -> &mut TextEdit {
+        // The fallback only takes keys typed in the frame the dialog closed.
+        let State { dialog, scratch, .. } = self;
+        match dialog.as_mut().and_then(|d| d.fields.get_mut(i)).map(|f| &mut f.kind) {
+            Some(FieldKind::Text(e) | FieldKind::Area(e)) => e,
+            _ => scratch,
+        }
+    }
+
+    fn dialog_secret(&mut self, i: usize) -> &mut SecretInput {
+        let State { dialog, scratch_secret, .. } = self;
+        match dialog.as_mut().and_then(|d| d.fields.get_mut(i)).map(|f| &mut f.kind) {
+            Some(FieldKind::Secret(e)) => e,
+            _ => scratch_secret,
+        }
+    }
+}
+
+fn option_row(key: String, role: &'static str, label: &str, on: bool, p: &Pal) -> El {
+    row()
+        .key(key)
+        .role(role)
+        .label(label.to_owned())
+        .focusable(true)
+        .w_full()
+        .min_h(sc(30.0))
+        .px(sc(8.0))
+        .gap(sc(8.0))
+        .center_y()
+        .radius(sc(4.0))
+        .hover(p.hover)
+        .fill(if on { p.selected } else { Color::TRANSPARENT })
+        .child(
+            text(if on { "✓" } else { "" })
+                .font(style(13.0, 700.0))
+                .color(p.link)
+                .w(sc(14.0)),
+        )
+        .child(
+            text(label.to_owned())
+                .font(style(14.0, 500.0))
+                .color(p.text)
+                .grow(1.0),
+        )
+}
+
+fn field_view(i: usize, f: &Field, p: &Pal) -> El {
+    let key = format!("dialog-{i}");
+    let input = |e: El| {
+        e.key(key.clone())
+            .label(f.label.clone())
+            .color(p.text)
+            .w_full()
+            .padding(sc(10.0))
+            .radius(sc(4.0))
+            .fill(p.input)
+    };
+    let control = match &f.kind {
+        FieldKind::Note => {
+            return text(f.label.clone())
+                .font(style(14.0, 400.0))
+                .color(p.body)
+                .w_full()
+                .wrap();
+        }
+        FieldKind::Toggle(on) => {
+            return option_row(key, "checkbox", &f.label, *on, p).on_press(move |s: &mut State| {
+                if let Some(FieldKind::Toggle(on)) = s.dialog_field(i) {
+                    *on = !*on;
+                }
+            });
+        }
+        FieldKind::Text(e) => input(text_input(e, body_style()))
+            .on_edit(move |s: &mut State| s.dialog_edit(i))
+            .on_submit(|s: &mut State, tx: &mut Tx| s.submit_dialog(tx)),
+        FieldKind::Area(e) => auto_grow(
+            input(text_input(e, body_style())).on_edit(move |s: &mut State| s.dialog_edit(i)),
+            3,
+            10,
+        )
+        .w_full(),
+        FieldKind::Secret(e) => input(secret_input(e, body_style()))
+            .on_secret_edit(move |s: &mut State| s.dialog_secret(i))
+            .on_submit(|s: &mut State, tx: &mut Tx| s.submit_dialog(tx)),
+        FieldKind::Choice(options, at) => col()
+            .w_full()
+            .max_h(sc(220.0))
+            .scroll(ScrollSpec::default())
+            .children(options.iter().enumerate().map(|(n, (_, label))| {
+                option_row(format!("{key}-{n}"), "radio", label, n == *at, p).on_press(
+                    move |s: &mut State| {
+                        if let Some(FieldKind::Choice(_, at)) = s.dialog_field(i) {
+                            *at = n;
+                        }
+                    },
+                )
+            })),
+        FieldKind::Checks(options) => col()
+            .w_full()
+            .max_h(sc(260.0))
+            .scroll(ScrollSpec::default())
+            .children(options.iter().enumerate().map(|(n, (_, label, on))| {
+                option_row(format!("{key}-{n}"), "checkbox", label, *on, p).on_press(
+                    move |s: &mut State| {
+                        if let Some(FieldKind::Checks(options)) = s.dialog_field(i)
+                            && let Some(o) = options.get_mut(n)
+                        {
+                            o.2 = !o.2;
+                        }
+                    },
+                )
+            })),
+    };
+    labelled(&f.label, p, control)
+}
+
+pub(super) fn dialog_view(d: &Dialog, p: &Pal, viewport_height: f32) -> El {
+    let mut body = col()
+        .w_full()
+        .shrink()
+        .min_h(0.0)
+        .gap(sc(12.0))
+        .px(sc(20.0))
+        .py(sc(12.0))
+        .scroll(ScrollSpec::default());
+    for (i, f) in d.fields.iter().enumerate() {
+        body = body.child(field_view(i, f, p));
+    }
+    if let Some(e) = &d.error {
+        body = body.child(
+            text(e.clone())
+                .font(style(13.0, 500.0))
+                .color(p.danger)
+                .w_full()
+                .wrap(),
+        );
+    }
+    let action = if d.busy { "Working…" } else { &d.action };
+    let card = col()
+        .role("dialog")
+        .label(d.title.clone())
+        .w(sc(460.0))
+        .max_h((viewport_height - sc(80.0)).max(sc(200.0)))
+        .radius(sc(8.0))
+        .fill(p.side)
+        .border(1.0, p.hover)
+        .child(
+            text(d.title.clone())
+                .font(style(18.0, 700.0))
+                .color(p.text)
+                .w_full()
+                .wrap()
+                .px(sc(20.0))
+                .pt(sc(18.0)),
+        )
+        .child(body)
+        .child(
+            row()
+                .w_full()
+                .justify_end()
+                .gap(sc(8.0))
+                .padding(sc(16.0))
+                .child(button("dialog-cancel", "Cancel", Tone::Plain, p, |s, _| {
+                    s.close_dialog()
+                }))
+                .child(
+                    button("dialog-submit", action, d.tone, p, |s, tx| s.submit_dialog(tx))
+                        .disabled(d.busy),
+                ),
+        )
+        .on_press(|_: &mut State| {});
+    col()
+        .key("dialog")
+        .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+        .fill(Color::BLACK.alpha(0.58))
+        .center()
+        .modal_trap()
+        .child(card)
+        .on_press(|s: &mut State| s.close_dialog())
+}
+
+pub(super) fn page_view(s: &State, page: &Page, p: &Pal) -> El {
+    col()
+        .key("page")
+        .role("dialog")
+        .label(page.title.clone())
+        .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+        .fill(p.chat)
+        .modal_trap()
+        .child(
+            row()
+                .w_full()
+                .h(sc(56.0))
+                .px(sc(20.0))
+                .center_y()
+                .child(
+                    text(page.title.clone())
+                        .font(style(18.0, 700.0))
+                        .color(p.text)
+                        .grow(1.0),
+                )
+                .child(button("page-close", "Close", Tone::Plain, p, |s, _| s.close_page())),
+        )
+        .child(divider(p.edge))
+        .child(
+            col()
+                .key("page-body")
+                .w_full()
+                .grow(1.0)
+                .shrink()
+                .min_h(0.0)
+                .items_center()
+                .scroll(ScrollSpec::default())
+                .child(
+                    col()
+                        .w_full()
+                        .max_w(sc(860.0))
+                        .padding(sc(20.0))
+                        .gap(sc(12.0))
+                        .child((page.view)(s, p)),
+                ),
+        )
+        .on_press(|_: &mut State| {})
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::rest::testing;
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn a_failed_submit_keeps_the_form_and_a_late_answer_leaves_the_next_one_open() {
+        let (mut s, mut rx) = testing::state();
+        let mut tx = Tx::default();
+        let dialog = || {
+            Dialog::new(
+                "Rename",
+                "Save",
+                vec![
+                    Field::text("name", "Name", " new "),
+                    Field::toggle("nsfw", "Age-restricted", true),
+                    Field::choice("kind", "Type", [("0", "Text"), ("2", "Voice")], "2"),
+                ],
+                |s, v, _| {
+                    let body = json!({"name": v.text("name"), "nsfw": v.on("nsfw"), "type": v.text("kind")});
+                    s.submit_call(Request::patch("/channels/1", body), |s, _, _| s.toast("Saved"));
+                },
+            )
+        };
+        s.open_dialog(dialog(), &mut tx);
+        s.submit_dialog(&mut tx);
+        s.submit_dialog(&mut tx);
+        let (id, request) = testing::next_call(&mut rx).unwrap();
+        assert_eq!(request.body, Some(json!({"name": "new", "nsfw": true, "type": "2"})));
+        assert!(testing::next_call(&mut rx).is_none(), "a busy form submits once");
+        s.answer_call(id, Err("Name too long".into()), &mut tx);
+        assert_eq!(s.dialog.as_ref().unwrap().error.as_deref(), Some("Name too long"));
+
+        s.submit_dialog(&mut tx);
+        let (id, _) = testing::next_call(&mut rx).unwrap();
+        s.open_dialog(dialog(), &mut tx);
+        s.answer_call(id, Ok(Value::Null), &mut tx);
+        assert!(s.dialog.is_some());
+        assert_eq!(s.toast.as_ref().unwrap().0, "Saved");
+    }
+}
