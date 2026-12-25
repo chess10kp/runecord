@@ -190,6 +190,7 @@ impl State {
 
     /// A refused login isn't tried again; one that couldn't be reached is.
     pub(in crate::app) fn login_refused(&mut self, why: &str) {
+        self.account.renewing = false;
         if why.contains("rejected") {
             self.account.stored = None;
         }
@@ -286,15 +287,32 @@ mod tests {
     }
 
     #[test]
-    fn logging_in_twice_or_out_leaves_one_of_each() {
+    fn events_left_from_an_ended_session_stay_out_of_the_next_account() {
         let mut tx = Tx::default();
         let (mut s, _first, _made) = two_accounts();
+        s.apply(Event::LoggedIn { user: demo_user("500", "Second"), token: "t".into() }, &mut tx);
+        let (send, events) = std::sync::mpsc::channel();
+        s.worker.as_mut().unwrap().events = events;
+        let names = |s: &State| s.guilds.iter().map(|g| g.id.clone()).collect::<Vec<_>>();
+        let before = names(&s.account.others[0]);
+        send.send(Event::LoggedOut).unwrap();
+        send.send(Event::Guilds(vec![Guild { id: "stale".into(), ..Default::default() }])).unwrap();
+        s.drain(&mut tx);
+        assert_ne!(s.me.as_ref().unwrap().id, "500");
+        assert_eq!(names(&s), before);
+    }
+
+    #[test]
+    fn logging_in_twice_or_out_leaves_one_of_each() {
+        let mut tx = Tx::default();
+        let (mut s, _first, made) = two_accounts();
         let ann = s.account.others[0].me.clone().unwrap();
         s.apply(Event::LoggedIn { user: ann.clone(), token: "again".into() }, &mut tx);
         assert!(s.account.others.is_empty(), "the same account isn't listed twice");
         s.add_account(&mut tx);
         s.apply(Event::LoggedIn { user: demo_user("500", "Second"), token: "t".into() }, &mut tx);
         s.logout();
+        assert!(made.borrow()[1].is_closed(), "its connection ended with it");
         assert_eq!(s.me.as_ref().unwrap().id, ann.id);
         assert!(!s.has_other_accounts() && !s.is_behind());
         s.add_account(&mut tx);

@@ -9,7 +9,19 @@ type Answer = Box<dyn FnOnce(&mut State, Result<Value, String>, &mut Tx)>;
 
 /// Requests waiting for their answer. Logging out drops them.
 #[derive(Default)]
-pub struct Calls(HashMap<u64, Answer>);
+pub struct Calls(HashMap<u64, (bool, Answer)>);
+
+/// Whether taking this request may replace our token, ending the current session.
+fn renews(r: &Request) -> bool {
+    r.method != "GET" && (r.path == "/users/@me" || r.path.starts_with("/users/@me/mfa/"))
+}
+
+impl Calls {
+    /// Whether a request that may replace our token is on its way.
+    pub(super) fn renewing(&self) -> bool {
+        self.0.values().any(|c| c.0)
+    }
+}
 
 /// One REST request. `path` starts with `/` and holds already encoded segments and query.
 #[derive(Clone, Debug, PartialEq)]
@@ -82,7 +94,7 @@ impl State {
         request.mfa = self.mfa_token();
         static NEXT: AtomicU64 = AtomicU64::new(1);
         let id = NEXT.fetch_add(1, Ordering::Relaxed);
-        self.calls.0.insert(id, Box::new(then));
+        self.calls.0.insert(id, (renews(&request), Box::new(then)));
         self.cmd(Cmd::Call { id, request });
     }
 
@@ -97,8 +109,9 @@ impl State {
     }
 
     pub(super) fn answer_call(&mut self, id: u64, result: Result<Value, String>, tx: &mut Tx) {
-        if let Some(then) = self.calls.0.remove(&id) {
+        if let Some((_, then)) = self.calls.0.remove(&id) {
             then(self, result, tx);
+            self.settle_session();
         }
     }
 

@@ -2253,3 +2253,33 @@ fn gif_search_asks_discord_for_small_gifs() {
     );
     assert!(!log.contains("BADHEADERS"), "{log}");
 }
+
+/// Logging out drops the worker's handle: the account's gateway connection must close with it.
+#[test]
+fn dropping_the_handle_closes_the_gateway() {
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let log: Log = Arc::default();
+    let base = rt.block_on(mock_http(log.clone()));
+    let (up, connected) = std::sync::mpsc::channel();
+    let gateway = rt.block_on(async move {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            let (sock, _) = listener.accept().await.unwrap();
+            let mut ws = tokio_tungstenite::accept_async(sock).await.unwrap();
+            let mut comp = Compress::new(Compression::default(), true);
+            zsend(&mut ws, &mut comp, json!({"op": 10, "d": {"heartbeat_interval": 60000}})).await;
+            let _identify = ws.next().await;
+            up.send("connected").unwrap();
+            while let Some(Ok(_)) = ws.next().await {}
+            up.send("closed").unwrap();
+        });
+        format!("ws://127.0.0.1:{port}/?v=9&encoding=json&compress=zlib-stream")
+    });
+    let h = worker::start(Arc::new(|| {}), base, gateway);
+    h.cmds.send(Cmd::Login("good-token".into())).unwrap();
+    let wait = Duration::from_secs(5);
+    assert_eq!(connected.recv_timeout(wait), Ok("connected"));
+    drop(h);
+    assert_eq!(connected.recv_timeout(wait), Ok("closed"));
+}

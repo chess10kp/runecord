@@ -13,7 +13,6 @@ pub struct Notify {
     pub(super) settings: HashMap<String, settings::Settings>,
     /// Servers whose default is "only mentions".
     pub(super) quiet_servers: HashSet<String>,
-    migrated: bool,
     title: String,
     pub(super) tray: tray::State,
 }

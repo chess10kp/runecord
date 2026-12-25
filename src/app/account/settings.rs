@@ -71,11 +71,26 @@ impl State {
     /// Takes in changed account details; a new token replaces ours, which stopped working.
     fn account_changed(&mut self, v: &Value) {
         if let Some(token) = v["token"].as_str() {
+            self.account.renewing = true;
             self.login(token.to_owned());
         }
         if v["id"].is_string() {
             self.note_me(v);
             self.account.data.me = v.clone();
+        }
+    }
+
+    /// Discord ended our session. While our token is being replaced that is expected, and the
+    /// new one logs in by itself.
+    pub(in crate::app) fn session_ended(&mut self) {
+        self.account.ended = true;
+        self.settle_session();
+    }
+
+    pub(in crate::app) fn settle_session(&mut self) {
+        if self.account.ended && !self.account.renewing && !self.calls.renewing() {
+            self.logout();
+            self.login_error = Some(tr("Your session ended. Log in again.").into());
         }
     }
 
@@ -478,6 +493,33 @@ mod tests {
         s.account_changed(&json!({"id": s.me.as_ref().unwrap().id, "username": "ann2", "token": "new"}));
         assert!(matches!(rx.try_recv(), Ok(Cmd::Login(t)) if t == "new"));
         assert_eq!(s.me.as_ref().unwrap().username, "ann2");
+    }
+
+    #[test]
+    fn the_old_session_ending_during_a_password_change_does_not_log_out() {
+        let (mut s, mut rx) = testing::state();
+        let mut tx = Tx::default();
+        let me = s.me.clone().unwrap();
+        let change = |s: &mut State| s.call(Request::patch("/users/@me", json!({"new_password": "x"})), |s, r, _| {
+            if let Ok(v) = r {
+                s.account_changed(&v);
+            }
+        });
+        change(&mut s);
+        let (id, _) = testing::next_call(&mut rx).unwrap();
+        s.apply(Event::LoggedOut, &mut tx);
+        assert!(s.me.is_some(), "the answer with the new token is still coming");
+        s.answer_call(id, Ok(json!({"token": "new"})), &mut tx);
+        assert!(matches!(rx.try_recv(), Ok(Cmd::Login(t)) if t == "new"));
+        s.apply(Event::LoggedOut, &mut tx);
+        assert!(s.me.is_some());
+        s.apply(Event::LoggedIn { user: me, token: "new".into() }, &mut tx);
+        // A refused change leaves a session that really ended.
+        change(&mut s);
+        let (id, _) = testing::next_call(&mut rx).unwrap();
+        s.apply(Event::LoggedOut, &mut tx);
+        s.answer_call(id, Err("no".into()), &mut tx);
+        assert!(s.me.is_none() && s.login_error.is_some());
     }
 
     #[test]

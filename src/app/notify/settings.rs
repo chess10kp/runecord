@@ -132,7 +132,7 @@ impl State {
                 for g in data["guilds"].as_array().into_iter().flatten() {
                     self.note_default_level(g);
                 }
-                self.migrate_mutes();
+                self.migrate_mutes(data);
                 false
             }
             "GUILD_CREATE" | "GUILD_UPDATE" => {
@@ -163,21 +163,39 @@ impl State {
         }
     }
 
-    /// Mutes kept only on this computer by earlier versions move to the account once.
-    fn migrate_mutes(&mut self) {
+    /// Mutes kept only on this computer by earlier versions move to the account they belong to.
+    /// `ready` names its servers, whose list may not have loaded yet.
+    fn migrate_mutes(&mut self, ready: &Value) {
         let old = crate::config::get().muted.clone();
-        if !self.persist_token || self.notify.migrated || old.is_empty() {
+        if !self.persist_token || old.is_empty() {
             return;
         }
-        self.notify.migrated = true;
-        for id in old {
-            if !self.is_muted(&id) {
-                self.set_muted(&id, true, None);
-            }
-        }
-        if let Err(e) = crate::config::update(|c| c.muted.clear()) {
+        let left = self.move_mutes(&old, ready);
+        if left.len() < old.len()
+            && let Err(e) = crate::config::update(|c| c.muted = left)
+        {
             self.notice = Some(e);
         }
+    }
+
+    /// Mutes the servers, channels and DMs of ours among `ids`; returns the rest.
+    fn move_mutes(&mut self, ids: &[String], ready: &Value) -> Vec<String> {
+        let has = |list: &Value, id: &str| list.as_array().is_some_and(|l| l.iter().any(|x| x["id"] == id));
+        let mut left = Vec::new();
+        for id in ids {
+            let fields = mute_fields(true, None);
+            let in_channel = json!({"channel_overrides": {id: fields}});
+            if has(&ready["guilds"], id) {
+                self.save_notify(id, fields);
+            } else if let Some(guild) = self.channel_guild(id).map(str::to_owned) {
+                self.save_notify(&guild, in_channel);
+            } else if has(&ready["private_channels"], id) {
+                self.save_notify(DMS, in_channel);
+            } else {
+                left.push(id.clone());
+            }
+        }
+        left
     }
 
     /// The settings key of a server, channel or DM.
@@ -440,6 +458,21 @@ mod tests {
         assert!(!s.has_unread(&c));
         s.mention_counts.insert("22".into(), 1);
         assert!(!s.hidden_by_mute(&c));
+    }
+
+    #[test]
+    fn old_mutes_go_to_their_own_place_even_before_the_server_list_loads() {
+        let (mut s, mut rx) = testing::state();
+        s.guilds.clear();
+        let ready = json!({"guilds": [{"id": "100"}], "private_channels": [{"id": "7"}]});
+        let ids = ["100", "22", "7", "555"].map(str::to_owned);
+        assert_eq!(s.move_mutes(&ids, &ready), ["555"], "another account's stays for it");
+        let sent: Vec<_> = std::iter::from_fn(|| testing::next_call(&mut rx)).map(|(_, r)| (r.path, r.body.unwrap())).collect();
+        assert_eq!(sent[0], ("/users/@me/guilds/100/settings".into(), json!({"muted": true, "mute_config": null})));
+        assert_eq!(sent[1].0, "/users/@me/guilds/100/settings");
+        assert!(sent[1].1["channel_overrides"]["22"]["muted"] == true);
+        assert_eq!(sent[2].0, "/users/@me/guilds/@me/settings");
+        assert_eq!(sent.len(), 3);
     }
 
     #[test]

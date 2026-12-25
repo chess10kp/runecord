@@ -607,7 +607,8 @@ pub fn start(wake: Waker, api_base: String, gateway_url: String) -> Handle {
     let (cmd_tx, mut cmd_rx) = unbounded_channel::<Cmd>();
     let (ev_tx, ev_rx) = channel::<Event>();
     let out = Out { tx: ev_tx, wake };
-    let self_tx = cmd_tx.clone();
+    // Weak: dropping the handle ends the worker, and with it the account's connections.
+    let self_tx = cmd_tx.downgrade();
     std::thread::Builder::new()
         .name("runecord-worker".into())
         .spawn(move || {
@@ -651,7 +652,7 @@ pub fn start(wake: Waker, api_base: String, gateway_url: String) -> Handle {
                             tokio::spawn(async move {
                                 match a.password_login(email.trim(), &password).await {
                                     Ok(LoginStep::Token(t)) => {
-                                        let _ = back.send(Cmd::Login(t));
+                                        send_back(&back, Cmd::Login(t));
                                     }
                                     Ok(LoginStep::Mfa { ticket, totp, sms, backup, webauthn }) => {
                                         out.send(Event::MfaRequired { ticket, totp, sms, backup, webauthn })
@@ -666,7 +667,7 @@ pub fn start(wake: Waker, api_base: String, gateway_url: String) -> Handle {
                             tokio::spawn(async move {
                                 match a.mfa_login(&kind, &ticket, code.trim()).await {
                                     Ok(t) => {
-                                        let _ = back.send(Cmd::Login(t));
+                                        send_back(&back, Cmd::Login(t));
                                     }
                                     Err(e) => out.send(Event::LoginFailed(e.to_string())),
                                 }
@@ -763,7 +764,13 @@ fn report(out: &Out, e: ApiError) {
     out.send(Event::Error(e.to_string()));
 }
 
-async fn qr_login(api: Api, out: Out, back: UnboundedSender<Cmd>) {
+fn send_back(worker: &WeakUnboundedSender<Cmd>, cmd: Cmd) {
+    if let Some(tx) = worker.upgrade() {
+        let _ = tx.send(cmd);
+    }
+}
+
+async fn qr_login(api: Api, out: Out, back: WeakUnboundedSender<Cmd>) {
     use crate::qr::{self, Step};
     let result = async {
         let key = tokio::task::spawn_blocking(qr::Key::new).await.map_err(|e| e.to_string())??;
@@ -781,7 +788,7 @@ async fn qr_login(api: Api, out: Out, back: UnboundedSender<Cmd>) {
         key.token(&answer)
     };
     match result.await {
-        Ok(token) => _ = back.send(Cmd::Login(token)),
+        Ok(token) => send_back(&back, Cmd::Login(token)),
         Err(e) => out.send(Event::Qr(Err(e))),
     }
 }

@@ -20,6 +20,10 @@ pub struct AccountState {
     /// Its stored login, until Discord refuses it.
     stored: Option<(auth::Account, String)>,
     retry_at: f64,
+    /// Logging in with a new token after changing the password or two-factor login.
+    pub(super) renewing: bool,
+    /// The old session ended while its token was being replaced.
+    pub(super) ended: bool,
     /// Starts a connection for another account.
     spawn: Option<switch::Spawn>,
     pub(super) qr: Option<login::Qr>,

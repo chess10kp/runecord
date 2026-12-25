@@ -2243,7 +2243,12 @@ impl State {
         let persist_token = self.persist_token;
         let cache = self.cache.take();
         let (others, spawn) = self.take_accounts();
-        let worker = self.worker.take();
+        // A new worker: ending the old one closes this account's connection, and nothing still on
+        // its way from it can reach the next login.
+        let worker = match &spawn {
+            Some(spawn) => Some(spawn()),
+            None => self.worker.take(),
+        };
         let history_path = self.history_path.take();
         let notification_mode = crate::config::get().notification_mode;
         let system_notifications = self.system_notifications;
@@ -2309,6 +2314,8 @@ impl State {
                 let first = self.me.as_ref().is_none_or(|m| m.id != user.id);
                 self.me = Some(user);
                 self.account.qr = None;
+                self.account.renewing = false;
+                self.account.ended = false;
                 self.drop_duplicates();
                 self.save_accounts();
                 if first {
@@ -2332,10 +2339,7 @@ impl State {
                 self.login_error = Some(msg);
                 self.screen = Screen::Login;
             }
-            Event::LoggedOut => {
-                self.logout();
-                self.login_error = Some(tr("Your session ended. Log in again.").into());
-            }
+            Event::LoggedOut => self.session_ended(),
             Event::Qr(step) => self.note_qr(step),
             Event::SecurityKeySigned { ticket, result } => self.security_key_answered(ticket, result),
             Event::MfaRequired { ticket, totp, sms, backup, webauthn } => {
@@ -3295,8 +3299,13 @@ impl State {
                 // Presence and the like arrive constantly; only what shows redraws the window.
                 Event::Dispatch { kind, data } => any |= self.apply_dispatch(&kind, &data, tx),
                 ev => {
+                    let ending = (ev == Event::LoggedOut).then(|| self.me.as_ref().map(|m| m.id.clone()));
                     self.apply(ev, tx);
                     any = true;
+                    // What's left was for the account that ended, not for the one shown now.
+                    if ending.is_some_and(|was| was != self.me.as_ref().map(|m| m.id.clone())) {
+                        break;
+                    }
                 }
             }
         }
