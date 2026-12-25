@@ -572,13 +572,13 @@ fn multipart_upload_preserves_payload_and_rejects_oversize_without_sending() {
         total_bytes: 2048,
     };
     let attachment_only = rt
-        .block_on(api.upload_message("20", "", "nonce-a", None, vec![file()], limits))
+        .block_on(api.upload_message("20", "", "nonce-a", None, &Value::Null, vec![file()], limits))
         .unwrap();
     assert_eq!(attachment_only.attachments[0].filename, "preview.png");
-    rt.block_on(api.upload_message("20", "caption", "nonce-b", Some("12"), vec![file()], limits))
+    rt.block_on(api.upload_message("20", "caption", "nonce-b", Some("12"), &Value::Null, vec![file()], limits))
         .unwrap();
     let err = rt
-        .block_on(api.upload_message("20", "fail-upload", "nonce-c", None, vec![file()], limits))
+        .block_on(api.upload_message("20", "fail-upload", "nonce-c", None, &Value::Null, vec![file()], limits))
         .unwrap_err();
     assert!(matches!(err, ApiError::Http(413, ref body) if body.contains("mock upload too large")));
     let before_rate_limit = log
@@ -593,6 +593,7 @@ fn multipart_upload_preserves_payload_and_rejects_oversize_without_sending() {
             "rate-limit-upload",
             "nonce-e",
             None,
+            &Value::Null,
             vec![file()],
             limits,
         ))
@@ -625,6 +626,7 @@ fn multipart_upload_preserves_payload_and_rejects_oversize_without_sending() {
             "",
             "nonce-d",
             None,
+            &Value::Null,
             vec![too_big],
             UploadLimits {
                 per_file_bytes: 3,
@@ -715,6 +717,7 @@ fn worker_reads_selected_files_off_thread_and_reports_upload_result() {
             files: vec![upload_file()],
             max_file_bytes: 1024,
             max_total_bytes: 2048,
+            extra: Value::Null,
         })
         .unwrap();
     let sent = recv_until(
@@ -731,6 +734,7 @@ fn worker_reads_selected_files_off_thread_and_reports_upload_result() {
             files: vec![upload_file()],
             max_file_bytes: 1024,
             max_total_bytes: 2048,
+            extra: Value::Null,
         })
         .unwrap();
     let failed = recv_until(
@@ -764,6 +768,7 @@ fn worker_reads_selected_files_off_thread_and_reports_upload_result() {
             }],
             max_file_bytes: 1024,
             max_total_bytes: 2048,
+            extra: Value::Null,
         })
         .unwrap();
     recv_until(
@@ -908,6 +913,7 @@ fn full_session_login_history_send_live_and_resume() {
             files: vec![],
             max_file_bytes: 8 * 1024 * 1024,
             max_total_bytes: 25 * 1024 * 1024,
+            extra: Value::Null,
         })
         .unwrap();
     assert!(matches!(
@@ -950,6 +956,7 @@ fn full_session_login_history_send_live_and_resume() {
             files: vec![],
             max_file_bytes: 8 * 1024 * 1024,
             max_total_bytes: 25 * 1024 * 1024,
+            extra: Value::Null,
         })
         .unwrap();
     let seen = recv_until(

@@ -152,6 +152,8 @@ pub enum Cmd {
         files: Vec<UploadFile>,
         max_file_bytes: u64,
         max_total_bytes: u64,
+        /// More fields of the message: `sticker_ids`, `poll`, `flags`…
+        extra: serde_json::Value,
     },
     /// Search a guild or one DM channel; `params` is the encoded query string.
     Search {
@@ -1381,9 +1383,10 @@ async fn handle(api: Api, cmd: Cmd, out: Out) {
             files,
             max_file_bytes,
             max_total_bytes,
+            extra,
         } => {
             let result = if files.is_empty() {
-                api.send_message(&channel, &content, &nonce, reply_to.as_deref())
+                api.send_message(&channel, &content, &nonce, reply_to.as_deref(), &extra)
                     .await
             } else {
                 match read_upload_files(files, max_file_bytes, max_total_bytes).await {
@@ -1393,6 +1396,7 @@ async fn handle(api: Api, cmd: Cmd, out: Out) {
                             &content,
                             &nonce,
                             reply_to.as_deref(),
+                            &extra,
                             parts,
                             UploadLimits {
                                 per_file_bytes: max_file_bytes,

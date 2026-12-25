@@ -1,28 +1,1284 @@
 //! System messages, forwards, polls and stickers.
 
+use super::dialog::{Dialog, Field, Tone, button};
 use super::menu::MenuItem;
 use super::*;
-use serde_json::Value;
+use crate::guild::perm;
+use crate::model::{Poll, SnapshotMessage, Sticker, lenient};
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+/// Where a message is forwarded to, while it's being chosen.
+struct Forward {
+    channel: String,
+    message: String,
+    guild: Option<String>,
+    query: TextEdit,
+    comment: TextEdit,
+    to: Vec<String>,
+    sending: usize,
+}
 
 #[derive(Default)]
-pub struct Content {}
+struct StickerPicker {
+    query: TextEdit,
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+struct StickerPack {
+    #[serde(default)]
+    name: String,
+    #[serde(default, deserialize_with = "lenient")]
+    stickers: Vec<Sticker>,
+}
+
+#[derive(Default)]
+enum Packs {
+    #[default]
+    Unasked,
+    Loading,
+    Loaded(Vec<StickerPack>),
+    Failed(String),
+}
+
+#[derive(Default)]
+pub struct Content {
+    forward: Option<Forward>,
+    picker: Option<StickerPicker>,
+    /// Servers' own stickers.
+    stickers: HashMap<String, Vec<Sticker>>,
+    packs: Packs,
+    lotties: HashMap<String, Arc<rune::LottieAnimation>>,
+    /// Answers ticked but not yet sent, by message.
+    ballots: HashMap<String, HashSet<u32>>,
+    /// Polls showing results before we voted.
+    peeking: HashSet<String>,
+}
+
+/// What a notice says after its author's name.
+fn notice_text(m: &Message) -> String {
+    let target = m.mentions.first();
+    let name = || target.map_or("someone", User::display);
+    let is_self = target.is_some_and(|t| t.id == m.author.id);
+    match m.kind {
+        1 => format!("added {} to the group.", name()),
+        2 if is_self => "left the group.".into(),
+        2 => format!("removed {} from the group.", name()),
+        3 => match m.call.as_deref().and_then(|c| c.ended_timestamp.as_deref()) {
+            None => "started a call.".into(),
+            Some(end) => {
+                let times = crate::model::epoch_seconds(end)
+                    .zip(crate::model::epoch_seconds(&m.timestamp));
+                let minutes = times.map_or(0, |(end, start)| (end - start).max(0) / 60);
+                match minutes {
+                    0 => "started a call that lasted less than a minute.".into(),
+                    1 => "started a call that lasted a minute.".into(),
+                    2..60 => format!("started a call that lasted {minutes} minutes."),
+                    _ => format!("started a call that lasted {} h {} min.", minutes / 60, minutes % 60),
+                }
+            }
+        },
+        4 => format!("changed the name to {}.", m.content),
+        5 => "changed the group icon.".into(),
+        6 => "pinned a message to this channel.".into(),
+        7 => {
+            const GREETINGS: [&str; 5] = [
+                "joined the server.",
+                "is here.",
+                "just showed up.",
+                "just landed.",
+                "hopped into the server.",
+            ];
+            let ms = m.id.parse::<u64>().map_or(0, |id| id >> 22);
+            GREETINGS[(ms % GREETINGS.len() as u64) as usize].into()
+        }
+        8..=11 => {
+            let times = m.content.parse::<u32>().ok().filter(|n| *n > 1);
+            let mut t = match times {
+                Some(n) => format!("just boosted the server {n} times!"),
+                None => "just boosted the server!".into(),
+            };
+            if m.kind > 8 {
+                t.push_str(&format!(" It reached level {}.", m.kind - 8));
+            }
+            t
+        }
+        12 => format!("added {} to this channel. Its updates will show up here.", m.content),
+        14 => "was told this server no longer qualifies for Server Discovery.".into(),
+        15 => "was told this server qualifies for Server Discovery again.".into(),
+        16 | 17 => "was warned that this server is about to leave Server Discovery.".into(),
+        18 => format!("started a thread: {}", m.content),
+        22 => "was reminded to invite friends to this server.".into(),
+        24 => "AutoMod flagged a message.".into(),
+        25 => "subscribed to a server role.".into(),
+        27 => format!("started the stage {}.", m.content),
+        28 => format!("ended the stage {}.", m.content),
+        29 => "is now a speaker.".into(),
+        31 => format!("changed the stage topic to {}.", m.content),
+        36 => "turned on security actions.".into(),
+        37 => "turned off security actions.".into(),
+        38 => "reported a raid.".into(),
+        39 => "reported a false alarm.".into(),
+        44 => "bought something from this server's shop.".into(),
+        46 => {
+            let field = |name: &str| {
+                let fields = m.embeds.first().into_iter().flat_map(|e| e.fields.iter());
+                fields
+                    .filter(|f| f.name == name)
+                    .map(|f| f.value.as_str())
+                    .next()
+            };
+            let mut t = match field("poll_question_text") {
+                Some(q) => format!("'s poll “{q}” has closed."),
+                None => "'s poll has closed.".into(),
+            };
+            if let Some(winner) = field("victor_answer_text") {
+                t.push_str(&format!(" The winner is {winner}"));
+                match (field("victor_answer_votes"), field("total_votes")) {
+                    (Some(v), Some(total)) => t.push_str(&format!(" with {v} of {total} votes.")),
+                    _ => t.push('.'),
+                }
+            }
+            t
+        }
+        _ if !m.content.is_empty() => m.content.clone(),
+        kind => format!("did something runecord doesn't know yet (message type {kind})."),
+    }
+}
+
+/// A line for messages without text: notifications, search results and reply previews.
+pub(super) fn summary(m: &Message) -> Option<String> {
+    if m.is_notice() {
+        return Some(notice_text(m).trim_start_matches("'s ").to_owned());
+    }
+    if let Some(poll) = &m.poll {
+        return Some(format!("Poll: {}", poll.question.text.as_deref().unwrap_or("")));
+    }
+    if let Some(s) = m.message_snapshots.first() {
+        let text = s.message.content.split_whitespace().collect::<Vec<_>>().join(" ");
+        return Some(format!("Forwarded: {}", if text.is_empty() { "a message" } else { &text }));
+    }
+    m.sticker_items.first().map(|s| format!("Sticker: {}", s.name))
+}
+
+impl Forward {
+    fn new(m: &Message, guild: Option<String>) -> Self {
+        Self {
+            channel: m.channel_id.clone(),
+            message: m.id.clone(),
+            guild,
+            query: TextEdit::default(),
+            comment: TextEdit::default(),
+            to: Vec::new(),
+            sending: 0,
+        }
+    }
+}
+
+fn now_seconds() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs() as i64)
+}
+
+fn poll_closed(poll: &Poll) -> bool {
+    poll.results.is_finalized
+        || poll
+            .expiry
+            .as_deref()
+            .and_then(crate::model::epoch_seconds)
+            .is_some_and(|t| t <= now_seconds())
+}
+
+fn time_left(seconds: i64) -> String {
+    match seconds {
+        ..60 => "less than a minute left".into(),
+        60..3600 => format!("{} min left", seconds / 60),
+        3600..86_400 => format!("{} h left", seconds / 3600),
+        _ => format!("{} d left", seconds / 86_400),
+    }
+}
 
 impl State {
-    /// Handles a raw gateway dispatch; returns whether anything visible changed.
-    pub(super) fn content_dispatch(&mut self, _kind: &str, _data: &Value, _tx: &mut Tx) -> bool {
-        false
+    pub(super) fn content_dispatch(&mut self, kind: &str, data: &Value, _tx: &mut Tx) -> bool {
+        let list = |v: &Value| lenient::<_, Vec<Sticker>>(v.clone()).unwrap_or_default();
+        match kind {
+            "READY" => {
+                for g in data["guilds"].as_array().into_iter().flatten() {
+                    if let (Some(id), true) = (g["id"].as_str(), g["stickers"].is_array()) {
+                        self.content.stickers.insert(id.to_owned(), list(&g["stickers"]));
+                    }
+                }
+                false
+            }
+            "GUILD_CREATE" | "GUILD_STICKERS_UPDATE" => {
+                let id = data["guild_id"].as_str().or_else(|| data["id"].as_str());
+                if let (Some(id), true) = (id, data["stickers"].is_array()) {
+                    self.content.stickers.insert(id.to_owned(), list(&data["stickers"]));
+                }
+                self.content.picker.is_some()
+            }
+            "MESSAGE_POLL_VOTE_ADD" | "MESSAGE_POLL_VOTE_REMOVE" => {
+                let (Some(channel), Some(message), Some(user), Some(answer)) = (
+                    data["channel_id"].as_str(),
+                    data["message_id"].as_str(),
+                    data["user_id"].as_str(),
+                    data["answer_id"].as_u64(),
+                ) else {
+                    return false;
+                };
+                let mine = self.me.as_ref().is_some_and(|me| me.id == user);
+                let Some(poll) = self.find_message(channel, message).and_then(|m| m.poll.as_mut()) else {
+                    return false;
+                };
+                poll.apply_vote(answer as u32, mine, kind.ends_with("ADD"));
+                true
+            }
+            "MESSAGE_UPDATE" => {
+                let (Some(channel), Some(message)) = (data["channel_id"].as_str(), data["id"].as_str()) else {
+                    return false;
+                };
+                let Some(m) = self.find_message(channel, message) else {
+                    return false;
+                };
+                if !data["poll"].is_null() {
+                    m.poll = lenient(data["poll"].clone()).unwrap_or_default();
+                }
+                if !data["call"].is_null() {
+                    m.call = lenient(data["call"].clone()).unwrap_or_default();
+                }
+                if data["sticker_items"].is_array() {
+                    m.sticker_items = list(&data["sticker_items"]);
+                }
+                if data["message_snapshots"].is_array() {
+                    m.message_snapshots = lenient(data["message_snapshots"].clone()).unwrap_or_default();
+                }
+                if data["mentions"].is_array() {
+                    m.mentions = lenient(data["mentions"].clone()).unwrap_or_default();
+                }
+                true
+            }
+            _ => false,
+        }
     }
 
-    /// Timed work, on every poll; returns whether anything visible changed.
+    pub(super) fn find_message(&mut self, channel: &str, message: &str) -> Option<&mut Message> {
+        self.messages
+            .get_mut(channel)?
+            .iter_mut()
+            .find(|m| m.id == message)
+    }
+
     pub(super) fn content_tick(&mut self, _tx: &mut Tx) -> bool {
         false
     }
 
-    pub(super) fn content_message_items(&self, _m: &Message, _items: &mut Vec<MenuItem>) {}
+    /// Images a message's stickers and forwards need.
+    pub(super) fn content_urls(m: &Message, urls: &mut Vec<String>) {
+        urls.extend(m.sticker_items.iter().map(Sticker::url));
+        for s in &m.message_snapshots {
+            let s = &s.message;
+            urls.extend(s.sticker_items.iter().map(Sticker::url));
+            urls.extend(s.attachments.iter().filter(|a| a.is_image()).map(|a| a.thumb_url()));
+            urls.extend(markdown::inline_emojis(&s.content).iter().filter_map(Emoji::image_url));
+            for e in &s.embeds {
+                urls.extend(e.image_preview_url());
+                urls.extend(e.poster_url().or_else(|| e.thumb_preview_url()));
+            }
+        }
+        for a in m.poll.iter().flat_map(|p| p.answers.iter()) {
+            urls.extend(a.poll_media.emoji.as_ref().and_then(Emoji::image_url));
+        }
+    }
+
+    /// Images the open sticker picker shows.
+    pub(super) fn picker_sticker_urls(&self) -> Vec<String> {
+        match self.content.picker {
+            Some(_) => self.sticker_groups().iter().flat_map(|g| g.1.iter().map(|s| s.url())).collect(),
+            None => Vec::new(),
+        }
+    }
+
+    /// Keeps a downloaded Lottie sticker; false when `url` isn't one.
+    pub(super) fn take_lottie(&mut self, url: &str, bytes: Option<&[u8]>) -> bool {
+        if !url.ends_with(".json") {
+            return false;
+        }
+        if let Some(animation) = bytes.and_then(|b| rune::LottieAnimation::from_json_slice(b).ok()) {
+            self.content.lotties.insert(url.to_owned(), Arc::new(animation));
+        }
+        true
+    }
+
+    // Stickers
+
+    pub fn toggle_sticker_picker(&mut self, tx: &mut Tx) {
+        if self.content.picker.take().is_some() {
+            tx.focus("composer", false);
+            return;
+        }
+        self.close_emoji_picker(tx);
+        self.content.picker = Some(StickerPicker::default());
+        tx.focus_when_shown("sticker-search", false);
+        self.load_sticker_packs();
+        if let Some(guild) = self.guild.clone().filter(|g| g != DMS && g != FRIENDS)
+            && !self.content.stickers.contains_key(&guild)
+        {
+            self.call(Request::get(format!("/guilds/{guild}/stickers")), move |s, result, _| {
+                match result {
+                    Ok(v) => {
+                        let list = lenient(v).unwrap_or_default();
+                        s.content.stickers.insert(guild, list);
+                    }
+                    Err(e) => s.notice = Some(format!("Could not load this server's stickers: {e}")),
+                }
+            });
+        }
+    }
+
+    pub(super) fn sticker_picker_open(&self) -> bool {
+        self.content.picker.is_some()
+    }
+
+    /// Closes the sticker picker; false when it isn't open.
+    pub(super) fn close_sticker_picker(&mut self) -> bool {
+        self.content.picker.take().is_some()
+    }
+
+    fn load_sticker_packs(&mut self) {
+        if matches!(self.content.packs, Packs::Loading | Packs::Loaded(_)) {
+            return;
+        }
+        self.content.packs = Packs::Loading;
+        self.call(Request::get("/sticker-packs"), |s, result, _| {
+            s.content.packs = match result {
+                Ok(v) => Packs::Loaded(lenient(v["sticker_packs"].clone()).unwrap_or_default()),
+                Err(e) => Packs::Failed(e),
+            };
+        });
+    }
+
+    /// Why a server's sticker can't be sent here, if it can't.
+    fn sticker_blocked(&self, sticker: &Sticker) -> Option<&'static str> {
+        let guild = sticker.guild_id.as_deref()?;
+        if sticker.available == Some(false) {
+            return Some("This server lost the boosts this sticker needs.");
+        }
+        if self.guild.as_deref() == Some(guild) {
+            return None;
+        }
+        let nitro = self.me.as_ref().is_some_and(|me| matches!(me.premium_type, 2 | 3));
+        if !nitro {
+            return Some("Stickers from other servers need Discord Nitro.");
+        }
+        let channel = self.channel.as_deref()?;
+        (!self.can(channel, perm::USE_EXTERNAL_STICKERS))
+            .then_some("Stickers from other servers aren't allowed in this channel.")
+    }
+
+    /// Sticker sections matching the search: this server's, other servers', then packs.
+    fn sticker_groups(&self) -> Vec<(String, Vec<&Sticker>)> {
+        let query = self
+            .content
+            .picker
+            .as_ref()
+            .map_or(String::new(), |p| p.query.text.trim().to_lowercase());
+        let here = self.guild.as_deref();
+        let mut guilds: Vec<&Guild> = self.guilds.iter().collect();
+        guilds.sort_by_key(|g| Some(g.id.as_str()) != here);
+        let own = guilds
+            .into_iter()
+            .filter_map(|g| Some((g.name.as_str(), self.content.stickers.get(&g.id)?)));
+        let packs = match &self.content.packs {
+            Packs::Loaded(packs) => packs.as_slice(),
+            _ => &[],
+        };
+        own.chain(packs.iter().map(|p| (p.name.as_str(), &p.stickers)))
+            .map(|(name, list)| {
+                let found = list
+                    .iter()
+                    .filter(|s| {
+                        s.name.to_lowercase().contains(&query)
+                            || s.tags.as_deref().is_some_and(|t| t.to_lowercase().contains(&query))
+                    })
+                    .collect::<Vec<_>>();
+                (name.to_owned(), found)
+            })
+            .filter(|(_, found)| !found.is_empty())
+            .collect()
+    }
+
+    fn send_sticker(&mut self, sticker: &Sticker, tx: &mut Tx) {
+        if let Some(why) = self.sticker_blocked(sticker) {
+            self.toast(why);
+            return;
+        }
+        self.content.picker = None;
+        self.send_special(json!({"sticker_ids": [sticker.id]}), "Sending the sticker", tx);
+    }
+
+    /// Posts a message made of something other than the draft, as a reply if one is set up. It
+    /// appears when the gateway echoes it.
+    pub(super) fn send_special(&mut self, mut message: Value, what: &'static str, tx: &mut Tx) {
+        let Some(channel) = self.channel.clone() else {
+            return;
+        };
+        if let Some(id) = self.replying.take() {
+            message["message_reference"] = json!({"message_id": id, "channel_id": channel, "fail_if_not_exists": false});
+        }
+        self.call_or_notice(what, Request::post(format!("/channels/{channel}/messages"), message));
+        tx.scroll_to_bottom("messages");
+        tx.focus("composer", false);
+    }
+
+    // Polls
+
+    pub fn create_poll(&mut self, tx: &mut Tx) {
+        let durations = [
+            ("1", "1 hour"),
+            ("4", "4 hours"),
+            ("8", "8 hours"),
+            ("24", "1 day"),
+            ("72", "3 days"),
+            ("168", "1 week"),
+            ("336", "2 weeks"),
+        ];
+        let dialog = Dialog::new(
+            "Create a poll",
+            "Post poll",
+            vec![
+                Field::text("question", "Question", ""),
+                Field::area("answers", "Answers, one per line", ""),
+                Field::choice("hours", "Ends after", durations, "24"),
+                Field::toggle("multi", "Allow several answers", false),
+            ],
+            |s, v, _| {
+                let question = v.text("question");
+                let answers: Vec<&str> = v
+                    .text("answers")
+                    .lines()
+                    .map(str::trim)
+                    .filter(|a| !a.is_empty())
+                    .collect();
+                if question.is_empty() || question.chars().count() > 300 {
+                    return s.dialog_error("Write a question of up to 300 characters.");
+                }
+                if !(2..=10).contains(&answers.len()) {
+                    return s.dialog_error("Write 2 to 10 answers, each on its own line.");
+                }
+                if let Some(long) = answers.iter().find(|a| a.chars().count() > 55) {
+                    return s.dialog_error(format!("“{long}” is longer than 55 characters."));
+                }
+                let Some(channel) = s.channel.clone() else {
+                    return s.close_dialog();
+                };
+                let poll = json!({
+                    "question": {"text": question},
+                    "answers": answers.iter().map(|a| json!({"poll_media": {"text": a}})).collect::<Vec<_>>(),
+                    "duration": v.text("hours").parse::<u32>().unwrap_or(24),
+                    "allow_multiselect": v.on("multi"),
+                    "layout_type": 1,
+                });
+                s.submit_call(
+                    Request::post(format!("/channels/{channel}/messages"), json!({"poll": poll})),
+                    |_, _, tx| tx.scroll_to_bottom("messages"),
+                );
+            },
+        );
+        self.open_dialog(dialog, tx);
+    }
+
+    fn tick_answer(&mut self, message: &str, answer: u32, multi: bool) {
+        let ballot = self.content.ballots.entry(message.to_owned()).or_default();
+        if !ballot.remove(&answer) {
+            if !multi {
+                ballot.clear();
+            }
+            ballot.insert(answer);
+        }
+    }
+
+    /// Sends the ticked answers, or takes our vote back.
+    fn vote(&mut self, channel: &str, message: &str, answers: Vec<u32>) {
+        self.content.ballots.remove(message);
+        self.call_or_notice(
+            "Voting",
+            Request::put(
+                format!("/channels/{channel}/polls/{message}/answers/@me"),
+                json!({"answer_ids": answers}),
+            ),
+        );
+    }
+
+    // Forwards
+
+    fn open_forward(&mut self, message: &str) {
+        let Some(m) = self.current_messages().iter().find(|m| m.id == message) else {
+            return;
+        };
+        let guild = self.channel_guild(&m.channel_id).map(str::to_owned);
+        self.content.forward = Some(Forward::new(m, guild));
+        self.open_page("Forward to", forward_page);
+    }
+
+    /// Channels and DMs we can post in, most recently visited first, matching the search.
+    fn forward_targets(&self, query: &str) -> Vec<(&Channel, String)> {
+        let query = query.trim().trim_start_matches(['#', '@']).to_lowercase();
+        let dms = self.dms.iter().map(|c| (c, "Direct message".to_owned()));
+        let channels = self.guilds.iter().flat_map(|g| {
+            self.channels
+                .get(&g.id)
+                .into_iter()
+                .flatten()
+                .filter(|c| c.is_textual() && !c.is_forum())
+                .flat_map(|c| std::iter::once(c).chain(self.threads.get(&c.id).into_iter().flatten()))
+                .map(|c| (c, g.name.clone()))
+        });
+        let mut found: Vec<_> = dms
+            .chain(channels)
+            .filter(|(c, _)| c.title().to_lowercase().contains(&query) && self.can(&c.id, perm::SEND_MESSAGES))
+            .collect();
+        found.sort_by_key(|(c, _)| {
+            self.recents.iter().position(|v| v.channel == c.id).unwrap_or(usize::MAX)
+        });
+        found.truncate(50);
+        found
+    }
+
+    fn send_forward(&mut self) {
+        let Some(f) = self.content.forward.as_mut().filter(|f| f.sending == 0) else {
+            return;
+        };
+        f.sending = f.to.len();
+        let to = f.to.clone();
+        let comment = f.comment.text.trim().to_owned();
+        let mut reference = json!({"type": 1, "message_id": f.message, "channel_id": f.channel});
+        if let Some(guild) = &f.guild {
+            reference["guild_id"] = json!(guild);
+        }
+        let message = f.message.clone();
+        for channel in to {
+            let path = format!("/channels/{channel}/messages");
+            let (comment, message) = (comment.clone(), message.clone());
+            self.call(
+                Request::post(path.clone(), json!({"content": "", "message_reference": reference})),
+                move |s, result, _| {
+                    if result.is_ok() && !comment.is_empty() {
+                        s.call_or_notice("Sending the comment", Request::post(path, json!({"content": comment})));
+                    }
+                    let open = s.content.forward.as_mut().filter(|f| f.message == message);
+                    match result {
+                        Ok(_) => {
+                            if let Some(f) = open {
+                                f.sending = f.sending.saturating_sub(1);
+                                f.to.retain(|c| *c != channel);
+                                if f.to.is_empty() {
+                                    s.content.forward = None;
+                                    s.close_page();
+                                    s.toast("Forwarded");
+                                }
+                            }
+                        }
+                        Err(e) => {
+                            if let Some(f) = open {
+                                f.sending = f.sending.saturating_sub(1);
+                            }
+                            let name = channel_label(s, &channel);
+                            s.notice = Some(format!("Forwarding to {name} failed: {e}"));
+                            s.toast(format!("Forwarding to {name} failed: {e}"));
+                        }
+                    }
+                },
+            );
+        }
+    }
+
+    pub(super) fn content_message_items(&self, m: &Message, items: &mut Vec<MenuItem>) {
+        // Discord refuses to forward notices, polls and calls.
+        if !m.is_notice() && m.poll.is_none() {
+            let id = m.id.clone();
+            items.push(MenuItem::new("Forward", move |s, _| s.open_forward(&id)));
+        }
+        if let Some(poll) = &m.poll {
+            let (channel, id) = (m.channel_id.clone(), m.id.clone());
+            if self.is_mine(m) && !poll_closed(poll) {
+                items.push(MenuItem::new("End poll now", move |s, _| {
+                    s.call_or_notice(
+                        "Ending the poll",
+                        Request::post(format!("/channels/{channel}/polls/{id}/expire"), json!({})),
+                    )
+                }));
+            }
+        }
+    }
 
     pub(super) fn content_user_items(&self, _user: &User, _items: &mut Vec<MenuItem>) {}
 
     pub(super) fn content_channel_items(&self, _c: &Channel, _items: &mut Vec<MenuItem>) {}
 
     pub(super) fn content_guild_items(&self, _guild: &str, _items: &mut Vec<MenuItem>) {}
+}
+
+/// The one-line form of a notice.
+pub(super) fn notice_view(m: &Message, p: &Pal) -> El {
+    let author = m.author.clone();
+    let glyph = match m.kind {
+        1 | 7 => "→",
+        2 => "←",
+        3 => "☏",
+        8..=11 => "◆",
+        18 => "↳",
+        _ => "•",
+    };
+    let mut words = notice_text(m);
+    let possessive = words.strip_prefix("'s ").map(str::to_owned);
+    let name = if possessive.is_some() {
+        format!("{}'s", author.display())
+    } else {
+        author.display().to_owned()
+    };
+    if let Some(rest) = possessive {
+        words = rest;
+    }
+    let mut line = row()
+        .w_full()
+        .gap(sc(6.0))
+        .center_y()
+        .child(if m.kind == 6 {
+            rune::icon(&icons::PIN, sc(16.0)).color(p.muted)
+        } else {
+            text(glyph).font(style(14.0, 600.0)).color(p.muted).w(sc(16.0))
+        });
+    if m.kind != 24 {
+        line = line.child(
+            el().role("button")
+                .label(format!("View {}'s profile", author.display()))
+                .radius(sc(3.0))
+                .hover(p.hover)
+                .child(text(name).font(style(15.0, 600.0)).color(p.text))
+                .on_press(move |s: &mut State| s.show_profile(author.clone())),
+        );
+    }
+    let mut said = text(words.clone()).font(style(15.0, 400.0)).color(p.muted).shrink().wrap();
+    let reference = m.message_reference.clone();
+    let go: Option<(&str, Box<dyn Fn(&mut State, &mut Tx)>)> = match (m.kind, reference) {
+        (6, Some(r)) => r.message_id.map(|id| {
+            let channel = r.channel_id.unwrap_or_else(|| m.channel_id.clone());
+            let guild = r.guild_id;
+            let jump = move |s: &mut State, _: &mut Tx| s.jump_to_message(&channel, &id, guild.as_deref());
+            ("Go to the pinned message", Box::new(jump) as Box<_>)
+        }),
+        (18, Some(r)) => r.channel_id.map(|id| {
+            let open = move |s: &mut State, tx: &mut Tx| s.open_channel(&id, tx);
+            ("Open the thread", Box::new(open) as Box<_>)
+        }),
+        _ => None,
+    };
+    if let Some((label, go)) = go {
+        said = el()
+            .key(format!("notice-go-{}", m.id))
+            .role("button")
+            .label(label)
+            .help(label)
+            .shrink()
+            .radius(sc(3.0))
+            .hover(p.hover)
+            .child(text(words).font(style(15.0, 500.0)).color(p.link).wrap())
+            .on_press(move |s: &mut State, tx: &mut Tx| go(s, tx));
+    }
+    line.child(said)
+        .child(text(m.clock()).font(style(12.0, 400.0)).color(p.muted))
+}
+
+fn sticker_view(s: &State, sticker: &Sticker, size: f32, p: &Pal) -> El {
+    let url = sticker.url();
+    let frame = el()
+        .size(sc(size), sc(size))
+        .center()
+        .role("img")
+        .label(format!("Sticker: {}", sticker.name));
+    if let Some(animation) = s.content.lotties.get(&url) {
+        return frame.child(
+            rune::lottie_static(animation.clone(), 0.0, rune::VectorFit::Contain).size(sc(size), sc(size)),
+        );
+    }
+    match image_pixels(s, &url) {
+        Some(pixels) => frame.pixels_fit(&pixels, SurfaceFit::Fit),
+        None => frame.radius(sc(8.0)).fill(p.hover).padding(sc(6.0)).child(
+            text(sticker.name.clone())
+                .font(style(12.0, 500.0))
+                .color(p.muted)
+                .w_full()
+                .wrap(),
+        ),
+    }
+}
+
+fn forward_view(s: &State, m: &Message, forwarded: &SnapshotMessage, p: &Pal) -> El {
+    let copy = Message {
+        // A key of its own: the forward and its source may both be on screen.
+        id: format!("{}-forward", m.id),
+        channel_id: m.channel_id.clone(),
+        content: forwarded.content.clone(),
+        attachments: forwarded.attachments.clone(),
+        embeds: forwarded.embeds.clone(),
+        mentions: forwarded.mentions.clone(),
+        sticker_items: forwarded.sticker_items.clone(),
+        timestamp: forwarded.timestamp.clone(),
+        ..Default::default()
+    };
+    let mut quote = col()
+        .grow(1.0)
+        .shrink()
+        .gap(sc(4.0))
+        .child(text("↪ Forwarded").font(style(12.0, 600.0)).color(p.muted))
+        .child(message_body(s, &copy, p));
+    let source = m.message_reference.as_ref().and_then(|r| Some((r.channel_id.clone()?, r.message_id.clone()?)));
+    let when = [copy.date_label(), copy.clock()].join(" ");
+    quote = quote.child(match source {
+        Some((channel, id)) if s.channel(&channel).is_some() => {
+            let guild = s.channel_guild(&channel).map(str::to_owned);
+            el().key(format!("forward-source-{}", m.id))
+                .role("button")
+                .label("Go to the original message")
+                .radius(sc(3.0))
+                .hover(p.hover)
+                .child(
+                    text(format!("{} · {when} ›", channel_label(s, &channel)))
+                        .font(style(12.0, 600.0))
+                        .color(p.link),
+                )
+                .on_press(move |s: &mut State| {
+                    let guild = guild.clone().unwrap_or_else(|| DMS.into());
+                    s.guild = Some(guild.clone());
+                    s.jump_to_message(&channel, &id, Some(&guild));
+                })
+        }
+        _ => text(when).font(style(12.0, 400.0)).color(p.muted),
+    });
+    row()
+        .w_full()
+        .gap(sc(10.0))
+        .child(el().w(sc(4.0)).h_full().radius(sc(2.0)).fill(p.muted))
+        .child(quote)
+}
+
+fn poll_view(s: &State, m: &Message, poll: &Poll, p: &Pal) -> El {
+    let closed = poll_closed(poll);
+    let voted = poll.voted();
+    let peeking = s.content.peeking.contains(&m.id);
+    let results = closed || voted || peeking;
+    let total = poll.total();
+    let most = poll.answers.iter().map(|a| poll.votes(a.answer_id).0).max().unwrap_or(0);
+    let ballot = s.content.ballots.get(&m.id);
+    let mut card = col()
+        .w_full()
+        .max_w(sc(440.0))
+        .gap(sc(8.0))
+        .padding(sc(14.0))
+        .radius(sc(8.0))
+        .fill(p.side)
+        .border(1.0, p.edge)
+        .child(
+            text(poll.question.text.clone().unwrap_or_default())
+                .font(style(16.0, 600.0))
+                .color(p.text)
+                .w_full()
+                .wrap(),
+        )
+        .child(
+            text(if closed {
+                "This poll has closed."
+            } else if poll.allow_multiselect {
+                "Select one or more answers"
+            } else {
+                "Select one answer"
+            })
+            .font(style(12.0, 400.0))
+            .color(p.muted),
+        );
+    for a in &poll.answers {
+        let (count, mine) = poll.votes(a.answer_id);
+        let label = a.poll_media.text.clone().unwrap_or_default();
+        let ticked = ballot.is_some_and(|b| b.contains(&a.answer_id));
+        let percent = if total == 0 { 0 } else { (count * 100 + total / 2) / total };
+        let winner = closed && count == most && count > 0;
+        let mut line = row()
+            .w_full()
+            .px(sc(12.0))
+            .py(sc(10.0))
+            .gap(sc(8.0))
+            .center_y();
+        if let Some(emoji) = &a.poll_media.emoji {
+            line = line.child(match emoji.image_url().and_then(|u| s.images.get(&u)) {
+                Some(img) => el().size(sc(20.0), sc(20.0)).pixels_fit(img.pixels(), SurfaceFit::Fit),
+                None => text(emoji.label()).font(style(16.0, 500.0)).color(p.text),
+            });
+        }
+        line = line.child(
+            text(label.clone())
+                .font(style(14.0, if mine || winner { 700.0 } else { 500.0 }))
+                .color(p.text)
+                .grow(1.0)
+                .shrink()
+                .wrap(),
+        );
+        if mine {
+            line = line.child(text("✓").font(style(14.0, 700.0)).color(p.link));
+        }
+        if results {
+            line = line.child(
+                text(format!("{count} · {percent}%"))
+                    .font(style(13.0, 600.0))
+                    .color(p.muted),
+            );
+        } else {
+            line = line.child(
+                text(if ticked { "●" } else { "○" })
+                    .font(style(16.0, 600.0))
+                    .color(if ticked { p.link } else { p.muted }),
+            );
+        }
+        let bar = el()
+            .pin(Some(0.0), Some(0.0), None, Some(0.0))
+            .w_frac(if results { percent as f32 / 100.0 } else { 0.0 })
+            .fill(if winner { p.green.alpha(0.3) } else { p.blurple.alpha(if mine { 0.4 } else { 0.2 }) });
+        let mut answer = el()
+            .key(format!("poll-{}-{}", m.id, a.answer_id))
+            .role(if poll.allow_multiselect { "checkbox" } else { "radio" })
+            .label(if results { format!("{label}, {count} votes, {percent}%") } else { label })
+            .w_full()
+            .radius(sc(6.0))
+            .fill(p.hover)
+            .clip_rounded(sc(6.0))
+            .border(1.0, if ticked { p.blurple } else { Color::TRANSPARENT })
+            .child(bar)
+            .child(line);
+        if !results {
+            let (id, answer_id, multi) = (m.id.clone(), a.answer_id, poll.allow_multiselect);
+            answer = answer
+                .hover(p.selected)
+                .on_press(move |s: &mut State| s.tick_answer(&id, answer_id, multi));
+        }
+        card = card.child(answer);
+    }
+    let left = poll
+        .expiry
+        .as_deref()
+        .and_then(crate::model::epoch_seconds)
+        .filter(|_| !closed)
+        .map(|t| format!(" · {}", time_left(t - now_seconds())));
+    let mut foot = row().w_full().gap(sc(8.0)).center_y().child(
+        text(format!(
+            "{total} {}{}",
+            if total == 1 { "vote" } else { "votes" },
+            left.unwrap_or_default()
+        ))
+        .font(style(12.0, 500.0))
+        .color(p.muted)
+        .grow(1.0),
+    );
+    if !closed {
+        let (channel, id) = (m.channel_id.clone(), m.id.clone());
+        if voted {
+            foot = foot.child(button(format!("poll-unvote-{id}"), "Remove vote", Tone::Plain, p, move |s, _| {
+                s.vote(&channel, &id, Vec::new())
+            }));
+        } else {
+            let peek = id.clone();
+            let label = if peeking { "Back to voting" } else { "Show results" };
+            foot = foot.child(button(format!("poll-peek-{id}"), label, Tone::Plain, p, move |s, _| {
+                if !s.content.peeking.remove(&peek) {
+                    s.content.peeking.insert(peek.clone());
+                }
+            }));
+            if !peeking && ballot.is_some_and(|b| !b.is_empty()) {
+                foot = foot.child(button(format!("poll-vote-{id}"), "Vote", Tone::Primary, p, move |s, _| {
+                    let mut answers: Vec<u32> = s.content.ballots.get(&id).into_iter().flatten().copied().collect();
+                    answers.sort_unstable();
+                    s.content.peeking.remove(&id);
+                    s.vote(&channel, &id, answers)
+                }));
+            }
+        }
+    }
+    card.child(foot)
+}
+
+/// Forwards, the poll and stickers, under a message's text.
+pub(super) fn parts(s: &State, m: &Message, p: &Pal) -> Vec<El> {
+    let mut parts = Vec::new();
+    parts.extend(m.message_snapshots.iter().map(|f| forward_view(s, m, &f.message, p)));
+    parts.extend(m.poll.as_deref().map(|poll| poll_view(s, m, poll, p)));
+    parts.extend(m.sticker_items.iter().map(|sticker| sticker_view(s, sticker, 160.0, p)));
+    parts
+}
+
+/// The sticker picker above the message box, when open.
+pub(super) fn sticker_picker_view(s: &State, p: &Pal) -> Option<El> {
+    const COLUMNS: usize = 4;
+    let picker = s.content.picker.as_ref()?;
+    let input = text_input(&picker.query, body_style())
+        .key("sticker-search")
+        .label("Search stickers")
+        .placeholder("Search stickers", p.muted)
+        .color(p.text)
+        .w_full()
+        .h(sc(34.0))
+        .padding(sc(8.0))
+        .radius(sc(5.0))
+        .fill(p.input)
+        .on_edit(|s: &mut State| &mut s.content.picker.get_or_insert_with(StickerPicker::default).query);
+    let groups = s.sticker_groups();
+    let mut list = col()
+        .key("sticker-list")
+        .w_full()
+        .max_h(sc(320.0))
+        .gap(sc(8.0))
+        .scroll(ScrollSpec::default());
+    let note = |t: String, color| text(t).font(style(13.0, 400.0)).color(color).w_full().wrap();
+    if let Packs::Failed(e) = &s.content.packs {
+        list = list.child(note(format!("Discord's sticker packs are unavailable: {e}"), p.danger));
+    }
+    if groups.is_empty() {
+        let loading = matches!(s.content.packs, Packs::Loading);
+        list = list.child(note(if loading { "Loading stickers…" } else { "No stickers found." }.into(), p.muted));
+    }
+    for (name, stickers) in groups {
+        list = list.child(text(name.to_uppercase()).font(style(11.0, 700.0)).color(p.muted));
+        for line in stickers.chunks(COLUMNS) {
+            list = list.child(row().gap(sc(6.0)).children(line.iter().map(|sticker| {
+                let blocked = s.sticker_blocked(sticker);
+                let chosen = (*sticker).clone();
+                el().key(format!("sticker-{}", sticker.id))
+                    .role("button")
+                    .label(format!("Send {}", sticker.name))
+                    .help(blocked.map_or_else(|| sticker.name.clone(), str::to_owned))
+                    .padding(sc(4.0))
+                    .radius(sc(6.0))
+                    .hover(p.hover)
+                    .group_opacity(if blocked.is_some() { 0.35 } else { 1.0 }, if blocked.is_some() { 0.35 } else { 1.0 })
+                    .child(sticker_view(s, sticker, 84.0, p))
+                    .on_press(move |s: &mut State, tx: &mut Tx| s.send_sticker(&chosen, tx))
+            })));
+        }
+    }
+    Some(
+        col()
+            .key("sticker-picker")
+            .w_full()
+            .max_w(sc(410.0))
+            .gap(sc(8.0))
+            .padding(sc(10.0))
+            .radius(sc(8.0))
+            .fill(p.panel)
+            .border(1.0, p.edge)
+            .child(input)
+            .child(list),
+    )
+}
+
+fn forward_page(s: &State, p: &Pal) -> El {
+    let Some(f) = &s.content.forward else {
+        return el();
+    };
+    let field = |e: El| {
+        e.color(p.text)
+            .w_full()
+            .padding(sc(10.0))
+            .radius(sc(4.0))
+            .fill(p.input)
+    };
+    let search = field(text_input(&f.query, body_style()))
+        .key("forward-search")
+        .label("Search channels and people")
+        .placeholder("Search channels and people", p.muted)
+        .on_edit(|s: &mut State| match &mut s.content.forward {
+            Some(f) => &mut f.query,
+            None => &mut s.scratch,
+        });
+    let comment = field(text_input(&f.comment, body_style()))
+        .key("forward-comment")
+        .label("Add a message")
+        .placeholder("Add a message (optional)", p.muted)
+        .on_edit(|s: &mut State| match &mut s.content.forward {
+            Some(f) => &mut f.comment,
+            None => &mut s.scratch,
+        });
+    let mut list = col().w_full().gap(sc(2.0));
+    for (c, place) in s.forward_targets(&f.query.text) {
+        let on = f.to.contains(&c.id);
+        let id = c.id.clone();
+        list = list.child(
+            row()
+                .key(format!("forward-{}", c.id))
+                .role("checkbox")
+                .label(c.title())
+                .w_full()
+                .h(sc(38.0))
+                .px(sc(10.0))
+                .gap(sc(8.0))
+                .center_y()
+                .radius(sc(4.0))
+                .fill(if on { p.selected } else { Color::TRANSPARENT })
+                .hover(p.hover)
+                .child(text(if on { "✓" } else { "" }).font(style(14.0, 700.0)).color(p.link).w(sc(16.0)))
+                .child(text(channel_label(s, &c.id)).font(style(15.0, 500.0)).color(p.text).grow(1.0))
+                .child(text(place).font(style(12.0, 400.0)).color(p.muted))
+                .on_press(move |s: &mut State| {
+                    let Some(f) = &mut s.content.forward else { return };
+                    match f.to.iter().position(|c| *c == id) {
+                        Some(i) => {
+                            f.to.remove(i);
+                        }
+                        None if f.to.len() < 5 => f.to.push(id.clone()),
+                        None => s.toast("Forward to at most 5 places at once"),
+                    }
+                }),
+        );
+    }
+    let label = match (f.sending, f.to.len()) {
+        (0, 0) => "Pick where to forward".to_owned(),
+        (0, 1) => "Forward".to_owned(),
+        (0, n) => format!("Forward to {n}"),
+        _ => "Forwarding…".to_owned(),
+    };
+    let ready = f.sending == 0 && !f.to.is_empty();
+    col()
+        .w_full()
+        .gap(sc(12.0))
+        .child(search)
+        .child(row().w_full().gap(sc(8.0)).center_y().child(comment.grow(1.0)).child(
+            button("forward-send", &label, if ready { Tone::Primary } else { Tone::Plain }, p, |s, _| s.send_forward())
+                .disabled(!ready),
+        ))
+        .child(list)
+}
+
+pub(super) fn scene_system_messages(s: &mut State) {
+    scene_main(s);
+    let list = s.messages.get_mut("20").expect("scene channel");
+    let base = list[0].clone();
+    list.clear();
+    for (i, (kind, content)) in [
+        (7, ""),
+        (6, ""),
+        (9, "2"),
+        (18, "Weekend plans"),
+        (3, ""),
+        (1, ""),
+        (4, "The Rune Club"),
+        (12, "Rune News #releases"),
+        (199, ""),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        list.push(Message {
+            id: format!("{}", 900 + i),
+            kind,
+            content: content.into(),
+            mentions: vec![demo_user("8", "Cleo")],
+            message_reference: Some(crate::model::MessageReference {
+                message_id: Some("1".into()),
+                channel_id: Some("20".into()),
+                ..Default::default()
+            }),
+            reactions: Vec::new(),
+            embeds: Vec::new(),
+            attachments: Vec::new(),
+            ..base.clone()
+        });
+    }
+}
+
+fn demo_poll() -> Poll {
+    serde_json::from_value(json!({
+        "question": {"text": "Where should we meet?"},
+        "answers": [
+            {"answer_id": 1, "poll_media": {"text": "The park", "emoji": {"name": "🌳"}}},
+            {"answer_id": 2, "poll_media": {"text": "The café on the corner"}},
+            {"answer_id": 3, "poll_media": {"text": "Online"}}],
+        "expiry": "2099-01-01T00:00:00+00:00",
+        "allow_multiselect": true,
+        "results": {"answer_counts": [{"id": 1, "count": 5, "me_voted": true}, {"id": 2, "count": 2}]}
+    }))
+    .expect("demo poll")
+}
+
+pub(super) fn scene_poll(s: &mut State) {
+    scene_main(s);
+    let list = s.messages.get_mut("20").expect("scene channel");
+    list.truncate(2);
+    for m in list.iter_mut() {
+        m.content.clear();
+        m.embeds.clear();
+        m.poll = Some(Box::new(demo_poll()));
+    }
+    list[1].poll.as_mut().expect("poll").results.answer_counts[0].me_voted = false;
+    let id = list[1].id.clone();
+    s.tick_answer(&id, 2, true);
+}
+
+pub(super) fn scene_forward(s: &mut State) {
+    scene_main(s);
+    let list = s.messages.get_mut("20").expect("scene channel");
+    let source = list[1].clone();
+    list.truncate(3);
+    let last = list.last_mut().expect("message");
+    last.content.clear();
+    last.message_reference = Some(crate::model::MessageReference {
+        kind: 1,
+        message_id: Some(source.id.clone()),
+        channel_id: Some("20".into()),
+        guild_id: None,
+    });
+    last.message_snapshots = vec![crate::model::MessageSnapshot {
+        message: SnapshotMessage {
+            content: "The **release** is out. Notes are in the usual place.".into(),
+            timestamp: source.timestamp,
+            ..Default::default()
+        },
+    }];
+}
+
+pub(super) fn scene_forward_to(s: &mut State) {
+    scene_main(s);
+    let id = s.current_messages()[0].id.clone();
+    s.open_forward(&id);
+    if let Some(f) = &mut s.content.forward {
+        f.to.push("22".into());
+    }
+}
+
+pub(super) fn scene_stickers(s: &mut State) {
+    scene_main(s);
+    let sticker = |id: &str, name: &str| Sticker {
+        id: id.into(),
+        name: name.into(),
+        format_type: 1,
+        ..Default::default()
+    };
+    if let Some(m) = s.messages.get_mut("20").and_then(|l| l.last_mut()) {
+        m.attachments.clear();
+        m.content.clear();
+        m.sticker_items = vec![sticker("1", "Wave")];
+    }
+    s.content.stickers.insert(
+        "100".into(),
+        ["Wave", "Party", "Nope", "Coffee", "Ship it"].iter().map(|n| sticker(n, n)).collect(),
+    );
+    let art = ImageCache::new(Arc::new(|| {})).load(demo_png(160, 160, [88, 101, 242]));
+    for n in ["1", "Wave", "Party"] {
+        s.images.insert(sticker(n, n).url(), art.clone());
+    }
+    s.content.packs = Packs::Loaded(Vec::new());
+    s.content.picker = Some(StickerPicker::default());
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::rest::testing;
+    use super::*;
+
+    fn message(extra: Value) -> Message {
+        let mut v = json!({"id": "900", "channel_id": "20", "author": {"id": "9", "username": "bob"}, "timestamp": "2026-12-20T05:59:03+00:00"});
+        for (k, x) in extra.as_object().unwrap() {
+            v[k] = x.clone();
+        }
+        serde_json::from_value(v).unwrap()
+    }
+
+    #[test]
+    fn every_notice_says_something_and_ordinary_kinds_are_not_notices() {
+        for kind in [0, 19, 20, 21, 23] {
+            assert!(!message(json!({"type": kind})).is_notice());
+        }
+        for kind in (1..=60).filter(|k| ![19, 20, 21, 23].contains(k)) {
+            let m = message(json!({"type": kind}));
+            assert!(m.is_notice() && notice_text(&m).len() > 5, "type {kind}");
+        }
+        let left = message(json!({"type": 2, "mentions": [{"id": "9", "username": "bob"}]}));
+        assert_eq!(notice_text(&left), "left the group.");
+        let call = message(json!({"type": 3, "call": {"participants": [], "ended_timestamp": "2026-12-20T07:04:03+00:00"}}));
+        assert_eq!(notice_text(&call), "started a call that lasted 1 h 5 min.");
+        assert!(notice_text(&message(json!({"type": 10, "content": "3"}))).contains("3 times! It reached level 2"));
+        let closed = message(json!({"type": 46, "embeds": [{"type": "poll_result", "fields": [
+            {"name": "poll_question_text", "value": "Lunch?"}, {"name": "victor_answer_text", "value": "Soup"},
+            {"name": "victor_answer_votes", "value": "3"}, {"name": "total_votes", "value": "4"}]}]}));
+        assert_eq!(summary(&closed).unwrap(), "poll “Lunch?” has closed. The winner is Soup with 3 of 4 votes.");
+    }
+
+    #[test]
+    fn malformed_extras_do_not_lose_the_message() {
+        let m = message(json!({"content": "hi", "poll": "?", "sticker_items": {"a": 1}, "message_snapshots": [3], "call": []}));
+        assert_eq!(m.content, "hi");
+        assert!(m.poll.is_none() && m.sticker_items.is_empty() && m.message_snapshots.is_empty());
+    }
+
+    #[test]
+    fn votes_from_the_gateway_update_counts_and_ours() {
+        let (mut s, _rx) = testing::state();
+        let mut tx = Tx::default();
+        let me = s.me.clone().unwrap().id;
+        let mut m = message(json!({}));
+        m.poll = Some(Box::new(demo_poll()));
+        s.messages.get_mut("20").unwrap().push(m);
+        let vote = |user: &str, answer: u32| json!({"channel_id": "20", "message_id": "900", "user_id": user, "answer_id": answer});
+        s.content_dispatch("MESSAGE_POLL_VOTE_ADD", &vote("9", 3), &mut tx);
+        s.content_dispatch("MESSAGE_POLL_VOTE_REMOVE", &vote(&me, 1), &mut tx);
+        let poll = s.find_message("20", "900").unwrap().poll.clone().unwrap();
+        assert_eq!((poll.votes(3), poll.votes(1)), ((1, false), (4, false)));
+        assert!(!poll.voted());
+    }
+
+    #[test]
+    fn single_choice_replaces_and_voting_sends_the_ballot() {
+        let (mut s, mut rx) = testing::state();
+        s.tick_answer("900", 1, false);
+        s.tick_answer("900", 2, false);
+        assert_eq!(s.content.ballots["900"], [2].into());
+        s.tick_answer("900", 3, true);
+        let mut answers: Vec<u32> = s.content.ballots["900"].iter().copied().collect();
+        answers.sort_unstable();
+        s.vote("20", "900", answers);
+        let (_, r) = testing::next_call(&mut rx).unwrap();
+        assert_eq!((r.method, r.path.as_str()), ("PUT", "/channels/20/polls/900/answers/@me"));
+        assert_eq!(r.body, Some(json!({"answer_ids": [2, 3]})));
+    }
+
+    #[test]
+    fn forwards_go_to_every_target_and_failures_keep_the_page() {
+        let (mut s, mut rx) = testing::state();
+        let mut tx = Tx::default();
+        let id = s.current_messages()[0].id.clone();
+        s.open_forward(&id);
+        let f = s.content.forward.as_mut().unwrap();
+        f.to = vec!["20".into(), "22".into()];
+        f.comment = TextEdit::new("look");
+        s.send_forward();
+        s.send_forward();
+        let (a, r) = testing::next_call(&mut rx).unwrap();
+        assert_eq!(r.body.unwrap()["message_reference"], json!({"type": 1, "message_id": id, "channel_id": "20", "guild_id": "100"}));
+        let (b, _) = testing::next_call(&mut rx).unwrap();
+        assert!(testing::next_call(&mut rx).is_none(), "sent once");
+        s.answer_call(a, Ok(Value::Null), &mut tx);
+        assert_eq!(testing::next_call(&mut rx).unwrap().1.body, Some(json!({"content": "look"})));
+        s.answer_call(b, Err("no access".into()), &mut tx);
+        assert_eq!(s.content.forward.as_ref().unwrap().to, ["22"]);
+        assert_eq!(s.pages.len(), 1);
+    }
+
+    #[test]
+    fn other_servers_stickers_need_nitro() {
+        let (mut s, mut rx) = testing::state();
+        let mut tx = Tx::default();
+        let sticker = |guild: &str| Sticker { id: "5".into(), guild_id: Some(guild.into()), ..Default::default() };
+        s.send_sticker(&sticker("999"), &mut tx);
+        assert!(testing::next_call(&mut rx).is_none() && s.toast.is_some());
+        s.send_sticker(&sticker("100"), &mut tx);
+        assert_eq!(testing::next_call(&mut rx).unwrap().1.body.unwrap()["sticker_ids"], json!(["5"]));
+        s.me.as_mut().unwrap().premium_type = 2;
+        assert!(s.sticker_blocked(&sticker("999")).is_none());
+    }
 }

@@ -89,6 +89,20 @@ fn readable(body: &str) -> String {
     }
 }
 
+/// Adds `extra`'s fields to `payload`; per-file entries of `attachments` add to the files'.
+fn merge(payload: &mut serde_json::Value, extra: &serde_json::Value) {
+    for (key, value) in extra.as_object().into_iter().flatten() {
+        match (payload.get_mut(key), value.as_array()) {
+            (Some(serde_json::Value::Array(files)), Some(more)) if key == "attachments" => {
+                for (file, more) in files.iter_mut().zip(more) {
+                    merge(file, more);
+                }
+            }
+            _ => payload[key.as_str()] = value.clone(),
+        }
+    }
+}
+
 /// Pulls a human message out of a Discord error body.
 fn error_message(body: &str) -> String {
     let v: serde_json::Value = serde_json::from_str(body).unwrap_or_default();
@@ -662,12 +676,14 @@ impl Api {
         content: &str,
         nonce: &str,
         reply_to: Option<&str>,
+        extra: &serde_json::Value,
     ) -> Result<Message, ApiError> {
         let url = format!("{}/channels/{channel}/messages", self.base);
         let mut payload = serde_json::json!({ "content": content, "nonce": nonce, "tts": false });
         if let Some(id) = reply_to {
             payload["message_reference"] = serde_json::json!({ "message_id": id, "channel_id": channel, "fail_if_not_exists": false });
         }
+        merge(&mut payload, extra);
         let body = self.send(|| self.http.post(&url).json(&payload)).await?;
         serde_json::from_str(&body).map_err(|e| ApiError::Net(format!("decode send: {e}")))
     }
@@ -680,6 +696,7 @@ impl Api {
         content: &str,
         nonce: &str,
         reply_to: Option<&str>,
+        extra: &serde_json::Value,
         files: Vec<UploadPart>,
         limits: UploadLimits,
     ) -> Result<Message, ApiError> {
@@ -700,6 +717,7 @@ impl Api {
                 .map(|(id, file)| serde_json::json!({ "id": id, "filename": file.filename }))
                 .collect(),
         );
+        merge(&mut payload, extra);
         let body = self.post_multipart(&url, &payload, files, limits).await?;
         serde_json::from_str(&body).map_err(|e| ApiError::Net(format!("decode upload: {e}")))
     }

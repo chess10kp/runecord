@@ -26,6 +26,9 @@ pub struct User {
     pub bio: Option<String>,
     #[serde(default)]
     pub accent_color: Option<u32>,
+    /// Our Nitro tier: 0 none, 1 Classic, 2 Nitro, 3 Basic. Others' isn't sent.
+    #[serde(default, deserialize_with = "null_default")]
+    pub premium_type: u8,
     /// Optional details supplied by the profile endpoint; boxed to keep ordinary users compact.
     #[serde(default)]
     pub profile: Option<Box<ProfileDetails>>,
@@ -587,6 +590,196 @@ pub struct Message {
     /// The older form of `interaction_metadata`, which some payloads carry instead.
     #[serde(default)]
     pub interaction: Option<Box<MessageInteraction>>,
+    /// Discord's message type; see [`Message::is_notice`].
+    #[serde(default, rename = "type")]
+    pub kind: u8,
+    /// The message a reply, pin notice or forward points to, or a notice's thread.
+    #[serde(default, deserialize_with = "lenient")]
+    pub message_reference: Option<MessageReference>,
+    /// Copies of the messages this one forwards.
+    #[serde(default, deserialize_with = "lenient")]
+    pub message_snapshots: Vec<MessageSnapshot>,
+    #[serde(default, deserialize_with = "lenient")]
+    pub sticker_items: Vec<Sticker>,
+    #[serde(default, deserialize_with = "lenient")]
+    pub poll: Option<Box<Poll>>,
+    #[serde(default, deserialize_with = "lenient")]
+    pub call: Option<Box<CallInfo>>,
+}
+
+/// Decodes a field whose shape Discord may change; anything unexpected becomes the default
+/// rather than losing the whole message.
+pub fn lenient<'de, D, T>(d: D) -> Result<T, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: serde::de::DeserializeOwned + Default,
+{
+    let v = serde_json::Value::deserialize(d)?;
+    Ok(serde_json::from_value(v).unwrap_or_default())
+}
+
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+pub struct MessageReference {
+    /// 0 for replies and notices, 1 for forwards.
+    #[serde(default, rename = "type")]
+    pub kind: u8,
+    #[serde(default)]
+    pub message_id: Option<String>,
+    #[serde(default)]
+    pub channel_id: Option<String>,
+    #[serde(default)]
+    pub guild_id: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+pub struct MessageSnapshot {
+    #[serde(default)]
+    pub message: SnapshotMessage,
+}
+
+/// A forwarded message, without its author.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+pub struct SnapshotMessage {
+    #[serde(default)]
+    pub content: String,
+    #[serde(default)]
+    pub timestamp: String,
+    #[serde(default, deserialize_with = "lenient")]
+    pub attachments: Vec<Attachment>,
+    #[serde(default, deserialize_with = "lenient")]
+    pub embeds: Vec<Embed>,
+    #[serde(default, deserialize_with = "lenient")]
+    pub mentions: Vec<User>,
+    #[serde(default, deserialize_with = "lenient")]
+    pub sticker_items: Vec<Sticker>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+pub struct Sticker {
+    pub id: String,
+    #[serde(default)]
+    pub name: String,
+    /// 1 PNG, 2 APNG, 3 Lottie, 4 GIF.
+    #[serde(default)]
+    pub format_type: u8,
+    #[serde(default)]
+    pub guild_id: Option<String>,
+    #[serde(default)]
+    pub tags: Option<String>,
+    #[serde(default)]
+    pub description: Option<String>,
+    /// False once the server lost the boosts the sticker needs.
+    #[serde(default)]
+    pub available: Option<bool>,
+}
+
+impl Sticker {
+    pub fn is_lottie(&self) -> bool {
+        self.format_type == 3
+    }
+
+    pub fn url(&self) -> String {
+        let id = &self.id;
+        match self.format_type {
+            3 => format!("https://cdn.discordapp.com/stickers/{id}.json"),
+            4 => format!("https://media.discordapp.net/stickers/{id}.gif"),
+            _ => format!("https://media.discordapp.net/stickers/{id}.png?size=320"),
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+pub struct PollMedia {
+    #[serde(default)]
+    pub text: Option<String>,
+    #[serde(default, deserialize_with = "lenient")]
+    pub emoji: Option<Emoji>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+pub struct PollAnswer {
+    #[serde(default)]
+    pub answer_id: u32,
+    #[serde(default)]
+    pub poll_media: PollMedia,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+pub struct PollCount {
+    pub id: u32,
+    #[serde(default)]
+    pub count: u32,
+    #[serde(default)]
+    pub me_voted: bool,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+pub struct PollResults {
+    #[serde(default)]
+    pub is_finalized: bool,
+    #[serde(default)]
+    pub answer_counts: Vec<PollCount>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+pub struct Poll {
+    #[serde(default)]
+    pub question: PollMedia,
+    #[serde(default)]
+    pub answers: Vec<PollAnswer>,
+    /// ISO time the poll closes.
+    #[serde(default)]
+    pub expiry: Option<String>,
+    #[serde(default)]
+    pub allow_multiselect: bool,
+    #[serde(default, deserialize_with = "lenient")]
+    pub results: PollResults,
+}
+
+impl Poll {
+    pub fn votes(&self, answer: u32) -> (u32, bool) {
+        let counts = &self.results.answer_counts;
+        counts
+            .iter()
+            .find(|c| c.id == answer)
+            .map_or((0, false), |c| (c.count, c.me_voted))
+    }
+
+    pub fn total(&self) -> u32 {
+        self.results.answer_counts.iter().map(|c| c.count).sum()
+    }
+
+    pub fn voted(&self) -> bool {
+        self.results.answer_counts.iter().any(|c| c.me_voted)
+    }
+
+    pub fn apply_vote(&mut self, answer: u32, mine: bool, add: bool) {
+        let counts = &mut self.results.answer_counts;
+        let i = match counts.iter().position(|c| c.id == answer) {
+            Some(i) => i,
+            None if add => {
+                counts.push(PollCount {
+                    id: answer,
+                    ..Default::default()
+                });
+                counts.len() - 1
+            }
+            None => return,
+        };
+        let c = &mut counts[i];
+        c.count = if add { c.count + 1 } else { c.count.saturating_sub(1) };
+        if mine {
+            c.me_voted = add;
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+pub struct CallInfo {
+    #[serde(default)]
+    pub participants: Vec<String>,
+    #[serde(default)]
+    pub ended_timestamp: Option<String>,
 }
 
 /// Discord's guild-search response. Search results are grouped into pages by channel.
@@ -605,7 +798,7 @@ impl SearchResponse {
     }
 }
 
-#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
 pub struct Attachment {
     pub filename: String,
     #[serde(default)]
@@ -716,12 +909,20 @@ impl Message {
         prev.is_none_or(|p| {
             p.author.id != self.author.id
                 || self.referenced_message.is_some()
+                || self.is_notice()
+                || p.is_notice()
                 || self.invocation().is_some()
                 || self
                     .epoch_minutes()
                     .zip(p.epoch_minutes())
                     .is_some_and(|(a, b)| a - b > gap)
         })
+    }
+
+    /// Whether this records an event (a join, a pin, a boost…) rather than being written.
+    pub fn is_notice(&self) -> bool {
+        // Ordinary messages, replies, the two kinds of command replies, and thread starters.
+        !matches!(self.kind, 0 | 19 | 20 | 21 | 23)
     }
 
     pub fn is_ephemeral(&self) -> bool {

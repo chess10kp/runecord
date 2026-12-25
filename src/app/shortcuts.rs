@@ -251,6 +251,10 @@ impl State {
             self.close_profile();
             return true;
         }
+        if self.close_sticker_picker() {
+            tx.focus("composer", false);
+            return true;
+        }
         if self.emoji_picker.is_some() {
             self.close_emoji_picker(tx);
             return true;
@@ -861,7 +865,7 @@ impl State {
         }
     }
 
-    fn toggle_composer_emoji_picker(&mut self, tx: &mut Tx) {
+    pub(super) fn toggle_composer_emoji_picker(&mut self, tx: &mut Tx) {
         if self.emoji_picker.as_ref().is_some_and(|p| p.message.is_none()) {
             self.close_emoji_picker(tx);
         } else if self.composer_available() {

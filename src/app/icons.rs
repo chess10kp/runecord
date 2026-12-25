@@ -1,0 +1,56 @@
+//! Line icons from Lucide (ISC licence), drawn in the button's colour.
+
+use super::*;
+use rune::{Icon, icon};
+
+/// A 24-unit line icon.
+macro_rules! line_icon {
+    ($name:ident = $path:literal) => {
+        pub(super) static $name: Icon = Icon {
+            name: stringify!($name),
+            view: 24.0,
+            body: concat!(
+                r#"<path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d=""#,
+                $path,
+                r#""/>"#
+            ),
+        };
+    };
+}
+
+line_icon!(REACT = "M22 11v1a10 10 0 1 1-9-10M8 14s1.5 2 4 2 4-2 4-2M9 9h.01M15 9h.01M16 5h6M19 2v6");
+line_icon!(REPLY = "M9 17l-5-5 5-5M20 18v-2a4 4 0 0 0-4-4H4");
+line_icon!(EDIT = "M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5zM15 5l4 4");
+line_icon!(PIN = "M12 17v5M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z");
+line_icon!(UNPIN = "M12 17v5M15 9.34V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H7.89M2 2l20 20M9 9v1.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h11");
+line_icon!(COPY = "M10 8h10a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H10a2 2 0 0 1-2-2V10a2 2 0 0 1 2-2zM4 16a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2");
+line_icon!(LINK = "M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71");
+line_icon!(UNREAD = "M4 4h16a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2zM22 7l-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7");
+line_icon!(DELETE = "M3 6h18M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2M10 11v6M14 11v6");
+line_icon!(EMOJI = "M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20M8 14s1.5 2 4 2 4-2 4-2M9 9h.01M15 9h.01");
+line_icon!(STICKER = "M15.5 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V8.5zM14 3v4a2 2 0 0 0 2 2h4M8 13h.01M16 13h.01M10 16s.8 1 2 1 2-1 2-1");
+line_icon!(PLUS = "M5 12h14M12 5v14");
+line_icon!(MIC = "M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3zM19 10v2a7 7 0 0 1-14 0v-2M12 19v3");
+
+/// A square button showing only an icon, named by its tooltip.
+pub(super) fn icon_button(
+    key: impl Into<String>,
+    label: &str,
+    glyph: &'static Icon,
+    on: bool,
+    p: &Pal,
+    press: impl Fn(&mut State, &mut Tx) + 'static,
+) -> El {
+    el().key(key.into())
+        .role("button")
+        .label(label.to_owned())
+        .help(label.to_owned())
+        .focusable(true)
+        .size(sc(32.0), sc(32.0))
+        .center()
+        .radius(sc(4.0))
+        .fill(if on { p.selected } else { Color::TRANSPARENT })
+        .hover(p.hover)
+        .child(icon(glyph, sc(20.0)).color(p.muted))
+        .on_press(press)
+}

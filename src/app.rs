@@ -7,6 +7,7 @@ mod composing;
 mod content;
 mod dialog;
 mod guild;
+mod icons;
 mod media;
 mod menu;
 mod message_toolbar;
@@ -1815,6 +1816,7 @@ impl State {
             files,
             max_file_bytes,
             max_total_bytes,
+            extra: serde_json::Value::Null,
         });
         tx.scroll_to_bottom("messages");
     }
@@ -3065,6 +3067,9 @@ impl State {
                 }
             }
             Event::Image { url, bytes } => {
+                if self.take_lottie(&url, bytes.as_deref()) {
+                    return;
+                }
                 if let (Some(bytes), Some(cache)) = (bytes, &self.cache) {
                     let size = match url.strip_prefix("https://cdn.discordapp.com/") {
                         Some(path)
@@ -3267,6 +3272,7 @@ impl State {
         if let Some(list) = self.channel.as_ref().and_then(|c| self.messages.get(c)) {
             for m in list {
                 urls.extend(m.author.avatar_url());
+                Self::content_urls(m, &mut urls);
                 urls.extend(
                     m.attachments
                         .iter()
@@ -3300,6 +3306,7 @@ impl State {
             urls.extend(user.avatar_url());
             urls.extend(user.banner_url());
         }
+        urls.extend(self.picker_sticker_urls());
         for url in urls {
             if self.requested.insert(url.clone()) {
                 self.cmd(Cmd::FetchImage { url });
@@ -3474,6 +3481,9 @@ fn image_pixels(s: &State, url: &str) -> Option<Pixels> {
 }
 
 fn notification_preview(m: &Message) -> String {
+    if let Some(summary) = content::summary(m) {
+        return summary;
+    }
     let clean = m.content.split_whitespace().collect::<Vec<_>>().join(" ");
     if clean.is_empty() {
         if m.attachments.is_empty() {
@@ -5314,7 +5324,18 @@ fn message_body(s: &State, m: &Message, p: &Pal) -> El {
                 .color(p.muted),
         );
     }
-    for block in markdown::blocks(&m.content) {
+    if m.kind == 21
+        && let Some(starter) = m.referenced_message.as_deref()
+    {
+        return message_body(s, starter, p);
+    }
+    // A notice's text is in its own line.
+    let (content, embeds) = if m.is_notice() && m.kind != 24 {
+        ("", &[][..])
+    } else {
+        (m.content.as_str(), m.embeds.as_slice())
+    };
+    for block in markdown::blocks(content) {
         let src = match block {
             markdown::Block::Code { lang, body: code } => {
                 let mut card = col()
@@ -5370,7 +5391,8 @@ fn message_body(s: &State, m: &Message, p: &Pal) -> El {
         };
         body = body.child(markdown_el(s, &src, &m.mentions, p));
     }
-    for e in m.embeds.iter().filter(|e| !e.is_empty()) {
+    body = body.children(content::parts(s, m, p));
+    for e in embeds.iter().filter(|e| !e.is_empty()) {
         body = body.child(embed_view(s, e, p));
     }
     if !m.reactions.is_empty() {
@@ -5661,6 +5683,9 @@ fn ephemeral_footer(m: &Message, p: &Pal) -> El {
 
 /// The "replying to" line above a reply.
 fn reply_preview(m: &Message, p: &Pal) -> Option<El> {
+    if m.kind == 21 {
+        return None;
+    }
     let r = m.referenced_message.as_deref()?;
     let snippet: String = r
         .content
@@ -5670,10 +5695,10 @@ fn reply_preview(m: &Message, p: &Pal) -> Option<El> {
         .chars()
         .take(90)
         .collect();
-    let snippet = if snippet.is_empty() && !r.attachments.is_empty() {
-        "Click to see attachment".to_owned()
-    } else {
-        snippet
+    let snippet = match content::summary(r) {
+        Some(summary) => summary,
+        None if snippet.is_empty() && !r.attachments.is_empty() => "Click to see attachment".into(),
+        None => snippet,
     };
     Some(
         row()
@@ -5790,7 +5815,9 @@ fn messages_view(s: &State, p: &Pal) -> El {
                 .py(sc(2.0))
                 .hover(p.hover.alpha(0.5))
                 .hover_group();
-            if !cfg.compact {
+            if m.is_notice() {
+                r = r.child(el().w(sc(gutter)));
+            } else if !cfg.compact {
                 r = r.child(avatar(
                     m.author.display(),
                     &m.author.id,
@@ -5806,7 +5833,7 @@ fn messages_view(s: &State, p: &Pal) -> El {
                     .gap(sc(2.0))
                     .children(reply_preview(m, p))
                     .children(invocation_line(m, p))
-                    .child(name_row)
+                    .child(if m.is_notice() { content::notice_view(m, p) } else { name_row })
                     .child(body),
             )
             .children(message_toolbar::view(s, m, p))
@@ -5854,6 +5881,24 @@ fn messages_view(s: &State, p: &Pal) -> El {
                 .justify_center()
                 .child(msgs.w_full().max_w(sc(960.0))),
         )
+}
+
+/// Buttons at the end of the message box.
+fn composer_tools(s: &State, p: &Pal) -> El {
+    let emoji = s.emoji_picker.as_ref().is_some_and(|e| e.message.is_none());
+    row()
+        .gap(sc(2.0))
+        .mr(6.0)
+        .center_y()
+        .child(icons::icon_button("composer-more", "Polls and more", &icons::PLUS, false, p, |s, tx| {
+            s.create_poll(tx)
+        }))
+        .child(icons::icon_button("composer-sticker", "Stickers", &icons::STICKER, s.sticker_picker_open(), p, |s, tx| {
+            s.toggle_sticker_picker(tx)
+        }))
+        .child(icons::icon_button("composer-emoji", "Emoji", &icons::EMOJI, emoji, p, |s, tx| {
+            s.toggle_composer_emoji_picker(tx)
+        }))
 }
 
 /// First line of the channel topic, shortened.
@@ -5986,6 +6031,9 @@ fn channel_label(s: &State, id: &str) -> String {
 }
 
 fn result_snippet(m: &Message) -> String {
+    if let Some(summary) = content::summary(m) {
+        return summary;
+    }
     let snippet: String = m
         .content
         .split_whitespace()
@@ -7108,6 +7156,7 @@ fn main_view(s: &State, dark: bool, layout: ResponsiveLayout) -> El {
             );
         }
         bar = bar.child(composer);
+        bar = bar.child(composer_tools(s, &p));
         if can_send {
             bar = bar.child(
                 el().key("send")
@@ -7170,6 +7219,9 @@ fn main_view(s: &State, dark: bool, layout: ResponsiveLayout) -> El {
                 .scroll(ScrollSpec::default())
                 .child(emoji_picker_view(s, &p)),
         );
+    }
+    if let Some(picker) = content::sticker_picker_view(s, &p) {
+        footer = footer.child(picker);
     }
     if let Some(popup) = slash::popup_view(s, &p) {
         footer = footer.child(popup);
@@ -9090,6 +9142,11 @@ pub fn spec() -> AppSpec<State> {
             ("slash-args", scene_slash_args),
             ("gif-search", scene_gif_search),
             ("menu", scene_menu),
+            ("system-messages", content::scene_system_messages),
+            ("stickers", content::scene_stickers),
+            ("forward", content::scene_forward),
+            ("forward-to", content::scene_forward_to),
+            ("poll", content::scene_poll),
             ("search-filters", search::scene_search_filters),
             ("reaction-users", reactions::scene_reaction_users),
             ("dialog", scene_dialog),
@@ -9673,7 +9730,7 @@ mod tests {
         assert!((short - empty).abs() < 1.0);
         let multiline = height(&mut rt, "one\ntwo\nthree\nfour");
         assert!(multiline >= 4.0 * line + sc(24.0) - 0.5, "{multiline}");
-        let wrapped = height(&mut rt, &"wrapping words ".repeat(8));
+        let wrapped = height(&mut rt, &"wrapping words ".repeat(5));
         assert!(wrapped > short + line - 0.5 && wrapped < cap, "{wrapped}");
 
         // Past the cap the field overflows its viewport, which follows the caret.
