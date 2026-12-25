@@ -12,8 +12,10 @@ mod menu;
 mod message_toolbar;
 mod notify;
 mod people;
+mod reactions;
 mod reading;
 mod rest;
+mod search;
 mod servers;
 mod shortcuts;
 mod slash;
@@ -360,6 +362,8 @@ pub struct State {
     thread_tools: threads::Threads,
     admin: admin::Admin,
     account: account::Account,
+    search: search::Search,
+    reactions: reactions::Reactions,
     calls: rest::Calls,
     /// A short confirmation and when it goes away.
     pub toast: Option<(String, f64)>,
@@ -1411,28 +1415,6 @@ impl State {
         self.search_error = None;
         self.search_loading = false;
         tx.focus_when_shown("search-input", false);
-    }
-
-    pub fn search(&mut self) {
-        let Some(target) = self.current_search_target() else {
-            return;
-        };
-        let query = self.search_query.text.trim().to_owned();
-        if query.is_empty() {
-            self.search_loading = false;
-            self.search_results = None;
-            self.search_error = Some("Enter a search term.".into());
-            return;
-        }
-        self.search_request = self.search_request.wrapping_add(1);
-        self.search_loading = true;
-        self.search_results = None;
-        self.search_error = None;
-        self.cmd(Cmd::Search {
-            target,
-            query,
-            request: self.search_request,
-        });
     }
 
     pub fn open_pins(&mut self, tx: &mut Tx) {
@@ -2678,6 +2660,7 @@ impl State {
                 target,
                 request,
                 messages,
+                total,
             } => {
                 if self.panel == Some(ChannelPanel::Search)
                     && self.search_request == request
@@ -2686,6 +2669,7 @@ impl State {
                     self.search_loading = false;
                     self.search_error = None;
                     self.search_results = Some(messages);
+                    self.search.total = total;
                 }
             }
             Event::SearchFailed {
@@ -5420,7 +5404,7 @@ fn message_body(s: &State, m: &Message, p: &Pal) -> El {
             if !s.is_read_only_channel() {
                 chip = chip.on_press(move |s: &mut State| s.toggle_reaction(&id, &emoji));
             }
-            chips = chips.child(chip);
+            chips = chips.child(reactions::chip_details(s, chip, &m.id, r));
         }
         body = body.child(chips);
     }
@@ -6044,6 +6028,7 @@ fn search_panel(s: &State, p: &Pal) -> El {
         .h(sc(42.0))
         .padding(sc(12.0))
         .on_edit(|s: &mut State| &mut s.search_query)
+        .on_input_change(|s: &mut State, _: &mut Tx| search::input_changed(s))
         .on_submit(|s: &mut State, _: &mut Tx| s.search());
     let form = row().w_full().gap(sc(8.0)).center_y().child(input).child(
         el().key("search-submit")
@@ -6059,6 +6044,7 @@ fn search_panel(s: &State, p: &Pal) -> El {
             .on_press(|s: &mut State| s.search()),
     );
     let mut body = col()
+        .key("search-results")
         .w_full()
         .grow(1.0)
         .shrink()
@@ -6192,6 +6178,7 @@ fn search_panel(s: &State, p: &Pal) -> El {
         )
         .child(divider(p.edge))
         .child(row().w_full().px(sc(16.0)).py(sc(12.0)).child(form))
+        .child(search::toolbar_view(s, p))
         .child(body)
 }
 
@@ -9103,6 +9090,8 @@ pub fn spec() -> AppSpec<State> {
             ("slash-args", scene_slash_args),
             ("gif-search", scene_gif_search),
             ("menu", scene_menu),
+            ("search-filters", search::scene_search_filters),
+            ("reaction-users", reactions::scene_reaction_users),
             ("dialog", scene_dialog),
         ],
         setup: Some(|s: &mut State, waker| {
@@ -11004,6 +10993,7 @@ mod tests {
                 target: worker::SearchTarget::Guild("100".into()),
                 request: 1,
                 messages: vec![msg("22", "9")],
+                total: 1,
             },
             &mut tx,
         );
@@ -11013,6 +11003,7 @@ mod tests {
                 target: worker::SearchTarget::Guild("101".into()),
                 request: 2,
                 messages: vec![msg("22", "9")],
+                total: 1,
             },
             &mut tx,
         );
@@ -11022,6 +11013,7 @@ mod tests {
                 target: worker::SearchTarget::Guild("100".into()),
                 request: 2,
                 messages: Vec::new(),
+                total: 1,
             },
             &mut tx,
         );
@@ -11074,9 +11066,9 @@ mod tests {
             rx.try_recv(),
             Ok(Cmd::Search {
                 target: worker::SearchTarget::Channel(channel),
-                query,
+                params,
                 request: 2,
-            }) if channel == "7" && query == "release notes"
+            }) if channel == "7" && params == "content=release%20notes"
         ));
 
         s.apply(
@@ -11084,6 +11076,7 @@ mod tests {
                 target: worker::SearchTarget::Channel("8".into()),
                 request: 2,
                 messages: vec![msg("8", "3")],
+                total: 1,
             },
             &mut tx,
         );
@@ -11093,6 +11086,7 @@ mod tests {
                 target: worker::SearchTarget::Channel("7".into()),
                 request: 1,
                 messages: vec![msg("7", "2")],
+                total: 1,
             },
             &mut tx,
         );
@@ -11109,6 +11103,7 @@ mod tests {
                 target: worker::SearchTarget::Channel("7".into()),
                 request: 2,
                 messages: vec![hit],
+                total: 1,
             },
             &mut tx,
         );
@@ -11155,9 +11150,9 @@ mod tests {
             rx.try_recv(),
             Ok(Cmd::Search {
                 target: worker::SearchTarget::Channel(channel),
-                query,
+                params,
                 ..
-            }) if channel == "8" && query == "group context"
+            }) if channel == "8" && params == "content=group%20context"
         ));
     }
 

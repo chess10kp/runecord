@@ -242,6 +242,7 @@ impl State {
 
     /// Entries features add to a message's menu.
     fn feature_message_items(&self, m: &Message, items: &mut Vec<MenuItem>) {
+        self.reactions_message_items(m, items);
         self.content_message_items(m, items);
         self.components_message_items(m, items);
         self.reading_message_items(m, items);

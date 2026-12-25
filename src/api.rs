@@ -5,6 +5,7 @@ use crate::model::{
     User, MAX_GROUP_DM_RECIPIENTS, percent_encode,
 };
 use crate::slash::IndexSource;
+use crate::worker::SearchTarget;
 use serde::de::DeserializeOwned;
 use std::sync::Arc;
 use std::time::Duration;
@@ -551,49 +552,34 @@ impl Api {
         Ok(msgs)
     }
 
-    /// Search messages in one guild. Discord returns a channel-grouped envelope.
-    pub async fn search_guild_messages(
+    /// Searches messages; `params` is the encoded query string. The DM endpoint is undocumented
+    /// and may be unavailable for some accounts. Waits while Discord builds the index.
+    pub async fn search(
         &self,
-        guild: &str,
-        query: &str,
+        target: &SearchTarget,
+        params: &str,
     ) -> Result<SearchResponse, ApiError> {
-        self.search_messages_at(&format!(
-            "/guilds/{guild}/messages/search?content={}",
-            crate::model::percent_encode(query)
+        let path = match target {
+            SearchTarget::Guild(guild) => format!("/guilds/{guild}/messages/search?{params}"),
+            SearchTarget::GuildChannel { guild, channel } => {
+                format!("/guilds/{guild}/messages/search?channel_id={channel}&{params}")
+            }
+            SearchTarget::Channel(channel) => {
+                format!("/channels/{channel}/messages/search?{params}")
+            }
+        };
+        for _ in 0..5 {
+            let answer: serde_json::Value = self.get(&path).await?;
+            if answer["code"] != 110_000 {
+                return serde_json::from_value(answer)
+                    .map_err(|e| ApiError::Net(format!("decode {path}: {e}")));
+            }
+            let wait = answer["retry_after"].as_f64().unwrap_or(2.0).clamp(0.5, 15.0);
+            tokio::time::sleep(Duration::from_secs_f64(wait)).await;
+        }
+        Err(ApiError::Net(
+            "Discord is still indexing these messages. Try again in a minute.".into(),
         ))
-        .await
-    }
-
-    /// Search one channel of a guild.
-    pub async fn search_guild_channel_messages(
-        &self,
-        guild: &str,
-        channel: &str,
-        query: &str,
-    ) -> Result<SearchResponse, ApiError> {
-        self.search_messages_at(&format!(
-            "/guilds/{guild}/messages/search?channel_id={channel}&content={}",
-            crate::model::percent_encode(query)
-        ))
-        .await
-    }
-
-    /// Search within one DM or group-DM channel. This private endpoint is undocumented and may
-    /// be unavailable for some accounts; callers surface its errors without changing guild search.
-    pub async fn search_channel_messages(
-        &self,
-        channel: &str,
-        query: &str,
-    ) -> Result<SearchResponse, ApiError> {
-        self.search_messages_at(&format!(
-            "/channels/{channel}/messages/search?content={}",
-            crate::model::percent_encode(query)
-        ))
-        .await
-    }
-
-    async fn search_messages_at(&self, path: &str) -> Result<SearchResponse, ApiError> {
-        self.get(path).await
     }
 
     /// Read the pinned messages in a channel.

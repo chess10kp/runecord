@@ -153,10 +153,10 @@ pub enum Cmd {
         max_file_bytes: u64,
         max_total_bytes: u64,
     },
-    /// Search a guild or one DM channel for an explicit query.
+    /// Search a guild or one DM channel; `params` is the encoded query string.
     Search {
         target: SearchTarget,
-        query: String,
+        params: String,
         request: u64,
     },
     /// Fetch the pinned messages for a channel.
@@ -357,6 +357,8 @@ pub enum Event {
         target: SearchTarget,
         request: u64,
         messages: Vec<Message>,
+        /// Matches on every page.
+        total: u32,
     },
     SearchFailed {
         target: SearchTarget,
@@ -1187,22 +1189,15 @@ async fn handle(api: Api, cmd: Cmd, out: Out) {
         }
         Cmd::Search {
             target,
-            query,
+            params,
             request,
         } => {
-            let results = match &target {
-                SearchTarget::Guild(guild) => api.search_guild_messages(guild, &query).await,
-                SearchTarget::GuildChannel { guild, channel } => {
-                    api.search_guild_channel_messages(guild, channel, &query).await
-                }
-                SearchTarget::Channel(channel) => {
-                    api.search_channel_messages(channel, &query).await
-                }
-            };
+            let results = api.search(&target, &params).await;
             match results {
                 Ok(results) => out.send(Event::SearchResults {
                     target,
                     request,
+                    total: results.total_results,
                     messages: results.into_messages(),
                 }),
                 Err(e) => out.send(Event::SearchFailed {

@@ -105,6 +105,8 @@ impl State {
     pub(super) fn apply_dispatch(&mut self, kind: &str, data: &Value, tx: &mut Tx) -> bool {
         let mut changed = false;
         changed |= self.content_dispatch(kind, data, tx);
+        changed |= self.search_dispatch(kind, data);
+        changed |= self.reactions_dispatch(kind, data);
         changed |= self.components_dispatch(kind, data, tx);
         changed |= self.reading_dispatch(kind, data, tx);
         changed |= self.composing_dispatch(kind, data, tx);

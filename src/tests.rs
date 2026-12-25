@@ -1932,7 +1932,7 @@ fn search_pins_and_jump_use_mock_rest_endpoints() {
     h.cmds
         .send(Cmd::Search {
             target: SearchTarget::Guild("100".into()),
-            query: "release notes & café".into(),
+            params: format!("content={}", crate::model::percent_encode("release notes & café")),
             request: 7,
         })
         .unwrap();
@@ -1945,7 +1945,7 @@ fn search_pins_and_jump_use_mock_rest_endpoints() {
     h.cmds
         .send(Cmd::Search {
             target: SearchTarget::Guild("100".into()),
-            query: "forbidden".into(),
+            params: format!("content={}", crate::model::percent_encode("forbidden")),
             request: 8,
         })
         .unwrap();
@@ -1957,7 +1957,7 @@ fn search_pins_and_jump_use_mock_rest_endpoints() {
     h.cmds
         .send(Cmd::Search {
             target: SearchTarget::Guild("100".into()),
-            query: "retry".into(),
+            params: format!("content={}", crate::model::percent_encode("retry")),
             request: 12,
         })
         .unwrap();
@@ -1969,7 +1969,7 @@ fn search_pins_and_jump_use_mock_rest_endpoints() {
     h.cmds
         .send(Cmd::Search {
             target: SearchTarget::Channel("7".into()),
-            query: "private topic & café".into(),
+            params: format!("content={}", crate::model::percent_encode("private topic & café")),
             request: 14,
         })
         .unwrap();
@@ -1981,7 +1981,7 @@ fn search_pins_and_jump_use_mock_rest_endpoints() {
     h.cmds
         .send(Cmd::Search {
             target: SearchTarget::Channel("8".into()),
-            query: "private topic".into(),
+            params: format!("content={}", crate::model::percent_encode("private topic")),
             request: 15,
         })
         .unwrap();

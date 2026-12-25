@@ -190,6 +190,9 @@ impl State {
         if tx.text_focused() {
             self.selected_message = None;
         }
+        if ev.key == Key::Tab && !ev.mods.shift && self.search_tab(tx) {
+            return true;
+        }
         if self.slash_key(ev, tx) {
             return true;
         }
