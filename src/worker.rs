@@ -987,14 +987,17 @@ async fn login(
                         if let Some((_, task)) = stream_watch.take() { task.abort(); }
                     }
                 }
-                GatewayEvent::Connected => fwd.send(Event::Online(true)),
+                GatewayEvent::Connected => {
+                    gateway_debug("online");
+                    fwd.send(Event::Online(true));
+                }
                 GatewayEvent::Ready { private_channels, read_states, guild_channels } => {
                     fwd.send(Event::Ready { private_channels, read_states, guild_channels })
                 }
                 GatewayEvent::GuildChannelUpsert { guild, channel } => fwd.send(Event::GuildChannelUpsert { guild, channel }),
                 GatewayEvent::GuildChannelDelete { guild, id } => fwd.send(Event::GuildChannelDelete { guild, id }),
                 GatewayEvent::Disconnected(why) => {
-                    if std::env::var_os("RUNECORD_DEBUG").is_some() { eprintln!("gateway disconnected: {why}"); }
+                    gateway_debug(&format!("disconnected: {why}"));
                     fwd.send(Event::Online(false));
                     pairer.reset();
                     parent_info = None;
@@ -1045,7 +1048,10 @@ async fn login(
                 GatewayEvent::ThreadUpdate(thread) => fwd.send(Event::ThreadUpdate(thread)),
                 GatewayEvent::ThreadDelete { id, parent } => fwd.send(Event::ThreadDelete { id, parent }),
                 GatewayEvent::ThreadListSync { guild, channel_ids, threads } => fwd.send(Event::ThreadListSync { guild, channel_ids, threads }),
-                GatewayEvent::AuthFailed => fwd.send(Event::LoggedOut),
+                GatewayEvent::AuthFailed(why) => {
+                    gateway_debug(&format!("rejected the token: {why}"));
+                    fwd.send(Event::LoggedOut);
+                }
             }
         }
         // The session was replaced (Ctrl+R) or ended: nothing of its call may outlive it.
@@ -1850,4 +1856,11 @@ pub async fn fetch_bytes(url: &str) -> Option<Arc<[u8]>> {
         }
     }
     Some(buf.into())
+}
+
+/// Connection changes with the local time, printed when `RUNECORD_DEBUG` is set.
+fn gateway_debug(what: &str) {
+    if std::env::var_os("RUNECORD_DEBUG").is_some() {
+        eprintln!("{} gateway {what}", chrono::Local::now().format("%H:%M:%S"));
+    }
 }

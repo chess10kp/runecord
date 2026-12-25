@@ -1165,6 +1165,64 @@ fn live_smoke() {
     assert!(history.is_some(), "no history loaded");
 }
 
+/// Read-only soak against real Discord: stays connected and counts, sends no messages. Run with:
+/// `RUNECORD_DEBUG=1 DISCORD_TOKEN=... cargo test live_soak -- --ignored --nocapture`
+/// `RUNECORD_DEBUG` prints why the gateway closed. Length: SOAK_SECS (default 1800).
+/// RUNECORD_API and RUNECORD_GATEWAY point it at a test server.
+#[test]
+#[ignore]
+fn live_soak() {
+    const MAX_OUTAGE: Duration = Duration::from_secs(120);
+    let var = |name: &str| std::env::var(name).ok();
+    let token = var("DISCORD_TOKEN").expect("DISCORD_TOKEN");
+    let secs: u64 = var("SOAK_SECS").map_or(1800, |s| s.parse().expect("SOAK_SECS"));
+    let h = worker::start(
+        Arc::new(|| {}),
+        var("RUNECORD_API").unwrap_or_else(|| crate::api::DEFAULT_BASE.into()),
+        var("RUNECORD_GATEWAY").unwrap_or_else(|| crate::gateway::DEFAULT_URL.into()),
+    );
+    h.cmds.send(Cmd::Login(token)).unwrap();
+
+    let start = std::time::Instant::now();
+    let mut offline_since = Some(start);
+    let mut longest = Duration::ZERO;
+    let (mut connects, mut drops, mut messages, mut errors) = (0u64, 0u64, 0u64, 0u64);
+    while start.elapsed() < Duration::from_secs(secs) {
+        match h.events.recv_timeout(Duration::from_millis(200)) {
+            Ok(Event::Online(true)) => {
+                connects += 1;
+                if let Some(since) = offline_since.take() {
+                    longest = longest.max(since.elapsed());
+                }
+            }
+            Ok(Event::Online(false)) => {
+                // Failed reconnects report offline again; only the first one is a drop.
+                if offline_since.is_none() {
+                    drops += 1;
+                    offline_since = Some(std::time::Instant::now());
+                }
+            }
+            Ok(Event::Message(_)) => messages += 1,
+            Ok(Event::Error(e)) => {
+                errors += 1;
+                println!("error: {e}");
+            }
+            Ok(Event::LoginFailed(e)) => panic!("login failed: {e}"),
+            Ok(Event::LoggedOut) => panic!("gateway rejected the token"),
+            Ok(_) | Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+            Err(e) => panic!("worker died: {e}"),
+        }
+        assert!(
+            offline_since.is_none_or(|since| since.elapsed() < MAX_OUTAGE),
+            "offline for {MAX_OUTAGE:?}"
+        );
+    }
+    println!(
+        "live soak {secs}s: {connects} connects, {drops} drops, longest outage {longest:.1?}, {messages} messages, {errors} errors"
+    );
+    assert!(connects > 0, "gateway never reported online");
+}
+
 #[test]
 fn email_login_covers_plain_mfa_captcha_and_errors() {
     let rt = tokio::runtime::Runtime::new().unwrap();

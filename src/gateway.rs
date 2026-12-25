@@ -177,7 +177,7 @@ pub enum GatewayEvent {
     },
 
     /// The token was rejected (close 4004).
-    AuthFailed,
+    AuthFailed(String),
     Guild(GuildUpdate),
     /// Every dispatch as Discord sent it, after its typed event if it has one.
     Dispatch {
@@ -582,9 +582,26 @@ enum Exit {
     Resume(String),
     /// Reconnect with a fresh identify.
     Fresh(String),
-    AuthFailed,
+    AuthFailed(String),
     /// The UI dropped its command channel (re-login): this connection is obsolete.
     Stop,
+}
+
+/// What to do after the server's close frame (code and reason), if it sent one.
+fn close_exit(frame: Option<(u16, &str)>) -> Exit {
+    let Some((code, reason)) = frame else {
+        return Exit::Resume("closed without a code".into());
+    };
+    let why = if reason.is_empty() {
+        format!("closed {code}")
+    } else {
+        format!("closed {code}: {reason}")
+    };
+    match code {
+        4004 => Exit::AuthFailed(why),
+        4007 | 4009 => Exit::Fresh(why),
+        _ => Exit::Resume(why),
+    }
 }
 
 pub async fn run(
@@ -616,8 +633,8 @@ pub async fn run(
         )
         .await
         {
-            Exit::AuthFailed => {
-                let _ = events.send(GatewayEvent::AuthFailed);
+            Exit::AuthFailed(why) => {
+                let _ = events.send(GatewayEvent::AuthFailed(why));
                 return;
             }
             Exit::Stop => return,
@@ -782,12 +799,7 @@ async fn connect_once(
                         Err(e) => return Exit::Resume(e),
                     },
                     Some(Ok(Ws::Close(c))) => {
-                        let code = c.as_ref().map(|c| u16::from(c.code)).unwrap_or(0);
-                        return match code {
-                            4004 => Exit::AuthFailed,
-                            4007 | 4009 => Exit::Fresh(format!("closed {code}")),
-                            _ => Exit::Resume(format!("closed {code}")),
-                        };
+                        return close_exit(c.as_ref().map(|c| (u16::from(c.code), c.reason.as_str())));
                     }
                     Some(Ok(_)) => continue,
                     Some(Err(e)) => return Exit::Resume(format!("read error: {e}")),
@@ -1022,6 +1034,18 @@ mod tests {
         c.compress_vec(s.as_bytes(), &mut out, FlushCompress::Sync)
             .unwrap();
         out
+    }
+
+    #[test]
+    fn close_frames_keep_their_reason_and_pick_the_reconnect() {
+        assert!(matches!(close_exit(Some((4004, "Authentication failed."))),
+            Exit::AuthFailed(why) if why == "closed 4004: Authentication failed."));
+        assert!(matches!(close_exit(Some((4009, "Session timed out."))),
+            Exit::Fresh(why) if why == "closed 4009: Session timed out."));
+        assert!(matches!(close_exit(Some((4000, ""))),
+            Exit::Resume(why) if why == "closed 4000"));
+        assert!(matches!(close_exit(None),
+            Exit::Resume(why) if why == "closed without a code"));
     }
 
     #[test]

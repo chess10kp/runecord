@@ -8,7 +8,7 @@ Verify current Discord-client behavior using local mocks and offline Rune scenes
 
 - No real Discord token, account, or contact is used in this verification.
 - User-token clients and private Discord endpoints may violate Discord’s terms or risk account restrictions. The manual section is optional and for the user only; perform it only if permitted, on an account/server/channel you control. Never share a token with the agent or put one in logs/screenshots.
-- Do not run an automated soak, send floods, or repeat non-idempotent actions after an ambiguous response. Voice/video remains out of scope.
+- The only soak on a real account is the read-only `live_soak` below. Do not send floods, force reconnects, or repeat non-idempotent actions after an ambiguous response.
 - Never start or kill `./target/debug/runecord`. Scene snapshots must use a separate copy of the binary and the `timeout 90 <copy> --scene NAME --snap out.png` form.
 
 ## Offline verification gate
@@ -22,7 +22,7 @@ rustfmt --edition 2024 --check src/api.rs src/app.rs src/tests.rs src/worker.rs
 git diff --check
 ```
 
-The two ignored tests, `tests::live_smoke` and `tests::soak_survives_reconnect_chaos`, are intentionally not part of this offline gate.
+The ignored tests `tests::live_smoke`, `tests::live_soak` and `tests::soak_survives_reconnect_chaos` are intentionally not part of this offline gate.
 
 ## Verified offline results (2026-12-20)
 
@@ -73,7 +73,30 @@ Only perform these checks if use of the client/account is permitted. Prefer a di
 - [ ] **Attachments:** Attach a small image and a non-image file, inspect/remove a selection, then send a test message. Confirm an over-limit file is rejected and a failed upload keeps its draft/files available for retry.
 - [ ] **Reactions and live message actions:** Add/remove a Unicode reaction and an available custom emoji reaction. Verify your own edit/delete controls and a reply; avoid deleting other users’ content.
 - [ ] **Unread and notifications:** With another channel/DM open, observe an incoming message and a mention; open the target to clear unread state. Confirm your own/open-channel messages do not create an unrelated alert.
-- [ ] **Reconnect (optional):** If a normal transient disconnect occurs and it is safe, confirm the client returns online and loads current history. Do not run a soak or deliberately stress the account.
+- [ ] **Typing, embeds, links and Ctrl+K:** See someone typing and have them see you; post a link and watch its preview arrive; open a message link in the app; jump to a channel with Ctrl+K.
+- [ ] **Reading (#19-#23, #31, #32, #34, #35):** Stickers, forwards, polls, voice messages, the media viewer, and older history on scroll.
+- [ ] **Writing (#25, #26, #28-#30):** Drafts survive switching channels; autocomplete, emoji, sticker and GIF pickers; a silent message.
+- [ ] **Apps and search (#24, #36-#38):** A slash command, a button, a menu and a form; search filters. Do not send a test report.
+- [ ] **Read state and tray (#39-#43):** Read a channel here and see it read in the official client, and the reverse; close to the tray and get an alert.
+- [ ] **People and servers (#44-#53, #56):** Status and presence, a profile, a group DM; make, arrange and leave a test server.
+- [ ] **Threads, forums and events (#54, #55, #57):** Create a thread, a tagged post and an event on the test server.
+- [ ] **Moderation and server settings (#58, #59):** On the test server only, with a second account you own.
+- [ ] **Login methods and accounts (#60-#62):** QR code, backup code, security key; switch between accounts.
+- [ ] **Language (#63):** Switch to Spanish and back.
+- [ ] **30-minute soak:** Run the read-only soak below, then leave the window open for 30 minutes with `RUNECORD_DEBUG=1`. Note each gateway close reason and confirm that messages still arrive afterwards.
+
+### Read-only live checks
+
+These log in and receive; they send no messages. Counts and errors are printed, never message content or the token. `read -rs` keeps the token out of the shell history.
+
+```sh
+read -rs DISCORD_TOKEN && export DISCORD_TOKEN
+cargo test live_smoke -- --ignored --nocapture
+RUNECORD_DEBUG=1 cargo test live_soak -- --ignored --nocapture 2>&1 | tee soak.log
+unset DISCORD_TOKEN
+```
+
+`live_soak` lasts 30 minutes (`SOAK_SECS` changes it). It fails if the token is rejected or the gateway stays offline for two minutes. Lines such as `14:03:22 gateway disconnected: closed 4009: Session timed out.` are the close reasons to record.
 
 ## Record for a user-run manual check
 
