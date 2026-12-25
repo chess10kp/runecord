@@ -80,7 +80,7 @@ impl State {
             Ok(v) => s.synced.frecency = decode(&v["settings"]),
             Err(e) => {
                 s.synced.frecency_asked = false;
-                s.notice = Some(format!("Could not load your favourites: {e}"));
+                s.notice = Some(tf!("Could not load your favourites: {e}", e = e));
             }
         });
     }
@@ -91,7 +91,7 @@ impl State {
     pub(super) fn change_synced(&mut self, kind: Kind, field: u32, change: impl FnOnce(&mut Msg)) -> bool {
         let slot = self.synced_slot(kind);
         let Some(all) = slot else {
-            self.toast("Your account settings haven't loaded yet. Try again in a moment.");
+            self.toast(tr("Your account settings haven't loaded yet. Try again in a moment."));
             return false;
         };
         let before = all.only(field);
@@ -110,7 +110,7 @@ impl State {
                     all.merge(before);
                 }
                 s.settings_reverted();
-                s.notice = Some(format!("Could not save your settings: {e}"));
+                s.notice = Some(tf!("Could not save your settings: {e}", e = e));
             }
         });
         true

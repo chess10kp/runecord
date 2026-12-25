@@ -5,55 +5,55 @@ use super::*;
 /// What each action did, as "who … target".
 fn action_words(kind: u64) -> &'static str {
     match kind {
-        1 => "changed the server",
-        10 => "created the channel",
-        11 => "changed the channel",
-        12 => "deleted the channel",
-        13 => "added permissions to",
-        14 => "changed permissions of",
-        15 => "removed permissions from",
+        1 => tr("changed the server"),
+        10 => tr("created the channel"),
+        11 => tr("changed the channel"),
+        12 => tr("deleted the channel"),
+        13 => tr("added permissions to"),
+        14 => tr("changed permissions of"),
+        15 => tr("removed permissions from"),
         20 => "kicked",
-        21 => "pruned members",
+        21 => tr("pruned members"),
         22 => "banned",
         23 => "unbanned",
-        24 => "changed the member",
-        25 => "changed roles of",
-        26 => "moved members to another voice channel",
-        27 => "disconnected members from voice",
-        28 => "added the bot",
-        30 => "created the role",
-        31 => "changed the role",
-        32 => "deleted the role",
-        40 => "created the invite",
-        41 => "changed the invite",
-        42 => "deleted the invite",
-        50 => "created the webhook",
-        51 => "changed the webhook",
-        52 => "deleted the webhook",
-        60 => "added the emoji",
-        61 => "changed the emoji",
-        62 => "deleted the emoji",
-        72 => "deleted messages of",
-        73 => "deleted many messages in",
-        74 => "pinned a message of",
-        75 => "unpinned a message of",
-        80..=82 => "changed the integration",
-        90 => "added the sticker",
-        91 => "changed the sticker",
-        92 => "deleted the sticker",
-        100 => "created the event",
-        101 => "changed the event",
-        102 => "deleted the event",
-        110 => "created the thread",
-        111 => "changed the thread",
-        112 => "deleted the thread",
-        140 => "added the AutoMod rule",
-        141 => "changed the AutoMod rule",
-        142 => "deleted the AutoMod rule",
-        143 => "AutoMod blocked a message of",
-        144 => "AutoMod flagged a message of",
-        145 => "AutoMod timed out",
-        _ => "made a change to",
+        24 => tr("changed the member"),
+        25 => tr("changed roles of"),
+        26 => tr("moved members to another voice channel"),
+        27 => tr("disconnected members from voice"),
+        28 => tr("added the bot"),
+        30 => tr("created the role"),
+        31 => tr("changed the role"),
+        32 => tr("deleted the role"),
+        40 => tr("created the invite"),
+        41 => tr("changed the invite"),
+        42 => tr("deleted the invite"),
+        50 => tr("created the webhook"),
+        51 => tr("changed the webhook"),
+        52 => tr("deleted the webhook"),
+        60 => tr("added the emoji"),
+        61 => tr("changed the emoji"),
+        62 => tr("deleted the emoji"),
+        72 => tr("deleted messages of"),
+        73 => tr("deleted many messages in"),
+        74 => tr("pinned a message of"),
+        75 => tr("unpinned a message of"),
+        80..=82 => tr("changed the integration"),
+        90 => tr("added the sticker"),
+        91 => tr("changed the sticker"),
+        92 => tr("deleted the sticker"),
+        100 => tr("created the event"),
+        101 => tr("changed the event"),
+        102 => tr("deleted the event"),
+        110 => tr("created the thread"),
+        111 => tr("changed the thread"),
+        112 => tr("deleted the thread"),
+        140 => tr("added the AutoMod rule"),
+        141 => tr("changed the AutoMod rule"),
+        142 => tr("deleted the AutoMod rule"),
+        143 => tr("AutoMod blocked a message of"),
+        144 => tr("AutoMod flagged a message of"),
+        145 => tr("AutoMod timed out"),
+        _ => tr("made a change to"),
     }
 }
 
@@ -64,13 +64,13 @@ pub(super) fn log_path(guild: &str) -> String {
 pub(super) fn log_view(s: &State, guild: &str, p: &Pal) -> El {
     let note = |t: String| text(t).font(style(14.0, 400.0)).color(p.muted).w_full().wrap();
     let v = match s.admin.lists.get(&log_path(guild)) {
-        None => return note("Loading…".into()),
-        Some(Err(e)) => return note(format!("Could not load the audit log: {e}")),
+        None => return note(tr("Loading…").into()),
+        Some(Err(e)) => return note(tf!("Could not load the audit log: {e}", e = e)),
         Some(Ok(v)) => v,
     };
     let entries: Vec<&Value> = v["audit_log_entries"].as_array().into_iter().flatten().collect();
     if entries.is_empty() {
-        return note("Nothing has happened yet.".into());
+        return note(tr("Nothing has happened yet.").into());
     }
     let person = |id: &str| {
         let users = v["users"].as_array().into_iter().flatten();
@@ -91,13 +91,13 @@ pub(super) fn log_view(s: &State, guild: &str, p: &Pal) -> El {
             .unwrap_or_default();
         let title = format!("{who} {} {what}", action_words(e["action_type"].as_u64().unwrap_or(0)));
         let mut hint: Vec<String> = people::profile::created_at(str_of(e, "id")).into_iter().collect();
-        let count = e["options"]["count"].as_str().filter(|c| *c != "1").map(|c| format!("{c} times"));
+        let count = e["options"]["count"].as_str().filter(|c| *c != "1").map(|c| tf!("{c} times", c = c));
         hint.extend(count);
         let keys: Vec<&str> = changes().filter_map(|c| c["key"].as_str()).filter(|k| !k.starts_with('$')).collect();
         if !keys.is_empty() {
             hint.push(keys.join(", ").replace('_', " "));
         }
-        hint.extend(e["reason"].as_str().map(|r| format!("Reason: {r}")));
+        hint.extend(e["reason"].as_str().map(|r| tf!("Reason: {r}", r = r)));
         line(format!("audit-{}", str_of(e, "id")), title.trim(), &hint.join(" · "), p, Vec::new())
     }))
 }
@@ -108,7 +108,7 @@ pub(super) fn bans_path(guild: &str) -> String {
 
 pub(super) fn bans_view(s: &State, guild: &str, p: &Pal) -> El {
     let path = bans_path(guild);
-    let list = match rows(s, &path, "Nobody is banned.", p) {
+    let list = match rows(s, &path, tr("Nobody is banned."), p) {
         Ok(l) => l,
         Err(note) => return note,
     };
@@ -116,7 +116,7 @@ pub(super) fn bans_view(s: &State, guild: &str, p: &Pal) -> El {
         let id = str_of(&b["user"], "id").to_owned();
         let (g, path) = (guild.to_owned(), path.clone());
         let key = format!("ban-{id}");
-        let unban = button(format!("unban-{id}"), "Unban", Tone::Plain, p, move |s, _| {
+        let unban = button(format!("unban-{id}"), tr("Unban"), Tone::Plain, p, move |s, _| {
             s.change_list(Request::delete(format!("/guilds/{g}/bans/{id}")), &path)
         });
         line(key, str_of(&b["user"], "username"), str_of(b, "reason"), p, vec![unban])

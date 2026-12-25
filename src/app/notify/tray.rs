@@ -56,15 +56,15 @@ fn menu(quiet: bool) -> Vec<TrayItem> {
         enabled: true,
     };
     vec![
-        action("open", "Open runecord"),
+        action("open", tr("Open runecord")),
         TrayItem::Check {
             id: "quiet".into(),
-            label: "Mute notifications".into(),
+            label: tr("Mute notifications").into(),
             enabled: true,
             checked: quiet,
         },
         TrayItem::Separator,
-        action("quit", "Quit"),
+        action("quit", tr("Quit")),
     ]
 }
 
@@ -159,22 +159,22 @@ pub(in crate::app) fn settings_rows(p: &Pal) -> Vec<El> {
     let on = crate::config::get().close_to_tray;
     let login = rune::login_item::status_with(&login_item()).is_enabled();
     let toggle = |key: &str, on: bool, press: fn(&mut super::super::State, bool)| {
-        segment(key, if on { "On" } else { "Off" }, on, p, move |s| press(s, !on))
+        segment(key, if on { tr("On") } else { tr("Off") }, on, p, move |s| press(s, !on))
     };
     vec![
         setting_row(
-            "Close to tray",
-            "Closing the window keeps runecord running for notifications.",
+            tr("Close to tray"),
+            tr("Closing the window keeps runecord running for notifications."),
             p,
             toggle("set-tray", on, |s, on| tweak(s, |c| c.close_to_tray = on)),
         ),
         setting_row(
-            "Start at login",
-            "Opens hidden in the tray when \"Close to tray\" is on.",
+            tr("Start at login"),
+            tr("Opens hidden in the tray when \"Close to tray\" is on."),
             p,
             toggle("set-login", login, |s, on| {
                 if let Err(e) = rune::login_item::set_enabled_with(on, &login_item()) {
-                    s.notice = Some(format!("Could not change what starts at login: {e}"));
+                    s.notice = Some(tf!("Could not change what starts at login: {e}", e = e));
                 }
             }),
         ),

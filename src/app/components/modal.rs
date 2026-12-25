@@ -61,7 +61,7 @@ impl State {
             kind::USER_SELECT..=kind::CHANNEL_SELECT => {
                 Field::checks(key, label, self.component_entities(c).into_iter().map(|(v, l)| (v, l, false)).collect())
             }
-            _ => Field::note(format!("{label}: this kind of answer can't be given here yet.")),
+            _ => Field::note(tf!("{label}: this kind of answer can't be given here yet.", label = label)),
         }
     }
 
@@ -80,7 +80,7 @@ impl State {
         }
         let text = |v: &Value| v.as_str().unwrap_or_default().to_owned();
         let (id, custom, app, channel) = (text(&data["id"]), text(&data["custom_id"]), text(&data["application"]["id"]), text(&data["channel_id"]));
-        let dialog = Dialog::new(text(&data["title"]), "Submit", fields, move |s, v, _| {
+        let dialog = Dialog::new(text(&data["title"]), tr("Submit"), fields, move |s, v, _| {
             let mut answers = Vec::new();
             for (key, input) in &asked {
                 let c = &input.component;
@@ -111,13 +111,13 @@ fn read_answer(key: &str, c: &Value, v: &super::super::dialog::Values) -> Result
             let typed = v.text(key);
             let n = typed.chars().count();
             if required(c) && typed.trim().is_empty() {
-                return Err("Fill in every required answer.".into());
+                return Err(tr("Fill in every required answer.").into());
             }
             if n > 0 && n < limit("min_length", 0) {
-                return Err(format!("An answer needs at least {} characters.", limit("min_length", 0)));
+                return Err(tf!("An answer needs at least {limit} characters.", limit = limit("min_length", 0)));
             }
             if n > limit("max_length", 4000) {
-                return Err(format!("An answer has at most {} characters.", limit("max_length", 4000)));
+                return Err(tf!("An answer has at most {limit} characters.", limit = limit("max_length", 4000)));
             }
             out["value"] = typed.into();
         }
@@ -125,7 +125,7 @@ fn read_answer(key: &str, c: &Value, v: &super::super::dialog::Values) -> Result
         kind::RADIO => {
             let picked = v.many(key);
             if picked.len() > 1 || required(c) && picked.is_empty() {
-                return Err("Choose exactly one answer.".into());
+                return Err(tr("Choose exactly one answer.").into());
             }
             out["value"] = json!(picked.first());
         }
@@ -135,11 +135,11 @@ fn read_answer(key: &str, c: &Value, v: &super::super::dialog::Values) -> Result
             let most = if c["type"] == kind::CHECKBOXES { limit("max_values", 25) } else { limit("max_values", 1) };
             let least = if required(c) { limit("min_values", 1).max(1) } else { 0 };
             if picked.len() < least || picked.len() > most {
-                return Err(if least == most { format!("Choose {least}.") } else { format!("Choose {least} to {most} answers.") });
+                return Err(if least == most { tf!("Choose {least}.", least = least) } else { tf!("Choose {least} to {most} answers.", least = least, most = most) });
             }
             out["values"] = json!(picked);
         }
-        _ if required(c) => return Err("This form needs an answer that can't be given here yet.".into()),
+        _ if required(c) => return Err(tr("This form needs an answer that can't be given here yet.").into()),
         _ => out["values"] = json!([]),
     }
     Ok(out)

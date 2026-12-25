@@ -1,0 +1,1288 @@
+ (not confirmed)	 (sin confirmar)
+ It reached level {kind8}.	 Alcanzó el nivel {kind8}.
+ The winner is {winner}	 La ganadora es {winner}
+ for {recording_channel}	 en {recording_channel}
+ of {m}	 de {m}
+ until %B %-d, %H:%M	 hasta el %-d de %B, %H:%M
+ with {v} of {total} votes.	 con {v} de {total} votos.
+ · by {who}	 · de {who}
+%-d %B %Y	%-d de %B de %Y
+%-d %B %Y %H:%M	%-d de %B de %Y, %H:%M
+%A, %-d %B %Y %H:%M	%A, %-d de %B de %Y, %H:%M
+%A, %B %-d at %H:%M	%A, %-d de %B a las %H:%M
+%B %-d, %Y	%-d de %B de %Y
+%B %-d, %Y %H:%M	%-d de %B de %Y, %H:%M
+'s poll has closed.	: su encuesta ha terminado.
+'s poll “{q}” has closed.	: su encuesta «{q}» ha terminado.
+(no text)	(sin texto)
+1 day	1 día
+1 event	1 evento
+1 hidden message	1 mensaje oculto
+1 hour	1 hora
+1 message selected	1 mensaje seleccionado
+1 minute	1 minuto
+1 new message	1 mensaje nuevo
+1 person	1 persona
+1 result · page {page} of {pages}	1 resultado · página {page} de {pages}
+1 week	1 semana
+10 minutes	10 minutos
+10 minutes in the server	10 minutos en el servidor
+10 people	10 personas
+100 people	100 personas
+15 minutes	15 minutos
+2 weeks	2 semanas
+3 days	3 días
+30 minutes	30 minutos
+30 seconds	30 segundos
+4 hours	4 horas
+5 minutes	5 minutos
+5 seconds	5 segundos
+6 hours	6 horas
+6-digit code	Código de 6 dígitos
+7 days	7 días
+8 hours	8 horas
+8-character code	Código de 8 caracteres
+A custom status has at most 128 characters.	Un estado personalizado tiene como máximo 128 caracteres.
+A password has 8 to 72 characters.	Una contraseña tiene de 8 a 72 caracteres.
+A permission can't be both allowed and refused.	Un permiso no puede estar permitido y denegado a la vez.
+A server name has 2 to 100 characters.	El nombre de un servidor tiene de 2 a 100 caracteres.
+A thread name has 1 to 100 characters.	El nombre de un hilo tiene de 1 a 100 caracteres.
+A verified email	Un correo verificado
+A verified phone	Un teléfono verificado
+A voice channel	Un canal de voz
+About me	Sobre mí
+About me has at most 190 characters.	«Sobre mí» tiene como máximo 190 caracteres.
+About me in this server	Sobre mí en este servidor
+Accent colour	Color de acento
+Accent {hex}	Acento {hex}
+Accept	Aceptar
+Accept friend request	Aceptar solicitud de amistad
+Accept the rules	Aceptar las reglas
+Accept this server's rules to talk here.	Acepta las reglas de este servidor para hablar aquí.
+Accept {name}'s friend request	Aceptar la solicitud de amistad de {name}
+Account	Cuenta
+Active posts	Publicaciones activas
+Add	Añadir
+Add a description	Añadir una descripción
+Add a friend	Añadir un amigo
+Add a message	Añadir un mensaje
+Add a message (optional)	Añadir un mensaje (opcional)
+Add a message to start the post.	Escribe un mensaje para empezar la publicación.
+Add a note	Añadir una nota
+Add an account	Añadir una cuenta
+Add at least one word.	Añade al menos una palabra.
+Add emoji	Añadir emoji
+Add friend	Añadir amigo
+Add people	Añadir personas
+Add reaction	Añadir reacción
+Add reactions	Añadir reacciones
+Add sticker	Añadir sticker
+Add this key to your authenticator app, then enter the code it shows.	Añade esta clave a tu aplicación de autenticación y escribe el código que muestra.
+Add to favorites	Añadir a favoritos
+Add to group	Añadir al grupo
+Add to this thread	Añadir a este hilo
+Add {name} reaction	Añadir reacción {name}
+Add {name} to group DM selection	Añadir a {name} a la selección del grupo
+Added by {u}	Añadido por {u}
+Administrator	Administrador
+Administrator: everything, everywhere	Administrador: todo, en todas partes
+After	Después de
+Age-restricted channel	Canal con restricción de edad
+All	Todos
+All messages	Todos los mensajes
+Allow notifications from every server	Permitir notificaciones de todos los servidores
+Allow several answers	Permitir varias respuestas
+Always allow	Permitir siempre
+Always allowed words, separated by commas	Palabras siempre permitidas, separadas por comas
+Always refuse	Denegar siempre
+An account over 5 minutes old	Una cuenta de más de 5 minutos
+An answer has at most {limit} characters.	Una respuesta tiene como máximo {limit} caracteres.
+An answer needs at least {limit} characters.	Una respuesta necesita al menos {limit} caracteres.
+Animated emoji need Discord Nitro.	Los emojis animados necesitan Discord Nitro.
+Announce joins and boosts in	Anunciar entradas y mejoras en
+Announcements	Anuncios
+Answer "{title}" to continue.	Responde «{title}» para continuar.
+Answer every required question to continue.	Responde todas las preguntas obligatorias para continuar.
+Answers, one per line	Respuestas, una por línea
+Anyone can mention it	Cualquiera puede mencionarlo
+App	Aplicación
+Appearance	Apariencia
+Apps	Aplicaciones
+Archive thread	Archivar hilo
+Archived	Archivado
+Archived threads	Hilos archivados
+Archived threads are read-only.	Los hilos archivados son de solo lectura.
+Are you sure you want to delete this message?	¿Seguro que quieres eliminar este mensaje?
+At most 100 messages at once	Como máximo 100 mensajes a la vez
+Attach a file to fill in {name}	Adjunta un archivo para rellenar {name}
+Attach files	Adjuntar archivos
+Attach files and more	Adjuntar archivos y más
+Attach files to message	Adjuntar archivos al mensaje
+Attach files to the post	Adjuntar archivos a la publicación
+Attachment	Archivo adjunto
+Audit log	Registro de auditoría
+Authenticator app code	Código de la aplicación de autenticación
+Authenticator code	Código de autenticación
+Auto	Automático
+AutoMod blocked a message of	AutoMod bloqueó un mensaje de
+AutoMod flagged a message of	AutoMod marcó un mensaje de
+AutoMod flagged a message.	AutoMod marcó un mensaje.
+AutoMod timed out	AutoMod aisló a
+Back	Atrás
+Back / forward	Atrás / adelante
+Back to login	Volver al inicio de sesión
+Back to the message box	Volver al cuadro de mensaje
+Back to voting	Volver a votar
+Back to your account	Volver a tu cuenta
+Back to {title}	Volver a {title}
+Backspace	Retroceso
+Backup code	Código de respaldo
+Backup codes	Códigos de respaldo
+Backup codes copied	Códigos de respaldo copiados
+Badges	Insignias
+Ban	Banear
+Ban members	Banear miembros
+Ban {name}?	¿Banear a {name}?
+Banned	Baneado
+Banner colour, like #5865f2	Color del banner, como #5865f2
+Bans	Baneos
+Before talking, new members need	Antes de hablar, los nuevos miembros necesitan
+Block	Bloquear
+Block notifications from every server	Bloquear notificaciones de todos los servidores
+Block the message	Bloquear el mensaje
+Block {display}? They can't message you, and their messages in servers are hidden.	¿Bloquear a {display}? No podrá escribirte y sus mensajes en servidores quedarán ocultos.
+Blocked	Bloqueados
+Bold / italic / underline selection	Negrita / cursiva / subrayado de la selección
+Browse	Explorar
+Browse archived threads	Explorar hilos archivados
+Buttons, selection and links.	Botones, selección y enlaces.
+Can't use {display}: {e}	No se puede usar {display}: {e}
+Cancel	Cancelar
+Cancel event	Cancelar evento
+Cancel forum post	Cancelar publicación
+Cancel friend request	Cancelar solicitud de amistad
+Cancel reply	Cancelar respuesta
+Cancelled: Discord needs you to confirm this.	Cancelado: Discord necesita que lo confirmes.
+Category	Categoría
+Change	Cambiar
+Change avatar	Cambiar avatar
+Change banner	Cambiar banner
+Change email	Cambiar correo
+Change group icon	Cambiar icono del grupo
+Change icon	Cambiar icono
+Change nickname	Cambiar apodo
+Change own nickname	Cambiar el apodo propio
+Change password	Cambiar contraseña
+Change roles	Cambiar roles
+Change server avatar	Cambiar avatar del servidor
+Change skin tone	Cambiar tono de piel
+Change username	Cambiar nombre de usuario
+Channel created	Canal creado
+Channel followed	Canal seguido
+Channel list width	Ancho de la lista de canales
+Channel permissions	Permisos del canal
+Channel saved	Canal guardado
+Channels	Canales
+Channels and roles for me	Canales y roles para mí
+Checking file…	Comprobando archivo…
+Checking size…	Comprobando tamaño…
+Choose 1 to {room} people.	Elige de 1 a {room} personas.
+Choose a banner	Elige un banner
+Choose a group icon	Elige un icono para el grupo
+Choose a post to read its conversation.	Elige una publicación para leer su conversación.
+Choose a server and channel, or open a direct message.	Elige un servidor y un canal, o abre un mensaje directo.
+Choose a server icon	Elige un icono para el servidor
+Choose a sticker (320 × 320, up to 512 KB)	Elige un sticker (320 × 320, hasta 512 KB)
+Choose an avatar	Elige un avatar
+Choose an avatar for this server	Elige un avatar para este servidor
+Choose an emoji picture (up to 256 KB)	Elige una imagen para el emoji (hasta 256 KB)
+Choose at least one answer	Elige al menos una respuesta
+Choose at least one word list.	Elige al menos una lista de palabras.
+Choose at least {min}	Elige al menos {min}
+Choose at most 5 tags.	Elige como máximo 5 etiquetas.
+Choose exactly one answer.	Elige exactamente una respuesta.
+Choose only one answer for "{title}".	Elige solo una respuesta para «{title}».
+Choose something first	Elige algo primero
+Choose what the rule does.	Elige qué hace la regla.
+Choose {least} to {most} answers.	Elige de {least} a {most} respuestas.
+Choose {least}.	Elige {least}.
+Clear after	Borrar después de
+Clear the custom status	Borrar el estado personalizado
+Click to see attachment	Haz clic para ver el adjunto
+Close	Cerrar
+Close DM	Cerrar MD
+Close archived threads	Cerrar hilos archivados
+Close emoji picker	Cerrar selector de emojis
+Close pins	Cerrar fijados
+Close profile	Cerrar perfil
+Close search	Cerrar búsqueda
+Close to tray	Cerrar a la bandeja
+Close, cancel, or mark channel read	Cerrar, cancelar o marcar el canal como leído
+Closing the window keeps runecord running for notifications.	Al cerrar la ventana, runecord sigue activo para las notificaciones.
+Code	Código
+Code, password, or your security key's PIN if it has one	Código, contraseña o el PIN de tu llave de seguridad si tiene
+Collapse / expand categories	Contraer / expandir categorías
+Combined attachments exceed the {total_mb} MiB client limit.	Los adjuntos superan juntos el límite de {total_mb} MiB.
+Commands	Comandos
+Commands are still loading; send again in a moment.	Los comandos aún se están cargando; envía de nuevo en un momento.
+Compact messages	Mensajes compactos
+Competing in {name}	Compitiendo en {name}
+Config file: {display}	Archivo de configuración: {display}
+Confirm it's you	Confirma que eres tú
+Confirm with	Confirmar con
+Connect a service	Conectar un servicio
+Connecting…	Conectando…
+Connections	Conexiones
+Continue	Continuar
+Copy	Copiar
+Copy URL	Copiar URL
+Copy channel ID	Copiar ID del canal
+Copy channel link	Copiar enlace del canal
+Copy link	Copiar enlace
+Copy message ID	Copiar ID del mensaje
+Copy message link	Copiar enlace del mensaje
+Copy server ID	Copiar ID del servidor
+Copy text	Copiar texto
+Copy user ID	Copiar ID de usuario
+Could not add someone	No se pudo añadir a alguien
+Could not add them	No se pudo añadir
+Could not change the avatar	No se pudo cambiar el avatar
+Could not change the connection: {e}	No se pudo cambiar la conexión: {e}
+Could not change the event: {e}	No se pudo cambiar el evento: {e}
+Could not change the icon: {e}	No se pudo cambiar el icono: {e}
+Could not change the owner	No se pudo cambiar el propietario
+Could not change the thread: {e}	No se pudo cambiar el hilo: {e}
+Could not change the timeout: {e}	No se pudo cambiar el aislamiento: {e}
+Could not change what starts at login: {e}	No se pudo cambiar el inicio automático: {e}
+Could not change your nickname: {e}	No se pudo cambiar tu apodo: {e}
+Could not clear history: {e}	No se pudo borrar el historial: {e}
+Could not close it: {e}	No se pudo cerrar: {e}
+Could not create forum post: {error}	No se pudo crear la publicación: {error}
+Could not create group DM: {error}	No se pudo crear el grupo: {error}
+Could not delete the event	No se pudo eliminar el evento
+Could not join the thread: {e}	No se pudo unir al hilo: {e}
+Could not join: {e}	No se pudo unir: {e}
+Could not leave the thread: {e}	No se pudo salir del hilo: {e}
+Could not load forum posts: {error}	No se pudieron cargar las publicaciones: {error}
+Could not load friends: {error}	No se pudieron cargar los amigos: {error}
+Could not load the audit log: {e}	No se pudo cargar el registro de auditoría: {e}
+Could not load the server's events: {e}	No se pudieron cargar los eventos del servidor: {e}
+Could not load the server's questions: {e}	No se pudieron cargar las preguntas del servidor: {e}
+Could not load the server's rules: {e}	No se pudieron cargar las reglas del servidor: {e}
+Could not load the server: {e}	No se pudo cargar el servidor: {e}
+Could not load the thread's members: {e}	No se pudieron cargar los miembros del hilo: {e}
+Could not load this file: {e}	No se pudo cargar este archivo: {e}
+Could not load this server's stickers: {e}	No se pudieron cargar los stickers de este servidor: {e}
+Could not load this: {e}	No se pudo cargar: {e}
+Could not load your account: {e}	No se pudo cargar tu cuenta: {e}
+Could not load your favourites: {e}	No se pudieron cargar tus favoritos: {e}
+Could not load your privacy settings: {e}	No se pudieron cargar tus ajustes de privacidad: {e}
+Could not load your profile: {e}	No se pudo cargar tu perfil: {e}
+Could not log it out: {e}	No se pudo cerrar esa sesión: {e}
+Could not mark channel as read: {error}	No se pudo marcar el canal como leído: {error}
+Could not open DM: {error}	No se pudo abrir el MD: {error}
+Could not open help: {e}	No se pudo abrir la ayuda: {e}
+Could not open message: {error}	No se pudo abrir el mensaje: {error}
+Could not publish: {e}	No se pudo publicar: {e}
+Could not remove them	No se pudo quitar
+Could not save history: {e}	No se pudo guardar el historial: {e}
+Could not save that: {e}	No se pudo guardar: {e}
+Could not save the account list: {e}	No se pudo guardar la lista de cuentas: {e}
+Could not save the notification settings: {e}	No se pudieron guardar los ajustes de notificación: {e}
+Could not save token: {e}	No se pudo guardar el token: {e}
+Could not save your profile: {e}	No se pudo guardar tu perfil: {e}
+Could not save your settings: {e}	No se pudieron guardar tus ajustes: {e}
+Could not save {display}: {e}	No se pudo guardar {display}: {e}
+Could not start a report: {e}	No se pudo iniciar el reporte: {e}
+Could not start changing the email: {e}	No se pudo empezar a cambiar el correo: {e}
+Could not start connecting: {e}	No se pudo empezar a conectar: {e}
+Could not update friend request: {error}	No se pudo actualizar la solicitud de amistad: {error}
+Couldn't load commands: {e}	No se pudieron cargar los comandos: {e}
+Couldn't load roles: {e}	No se pudieron cargar los roles: {e}
+Couldn't play this here. Open in browser	No se puede reproducir aquí. Ábrelo en el navegador
+Create	Crear
+Create a forum post	Crear una publicación
+Create a poll	Crear una encuesta
+Create a server	Crear un servidor
+Create an invite	Crear una invitación
+Create and copy	Crear y copiar
+Create channel	Crear canal
+Create emoji and stickers	Crear emojis y stickers
+Create event	Crear evento
+Create events	Crear eventos
+Create forum post	Crear publicación en el foro
+Create group DM from selected friends	Crear un grupo con los amigos seleccionados
+Create invite	Crear invitación
+Create invites	Crear invitaciones
+Create polls	Crear encuestas
+Create post	Crear publicación
+Create private threads	Crear hilos privados
+Create public threads	Crear hilos públicos
+Create role	Crear rol
+Create thread	Crear hilo
+Creating forum post	Creando publicación
+Creating group DM	Creando grupo
+Creating…	Creando…
+Current password	Contraseña actual
+Custom emoji unavailable: {error}	Emojis personalizados no disponibles: {error}
+Custom status	Estado personalizado
+DMs and mentions only; unread badges stay on.	Solo MD y menciones; las insignias de no leído siguen activas.
+DMs, then servers 1–8	MD y luego servidores 1–8
+Dark	Oscuro
+Deafen	Ensordecer
+Deafen members	Ensordecer miembros
+Decline	Rechazar
+Decline {name}'s friend request	Rechazar la solicitud de amistad de {name}
+Delete	Eliminar
+Delete (press twice)	Eliminar (pulsa dos veces)
+Delete channel	Eliminar canal
+Delete emoji	Eliminar emoji
+Delete event	Eliminar evento
+Delete folder	Eliminar carpeta
+Delete message	Eliminar mensaje
+Delete messages	Eliminar mensajes
+Delete role	Eliminar rol
+Delete rule	Eliminar regla
+Delete server	Eliminar servidor
+Delete sticker	Eliminar sticker
+Delete the server	Eliminar el servidor
+Delete their messages from	Eliminar sus mensajes de
+Delete thread	Eliminar hilo
+Delete webhook	Eliminar webhook
+Delete {d}?	¿Eliminar {d}?
+Delete {len} selected messages? This can't be undone.	¿Eliminar {len} mensajes seleccionados? No se puede deshacer.
+Delete {name} and all its messages? This can't be undone.	¿Eliminar {name} y todos sus mensajes? No se puede deshacer.
+Delete {name}?	¿Eliminar {name}?
+Delete {name}? Everyone loses it.	¿Eliminar {name}? Todos lo perderán.
+Delete {name}? Its messages can't be brought back.	¿Eliminar {name}? Sus mensajes no se pueden recuperar.
+Delete {name}? Whatever posts with it stops working.	¿Eliminar {name}? Lo que publique con él dejará de funcionar.
+Deleting	Eliminar
+Describe this file	Describe este archivo
+Description	Descripción
+Descriptions can have up to 1024 characters.	Las descripciones pueden tener hasta 1024 caracteres.
+Deselect	Deseleccionar
+Details	Detalles
+Devices	Dispositivos
+Direct Message	Mensaje directo
+Direct Messages	Mensajes directos
+Direct message	Mensaje directo
+Direct message from {author}	Mensaje directo de {author}
+Direct messages	Mensajes directos
+Direct messages from members	Mensajes directos de los miembros
+Disconnect from voice	Desconectar de la voz
+Discord returned a non-direct channel for this DM	Discord devolvió un canal que no es directo para este MD
+Discord sent a code to your current address.	Discord envió un código a tu dirección actual.
+Discord sent a key to your email.	Discord envió una clave a tu correo.
+Discord sent a report form runecord can't read.	Discord envió un formulario de reporte que runecord no puede leer.
+Discord sent no link for that service.	Discord no envió ningún enlace para ese servicio.
+Discord token	Token de Discord
+Discord wants a confirmation runecord can't give.	Discord quiere una confirmación que runecord no puede dar.
+Discord wants to be sure it's you before making this change.	Discord quiere asegurarse de que eres tú antes de hacer este cambio.
+Discord's sticker packs are unavailable: {e}	Los paquetes de stickers de Discord no están disponibles: {e}
+Dismiss	Descartar
+Dismiss message	Descartar mensaje
+Display name	Nombre visible
+Do not disturb	No molestar
+Don't clear	No borrar
+Done	Listo
+Each code logs you in once without your phone. Keep them somewhere safe.	Cada código te permite iniciar sesión una vez sin tu teléfono. Guárdalos en un lugar seguro.
+Edit	Editar
+Edit AutoMod rule	Editar regla de AutoMod
+Edit channel	Editar canal
+Edit event	Editar evento
+Edit folder	Editar carpeta
+Edit message	Editar mensaje
+Edit profile	Editar perfil
+Edit role	Editar rol
+Edit server	Editar servidor
+Edit server profile	Editar perfil del servidor
+Edit thread	Editar hilo
+Edit webhook	Editar webhook
+Edit your last message (empty box)	Editar tu último mensaje (cuadro vacío)
+Edit {title}	Editar {title}
+Email	Correo
+Email or phone number	Correo o número de teléfono
+Embed	Insertado
+Embed links	Insertar enlaces
+Emoji (or :name: of a server emoji)	Emoji (o :nombre: de un emoji del servidor)
+Emoji from other servers aren't allowed in this channel.	Los emojis de otros servidores no están permitidos en este canal.
+Emoji from other servers need Discord Nitro.	Los emojis de otros servidores necesitan Discord Nitro.
+Emoji picker	Selector de emojis
+End event	Terminar evento
+End poll now	Terminar encuesta ahora
+End timeout	Terminar aislamiento
+Ending the poll	Terminar la encuesta
+Ends (YYYY-MM-DD HH:MM)	Termina (AAAA-MM-DD HH:MM)
+Ends after	Termina después de
+Enter / Shift+Enter	Intro / Mayús+Intro
+Enter a search term.	Escribe algo que buscar.
+Enter a username.	Escribe un nombre de usuario.
+Enter an email address.	Escribe una dirección de correo.
+Enter an invite like discord.gg/example.	Escribe una invitación como discord.gg/example.
+Enter one of the 8-character codes you saved.	Escribe uno de los códigos de 8 caracteres que guardaste.
+Enter the 6 digits your app shows.	Escribe los 6 dígitos que muestra tu aplicación.
+Enter the 6-digit code from your authenticator app.	Escribe el código de 6 dígitos de tu aplicación de autenticación.
+Enter the code or password.	Escribe el código o la contraseña.
+Enter to save · Esc to cancel	Intro para guardar · Esc para cancelar
+Event name	Nombre del evento
+Events	Eventos
+Ever	Siempre
+Everyone	Todos
+Everyone can send you friend requests	Cualquiera puede enviarte solicitudes de amistad
+False	Falso
+Favorites	Favoritos
+File	Archivo
+File is larger than the {file_mb} MiB per-file client limit.	El archivo supera el límite de {file_mb} MiB por archivo.
+File picker failed: {e}	Falló el selector de archivos: {e}
+Fill in every required answer.	Rellena todas las respuestas obligatorias.
+Finish in your browser, then open this page again	Termina en tu navegador y vuelve a abrir esta página
+Folder	Carpeta
+Folder name	Nombre de la carpeta
+Folder {name}	Carpeta {name}
+Follow	Seguir
+Follow channel	Seguir canal
+Follow the system or force one.	Seguir el sistema o forzar uno.
+For 1 hour	Durante 1 hora
+For 15 minutes	Durante 15 minutos
+For 24 hours	Durante 24 horas
+For 3 hours	Durante 3 horas
+For 8 hours	Durante 8 horas
+For a text message, continue with the code left empty to have one sent.	Para un mensaje de texto, continúa con el código vacío para recibir uno.
+Forum	Foro
+Forward	Reenviar
+Forward to	Reenviar a
+Forward to at most 5 places at once	Reenviar a un máximo de 5 lugares a la vez
+Forward to {n}	Reenviar a {n}
+Forwarded	Reenviado
+Forwarded: {is_empty}	Reenviado: {is_empty}
+Forwarding to {name} failed: {e}	Falló el reenvío a {name}: {e}
+Forwarding…	Reenviando…
+Frequently used	Usados con frecuencia
+Friend removed	Amigo eliminado
+Friend request sent	Solicitud de amistad enviada
+Friends	Amigos
+Friends of friends can send you friend requests	Los amigos de amigos pueden enviarte solicitudes de amistad
+GIF search failed: {e}	Falló la búsqueda de GIF: {e}
+GIFs are unavailable: {e}	Los GIF no están disponibles: {e}
+Get a new code	Obtener un código nuevo
+Getting a code…	Obteniendo un código…
+Give it a name of 2 to 30 characters and a matching emoji.	Ponle un nombre de 2 a 30 caracteres y un emoji relacionado.
+Go Live	Transmitir
+Go back	Volver
+Go to the original message	Ir al mensaje original
+Go to the pinned message	Ir al mensaje fijado
+Go to {display}'s message	Ir al mensaje de {display}
+Group	Grupo
+Group name	Nombre del grupo
+Happening now	En curso
+Have a token? Paste it instead	¿Tienes un token? Pégalo
+Help	Ayuda
+Hi {name}! Confirm the login on your phone.	¡Hola, {name}! Confirma el inicio de sesión en tu teléfono.
+Hide	Ocultar
+Hide after no activity for	Ocultar sin actividad después de
+Hide avatars and tighten spacing.	Oculta los avatares y reduce el espaciado.
+Hide from profile	Ocultar del perfil
+Hide muted channels	Ocultar canales silenciados
+How many can use it	Cuántos pueden usarla
+Idle	Ausente
+Ignore	Ignorar
+Ignore @everyone and @here	Ignorar @everyone y @here
+Ignore role mentions	Ignorar menciones de roles
+Ignored: their messages are hidden and silent	Ignorado: sus mensajes quedan ocultos y en silencio
+Images	Imágenes
+Incoming alerts	Avisos entrantes
+Insert {name}	Insertar {name}
+Interested	Me interesa
+Interface scale	Escala de la interfaz
+Invite copied	Invitación copiada
+Invite link or code	Enlace o código de invitación
+Invite people	Invitar personas
+Invites	Invitaciones
+It may contain adult content. Are you old enough to see it?	Puede tener contenido para adultos. ¿Tienes edad suficiente para verlo?
+Join	Unirse
+Join / leave the open DM call	Unirse a la llamada del MD abierto / salir
+Join a server	Unirse a un servidor
+Join call	Unirse a la llamada
+Join or create a server	Unirse a un servidor o crear uno
+Join thread	Unirse al hilo
+Join voice	Unirse a la voz
+Join with an invite	Unirse con una invitación
+Join {name}?	¿Unirse a {name}?
+Jump to	Ir a
+Jump to present	Ir al presente
+Key	Clave
+Keyboard shortcuts	Atajos de teclado
+Kick	Expulsar
+Kick members	Expulsar miembros
+Kick {name}?	¿Expulsar a {name}?
+Kicked	Expulsado
+Language	Idioma
+Leave	Salir
+Leave call	Salir de la llamada
+Leave group	Salir del grupo
+Leave server	Salir del servidor
+Leave thread	Salir del hilo
+Leave {name}? You need a new invite to come back.	¿Salir de {name}? Necesitarás otra invitación para volver.
+Light	Claro
+Link copied	Enlace copiado
+List its members separately	Mostrar a sus miembros por separado
+Listening to {name}	Escuchando {name}
+Listening to {song}	Escuchando {song}
+Listening to {song} by {replace}	Escuchando {song} de {replace}
+Load app commands	Cargar comandos de aplicaciones
+Load more	Cargar más
+Loading GIFs…	Cargando GIF…
+Loading active posts…	Cargando publicaciones activas…
+Loading app commands: open the menu again in a moment	Cargando comandos de aplicaciones: abre el menú otra vez en un momento
+Loading archived threads…	Cargando hilos archivados…
+Loading commands…	Cargando comandos…
+Loading friends…	Cargando amigos…
+Loading invite…	Cargando invitación…
+Loading members…	Cargando miembros…
+Loading older messages…	Cargando mensajes anteriores…
+Loading pinned messages…	Cargando mensajes fijados…
+Loading profile details…	Cargando detalles del perfil…
+Loading stickers…	Cargando stickers…
+Loading suggestions…	Cargando sugerencias…
+Loading…	Cargando…
+Lock thread	Bloquear hilo
+Locked	Bloqueado
+Log in	Iniciar sesión
+Log in with a QR code	Iniciar sesión con un código QR
+Log in with email instead	Iniciar sesión con correo
+Log in with your phone	Inicia sesión con tu teléfono
+Log out	Cerrar sesión
+Log out everywhere	Cerrar todas las sesiones
+Logged in as {me}	Sesión iniciada como {me}
+Logged out there	Sesión cerrada
+Logging in…	Iniciando sesión…
+Login	Inicio de sesión
+Login code to scan	Código de inicio de sesión para escanear
+Looking for that member: try again in a moment.	Buscando a ese miembro: inténtalo de nuevo en un momento.
+Make a choice	Elige una opción
+Make a selection	Haz una selección
+Make group owner	Hacer propietario del grupo
+Make new codes; the old ones stop working	Crear códigos nuevos; los antiguos dejan de funcionar
+Manage	Gestionar
+Manage channels	Gestionar canales
+Manage emoji and stickers	Gestionar emojis y stickers
+Manage events	Gestionar eventos
+Manage messages	Gestionar mensajes
+Manage nicknames	Gestionar apodos
+Manage roles and permissions	Gestionar roles y permisos
+Manage the server	Gestionar el servidor
+Manage threads	Gestionar hilos
+Manage webhooks	Gestionar webhooks
+Mark as read	Marcar como leído
+Mark as spoiler	Marcar como spoiler
+Mark server read	Marcar servidor como leído
+Mark unread	Marcar como no leído
+Matching emoji, like 😀	Emoji relacionado, como 😀
+Member list	Lista de miembros
+Members	Miembros
+Members of servers you join can message you	Los miembros de los servidores a los que te unes pueden escribirte
+Members panel	Panel de miembros
+Members without a role	Miembros sin rol
+Mention	Mención
+Mention everyone and all roles	Mencionar a todos y a todos los roles
+Mention in {place}	Mención en {place}
+Message	Mensaje
+Message #{t}	Enviar mensaje a #{t}
+Message @{t}	Enviar mensaje a @{t}
+Message box	Cuadro de mensaje
+Message pinned	Mensaje fijado
+Message text, in points.	Texto de los mensajes, en puntos.
+Message unpinned	Mensaje desfijado
+More	Más
+Most mentions in a message	Máximo de menciones en un mensaje
+Most people (0 for no limit)	Máximo de personas (0 sin límite)
+Most relevant	Más relevantes
+Move down	Bajar
+Move idle people in voice to	Mover a los inactivos en voz a
+Move members	Mover miembros
+Move to folder	Mover a una carpeta
+Move up	Subir
+Moving the channel	Mover el canal
+Moving the role	Mover el rol
+Mute	Silenciar
+Mute all servers	Silenciar todos los servidores
+Mute members	Silenciar miembros
+Mute microphone	Silenciar micrófono
+Mute notifications	Silenciar notificaciones
+Muted	Silenciado
+Muted 1 server	1 servidor silenciado
+Muted {n} servers	{n} servidores silenciados
+Mutual friends	Amigos en común
+Mutual servers: {mutual}	Servidores en común: {mutual}
+My account	Mi cuenta
+Name	Nombre
+Name the channel.	Pon nombre al canal.
+Name the event.	Pon nombre al evento.
+Name the role.	Pon nombre al rol.
+Name the rule.	Pon nombre a la regla.
+Name the webhook.	Pon nombre al webhook.
+Name, used as :name:	Nombre, se usa como :nombre:
+Navigation	Navegación
+New AutoMod rule	Nueva regla de AutoMod
+New email	Correo nuevo
+New folder	Carpeta nueva
+New forum post	Nueva publicación en el foro
+New group	Grupo nuevo
+New group DM	Grupo nuevo
+New group DM ({len}/{MAX_GROUP_DM_RECIPIENTS})	Grupo nuevo ({len}/{MAX_GROUP_DM_RECIPIENTS})
+New group with them	Grupo nuevo con esta persona
+New message	Mensaje nuevo
+New message in {place}	Mensaje nuevo en {place}
+New messages	Mensajes nuevos
+New owner's username	Nombre de usuario del nuevo propietario
+New password (8 to 72 characters)	Contraseña nueva (de 8 a 72 caracteres)
+New password again	Repite la contraseña nueva
+New post	Nueva publicación
+New rule	Nueva regla
+New thread	Nuevo hilo
+New webhook	Nuevo webhook
+Newer messages didn't load: {e}	No se cargaron los mensajes más nuevos: {e}
+Newest	Más nuevos
+Next	Siguiente
+Next picture	Imagen siguiente
+Nickname	Apodo
+Nickname for {display}	Apodo para {display}
+Nickname for {name}	Apodo para {name}
+No AutoMod rules.	No hay reglas de AutoMod.
+No GIFs found.	No se encontraron GIF.
+No active posts in this forum.	No hay publicaciones activas en este foro.
+No bio provided.	Sin biografía.
+No browser could be opened.	No se pudo abrir ningún navegador.
+No channel called “{value}”.	No hay ningún canal llamado «{value}».
+No emoji matches.	Ningún emoji coincide.
+No emoji yet.	Aún no hay emojis.
+No favorites yet. Press the star on a GIF to keep it here.	Aún no hay favoritos. Pulsa la estrella de un GIF para guardarlo aquí.
+No friends are online.	No hay amigos en línea.
+No friends yet.	Aún no tienes amigos.
+No invites.	No hay invitaciones.
+No limit	Sin límite
+No matches	Sin coincidencias
+No messages found.	No se encontraron mensajes.
+No messages yet. Say hi!	Aún no hay mensajes. ¡Saluda!
+No one called “{value}” found. Pick a name from the list.	No se encontró a nadie llamado «{value}». Elige un nombre de la lista.
+No other friends to add	No hay más amigos que añadir
+No pending requests.	No hay solicitudes pendientes.
+No pinned messages in this channel.	No hay mensajes fijados en este canal.
+No public archived threads in this channel.	No hay hilos públicos archivados en este canal.
+No reactions left.	No quedan reacciones.
+No stickers found.	No se encontraron stickers.
+No stickers yet.	Aún no hay stickers.
+No such member yet: check the username and try again in a moment.	Aún no aparece ese miembro: comprueba el nombre e inténtalo de nuevo en un momento.
+No upcoming events.	No hay eventos próximos.
+No webhooks.	No hay webhooks.
+Nobody	Nadie
+Nobody is banned.	No hay nadie baneado.
+None	Ninguno
+Note about {display}	Nota sobre {display}
+Note: {note}	Nota: {note}
+Nothing	Nada
+Nothing has happened yet.	Aún no ha pasado nada.
+Nothing here yet.	Aún no hay nada aquí.
+Notification settings	Ajustes de notificaciones
+Notifications for {name}	Notificaciones de {name}
+Notify everyone online here	Avisar a todos los que están en línea aquí
+Notify everyone who can see this channel	Avisar a todos los que ven este canal
+Notify me about	Avisarme sobre
+Notify members about	Avisar a los miembros sobre
+Notify the author of the message	Avisar al autor del mensaje
+Nowhere	En ningún sitio
+Of runecord's own text.	Del texto propio de runecord.
+Off	No
+Offline	Desconectado
+Older messages didn't load: {e}	No se cargaron los mensajes anteriores: {e}
+Oldest	Más antiguos
+Oldest unread / newest messages	No leído más antiguo / mensajes más nuevos
+On	Sí
+On Discord since {day}	En Discord desde el {day}
+On your phone, open Discord, go to your profile, then Settings and Scan QR code.	En tu teléfono, abre Discord, ve a tu perfil, luego a Ajustes y Escanear código QR.
+Online	En línea
+Only files on Discord's servers can be saved. Open it in the browser instead.	Solo se pueden guardar archivos de los servidores de Discord. Ábrelo en el navegador.
+Only mentions	Solo menciones
+Only you can see this	Solo tú puedes ver esto
+Only you can see this ·	Solo tú puedes ver esto ·
+Only you see it	Solo tú lo ves
+Open	Abrir
+Open DM with {name}	Abrir MD con {name}
+Open image	Abrir imagen
+Open in browser	Abrir en el navegador
+Open in store	Abrir en la tienda
+Open runecord	Abrir runecord
+Open the link Discord sent to the new address	Abre el enlace que Discord envió a la nueva dirección
+Open the thread	Abrir el hilo
+Open thread	Abrir hilo
+Open video	Abrir vídeo
+Open {name}	Abrir {name}
+Open {place}	Abrir {place}
+Opens hidden in the tray when "Close to tray" is on.	Se abre oculto en la bandeja cuando «Cerrar a la bandeja» está activado.
+Or another member's username	O el nombre de usuario de otro miembro
+Out of the folder	Sacar de la carpeta
+Overview	Resumen
+Password	Contraseña
+Password changed: other devices are logged out	Contraseña cambiada: se cerró la sesión en los demás dispositivos
+Password, two-factor login, devices, connections and privacy.	Contraseña, verificación en dos pasos, dispositivos, conexiones y privacidad.
+Paste a token to continue.	Pega un token para continuar.
+Paste your token	Pega tu token
+Pause	Pausar
+Pause video	Pausar vídeo
+Pending	Pendientes
+People in this server can message you	Las personas de este servidor pueden escribirte
+People using a screen reader hear this instead of seeing the picture.	Quienes usan un lector de pantalla oyen esto en lugar de ver la imagen.
+Permissions	Permisos
+Permissions saved	Permisos guardados
+Pick a command suggestion	Elegir un comando sugerido
+Pick a conversation	Elige una conversación
+Pick where to forward	Elige adónde reenviar
+Picture	Imagen
+Pin / unpin	Fijar / desfijar
+Pin message	Fijar mensaje
+Pin messages	Fijar mensajes
+Pin to the top	Fijar arriba
+Pinned message from {display}	Mensaje fijado de {display}
+Pinned messages	Mensajes fijados
+Pixels, before scale.	Píxeles, antes de la escala.
+Place or link, if somewhere else	Lugar o enlace, si es en otro sitio
+Play	Reproducir
+Play video	Reproducir vídeo
+Playing {name}	Jugando a {name}
+Playing {name}: {d}	Jugando a {name}: {d}
+Poll: {unwrap_or}	Encuesta: {unwrap_or}
+Position in {name}	Posición en {name}
+Post message	Mensaje de la publicación
+Post messages must be 2,000 characters or less.	Los mensajes de las publicaciones tienen como máximo 2000 caracteres.
+Post poll	Publicar encuesta
+Post this channel's announcements in	Publicar los anuncios de este canal en
+Post title	Título de la publicación
+Post title (1–100 characters)	Título de la publicación (1–100 caracteres)
+Post titles must be 1–100 characters.	Los títulos tienen de 1 a 100 caracteres.
+Posts have not been loaded yet.	Las publicaciones aún no se han cargado.
+Posts in	Publica en
+Press again to delete	Pulsa otra vez para eliminar
+Preview	Vista previa
+Previous	Anterior
+Previous / next channel	Canal anterior / siguiente
+Previous / next mention	Mención anterior / siguiente
+Previous / next message	Mensaje anterior / siguiente
+Previous / next server	Servidor anterior / siguiente
+Previous / next unread channel	Canal no leído anterior / siguiente
+Previous channel (empty message box)	Canal anterior (cuadro de mensaje vacío)
+Previous picture	Imagen anterior
+Priority	Prioritarias
+Privacy	Privacidad
+Private: hidden from everyone but roles you allow	Privado: oculto para todos salvo los roles que permitas
+Private: only people you add can see it	Privado: solo lo ven las personas que añadas
+Profile	Perfil
+Profile details unavailable: {error}	Detalles del perfil no disponibles: {error}
+Profile saved	Perfil guardado
+Pronouns	Pronombres
+Publish	Publicar
+Published	Publicado
+Question	Pregunta
+Quick switcher (@ DMs, # channels, * servers)	Selector rápido (@ MD, # canales, * servidores)
+Quit	Salir
+React {label}	Reaccionar con {label}
+Reactions	Reacciones
+Read message history	Leer el historial de mensajes
+Read the rules	Leer las reglas
+Ready-made word lists	Listas de palabras predefinidas
+Reason (in the audit log)	Motivo (en el registro de auditoría)
+Reason: {r}	Motivo: {r}
+Record a voice message	Grabar un mensaje de voz
+Recording failed: {e}	Falló la grabación: {e}
+Recording{unwrap_or_default} {seconds}	Grabando{unwrap_or_default} {seconds}
+Refresh	Actualizar
+Refresh posts	Actualizar publicaciones
+Reload	Recargar
+Remove	Quitar
+Remove all reactions	Quitar todas las reacciones
+Remove avatar	Quitar avatar
+Remove everyone's reactions from this message?	¿Quitar las reacciones de todos de este mensaje?
+Remove friend	Eliminar amigo
+Remove from favorites	Quitar de favoritos
+Remove from group	Quitar del grupo
+Remove group icon	Quitar icono del grupo
+Remove icon	Quitar icono
+Remove people again unless they get a role	Quitar a las personas salvo que reciban un rol
+Remove this reaction for everyone	Quitar esta reacción para todos
+Remove vote	Quitar voto
+Remove {display} from your friends?	¿Quitar a {display} de tus amigos?
+Remove {name}	Quitar {name}
+Remove {name} from group DM selection	Quitar a {name} de la selección del grupo
+Removes the saved login from the OS keyring.	Elimina el inicio de sesión guardado del llavero del sistema.
+Removing the reaction	Quitar la reacción
+Rename	Cambiar nombre
+Rename group	Cambiar nombre del grupo
+Reopen thread	Reabrir hilo
+Reply	Responder
+Replying to {display}	Respondiendo a {display}
+Report	Reportar
+Report message	Reportar mensaje
+Report profile	Reportar perfil
+Report sent	Reporte enviado
+Report server	Reportar servidor
+Request a code to your phone.	Pide un código para tu teléfono.
+Request cancelled	Solicitud cancelada
+Request: {name}	Solicitud: {name}
+Results	Resultados
+Retry	Reintentar
+Retry archived thread loading	Reintentar la carga de hilos archivados
+Retry custom emoji load	Reintentar la carga de emojis personalizados
+Retry loading friends	Reintentar la carga de amigos
+Revoke	Revocar
+Role	Rol
+Role or member	Rol o miembro
+Role saved	Rol guardado
+Roles of {display}	Roles de {display}
+Running /{path}…	Ejecutando /{path}…
+Running {path}	Ejecutando {path}
+SMS code	Código por SMS
+Same as the server	Igual que el servidor
+Save	Guardar
+Save file	Guardar archivo
+Save files	Guardar archivos
+Save {name}	Guardar {name}
+Saved	Guardado
+Saved to {display}	Guardado en {display}
+Saving failed: {e}	Falló el guardado: {e}
+Saving…	Guardando…
+Saving… {part}	Guardando… {part}
+Say where the event is.	Di dónde es el evento.
+Scales everything, text and spacing.	Escala todo, texto y espaciado.
+Scan pictures from	Analizar imágenes de
+Scan this code with Discord's app.	Escanea este código con la aplicación de Discord.
+Screen-share watch failed: {error}	Falló la pantalla compartida: {error}
+Scroll messages	Desplazar los mensajes
+Search	Buscar
+Search #{title}	Buscar en #{title}
+Search GIFs	Buscar GIF
+Search GIFs; arrows or Tab, then Enter sends	Buscar GIF; flechas o Tab, luego Intro envía
+Search channels and people	Buscar canales y personas
+Search emoji	Buscar emojis
+Search messages	Buscar mensajes
+Search messages across this server. Search runs only when you submit the query.	Busca mensajes en este servidor. La búsqueda empieza al enviar la consulta.
+Search messages in this channel. Search runs only when you submit the query.	Busca mensajes en este canal. La búsqueda empieza al enviar la consulta.
+Search messages in this conversation. Search runs only when you submit the query.	Busca mensajes en esta conversación. La búsqueda empieza al enviar la consulta.
+Search stickers	Buscar stickers
+Search the server	Buscar en el servidor
+Search this channel	Buscar en este canal
+Search this conversation	Buscar en esta conversación
+Search this server	Buscar en este servidor
+Searching…	Buscando…
+Security key	Llave de seguridad
+See who reacted	Ver quién reaccionó
+Select	Seleccionar
+Select a channel to chat	Selecciona un canal para chatear
+Select from here down	Seleccionar desde aquí hacia abajo
+Select messages	Seleccionar mensajes
+Select one answer	Selecciona una respuesta
+Select one or more answers	Selecciona una o más respuestas
+Select {label} theme	Seleccionar el tema {label}
+Selected	Seleccionado
+Selected message	Mensaje seleccionado
+Send	Enviar
+Send / new line	Enviar / línea nueva
+Send GIF {i1}	Enviar GIF {i1}
+Send an alert in	Enviar un aviso en
+Send failed: {error}	Falló el envío: {error}
+Send messages	Enviar mensajes
+Send messages in threads	Enviar mensajes en hilos
+Send request	Enviar solicitud
+Send spoken messages	Enviar mensajes hablados
+Send voice messages	Enviar mensajes de voz
+Send without a notification	Enviar sin notificación
+Send {name}	Enviar {name}
+Sending the GIF	Enviar el GIF
+Sending the comment	Enviar el comentario
+Sending the sticker	Enviar el sticker
+Sending voice message…	Enviando mensaje de voz…
+Sending…	Enviando…
+Sent an attachment	Envió un archivo adjunto
+Sent to {unwrap_or}. Enter the code.	Enviado a {unwrap_or}. Escribe el código.
+Sent: a moderator will review it	Enviado: un moderador lo revisará
+Server	Servidor
+Server default (all messages)	Predeterminado del servidor (todos los mensajes)
+Server default (only mentions)	Predeterminado del servidor (solo menciones)
+Server members can send you friend requests	Los miembros de tus servidores pueden enviarte solicitudes de amistad
+Server name	Nombre del servidor
+Server nickname	Apodo en el servidor
+Server pronouns	Pronombres en el servidor
+Server rules	Reglas del servidor
+Server settings	Ajustes del servidor
+Server transferred	Servidor transferido
+Set a custom status	Poner un estado personalizado
+Set a friend nickname	Poner un apodo al amigo
+Set your status	Cambiar tu estado
+Settings	Ajustes
+Several people are typing…	Varias personas están escribiendo…
+Sexual content	Contenido sexual
+Share video	Compartir vídeo
+Shift+Esc	Mayús+Esc
+Shift+PgUp / PgDn	Mayús+RePág / AvPág
+Shift+Tab	Mayús+Tab
+Show	Mostrar
+Show muted channels	Mostrar canales silenciados
+Show offline members	Mostrar miembros desconectados
+Show on profile	Mostrar en el perfil
+Show online members of the current server.	Muestra los miembros en línea del servidor actual.
+Show results	Mostrar resultados
+Show spoiler	Mostrar spoiler
+Show {label}	Mostrar {label}
+Slowmode	Modo lento
+Slowmode: wait {slow_left}	Modo lento: espera {slow_left}
+Slurs	Insultos discriminatorios
+Somewhere else	En otro sitio
+Sort: newest	Orden: más nuevas
+Sort: recent activity	Orden: actividad reciente
+Speak	Hablar
+Stage	Escenario
+Start / stop screen sharing	Empezar / dejar de compartir pantalla
+Start at login	Iniciar con la sesión
+Start event	Empezar evento
+Start the conversation	Empieza la conversación
+Started by {thread_author}	Iniciado por {thread_author}
+Starts (YYYY-MM-DD HH:MM)	Empieza (AAAA-MM-DD HH:MM)
+Stickers from other servers aren't allowed in this channel.	Los stickers de otros servidores no están permitidos en este canal.
+Stickers from other servers need Discord Nitro.	Los stickers de otros servidores necesitan Discord Nitro.
+Still connecting to Discord	Aún conectando con Discord
+Still connecting to Discord; send again in a moment.	Aún conectando con Discord; envía de nuevo en un momento.
+Stop ignoring	Dejar de ignorar
+Stop sharing	Dejar de compartir
+Stop watching {name}	Dejar de ver a {name}
+Streaming {unwrap_or}	Transmitiendo {unwrap_or}
+Strikethrough selection	Tachado de la selección
+Submit	Enviar
+Submit report	Enviar reporte
+Suggestions	Sugerencias
+Sure?	¿Seguro?
+Swearing	Palabrotas
+Switch account	Cambiar de cuenta
+Switch between your server and DMs	Alternar entre tu servidor y los MD
+System	Sistema
+Tags (up to 5)	Etiquetas (hasta 5)
+Tags: {tags}	Etiquetas: {tags}
+Text	Texto
+Text me a code	Envíame un código por SMS
+Text message code	Código por mensaje de texto
+Text size	Tamaño del texto
+That invite doesn't work: {e}	Esa invitación no funciona: {e}
+That invite isn't for a server.	Esa invitación no es de un servidor.
+That isn't the server's name.	Ese no es el nombre del servidor.
+That name can't be used.	Ese nombre no se puede usar.
+That recording is too short to send.	Esa grabación es demasiado corta para enviarla.
+The app couldn't be reached: {e}	No se pudo contactar con la aplicación: {e}
+The app didn't answer. Try again.	La aplicación no respondió. Inténtalo de nuevo.
+The event must end after it starts.	El evento debe terminar después de empezar.
+The group is full	El grupo está lleno
+The last day	El último día
+The last hour	La última hora
+The last week	La última semana
+The limit is a number from 0 to 99.	El límite es un número de 0 a 99.
+The most mentions is a number from 1 to 50.	El máximo de menciones es un número de 1 a 50.
+The new owner can do anything, including removing you. Only they can give it back.	El nuevo propietario puede hacer cualquier cosa, incluso expulsarte. Solo él puede devolvértelo.
+The new passwords differ.	Las contraseñas nuevas no coinciden.
+The original didn't load; this is its preview.	El original no se cargó; esta es su vista previa.
+The report wasn't sent: {e}	El reporte no se envió: {e}
+The save dialog failed: {e}	Falló el diálogo de guardado: {e}
+Theme	Tema
+There are no roles below yours	No hay roles por debajo del tuyo
+There's no emoji called {typed}.	No hay ningún emoji llamado {typed}.
+They can come back with a new invite.	Puede volver con otra invitación.
+They can't talk or react for	No puede hablar ni reaccionar durante
+This channel is read-only.	Este canal es de solo lectura.
+This deletes {name} and everything in it, for everyone.	Esto elimina {name} y todo su contenido, para todos.
+This form needs an answer that can't be given here yet.	Este formulario necesita una respuesta que aún no se puede dar aquí.
+This forum wants at least one tag.	Este foro pide al menos una etiqueta.
+This invite doesn't work: {e}	Esta invitación no funciona: {e}
+This is the start of the conversation.	Este es el principio de la conversación.
+This list	Esta lista
+This logs out every device in the list, this one too if it's there.	Esto cierra la sesión en todos los dispositivos de la lista, también en este si aparece.
+This part of the message can't be shown here.	Esta parte del mensaje no se puede mostrar aquí.
+This poll has closed.	Esta encuesta ha terminado.
+This server has no questions to answer	Este servidor no tiene preguntas
+This server lost the boosts this sticker needs.	Este servidor perdió las mejoras que necesita este sticker.
+This thread is locked and read-only.	Este hilo está bloqueado y es de solo lectura.
+Thread	Hilo
+Thread members	Miembros del hilo
+Thread name	Nombre del hilo
+Time out	Aislar
+Time out members	Aislar miembros
+Time out {name}	Aislar a {name}
+Time them out (word and mention rules)	Aislar (reglas de palabras y menciones)
+Timed out	Aislado
+Timeout ended	Aislamiento terminado
+Toggle AMOLED theme	Alternar tema AMOLED
+Toggle deafen	Alternar ensordecer
+Toggle members	Mostrar u ocultar miembros
+Toggle mute	Alternar silencio
+Toggle notifications for the open conversation	Alternar notificaciones de la conversación abierta
+Toggle notifications for this server	Alternar notificaciones de este servidor
+Too many mentions	Demasiadas menciones
+Topic	Tema
+Touch your security key	Toca tu llave de seguridad
+Transfer	Transferir
+Transfer ownership	Transferir la propiedad
+Transfer the server	Transferir el servidor
+Trending GIFs	GIF populares
+True	Verdadero
+Try again	Reintentar
+Turn off	Desactivar
+Turn off two-factor login	Desactivar la verificación en dos pasos
+Turn on	Activar
+Turn on two-factor login	Activar la verificación en dos pasos
+Two-factor authentication	Verificación en dos pasos
+Two-factor login	Verificación en dos pasos
+Type	Tipo
+Type a search after /gif.	Escribe una búsqueda después de /gif.
+Type its name to confirm	Escribe su nombre para confirmar
+Unban	Desbanear
+Unblock	Desbloquear
+Unblocked	Desbloqueado
+Undeafen	Dejar de ensordecer
+Unknown	Desconocido
+Unknown author	Autor desconocido
+Unlock thread	Desbloquear hilo
+Unmute	Quitar silencio
+Unmute all servers	Quitar silencio a todos los servidores
+Unmute microphone	Activar micrófono
+Unmuted	Silencio quitado
+Unmuted 1 server	Silencio quitado en 1 servidor
+Unmuted {n} servers	Silencio quitado en {n} servidores
+Unpin	Desfijar
+Unpin from the top	Desfijar de arriba
+Unpin message	Desfijar mensaje
+Until I turn it back on	Hasta que lo vuelva a activar
+Up to {room} more	Hasta {room} más
+Updating {name}'s friend request	Actualizando la solicitud de amistad de {name}
+Upload a file	Subir un archivo
+Use 2 to 32 letters, digits or underscores.	Usa de 2 a 32 letras, dígitos o guiones bajos.
+Use SMS instead	Usar SMS
+Use a backup code	Usar un código de respaldo
+Use a code from your phone	Usar un código de tu teléfono
+Use a security key (type its PIN above if it has one)	Usar una llave de seguridad (escribe arriba su PIN si tiene)
+Use app commands	Usar comandos de aplicaciones
+Use authenticator app	Usar la aplicación de autenticación
+Use emoji from other servers	Usar emojis de otros servidores
+Use stickers from other servers	Usar stickers de otros servidores
+Username	Nombre de usuario
+Verify	Verificar
+Verifying…	Verificando…
+View channels	Ver canales
+View reactions	Ver reacciones
+View the audit log	Ver el registro de auditoría
+View {display}'s profile	Ver el perfil de {display}
+View {name}'s profile	Ver el perfil de {name}
+View: gallery	Vista: galería
+View: list	Vista: lista
+Voice	Voz
+Voice and screen share	Voz y pantalla compartida
+Voice connected	Voz conectada
+Voice connecting…	Conectando voz…
+Voice failed: {why}	Falló la voz: {why}
+Voice participant {name}{flags}	Participante de voz {name}{flags}
+Voice reconnecting: {why}	Reconectando voz: {why}
+Vote	Votar
+Voting	Votar
+Waiting for the app…	Esperando a la aplicación…
+Watch / stop watching a live stream	Ver / dejar de ver una transmisión
+Watch for	Vigilar
+Watch {name}	Ver a {name}
+Watching {unwrap_or}	Viendo {unwrap_or}
+We texted you a code.	Te hemos enviado un código por SMS.
+We're so excited to see you again!	¡Qué alegría verte de nuevo!
+Welcome	Te damos la bienvenida
+Welcome back!	¡Hola de nuevo!
+What's happening?	¿Qué está pasando?
+Where	Dónde
+Where would you like to go?	¿Adónde quieres ir?
+Words in profiles	Palabras en los perfiles
+Words you choose	Palabras que elijas
+Words, separated by commas (* matches anything)	Palabras, separadas por comas (* coincide con cualquier cosa)
+Working…	Trabajando…
+Works for	Válida durante
+Write 2 to 10 answers, each on its own line.	Escribe de 2 a 10 respuestas, cada una en su línea.
+Write a question of up to 300 characters.	Escribe una pregunta de hasta 300 caracteres.
+Write the colour as # and six hex digits.	Escribe el color como # y seis dígitos hexadecimales.
+Write the end like 2026-05-01 20:00.	Escribe el final como 2026-05-01 20:00.
+Write the start like 2026-05-01 18:30.	Escribe el inicio como 2026-05-01 18:30.
+You can talk here now	Ya puedes hablar aquí
+You can't open that channel.	No puedes abrir ese canal.
+You don't have access to that channel.	No tienes acceso a ese canal.
+You don't have permission to send messages here.	No tienes permiso para enviar mensajes aquí.
+You haven't blocked anyone.	No has bloqueado a nadie.
+You need a server where you can manage webhooks	Necesitas un servidor en el que puedas gestionar webhooks
+You need to be added again to come back.	Tendrán que añadirte de nuevo para volver.
+You're no longer in {name}	Ya no estás en {name}
+You're timed out for another {span}.	Estás aislado durante {span} más.
+Your account settings haven't loaded yet. Try again in a moment.	Los ajustes de tu cuenta aún no se han cargado. Inténtalo en un momento.
+Your account will only need its password.	Tu cuenta solo necesitará su contraseña.
+Your profile in {name}	Tu perfil en {name}
+Your session ended. Log in again.	Tu sesión terminó. Inicia sesión de nuevo.
+Zoom in / out / reset	Acercar / alejar / restablecer
+a date	una fecha
+a day, month or year	un día, mes o año
+a link, file, image…	un enlace, archivo, imagen…
+a message	un mensaje
+added permissions to	añadió permisos a
+added the AutoMod rule	añadió la regla de AutoMod
+added the bot	añadió el bot
+added the emoji	añadió el emoji
+added the sticker	añadió el sticker
+added {content} to this channel. Its updates will show up here.	añadió {content} a este canal. Sus novedades aparecerán aquí.
+added {name} to the group.	añadió a {name} al grupo.
+bought something from this server's shop.	compró algo en la tienda de este servidor.
+changed permissions of	cambió los permisos de
+changed roles of	cambió los roles de
+changed the AutoMod rule	cambió la regla de AutoMod
+changed the channel	cambió el canal
+changed the emoji	cambió el emoji
+changed the event	cambió el evento
+changed the group icon.	cambió el icono del grupo.
+changed the integration	cambió la integración
+changed the invite	cambió la invitación
+changed the member	cambió al miembro
+changed the name to {content}.	cambió el nombre a {content}.
+changed the role	cambió el rol
+changed the server	cambió el servidor
+changed the stage topic to {content}.	cambió el tema del escenario a {content}.
+changed the sticker	cambió el sticker
+changed the thread	cambió el hilo
+changed the webhook	cambió el webhook
+channel {id}	canal {id}
+created the channel	creó el canal
+created the event	creó el evento
+created the invite	creó la invitación
+created the role	creó el rol
+created the thread	creó el hilo
+created the webhook	creó el webhook
+deleted many messages in	eliminó muchos mensajes en
+deleted messages of	eliminó mensajes de
+deleted the AutoMod rule	eliminó la regla de AutoMod
+deleted the channel	eliminó el canal
+deleted the emoji	eliminó el emoji
+deleted the event	eliminó el evento
+deleted the invite	eliminó la invitación
+deleted the role	eliminó el rol
+deleted the sticker	eliminó el sticker
+deleted the thread	eliminó el hilo
+deleted the webhook	eliminó el webhook
+did something runecord doesn't know yet (message type {kind}).	hizo algo que runecord aún no conoce (mensaje de tipo {kind}).
+disconnected members from voice	desconectó a miembros de la voz
+ended the stage {content}.	terminó el escenario {content}.
+has: takes one of {join}.	has: admite uno de {join}.
+hopped into the server.	saltó al servidor.
+in a channel	en un canal
+in {n} day	dentro de {n} día
+in {n} days	dentro de {n} días
+in {n} hour	dentro de {n} hora
+in {n} hours	dentro de {n} horas
+in {n} minute	dentro de {n} minuto
+in {n} minutes	dentro de {n} minutos
+in {n} month	dentro de {n} mes
+in {n} months	dentro de {n} meses
+in {n} second	dentro de {n} segundo
+in {n} seconds	dentro de {n} segundos
+in {n} year	dentro de {n} año
+in {n} years	dentro de {n} años
+in: works in servers only.	in: solo funciona en servidores.
+is here.	está aquí.
+is now a speaker.	ahora es orador.
+it isn't a PNG, JPEG, GIF or WebP image	no es una imagen PNG, JPEG, GIF o WebP
+it's larger than 10 MB	ocupa más de 10 MB
+joined the server.	se unió al servidor.
+just boosted the server {n} times!	¡acaba de mejorar el servidor {n} veces!
+just boosted the server!	¡acaba de mejorar el servidor!
+just landed.	acaba de aterrizar.
+just showed up.	acaba de aparecer.
+left the group.	salió del grupo.
+less than a minute left	queda menos de un minuto
+made a change to	hizo un cambio en
+mentions someone	menciona a alguien
+messages that aren't pinned	mensajes que no están fijados
+moved members to another voice channel	movió a miembros a otro canal de voz
+now	ahora
+pinned a message of	fijó un mensaje de
+pinned a message to this channel.	fijó un mensaje en este canal.
+pinned messages	mensajes fijados
+pinned: takes true or false.	pinned: admite true o false.
+pruned members	purgó miembros
+removed permissions from	quitó permisos de
+removed {name} from the group.	quitó a {name} del grupo.
+reported a false alarm.	informó de una falsa alarma.
+reported a raid.	informó de una incursión.
+sent by someone	enviado por alguien
+started a call that lasted a minute.	empezó una llamada que duró un minuto.
+started a call that lasted less than a minute.	empezó una llamada que duró menos de un minuto.
+started a call that lasted {minutes60} h {minutes602} min.	empezó una llamada que duró {minutes60} h {minutes602} min.
+started a call that lasted {minutes} minutes.	empezó una llamada que duró {minutes} minutos.
+started a call.	empezó una llamada.
+started a thread: {content}	empezó un hilo: {content}
+started the stage {content}.	empezó el escenario {content}.
+subscribed to a server role.	se suscribió a un rol del servidor.
+this server	este servidor
+turned off security actions.	desactivó las acciones de seguridad.
+turned on security actions.	activó las acciones de seguridad.
+unpinned a message of	desfijó un mensaje de
+user {owner}	usuario {owner}
+voice message	mensaje de voz
+was reminded to invite friends to this server.	recibió un recordatorio para invitar amigos a este servidor.
+was told this server no longer qualifies for Server Discovery.	recibió el aviso de que este servidor ya no cumple los requisitos de Descubrimiento.
+was told this server qualifies for Server Discovery again.	recibió el aviso de que este servidor vuelve a cumplir los requisitos de Descubrimiento.
+was warned that this server is about to leave Server Discovery.	recibió el aviso de que este servidor está a punto de salir de Descubrimiento.
+your phone	tu teléfono
+{a} and {b} are typing…	{a} y {b} están escribiendo…
+{a} is typing…	{a} está escribiendo…
+{count} events	{count} eventos
+{count} hidden messages	{count} mensajes ocultos
+{count} messages	{count} mensajes
+{c} times	{c} veces
+{display} in {channel_id}	{display} en {channel_id}
+{display} is thinking…	{display} está pensando…
+{display} used	{display} usó
+{display}'s server	Servidor de {display}
+{id} server {name}	{id} servidor {name}
+{interested} interested	{interested} interesados
+{join} and 1 other	{join} y 1 más
+{join} and {len}	{join} y {len}
+{join} and {n} others	{join} y {n} más
+{kind} · {author} in {place}{to}	{kind} · {author} en {place}{to}
+{label} · Show	{label} · Mostrar
+{label} › message	{label} › mensaje
+{label}, {count} votes, {percent}%	{label}, {count} votos, {percent} %
+{label}: go to the first	{label}: ir al primero
+{label}: this kind of answer can't be given here yet.	{label}: este tipo de respuesta aún no se puede dar aquí.
+{members} members, {online} online	{members} miembros, {online} en línea
+{name} (changed here)	{name} (cambiado aquí)
+{name} · {at1} of {len}	{name} · {at1} de {len}
+{now} seconds	{now} segundos
+{n}  (click to dismiss)	{n}  (haz clic para descartar)
+{n} day ago	hace {n} día
+{n} days ago	hace {n} días
+{n} hour ago	{n} mensajes seleccionados
+{n} hours ago	hace {n} hora
+{n} messages selected	hace {n} horas
+{n} minute ago	hace {n} minuto
+{n} minutes ago	hace {n} minutos
+{n} month ago	hace {n} mes
+{n} months ago	hace {n} meses
+{n} new messages	{n} mensajes nuevos
+{n} second ago	hace {n} segundo
+{n} seconds ago	hace {n} segundos
+{n} year ago	hace {n} año
+{n} years ago	hace {n} años
+{n}+ new messages	Más de {n} mensajes nuevos
+{online} online · {members} members	{online} en línea · {members} miembros
+{part} on {part2}	{part} en {part2}
+{seconds3600} h left	Quedan {seconds3600} h
+{seconds60} min left	Quedan {seconds60} min
+{seconds86_400} d left	Quedan {seconds86_400} d
+{total} results · page {page} of {pages}	{total} resultados · página {page} de {pages}
+{what} failed: {e}	Falló {what}: {e}
+{who} reacted with {label}	{who} reaccionó con {label}
+“{long}” is longer than 55 characters.	«{long}» tiene más de 55 caracteres.
+“{value}” isn't a date. Write it like 2026-12-25.	«{value}» no es una fecha. Escríbela como 2026-12-25.
+↑ / ↓, Tab, Enter	↑ / ↓, Tab, Intro
+↪ Forwarded	↪ Reenviado

@@ -232,20 +232,20 @@ impl State {
     /// Asks where to save a file from Discord's servers, then downloads it there.
     pub(super) fn save_attachment(&mut self, url: &str, name: &str, tx: &mut Tx) {
         if !worker::is_cdn(url) {
-            self.toast("Only files on Discord's servers can be saved. Open it in the browser instead.");
+            self.toast(tr("Only files on Discord's servers can be saved. Open it in the browser instead."));
             return;
         }
         let url = url.to_owned();
         tx.save_file(
             FileDialogOptions {
-                title: "Save file".into(),
+                title: tr("Save file").into(),
                 file_name: Some(safe_name(name)),
                 ..Default::default()
             },
             move |s: &mut State, result, _| match result {
                 Ok(Some(path)) => s.download(url, path),
                 Ok(None) => {}
-                Err(e) => s.notice = Some(format!("The save dialog failed: {e}")),
+                Err(e) => s.notice = Some(tf!("The save dialog failed: {e}", e = e)),
             },
         );
     }
@@ -253,7 +253,7 @@ impl State {
     fn download(&mut self, url: String, path: PathBuf) {
         self.media.next_download += 1;
         let id = self.media.next_download;
-        self.toast("Saving…");
+        self.toast(tr("Saving…"));
         self.cmd(Cmd::Download { id, url, path });
     }
 
@@ -265,11 +265,11 @@ impl State {
                     Some(t) if t > 0 => format!("{}%", done * 100 / t),
                     _ => attachment_size(Some(done)),
                 };
-                self.toast(format!("Saving… {part}"));
+                self.toast(tf!("Saving… {part}", part = part));
             }
             worker::Download::Progress { .. } => {}
-            worker::Download::Done(path) => self.toast(format!("Saved to {}", path.display())),
-            worker::Download::Failed(e) => self.notice = Some(format!("Saving failed: {e}")),
+            worker::Download::Done(path) => self.toast(tf!("Saved to {display}", display = path.display())),
+            worker::Download::Failed(e) => self.notice = Some(tf!("Saving failed: {e}", e = e)),
         }
     }
 
@@ -303,16 +303,16 @@ impl State {
     fn edit_alt(&mut self, id: u64, tx: &mut Tx) {
         let now = self.media.options.get(&id).map_or("", |o| o.alt.as_str()).to_owned();
         let dialog = Dialog::new(
-            "Describe this file",
-            "Save",
+            tr("Describe this file"),
+            tr("Save"),
             vec![
-                Field::note("People using a screen reader hear this instead of seeing the picture."),
-                Field::area("alt", "Description", &now),
+                Field::note(tr("People using a screen reader hear this instead of seeing the picture.")),
+                Field::area("alt", tr("Description"), &now),
             ],
             move |s, v, _| {
                 let alt = v.text("alt");
                 if alt.chars().count() > 1024 {
-                    return s.dialog_error("Descriptions can have up to 1024 characters.");
+                    return s.dialog_error(tr("Descriptions can have up to 1024 characters."));
                 }
                 s.media.options.entry(id).or_default().alt = alt.to_owned();
                 s.close_dialog();
@@ -372,7 +372,7 @@ impl State {
             return;
         };
         if recording.seconds() < 0.5 {
-            self.toast("That recording is too short to send.");
+            self.toast(tr("That recording is too short to send."));
             return;
         }
         let channel = std::mem::take(&mut self.media.recording_channel);
@@ -384,7 +384,7 @@ impl State {
             reply_to,
             nonce: format!("{}", 1_000_000_000_000_000_000u64 + self.next_nonce),
         });
-        self.toast("Sending voice message…");
+        self.toast(tr("Sending voice message…"));
     }
 
     fn seek_to(&mut self, url: &str, tx: &Tx, length: Option<f64>) {
@@ -408,7 +408,7 @@ impl State {
     pub(super) fn media_tick(&mut self, tx: &mut Tx) -> bool {
         if let Some(e) = self.media.recording.as_ref().and_then(Recording::error) {
             self.media.recording = None;
-            self.notice = Some(format!("Recording failed: {e}"));
+            self.notice = Some(tf!("Recording failed: {e}", e = e));
             return true;
         }
         let playing = self.players.values().any(|p| p.is_audio() && p.is_playing());
@@ -426,13 +426,13 @@ impl State {
             .filter(|a| worker::is_cdn(&a.url))
             .map(|a| {
                 let (url, name) = (a.url.clone(), a.shown_name().to_owned());
-                MenuItem::new(format!("Save {name}"), move |s, tx| s.save_attachment(&url, &name, tx))
+                MenuItem::new(tf!("Save {name}", name = name), move |s, tx| s.save_attachment(&url, &name, tx))
             })
             .collect();
         match saves.len() {
             0 => {}
             1 => items.push(saves.remove(0)),
-            _ => items.push(MenuItem::sub("Save files", saves)),
+            _ => items.push(MenuItem::sub(tr("Save files"), saves)),
         }
     }
 
@@ -466,7 +466,7 @@ fn sound_view(s: &State, url: &str, name: &str, length: Option<f64>, waveform: &
     let play = el()
         .key(format!("play-{url}"))
         .role("button")
-        .label(format!("{} {name}", if playing { "Pause" } else { "Play" }))
+        .label(format!("{} {name}", if playing { tr("Pause") } else { tr("Play") }))
         .size(sc(34.0), sc(34.0))
         .radius(sc(17.0))
         .center()
@@ -504,7 +504,7 @@ fn sound_view(s: &State, url: &str, name: &str, length: Option<f64>, waveform: &
     }
     let bar = bar
         .role("slider")
-        .label(format!("Position in {name}"))
+        .label(tf!("Position in {name}", name = name))
         .on_press(move |s: &mut State, tx: &mut Tx| s.seek_to(&seek, tx, length));
     let shown = match (length, playing || time > 0.0) {
         (Some(l), true) => format!("{} / {}", clock_time(time), clock_time(l)),
@@ -526,7 +526,7 @@ fn sound_view(s: &State, url: &str, name: &str, length: Option<f64>, waveform: &
 
 fn save_button(a: &Attachment, p: &Pal) -> El {
     let (url, name) = (a.url.clone(), a.shown_name().to_owned());
-    button(format!("save-{url}"), "Save", Tone::Plain, p, move |s, tx| s.save_attachment(&url, &name, tx))
+    button(format!("save-{url}"), tr("Save"), Tone::Plain, p, move |s, tx| s.save_attachment(&url, &name, tx))
 }
 
 /// "report.pdf · 1.2 MB" with a Save button.
@@ -573,7 +573,7 @@ fn text_file_view(s: &State, a: &Attachment, p: &Pal) -> El {
     let url = a.url.clone();
     let toggle = button(
         format!("text-{url}"),
-        if open { "Hide" } else { "Preview" },
+        if open { tr("Hide") } else { tr("Preview") },
         Tone::Plain,
         p,
         move |s, _| s.toggle_text(&url),
@@ -589,8 +589,8 @@ fn text_file_view(s: &State, a: &Attachment, p: &Pal) -> El {
     if let Some((_, file)) = state.filter(|_| open) {
         let note = |t: String, color| text(t).font(style(13.0, 400.0)).color(color);
         view = view.child(match file {
-            TextFile::Loading => note("Loading…".into(), p.muted),
-            TextFile::Failed(e) => note(format!("Could not load this file: {e}"), p.danger),
+            TextFile::Loading => note(tr("Loading…").into(), p.muted),
+            TextFile::Failed(e) => note(tf!("Could not load this file: {e}", e = e), p.danger),
             TextFile::Loaded(t) => el()
                 .key(format!("text-body-{}", a.url))
                 .w_full()
@@ -649,7 +649,7 @@ pub(super) fn attachment_view(s: &State, m: &Message, a: &Attachment, p: &Pal) -
             .as_deref()
             .and_then(|w| base64::engine::general_purpose::STANDARD.decode(w).ok())
             .unwrap_or_default();
-        let name = if voice { "voice message" } else { a.shown_name() };
+        let name = if voice { tr("voice message") } else { a.shown_name() };
         let sound = sound_view(s, &a.url, name, a.duration_secs, &waveform, p);
         return if voice {
             sound
@@ -678,7 +678,7 @@ pub(super) fn pending_buttons(s: &State, id: u64, p: &Pal) -> El {
             .fill(if on { p.blurple.alpha(0.35) } else { Color::TRANSPARENT })
             .hover(p.selected)
             .child(
-                text(if key == "alt" { "ALT" } else { "Spoiler" })
+                text(if key == "alt" { "ALT" } else { tr("Spoiler") })
                     .font(style(12.0, 700.0))
                     .color(if on { p.text } else { p.muted }),
             )
@@ -686,15 +686,15 @@ pub(super) fn pending_buttons(s: &State, id: u64, p: &Pal) -> El {
     };
     row()
         .gap(sc(4.0))
-        .child(toggle("alt", "Add a description", !o.alt.is_empty(), Box::new(move |s, tx| s.edit_alt(id, tx))))
-        .child(toggle("spoiler", "Mark as spoiler", o.spoiler, Box::new(move |s, _| s.toggle_file_spoiler(id))))
+        .child(toggle("alt", tr("Add a description"), !o.alt.is_empty(), Box::new(move |s, tx| s.edit_alt(id, tx))))
+        .child(toggle("spoiler", tr("Mark as spoiler"), o.spoiler, Box::new(move |s, _| s.toggle_file_spoiler(id))))
 }
 
 /// Replaces the message box while recording.
 pub(super) fn recording_view(s: &State, p: &Pal) -> Option<El> {
     let r = s.media.recording.as_ref()?;
     let place = (s.channel.as_ref() != Some(&s.media.recording_channel))
-        .then(|| format!(" for {}", channel_label(s, &s.media.recording_channel)));
+        .then(|| tf!(" for {recording_channel}", recording_channel = channel_label(s, &s.media.recording_channel)));
     Some(
         row()
             .key("recording")
@@ -707,7 +707,7 @@ pub(super) fn recording_view(s: &State, p: &Pal) -> Option<El> {
             .fill(p.composer)
             .child(el().size(sc(10.0), sc(10.0)).radius(sc(5.0)).fill(p.danger))
             .child(
-                text(format!("Recording{} {}", place.unwrap_or_default(), clock_time(r.seconds())))
+                text(tf!("Recording{unwrap_or_default} {seconds}", unwrap_or_default = place.unwrap_or_default(), seconds = clock_time(r.seconds())))
                     .font(style(14.0, 600.0))
                     .color(p.text),
             )
@@ -719,8 +719,8 @@ pub(super) fn recording_view(s: &State, p: &Pal) -> Option<El> {
                         .fill(p.green),
                 ),
             )
-            .child(button("recording-cancel", "Cancel", Tone::Plain, p, |s, _| s.cancel_recording()))
-            .child(button("recording-send", "Send", Tone::Primary, p, |s, _| s.send_recording())),
+            .child(button("recording-cancel", tr("Cancel"), Tone::Plain, p, |s, _| s.cancel_recording()))
+            .child(button("recording-send", tr("Send"), Tone::Primary, p, |s, _| s.send_recording())),
     )
 }
 
@@ -771,15 +771,15 @@ pub(super) fn viewer_view(s: &State, p: &Pal, window: [f32; 2]) -> Option<El> {
     let line = row()
         .gap(sc(16.0))
         .center_y()
-        .children(several.then(|| arrow("viewer-previous", "Previous picture", "‹", -1)))
+        .children(several.then(|| arrow("viewer-previous", tr("Previous picture"), "‹", -1)))
         .child(stage)
-        .children(several.then(|| arrow("viewer-next", "Next picture", "›", 1)));
+        .children(several.then(|| arrow("viewer-next", tr("Next picture"), "›", 1)));
     let caption = if s.media.failed.contains(&picture.url) {
-        "The original didn't load; this is its preview.".to_owned()
+        tr("The original didn't load; this is its preview.").to_owned()
     } else {
         match &picture.alt {
             Some(alt) => alt.clone(),
-            None if several => format!("{} · {} of {}", picture.name, v.at + 1, v.pictures.len()),
+            None if several => tf!("{name} · {at1} of {len}", name = picture.name, at1 = v.at + 1, len = v.pictures.len()),
             None => picture.name.clone(),
         }
     };
@@ -794,20 +794,20 @@ pub(super) fn viewer_view(s: &State, p: &Pal, window: [f32; 2]) -> Option<El> {
                 .max_w(sc(420.0))
                 .wrap(),
         )
-        .child(button("viewer-open", "Open in browser", Tone::Plain, p, move |_, tx| {
+        .child(button("viewer-open", tr("Open in browser"), Tone::Plain, p, move |_, tx| {
             let _ = tx.open_url(&open);
         }))
-        .child(button("viewer-copy", "Copy link", Tone::Plain, p, move |s, tx| {
+        .child(button("viewer-copy", tr("Copy link"), Tone::Plain, p, move |s, tx| {
             tx.copy(copy.clone());
-            s.toast("Link copied");
+            s.toast(tr("Link copied"));
         }))
-        .child(button("viewer-save", "Save", Tone::Primary, p, |s, tx| s.save_viewed(tx)))
-        .child(button("viewer-close", "Close", Tone::Plain, p, |s, _| s.close_viewer()));
+        .child(button("viewer-save", tr("Save"), Tone::Primary, p, |s, tx| s.save_viewed(tx)))
+        .child(button("viewer-close", tr("Close"), Tone::Plain, p, |s, _| s.close_viewer()));
     Some(
         col()
             .key("viewer")
             .role("dialog")
-            .label("Picture")
+            .label(tr("Picture"))
             .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
             .fill(Color::BLACK.alpha(0.85))
             .center()

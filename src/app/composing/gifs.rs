@@ -248,16 +248,16 @@ fn gif_cell(picker: &Picker, i: usize, g: &Gif, favorite: bool, p: &Pal) -> El {
             tile(picker, &g.preview, p)
                 .key(format!("gif-{i}"))
                 .role("button")
-                .label(format!("Send GIF {}", i + 1))
+                .label(tf!("Send GIF {i1}", i1 = i + 1))
                 .on_press(move |s: &mut State, tx: &mut Tx| {
                     s.close_gif_picker();
-                    s.send_special(json!({"content": send}), "Sending the GIF", tx)
+                    s.send_special(json!({"content": send}), tr("Sending the GIF"), tx)
                 }),
         )
         .child(
             el().key(format!("gif-star-{i}"))
                 .role("button")
-                .label(if favorite { "Remove from favorites" } else { "Add to favorites" })
+                .label(if favorite { tr("Remove from favorites") } else { tr("Add to favorites") })
                 .pin(None, Some(sc(4.0)), Some(sc(4.0)), None)
                 .size(sc(24.0), sc(24.0))
                 .center()
@@ -276,8 +276,8 @@ pub(in crate::app) fn picker_view(s: &State, p: &Pal) -> Option<El> {
     let picker = s.composing.gifs.as_ref()?;
     let input = text_input(&picker.query, body_style())
         .key("gif-search-input")
-        .label("Search GIFs")
-        .placeholder("Search GIFs", p.muted)
+        .label(tr("Search GIFs"))
+        .placeholder(tr("Search GIFs"), p.muted)
         .color(p.text)
         .grow(1.0)
         .h(sc(34.0))
@@ -309,12 +309,12 @@ pub(in crate::app) fn picker_view(s: &State, p: &Pal) -> Option<El> {
     };
     let body = match (picker.tab, &picker.results) {
         (Tab::Favorites, _) if favorites.is_empty() => {
-            note("No favorites yet. Press the star on a GIF to keep it here.".into())
+            note(tr("No favorites yet. Press the star on a GIF to keep it here.").into())
         }
         (Tab::Favorites, _) => gifs(&favorites),
-        (_, Some(Results::Loading)) => note("Loading GIFs…".into()),
-        (_, Some(Results::Failed(e))) => note(format!("GIFs are unavailable: {e}")),
-        (_, Some(Results::Loaded(list))) if list.is_empty() => note("No GIFs found.".into()),
+        (_, Some(Results::Loading)) => note(tr("Loading GIFs…").into()),
+        (_, Some(Results::Failed(e))) => note(tf!("GIFs are unavailable: {e}", e = e)),
+        (_, Some(Results::Loaded(list))) if list.is_empty() => note(tr("No GIFs found.").into()),
         (_, Some(Results::Loaded(list))) => gifs(list),
         (_, None) => {
             let named = |key: String, label: &str, tile: El, on: Box<dyn Fn(&mut State)>| {
@@ -335,7 +335,7 @@ pub(in crate::app) fn picker_view(s: &State, p: &Pal) -> Option<El> {
             };
             let mut cells = vec![named(
                 "gif-trending".into(),
-                "Trending GIFs",
+                tr("Trending GIFs"),
                 el().w_full().h(sc(TILE)).radius(sc(6.0)).fill(p.blurple),
                 Box::new(|s| s.search_gifs(None)),
             )];
@@ -371,8 +371,8 @@ pub(in crate::app) fn picker_view(s: &State, p: &Pal) -> Option<El> {
                     .w_full()
                     .gap(sc(6.0))
                     .child(input)
-                    .child(tab(Tab::Browse, "Browse"))
-                    .child(tab(Tab::Favorites, "Favorites")),
+                    .child(tab(Tab::Browse, tr("Browse")))
+                    .child(tab(Tab::Favorites, tr("Favorites"))),
             )
             .child(
                 col()

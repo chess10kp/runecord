@@ -131,7 +131,7 @@ impl State {
         };
         if m.is_ephemeral() {
             let id = m.id.clone();
-            return vec![MenuItem::new("Dismiss", move |s, _| s.dismiss_message(&id))];
+            return vec![MenuItem::new(tr("Dismiss"), move |s, _| s.dismiss_message(&id))];
         }
         let mut items = Vec::new();
         let item = |label: &str, run: fn(&mut State, &str, &mut Tx)| {
@@ -139,26 +139,26 @@ impl State {
             MenuItem::new(label, move |s, tx| run(s, &id, tx))
         };
         if self.can_react() {
-            items.push(item("Add reaction", |s, id, tx| s.toggle_emoji_picker(id, tx)));
+            items.push(item(tr("Add reaction"), |s, id, tx| s.toggle_emoji_picker(id, tx)));
         }
         if !self.is_read_only_channel() {
-            items.push(item("Reply", |s, id, tx| s.start_reply(id, tx)));
+            items.push(item(tr("Reply"), |s, id, tx| s.start_reply(id, tx)));
             if self.is_mine(m) {
-                items.push(item("Edit message", |s, id, tx| s.start_edit(id, tx)));
+                items.push(item(tr("Edit message"), |s, id, tx| s.start_edit(id, tx)));
             }
         }
         if pin_action_available(self, m) {
-            let label = if self.is_pinned(m) { "Unpin message" } else { "Pin message" };
+            let label = if self.is_pinned(m) { tr("Unpin message") } else { tr("Pin message") };
             items.push(item(label, |s, id, _| s.toggle_pin(id)));
         }
         items.push(MenuItem::Separator);
         if !m.content.is_empty() {
-            items.push(item("Copy text", |s, id, tx| {
+            items.push(item(tr("Copy text"), |s, id, tx| {
                 s.copy_message_text(id, tx);
             }));
         }
-        items.push(item("Copy message link", |s, id, tx| s.copy_message_link(id, tx)));
-        items.push(item("Mark unread", |s, id, _| s.mark_unread_from(id)));
+        items.push(item(tr("Copy message link"), |s, id, tx| s.copy_message_link(id, tx)));
+        items.push(item(tr("Mark unread"), |s, id, _| s.mark_unread_from(id)));
         let author = m.author.clone();
         items.push(MenuItem::sub(
             m.author.display().to_owned(),
@@ -169,13 +169,13 @@ impl State {
         items.push(MenuItem::Separator);
         if !self.is_closed_channel() && (self.is_mine(m) || self.can_moderate()) {
             let id = m.id.clone();
-            items.push(MenuItem::danger("Delete message", move |s, tx| {
+            items.push(MenuItem::danger(tr("Delete message"), move |s, tx| {
                 let id = id.clone();
                 s.open_dialog(
                     dialog::Dialog::confirm(
-                        "Delete message",
-                        "Are you sure you want to delete this message?",
-                        "Delete",
+                        tr("Delete message"),
+                        tr("Are you sure you want to delete this message?"),
+                        tr("Delete"),
                         move |s, _, _| {
                             s.close_dialog();
                             s.confirm_delete = Some(id.clone());
@@ -186,23 +186,23 @@ impl State {
                 );
             }));
         }
-        items.push(item("Copy message ID", |_, id, tx| tx.copy(id)));
+        items.push(item(tr("Copy message ID"), |_, id, tx| tx.copy(id)));
         items
     }
 
     pub fn user_menu(&self, user: &User) -> Vec<MenuItem> {
         let mut items = Vec::new();
         let u = user.clone();
-        items.push(MenuItem::new("Profile", move |s, _| s.show_profile(u.clone())));
+        items.push(MenuItem::new(tr("Profile"), move |s, _| s.show_profile(u.clone())));
         if self.me.as_ref().is_none_or(|me| me.id != user.id) {
             let u = user.clone();
-            items.push(MenuItem::new("Message", move |s, tx| s.open_dm_for(&u, tx)));
+            items.push(MenuItem::new(tr("Message"), move |s, tx| s.open_dm_for(&u, tx)));
         }
         items.push(MenuItem::Separator);
         self.feature_user_items(user, &mut items);
         items.push(MenuItem::Separator);
         let id = user.id.clone();
-        items.push(MenuItem::new("Copy user ID", move |_, tx| tx.copy(id.clone())));
+        items.push(MenuItem::new(tr("Copy user ID"), move |_, tx| tx.copy(id.clone())));
         items
     }
 
@@ -214,29 +214,29 @@ impl State {
         if !c.is_category() && !c.is_voice() {
             if self.has_unread(c) {
                 let id = id.to_owned();
-                items.push(MenuItem::new("Mark as read", move |s, _| s.mark_read([id.clone()])));
+                items.push(MenuItem::new(tr("Mark as read"), move |s, _| s.mark_read([id.clone()])));
             }
         }
         if let Some(user) = c.recipients.first().filter(|_| c.kind == 1) {
             items.push(MenuItem::Separator);
             let u = user.clone();
-            items.push(MenuItem::new("Profile", move |s, _| s.show_profile(u.clone())));
+            items.push(MenuItem::new(tr("Profile"), move |s, _| s.show_profile(u.clone())));
         }
         items.push(MenuItem::Separator);
         self.feature_channel_items(c, &mut items);
         items.push(MenuItem::Separator);
         let guild = self.channel_guild(id).unwrap_or("@me");
         let link = format!("https://discord.com/channels/{guild}/{id}");
-        items.push(MenuItem::new("Copy link", move |_, tx| tx.copy(link.clone())));
+        items.push(MenuItem::new(tr("Copy link"), move |_, tx| tx.copy(link.clone())));
         let id = id.to_owned();
-        items.push(MenuItem::new("Copy channel ID", move |_, tx| tx.copy(id.clone())));
+        items.push(MenuItem::new(tr("Copy channel ID"), move |_, tx| tx.copy(id.clone())));
         items
     }
 
     pub fn guild_menu(&self, id: &str) -> Vec<MenuItem> {
         let mut items = Vec::new();
         let guild = id.to_owned();
-        items.push(MenuItem::new("Mark as read", move |s, _| {
+        items.push(MenuItem::new(tr("Mark as read"), move |s, _| {
             let ids = s.guild_channel_ids(&guild);
             s.mark_read(ids);
         }));
@@ -244,7 +244,7 @@ impl State {
         self.feature_guild_items(id, &mut items);
         items.push(MenuItem::Separator);
         let id = id.to_owned();
-        items.push(MenuItem::new("Copy server ID", move |_, tx| tx.copy(id.clone())));
+        items.push(MenuItem::new(tr("Copy server ID"), move |_, tx| tx.copy(id.clone())));
         items
     }
 

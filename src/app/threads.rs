@@ -108,19 +108,19 @@ impl State {
         // A thread started from a message has the message's id.
         if self.channel(&m.id).is_some() {
             let id = m.id.clone();
-            items.push(MenuItem::new("Open thread", move |s, tx| s.open_channel(&id, tx)));
+            items.push(MenuItem::new(tr("Open thread"), move |s, tx| s.open_channel(&id, tx)));
             return;
         }
         let (channel, message) = (c.id.clone(), m.id.clone());
-        items.push(MenuItem::new("Create thread", move |s, tx| s.ask_new_thread(&channel, Some(&message), tx)));
+        items.push(MenuItem::new(tr("Create thread"), move |s, tx| s.ask_new_thread(&channel, Some(&message), tx)));
     }
 
     /// Adds someone to the open thread.
     pub(super) fn threads_user_items(&self, user: &User, items: &mut Vec<MenuItem>) {
         let Some(t) = self.current_channel().filter(|c| c.is_thread() && !self.is_closed_channel()) else { return };
         let path = format!("/channels/{}/thread-members/{}", t.id, user.id);
-        items.push(MenuItem::new("Add to this thread", move |s, _| {
-            s.call_or_notice("Could not add them", Request::put(path.clone(), json!({})));
+        items.push(MenuItem::new(tr("Add to this thread"), move |s, _| {
+            s.call_or_notice(tr("Could not add them"), Request::put(path.clone(), json!({})));
         }));
     }
 
@@ -129,18 +129,18 @@ impl State {
             let any = self.can(&c.id, perm::CREATE_PUBLIC_THREADS) || self.can(&c.id, perm::CREATE_PRIVATE_THREADS);
             if matches!(c.kind, 0 | 5) && any {
                 let id = c.id.clone();
-                items.push(MenuItem::new("Create thread", move |s, tx| s.ask_new_thread(&id, None, tx)));
+                items.push(MenuItem::new(tr("Create thread"), move |s, tx| s.ask_new_thread(&id, None, tx)));
             }
             return;
         }
         let id = c.id.clone();
         if self.thread_tools.joined.contains(&id) {
-            items.push(MenuItem::new("Leave thread", move |s, _| s.set_joined(&id, false)));
+            items.push(MenuItem::new(tr("Leave thread"), move |s, _| s.set_joined(&id, false)));
         } else {
-            items.push(MenuItem::new("Join thread", move |s, _| s.set_joined(&id, true)));
+            items.push(MenuItem::new(tr("Join thread"), move |s, _| s.set_joined(&id, true)));
         }
         let id = c.id.clone();
-        items.push(MenuItem::new("Thread members", move |s, _| s.open_thread_members(&id)));
+        items.push(MenuItem::new(tr("Thread members"), move |s, _| s.open_thread_members(&id)));
         let manage = self.can(&c.id, perm::MANAGE_THREADS);
         let meta = c.thread_metadata.clone().unwrap_or_default();
         // Its author may change an open thread that a moderator hasn't locked.
@@ -148,27 +148,27 @@ impl State {
             return;
         }
         let thread = c.clone();
-        items.push(MenuItem::new("Edit thread", move |s, tx| s.edit_thread(&thread, tx)));
+        items.push(MenuItem::new(tr("Edit thread"), move |s, tx| s.edit_thread(&thread, tx)));
         let patch = |label: &str, change: Value| {
             let id = c.id.clone();
             MenuItem::new(label, move |s, _| s.patch_thread(&id, change.clone()))
         };
         items.push(if meta.archived {
-            patch("Reopen thread", json!({"archived": false}))
+            patch(tr("Reopen thread"), json!({"archived": false}))
         } else {
-            patch("Archive thread", json!({"archived": true}))
+            patch(tr("Archive thread"), json!({"archived": true}))
         });
         if manage {
             items.push(if meta.locked {
-                patch("Unlock thread", json!({"locked": false}))
+                patch(tr("Unlock thread"), json!({"locked": false}))
             } else {
-                patch("Lock thread", json!({"locked": true}))
+                patch(tr("Lock thread"), json!({"locked": true}))
             });
             let (id, name) = (c.id.clone(), c.title());
-            items.push(MenuItem::danger("Delete thread", move |s, tx| {
+            items.push(MenuItem::danger(tr("Delete thread"), move |s, tx| {
                 let id = id.clone();
-                let ask = format!("Delete {name} and all its messages? This can't be undone.");
-                s.open_dialog(Dialog::confirm("Delete thread", ask, "Delete", move |s, _, _| {
+                let ask = tf!("Delete {name} and all its messages? This can't be undone.", name = name);
+                s.open_dialog(Dialog::confirm(tr("Delete thread"), ask, tr("Delete"), move |s, _, _| {
                     let gone = id.clone();
                     s.submit_call(Request::delete(format!("/channels/{id}")), move |s, _, _| {
                         let parent = s.channel(&gone).and_then(|c| c.parent_id.clone());
@@ -181,7 +181,7 @@ impl State {
 
     pub(super) fn threads_guild_items(&self, guild: &str, items: &mut Vec<MenuItem>) {
         let g = guild.to_owned();
-        items.push(MenuItem::new("Events", move |s, _| s.open_events(&g)));
+        items.push(MenuItem::new(tr("Events"), move |s, _| s.open_events(&g)));
     }
 
     fn set_joined(&mut self, id: &str, on: bool) {
@@ -191,14 +191,15 @@ impl State {
         self.call(request, move |s, result, _| match result {
             Ok(_) if on => _ = s.thread_tools.joined.insert(id),
             Ok(_) => _ = s.thread_tools.joined.remove(&id),
-            Err(e) => s.notice = Some(format!("Could not {} the thread: {e}", if on { "join" } else { "leave" })),
+            Err(e) if on => s.notice = Some(tf!("Could not join the thread: {e}", e = e)),
+            Err(e) => s.notice = Some(tf!("Could not leave the thread: {e}", e = e)),
         });
     }
 
     fn patch_thread(&mut self, id: &str, change: Value) {
         self.call(Request::patch(format!("/channels/{id}"), change), |s, result, _| match result {
             Ok(v) => s.note_thread(&v),
-            Err(e) => s.notice = Some(format!("Could not change the thread: {e}")),
+            Err(e) => s.notice = Some(tf!("Could not change the thread: {e}", e = e)),
         });
     }
 
@@ -215,22 +216,22 @@ impl State {
         let private = self.can(channel, perm::CREATE_PRIVATE_THREADS);
         let news = self.channel(channel).is_some_and(|c| c.kind == 5);
         let mut fields = vec![
-            Field::text("name", "Thread name", ""),
-            Field::choice("archive", "Hide after no activity for", DAYS, "4320"),
+            Field::text("name", tr("Thread name"), ""),
+            Field::choice("archive", tr("Hide after no activity for"), DAYS.map(|(v, l)| (v, tr(l))), "4320"),
         ];
         // A thread from a message, or in an announcement channel, is always public.
         if message.is_none() && private && !news {
-            fields.push(Field::toggle("private", "Private: only people you add can see it", !public));
+            fields.push(Field::toggle("private", tr("Private: only people you add can see it"), !public));
         }
         let path = match message {
             Some(m) => format!("/channels/{channel}/messages/{m}/threads"),
             None => format!("/channels/{channel}/threads"),
         };
         let from_channel = message.is_none();
-        self.open_dialog(Dialog::new("New thread", "Create", fields, move |s, v, _| {
+        self.open_dialog(Dialog::new(tr("New thread"), tr("Create"), fields, move |s, v, _| {
             let name = v.text("name").trim();
             if !(1..=100).contains(&name.chars().count()) {
-                return s.dialog_error("A thread name has 1 to 100 characters.");
+                return s.dialog_error(tr("A thread name has 1 to 100 characters."));
             }
             let archive: u64 = v.text("archive").parse().unwrap_or(4320);
             let mut body = json!({"name": name, "auto_archive_duration": archive});
@@ -250,25 +251,25 @@ impl State {
     fn edit_thread(&mut self, c: &Channel, tx: &mut Tx) {
         let archive = c.thread_metadata.as_ref().and_then(|m| m.auto_archive_duration).unwrap_or(4320);
         let mut fields = vec![
-            Field::text("name", "Name", c.name.as_deref().unwrap_or_default()),
-            Field::choice("archive", "Hide after no activity for", DAYS, &archive.to_string()),
+            Field::text("name", tr("Name"), c.name.as_deref().unwrap_or_default()),
+            Field::choice("archive", tr("Hide after no activity for"), DAYS.map(|(v, l)| (v, tr(l))), &archive.to_string()),
         ];
         let forum = c.parent_id.as_deref().and_then(|p| self.channel(p)).filter(|p| p.is_forum() && !p.available_tags.is_empty());
         let tagged = forum.is_some();
         if let Some(forum) = forum {
-            fields.push(Field::checks("tags", "Tags (up to 5)", self.tag_choices(forum, &|id| c.applied_tags.iter().any(|t| t == id))));
+            fields.push(Field::checks("tags", tr("Tags (up to 5)"), self.tag_choices(forum, &|id| c.applied_tags.iter().any(|t| t == id))));
         }
         let id = c.id.clone();
-        self.open_dialog(Dialog::new("Edit thread", "Save", fields, move |s, v, _| {
+        self.open_dialog(Dialog::new(tr("Edit thread"), tr("Save"), fields, move |s, v, _| {
             let name = v.text("name").trim();
             if !(1..=100).contains(&name.chars().count()) {
-                return s.dialog_error("A thread name has 1 to 100 characters.");
+                return s.dialog_error(tr("A thread name has 1 to 100 characters."));
             }
             let archive: u64 = v.text("archive").parse().unwrap_or(4320);
             let mut body = json!({"name": name, "auto_archive_duration": archive});
             if tagged {
                 if v.many("tags").len() > 5 {
-                    return s.dialog_error("Choose at most 5 tags.");
+                    return s.dialog_error(tr("Choose at most 5 tags."));
                 }
                 body["applied_tags"] = json!(v.many("tags"));
             }
@@ -285,18 +286,18 @@ impl State {
                     let people = people.filter_map(|m| serde_json::from_value(m["member"]["user"].clone()).ok()).collect();
                     s.thread_tools.members.insert(thread, people);
                 }
-                Err(e) => s.notice = Some(format!("Could not load the thread's members: {e}")),
+                Err(e) => s.notice = Some(tf!("Could not load the thread's members: {e}", e = e)),
             }
         });
         let id = id.to_owned();
-        self.open_page("Thread members", move |s, p| members_page(s, &id, p));
+        self.open_page(tr("Thread members"), move |s, p| members_page(s, &id, p));
     }
 }
 
 fn members_page(s: &State, id: &str, p: &Pal) -> El {
     let mut list = col().w_full().max_w(sc(560.0)).gap(sc(4.0));
     let Some(people) = s.thread_tools.members.get(id) else {
-        return list.child(text("Loading…").font(style(14.0, 400.0)).color(p.muted));
+        return list.child(text(tr("Loading…")).font(style(14.0, 400.0)).color(p.muted));
     };
     let may_remove = s.can(id, perm::MANAGE_THREADS);
     for u in people {
@@ -304,7 +305,7 @@ fn members_page(s: &State, id: &str, p: &Pal) -> El {
         let person = row()
             .key(format!("thread-member-{}", u.id))
             .role("button")
-            .label(format!("View {}'s profile", u.display()))
+            .label(tf!("View {display}'s profile", display = u.display()))
             .grow(1.0)
             .h(sc(44.0))
             .px(sc(8.0))
@@ -316,8 +317,8 @@ fn members_page(s: &State, id: &str, p: &Pal) -> El {
             .child(text(u.display().to_owned()).font(style(15.0, 500.0)).color(p.text))
             .on_press(move |s: &mut State| s.show_profile(profile.clone()));
         let remove = (may_remove && !s.is_me(&u.id)).then(|| {
-            button(format!("thread-remove-{}", u.id), "Remove", Tone::Plain, p, move |s, _| {
-                s.call_or_notice("Could not remove them", Request::delete(path.clone()))
+            button(format!("thread-remove-{}", u.id), tr("Remove"), Tone::Plain, p, move |s, _| {
+                s.call_or_notice(tr("Could not remove them"), Request::delete(path.clone()))
             })
         });
         list = list.child(row().w_full().gap(sc(8.0)).center_y().child(person).children(remove));

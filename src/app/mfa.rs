@@ -16,11 +16,11 @@ pub struct Mfa {
 
 fn method_name(kind: &str) -> Option<&'static str> {
     Some(match kind {
-        "totp" => "Authenticator app code",
-        "sms" => "Text message code",
-        "backup" => "Backup code",
-        "password" => "Password",
-        "webauthn" => "Security key",
+        "totp" => tr("Authenticator app code"),
+        "sms" => tr("Text message code"),
+        "backup" => tr("Backup code"),
+        "password" => tr("Password"),
+        "webauthn" => tr("Security key"),
         _ => return None,
     })
 }
@@ -40,20 +40,20 @@ impl State {
         let choices: Vec<(String, &str)> =
             methods.iter().filter_map(|(m, _)| Some((m.clone(), method_name(m)?))).collect();
         if ticket.is_empty() || choices.is_empty() {
-            let e = "Discord wants a confirmation runecord can't give.".to_owned();
+            let e = tr("Discord wants a confirmation runecord can't give.").to_owned();
             return self.answer_call(call, Err(e), tx);
         }
         let under = self.dialog.take();
         self.mfa_confirm.token = None;
         self.mfa_confirm.held = Some((call, request, under));
-        let mut fields = vec![Field::note("Discord wants to be sure it's you before making this change.")];
+        let mut fields = vec![Field::note(tr("Discord wants to be sure it's you before making this change."))];
         let first = choices[0].0.clone();
-        fields.push(Field::choice("kind", "Confirm with", choices.clone(), &first));
-        fields.push(Field::secret("code", "Code, password, or your security key's PIN if it has one"));
+        fields.push(Field::choice("kind", tr("Confirm with"), choices.clone(), &first));
+        fields.push(Field::secret("code", tr("Code, password, or your security key's PIN if it has one")));
         if choices.iter().any(|c| c.0 == "sms") {
-            fields.push(Field::note("For a text message, continue with the code left empty to have one sent."));
+            fields.push(Field::note(tr("For a text message, continue with the code left empty to have one sent.")));
         }
-        let dialog = Dialog::new("Confirm it's you", "Continue", fields, move |s, v, _| {
+        let dialog = Dialog::new(tr("Confirm it's you"), tr("Continue"), fields, move |s, v, _| {
             let kind = v.text("kind").to_owned();
             let code = v.text("code").trim().to_owned();
             if kind == "webauthn" {
@@ -63,12 +63,12 @@ impl State {
             if kind == "sms" && code.is_empty() {
                 let request = Request::post("/auth/mfa/sms/send", json!({"ticket": ticket}));
                 return s.call(request, |s, result, _| match result {
-                    Ok(v) => s.dialog_error(format!("Sent to {}. Enter the code.", v["phone"].as_str().unwrap_or("your phone"))),
+                    Ok(v) => s.dialog_error(tf!("Sent to {unwrap_or}. Enter the code.", unwrap_or = v["phone"].as_str().unwrap_or(tr("your phone")))),
                     Err(e) => s.dialog_error(e),
                 });
             }
             if code.is_empty() {
-                return s.dialog_error("Enter the code or password.");
+                return s.dialog_error(tr("Enter the code or password."));
             }
             s.finish_mfa(&ticket, &kind, &code);
         });
@@ -97,7 +97,7 @@ impl State {
     pub(super) fn drop_confirmation(&mut self, tx: &mut Tx) -> bool {
         let Some((id, _, under)) = self.mfa_confirm.held.take() else { return false };
         self.dialog = under;
-        self.answer_call(id, Err("Cancelled: Discord needs you to confirm this.".into()), tx);
+        self.answer_call(id, Err(tr("Cancelled: Discord needs you to confirm this.").into()), tx);
         true
     }
 }

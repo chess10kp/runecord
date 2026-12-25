@@ -121,7 +121,7 @@ impl State {
         if !list.is_empty()
             && let Err(e) = auth::save_list(&list)
         {
-            self.notice = Some(format!("Could not save the account list: {e}"));
+            self.notice = Some(tf!("Could not save the account list: {e}", e = e));
         }
     }
 
@@ -211,7 +211,7 @@ impl State {
             })
             .collect();
         if self.account.spawn.is_some() {
-            items.push(MenuItem::new("Add an account", |s, tx| s.add_account(tx)));
+            items.push(MenuItem::new(tr("Add an account"), |s, tx| s.add_account(tx)));
         }
         items
     }

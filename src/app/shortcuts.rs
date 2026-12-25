@@ -1042,7 +1042,7 @@ impl State {
 
     fn open_help(&mut self, tx: &mut Tx) {
         if let Err(e) = tx.open_url(env!("CARGO_PKG_REPOSITORY")) {
-            self.notice = Some(format!("Could not open help: {e}"));
+            self.notice = Some(tf!("Could not open help: {e}", e = e));
         }
     }
 
@@ -1089,13 +1089,13 @@ pub(super) fn help_view(dark: bool, viewport_height: f32) -> El {
         .w_full()
         .gap(sc(4.0))
         .padding(sc(16.0))
-        .child(text("Keyboard shortcuts").font(style(18.0, 700.0)).color(p.text));
+        .child(text(tr("Keyboard shortcuts")).font(style(18.0, 700.0)).color(p.text));
     for &(section, keys) in HELP {
         list = list.child(
             row()
                 .w_full()
                 .pt(sc(10.0))
-                .child(text(section).font(style(12.0, 700.0)).color(p.muted)),
+                .child(text(tr(section)).font(style(12.0, 700.0)).color(p.muted)),
         );
         for &(combo, action) in keys {
             list = list.child(
@@ -1104,7 +1104,7 @@ pub(super) fn help_view(dark: bool, viewport_height: f32) -> El {
                     .h(sc(22.0))
                     .gap(sc(12.0))
                     .center_y()
-                    .child(text(action).font(style(14.0, 400.0)).color(p.text).grow(1.0))
+                    .child(text(tr(action)).font(style(14.0, 400.0)).color(p.text).grow(1.0))
                     .child(text(combo).font(style(12.0, 600.0)).color(p.muted)),
             );
         }

@@ -193,7 +193,7 @@ impl State {
             .find(|u| u.username.to_lowercase() == lower)
             .or_else(|| people.iter().find(|u| u.display().to_lowercase() == lower))
             .map(|u| u.id.clone())
-            .ok_or_else(|| format!("No one called “{value}” found. Pick a name from the list."))
+            .ok_or_else(|| tf!("No one called “{value}” found. Pick a name from the list.", value = value))
     }
 
     fn search_channels(&self) -> impl Iterator<Item = &Channel> {
@@ -218,32 +218,32 @@ impl State {
             };
             let span = || {
                 date_span(value, today)
-                    .ok_or_else(|| format!("“{value}” isn't a date. Write it like 2026-12-25."))
+                    .ok_or_else(|| tf!("“{value}” isn't a date. Write it like 2026-12-25.", value = value))
             };
             match name.to_lowercase().as_str() {
                 "from" => params.push(("author_id", self.search_user(value)?)),
                 "mentions" => params.push(("mentions", self.search_user(value)?)),
                 "in" => {
                     if self.search_guild().is_none() {
-                        return Err("in: works in servers only.".into());
+                        return Err(tr("in: works in servers only.").into());
                     }
                     let wanted = value.trim_start_matches('#').to_lowercase();
                     let channel = self
                         .search_channels()
                         .find(|c| c.id == wanted || c.title().to_lowercase() == wanted)
-                        .ok_or_else(|| format!("No channel called “{value}”."))?;
+                        .ok_or_else(|| tf!("No channel called “{value}”.", value = value))?;
                     params.push(("channel_id", channel.id.clone()));
                 }
                 "has" => {
                     let value = value.to_lowercase();
                     if !HAS.contains(&value.as_str()) {
-                        return Err(format!("has: takes one of {}.", HAS.join(", ")));
+                        return Err(tf!("has: takes one of {join}.", join = HAS.join(", ")));
                     }
                     params.push(("has", value));
                 }
                 "pinned" => match value.to_lowercase().as_str() {
                     v @ ("true" | "false") => params.push(("pinned", v.to_owned())),
-                    _ => return Err("pinned: takes true or false.".into()),
+                    _ => return Err(tr("pinned: takes true or false.").into()),
                 },
                 "before" => {
                     let id = day_snowflake(span()?.0);
@@ -278,7 +278,7 @@ impl State {
         }
         let query = self.search_query.text.trim().to_owned();
         let params = if query.is_empty() {
-            Err("Enter a search term.".to_owned())
+            Err(tr("Enter a search term.").to_owned())
         } else {
             self.search_params(&query, Local::now().date_naive())
         };
@@ -393,7 +393,7 @@ impl State {
             return FILTERS
                 .iter()
                 .filter(|(f, _)| f.starts_with(&lower) && (*f != "in:" || self.search_guild().is_some()))
-                .map(|(f, hint)| (f.to_string(), f.to_string(), hint.to_string()))
+                .map(|(f, hint)| (f.to_string(), f.to_string(), tr(hint).to_owned()))
                 .collect();
         };
         let typed = value.trim_matches(|c| "\"@#".contains(c)).to_lowercase();
@@ -551,9 +551,9 @@ fn suggestions_view(s: &State, p: &Pal) -> Option<El> {
 pub(super) fn toolbar_view(s: &State, p: &Pal) -> El {
     let mut bar = row().w_full().px(sc(16.0)).pb(sc(8.0)).gap(sc(6.0)).center_y();
     for (sort, label) in [
-        (Sort::Newest, "Newest"),
-        (Sort::Oldest, "Oldest"),
-        (Sort::Relevant, "Most relevant"),
+        (Sort::Newest, tr("Newest")),
+        (Sort::Oldest, tr("Oldest")),
+        (Sort::Relevant, tr("Most relevant")),
     ] {
         bar = bar.child(segment(
             &format!("search-sort-{label}"),
@@ -568,21 +568,20 @@ pub(super) fn toolbar_view(s: &State, p: &Pal) -> El {
         let total = s.search.total;
         let page = s.search.pages.len();
         bar = bar.child(
-            text(format!(
-                "{total} {} · page {page} of {}",
-                if total == 1 { "result" } else { "results" },
-                total.div_ceil(PAGE)
-            ))
+            text(match (total, total.div_ceil(PAGE)) {
+                (1, pages) => tf!("1 result · page {page} of {pages}", page = page, pages = pages),
+                (_, pages) => tf!("{total} results · page {page} of {pages}", total = total, page = page, pages = pages),
+            })
             .font(style(12.0, 500.0))
             .color(p.muted),
         );
         if page > 1 {
-            bar = bar.child(dialog::button("search-previous", "Previous", dialog::Tone::Plain, p, |s, tx| {
+            bar = bar.child(dialog::button("search-previous", tr("Previous"), dialog::Tone::Plain, p, |s, tx| {
                 s.turn_search_page(false, tx)
             }));
         }
         if s.next_search_page().is_some() {
-            bar = bar.child(dialog::button("search-next", "Next", dialog::Tone::Plain, p, |s, tx| {
+            bar = bar.child(dialog::button("search-next", tr("Next"), dialog::Tone::Plain, p, |s, tx| {
                 s.turn_search_page(true, tx)
             }));
         }

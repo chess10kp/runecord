@@ -84,15 +84,15 @@ impl State {
         let now = id.and_then(|id| self.guild_folders.iter().find(|f| f.id == Some(id))).cloned().unwrap_or_default();
         let color = now.color.map(|c| format!("#{c:06x}")).unwrap_or_default();
         let fields = vec![
-            Field::text("name", "Folder name", now.name.as_deref().unwrap_or_default()),
+            Field::text("name", tr("Folder name"), now.name.as_deref().unwrap_or_default()),
             Field::text("color", "Colour, like #5865f2", &color),
         ];
-        let title = if id.is_some() { "Edit folder" } else { "New folder" };
-        self.open_dialog(Dialog::new(title, "Save", fields, move |s, v, _| {
+        let title = if id.is_some() { tr("Edit folder") } else { tr("New folder") };
+        self.open_dialog(Dialog::new(title, tr("Save"), fields, move |s, v, _| {
             let typed = v.text("color").trim();
             let color = people::profile::parse_color(typed);
             if color.is_none() && !typed.is_empty() {
-                return s.dialog_error("Write the colour as # and six hex digits.");
+                return s.dialog_error(tr("Write the colour as # and six hex digits."));
             }
             let name = Some(v.text("name").trim().to_owned()).filter(|n| !n.is_empty());
             let guild = guild.clone();
@@ -115,7 +115,7 @@ impl State {
     pub(super) fn layout_items(&self, guild: &str, items: &mut Vec<MenuItem>) {
         let inside = self.guild_folders.iter().find(|f| f.id.is_some() && f.guild_ids.iter().any(|g| g == guild));
         let g = guild.to_owned();
-        let mut sub = vec![MenuItem::new("New folder", move |s, tx| s.edit_folder(None, Some(g.clone()), tx))];
+        let mut sub = vec![MenuItem::new(tr("New folder"), move |s, tx| s.edit_folder(None, Some(g.clone()), tx))];
         for f in self.guild_folders.iter().filter(|f| f.id.is_some() && inside.is_none_or(|i| i.id != f.id)) {
             let (g, id) = (guild.to_owned(), f.id);
             let name = f.name.clone().unwrap_or_else(|| "Unnamed folder".into());
@@ -123,15 +123,15 @@ impl State {
         }
         if inside.is_some() {
             let g = guild.to_owned();
-            sub.push(MenuItem::new("Out of the folder", move |s, _| s.move_to_folder(&g, None)));
+            sub.push(MenuItem::new(tr("Out of the folder"), move |s, _| s.move_to_folder(&g, None)));
         }
-        items.push(MenuItem::sub("Move to folder", sub));
+        items.push(MenuItem::sub(tr("Move to folder"), sub));
     }
 
     pub(in crate::app) fn folder_menu(&self, id: u64) -> Vec<MenuItem> {
         vec![
-            MenuItem::new("Edit folder", move |s, tx| s.edit_folder(Some(id), None, tx)),
-            MenuItem::danger("Delete folder", move |s, _| {
+            MenuItem::new(tr("Edit folder"), move |s, tx| s.edit_folder(Some(id), None, tx)),
+            MenuItem::danger(tr("Delete folder"), move |s, _| {
                 s.save_layout(|layout| {
                     let Some(at) = layout.iter().position(|f| f.id == Some(id)) else { return };
                     let alone = |g| GuildFolder { guild_ids: vec![g], ..Default::default() };

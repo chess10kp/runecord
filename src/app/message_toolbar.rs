@@ -44,20 +44,20 @@ pub(super) fn view(s: &State, m: &Message, p: &Pal) -> Option<El> {
     if s.can_react() {
         let id = m.id.clone();
         bar = bar.child(
-            icon_button(format!("reaction-picker-{id}"), "Add reaction", &REACT, p)
+            icon_button(format!("reaction-picker-{id}"), tr("Add reaction"), &REACT, p)
                 .on_press(move |s: &mut State, tx: &mut Tx| s.toggle_emoji_picker(&id, tx)),
         );
     }
     if writable {
         let id = m.id.clone();
         bar = bar.child(
-            icon_button(format!("reply-{id}"), "Reply", &REPLY, p)
+            icon_button(format!("reply-{id}"), tr("Reply"), &REPLY, p)
                 .on_press(move |s: &mut State, tx: &mut Tx| s.start_reply(&id, tx)),
         );
         if mine {
             let id = m.id.clone();
             bar = bar.child(
-                icon_button(format!("edit-{id}"), "Edit message", &EDIT, p)
+                icon_button(format!("edit-{id}"), tr("Edit message"), &EDIT, p)
                     .on_press(move |s: &mut State, tx: &mut Tx| s.start_edit(&id, tx)),
             );
         }
@@ -65,9 +65,9 @@ pub(super) fn view(s: &State, m: &Message, p: &Pal) -> Option<El> {
     if pin_action_available(s, m) {
         let pinned = s.is_pinned(m);
         let (label, glyph) = if pinned {
-            ("Unpin message", &UNPIN)
+            (tr("Unpin message"), &UNPIN)
         } else {
-            ("Pin message", &PIN)
+            (tr("Pin message"), &PIN)
         };
         let (channel, id) = (m.channel_id.clone(), m.id.clone());
         bar = bar.child(
@@ -78,7 +78,7 @@ pub(super) fn view(s: &State, m: &Message, p: &Pal) -> Option<El> {
     if !m.content.is_empty() {
         let id = m.id.clone();
         bar = bar.child(
-            icon_button(format!("copy-{id}"), "Copy text", &COPY, p).on_press(
+            icon_button(format!("copy-{id}"), tr("Copy text"), &COPY, p).on_press(
                 move |s: &mut State, tx: &mut Tx| {
                     s.copy_message_text(&id, tx);
                 },
@@ -87,26 +87,26 @@ pub(super) fn view(s: &State, m: &Message, p: &Pal) -> Option<El> {
     }
     let id = m.id.clone();
     bar = bar.child(
-        icon_button(format!("link-{id}"), "Copy message link", &LINK, p)
+        icon_button(format!("link-{id}"), tr("Copy message link"), &LINK, p)
             .on_press(move |s: &mut State, tx: &mut Tx| s.copy_message_link(&id, tx)),
     );
     let id = m.id.clone();
     bar = bar.child(
-        icon_button(format!("unread-{id}"), "Mark unread", &UNREAD, p)
+        icon_button(format!("unread-{id}"), tr("Mark unread"), &UNREAD, p)
             .on_press(move |s: &mut State| s.mark_unread_from(&id)),
     );
     if !s.is_closed_channel() && (mine || s.can_moderate()) {
         let id = m.id.clone();
         let key = format!("del-{id}");
         let delete = if armed {
-            button(key, "Delete message", p)
-                .help("Press again to delete")
+            button(key, tr("Delete message"), p)
+                .help(tr("Press again to delete"))
                 .px(sc(8.0))
                 .fill(p.danger.alpha(0.2))
-                .child(text("Sure?").font(style(12.0, 600.0)).color(p.danger))
+                .child(text(tr("Sure?")).font(style(12.0, 600.0)).color(p.danger))
         } else {
-            button(key, "Delete message", p)
-                .help("Delete message")
+            button(key, tr("Delete message"), p)
+                .help(tr("Delete message"))
                 .w(sc(28.0))
                 .child(icon(&DELETE, sc(18.0)).color(p.danger))
         };

@@ -55,7 +55,7 @@ impl State {
             "INTERACTION_FAILURE" => {
                 let ours = nonce.is_some_and(|n| self.components.waiting.remove(n).is_some());
                 if ours {
-                    self.notice = Some("The app didn't answer. Try again.".into());
+                    self.notice = Some(tr("The app didn't answer. Try again.").into());
                 }
                 ours
             }
@@ -88,7 +88,7 @@ impl State {
         }
         let expired = before != self.components.waiting.len();
         if expired {
-            self.notice = Some("The app didn't answer. Try again.".into());
+            self.notice = Some(tr("The app didn't answer. Try again.").into());
         }
         expired
     }
@@ -97,7 +97,7 @@ impl State {
         self.app_items(crate::slash::ON_MESSAGE, &m.id, items);
         if !self.is_mine(m) && !m.is_notice() {
             let (channel, id) = (m.channel_id.clone(), m.id.clone());
-            items.push(MenuItem::danger("Report message", move |s, _| {
+            items.push(MenuItem::danger(tr("Report message"), move |s, _| {
                 s.start_report("message", json!({"channel_id": channel, "message_id": id}))
             }));
         }
@@ -107,7 +107,7 @@ impl State {
         self.app_items(crate::slash::ON_USER, &user.id, items);
         if !self.is_me(&user.id) {
             let id = user.id.clone();
-            items.push(MenuItem::danger("Report profile", move |s, _| {
+            items.push(MenuItem::danger(tr("Report profile"), move |s, _| {
                 s.start_report("user", json!({"reported_user_id": id}))
             }));
         }
@@ -117,7 +117,7 @@ impl State {
 
     pub(super) fn components_guild_items(&self, guild: &str, items: &mut Vec<MenuItem>) {
         let id = guild.to_owned();
-        items.push(MenuItem::danger("Report server", move |s, _| {
+        items.push(MenuItem::danger(tr("Report server"), move |s, _| {
             s.start_report("guild", json!({"guild_id": id}))
         }));
     }
@@ -125,7 +125,7 @@ impl State {
     /// Sends an interaction from `channel` and returns its nonce; a refusal shows a notice.
     fn interact(&mut self, kind: u8, application: &str, channel: &str, extra: Value) -> Option<String> {
         let Some(session) = self.slash.session.clone() else {
-            self.toast("Still connecting to Discord");
+            self.toast(tr("Still connecting to Discord"));
             return None;
         };
         let nonce = self.next_interaction_nonce();
@@ -146,7 +146,7 @@ impl State {
         self.call(Request::post("/interactions", body), move |s, result, _| {
             if let Err(e) = result {
                 s.components.waiting.remove(&ours);
-                s.notice = Some(format!("The app couldn't be reached: {e}"));
+                s.notice = Some(tf!("The app couldn't be reached: {e}", e = e));
             }
         });
         Some(nonce)

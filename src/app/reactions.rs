@@ -125,7 +125,7 @@ impl State {
     fn open_reactions(&mut self, message: &str, emoji: &str) {
         self.load_reactors(message, emoji);
         self.reactions.open = Some((message.to_owned(), emoji.to_owned()));
-        self.open_page("Reactions", page);
+        self.open_page(tr("Reactions"), page);
     }
 
     /// Whether others' reactions can be removed here.
@@ -141,7 +141,7 @@ impl State {
             return;
         };
         self.call_or_notice(
-            "Removing the reaction",
+            tr("Removing the reaction"),
             Request::delete(format!("/channels/{channel}/messages/{message}/reactions{tail}")),
         );
     }
@@ -150,9 +150,9 @@ impl State {
         let message = message.to_owned();
         self.open_dialog(
             Dialog::confirm(
-                "Remove all reactions",
-                "Remove everyone's reactions from this message?",
-                "Remove",
+                tr("Remove all reactions"),
+                tr("Remove everyone's reactions from this message?"),
+                tr("Remove"),
                 move |s, _, _| {
                     s.close_dialog();
                     s.remove_reactions(&message, "");
@@ -167,10 +167,10 @@ impl State {
             return;
         };
         let (id, emoji) = (m.id.clone(), first.emoji.api_key());
-        items.push(MenuItem::new("View reactions", move |s, _| s.open_reactions(&id, &emoji)));
+        items.push(MenuItem::new(tr("View reactions"), move |s, _| s.open_reactions(&id, &emoji)));
         if self.can_clear_reactions() {
             let id = m.id.clone();
-            items.push(MenuItem::danger("Remove all reactions", move |s, tx| {
+            items.push(MenuItem::danger(tr("Remove all reactions"), move |s, tx| {
                 s.confirm_remove_all_reactions(&id, tx)
             }));
         }
@@ -178,14 +178,14 @@ impl State {
 
     fn reaction_menu(&self, message: &str, emoji: &str) -> Vec<MenuItem> {
         let (m, e) = (message.to_owned(), emoji.to_owned());
-        let mut items = vec![MenuItem::new("See who reacted", move |s, _| s.open_reactions(&m, &e))];
+        let mut items = vec![MenuItem::new(tr("See who reacted"), move |s, _| s.open_reactions(&m, &e))];
         if self.can_clear_reactions() {
             let (m, e) = (message.to_owned(), emoji.to_owned());
-            items.push(MenuItem::danger("Remove this reaction for everyone", move |s, _| {
+            items.push(MenuItem::danger(tr("Remove this reaction for everyone"), move |s, _| {
                 s.remove_reactions(&m, &format!("/{e}"))
             }));
             let m = message.to_owned();
-            items.push(MenuItem::danger("Remove all reactions", move |s, tx| {
+            items.push(MenuItem::danger(tr("Remove all reactions"), move |s, tx| {
                 s.confirm_remove_all_reactions(&m, tx)
             }));
         }
@@ -202,13 +202,13 @@ impl State {
         let who = match (names.as_slice(), others) {
             ([], _) => return label,
             (names, 0) if names.len() > 1 => {
-                format!("{} and {}", names[..names.len() - 1].join(", "), names[names.len() - 1])
+                tf!("{join} and {len}", join = names[..names.len() - 1].join(", "), len = names[names.len() - 1])
             }
             (names, 0) => names[0].to_owned(),
-            (names, 1) => format!("{} and 1 other", names.join(", ")),
-            (names, n) => format!("{} and {n} others", names.join(", ")),
+            (names, 1) => tf!("{join} and 1 other", join = names.join(", ")),
+            (names, n) => tf!("{join} and {n} others", join = names.join(", "), n = n),
         };
-        format!("{who} reacted with {label}")
+        tf!("{who} reacted with {label}", who = who, label = label)
     }
 }
 
@@ -261,7 +261,7 @@ fn page(s: &State, p: &Pal) -> El {
     let mut people = col().grow(1.0).shrink().gap(sc(2.0));
     let note = |t: &str, color| text(t.to_owned()).font(style(14.0, 400.0)).color(color).padding(sc(8.0));
     if reactions.is_empty() {
-        people = people.child(note("No reactions left.", p.muted));
+        people = people.child(note(tr("No reactions left."), p.muted));
     }
     let clear = s.can_clear_reactions();
     let key = (message.clone(), emoji.clone());
@@ -278,7 +278,7 @@ fn page(s: &State, p: &Pal) -> El {
                 .child(
                     el().key(format!("reactor-{}", u.id))
                         .role("button")
-                        .label(format!("View {}'s profile", u.display()))
+                        .label(tf!("View {display}'s profile", display = u.display()))
                         .grow(1.0)
                         .child(text(u.display().to_owned()).font(style(15.0, 500.0)).color(p.text))
                         .on_press(move |s: &mut State| {
@@ -291,7 +291,7 @@ fn page(s: &State, p: &Pal) -> El {
                 let (m, tail) = (message.clone(), format!("/{emoji}/{who}"));
                 line = line.child(button(
                     format!("reactor-remove-{}", u.id),
-                    "Remove",
+                    tr("Remove"),
                     Tone::Plain,
                     p,
                     move |s, _| s.remove_reactions(&m, &tail),
@@ -300,13 +300,13 @@ fn page(s: &State, p: &Pal) -> El {
             people = people.child(line);
         }
         if list.loading {
-            people = people.child(note("Loading…", p.muted));
+            people = people.child(note(tr("Loading…"), p.muted));
         } else if !list.done {
             if let Some(e) = &list.error {
                 people = people.child(note(e, p.danger));
             }
             let (m, e) = key;
-            let label = if list.error.is_some() { "Try again" } else { "Load more" };
+            let label = if list.error.is_some() { tr("Try again") } else { tr("Load more") };
             people = people.child(button("reactors-more", label, Tone::Plain, p, move |s, _| {
                 s.load_more_reactors(&m, &e)
             }));

@@ -61,26 +61,26 @@ fn notice_text(m: &Message) -> String {
     let name = || target.map_or("someone", User::display);
     let is_self = target.is_some_and(|t| t.id == m.author.id);
     match m.kind {
-        1 => format!("added {} to the group.", name()),
-        2 if is_self => "left the group.".into(),
-        2 => format!("removed {} from the group.", name()),
+        1 => tf!("added {name} to the group.", name = name()),
+        2 if is_self => tr("left the group.").into(),
+        2 => tf!("removed {name} from the group.", name = name()),
         3 => match m.call.as_deref().and_then(|c| c.ended_timestamp.as_deref()) {
-            None => "started a call.".into(),
+            None => tr("started a call.").into(),
             Some(end) => {
                 let times = crate::model::epoch_seconds(end)
                     .zip(crate::model::epoch_seconds(&m.timestamp));
                 let minutes = times.map_or(0, |(end, start)| (end - start).max(0) / 60);
                 match minutes {
-                    0 => "started a call that lasted less than a minute.".into(),
-                    1 => "started a call that lasted a minute.".into(),
-                    2..60 => format!("started a call that lasted {minutes} minutes."),
-                    _ => format!("started a call that lasted {} h {} min.", minutes / 60, minutes % 60),
+                    0 => tr("started a call that lasted less than a minute.").into(),
+                    1 => tr("started a call that lasted a minute.").into(),
+                    2..60 => tf!("started a call that lasted {minutes} minutes.", minutes = minutes),
+                    _ => tf!("started a call that lasted {minutes60} h {minutes602} min.", minutes60 = minutes / 60, minutes602 = minutes % 60),
                 }
             }
         },
-        4 => format!("changed the name to {}.", m.content),
-        5 => "changed the group icon.".into(),
-        6 => "pinned a message to this channel.".into(),
+        4 => tf!("changed the name to {content}.", content = m.content),
+        5 => tr("changed the group icon.").into(),
+        6 => tr("pinned a message to this channel.").into(),
         7 => {
             const GREETINGS: [&str; 5] = [
                 "joined the server.",
@@ -90,36 +90,36 @@ fn notice_text(m: &Message) -> String {
                 "hopped into the server.",
             ];
             let ms = m.id.parse::<u64>().map_or(0, |id| id >> 22);
-            GREETINGS[(ms % GREETINGS.len() as u64) as usize].into()
+            tr(GREETINGS[(ms % GREETINGS.len() as u64) as usize]).into()
         }
         8..=11 => {
             let times = m.content.parse::<u32>().ok().filter(|n| *n > 1);
             let mut t = match times {
-                Some(n) => format!("just boosted the server {n} times!"),
-                None => "just boosted the server!".into(),
+                Some(n) => tf!("just boosted the server {n} times!", n = n),
+                None => tr("just boosted the server!").into(),
             };
             if m.kind > 8 {
-                t.push_str(&format!(" It reached level {}.", m.kind - 8));
+                t.push_str(&tf!(" It reached level {kind8}.", kind8 = m.kind - 8));
             }
             t
         }
-        12 => format!("added {} to this channel. Its updates will show up here.", m.content),
-        14 => "was told this server no longer qualifies for Server Discovery.".into(),
-        15 => "was told this server qualifies for Server Discovery again.".into(),
-        16 | 17 => "was warned that this server is about to leave Server Discovery.".into(),
-        18 => format!("started a thread: {}", m.content),
-        22 => "was reminded to invite friends to this server.".into(),
-        24 => "AutoMod flagged a message.".into(),
-        25 => "subscribed to a server role.".into(),
-        27 => format!("started the stage {}.", m.content),
-        28 => format!("ended the stage {}.", m.content),
-        29 => "is now a speaker.".into(),
-        31 => format!("changed the stage topic to {}.", m.content),
-        36 => "turned on security actions.".into(),
-        37 => "turned off security actions.".into(),
-        38 => "reported a raid.".into(),
-        39 => "reported a false alarm.".into(),
-        44 => "bought something from this server's shop.".into(),
+        12 => tf!("added {content} to this channel. Its updates will show up here.", content = m.content),
+        14 => tr("was told this server no longer qualifies for Server Discovery.").into(),
+        15 => tr("was told this server qualifies for Server Discovery again.").into(),
+        16 | 17 => tr("was warned that this server is about to leave Server Discovery.").into(),
+        18 => tf!("started a thread: {content}", content = m.content),
+        22 => tr("was reminded to invite friends to this server.").into(),
+        24 => tr("AutoMod flagged a message.").into(),
+        25 => tr("subscribed to a server role.").into(),
+        27 => tf!("started the stage {content}.", content = m.content),
+        28 => tf!("ended the stage {content}.", content = m.content),
+        29 => tr("is now a speaker.").into(),
+        31 => tf!("changed the stage topic to {content}.", content = m.content),
+        36 => tr("turned on security actions.").into(),
+        37 => tr("turned off security actions.").into(),
+        38 => tr("reported a raid.").into(),
+        39 => tr("reported a false alarm.").into(),
+        44 => tr("bought something from this server's shop.").into(),
         46 => {
             let field = |name: &str| {
                 let fields = m.embeds.first().into_iter().flat_map(|e| e.fields.iter());
@@ -129,20 +129,20 @@ fn notice_text(m: &Message) -> String {
                     .next()
             };
             let mut t = match field("poll_question_text") {
-                Some(q) => format!("'s poll “{q}” has closed."),
-                None => "'s poll has closed.".into(),
+                Some(q) => tf!("'s poll “{q}” has closed.", q = q),
+                None => tr("'s poll has closed.").into(),
             };
             if let Some(winner) = field("victor_answer_text") {
-                t.push_str(&format!(" The winner is {winner}"));
+                t.push_str(&tf!(" The winner is {winner}", winner = winner));
                 match (field("victor_answer_votes"), field("total_votes")) {
-                    (Some(v), Some(total)) => t.push_str(&format!(" with {v} of {total} votes.")),
+                    (Some(v), Some(total)) => t.push_str(&tf!(" with {v} of {total} votes.", v = v, total = total)),
                     _ => t.push('.'),
                 }
             }
             t
         }
         _ if !m.content.is_empty() => m.content.clone(),
-        kind => format!("did something runecord doesn't know yet (message type {kind})."),
+        kind => tf!("did something runecord doesn't know yet (message type {kind}).", kind = kind),
     }
 }
 
@@ -152,13 +152,13 @@ pub(super) fn summary(m: &Message) -> Option<String> {
         return Some(notice_text(m).trim_start_matches("'s ").to_owned());
     }
     if let Some(poll) = &m.poll {
-        return Some(format!("Poll: {}", poll.question.text.as_deref().unwrap_or("")));
+        return Some(tf!("Poll: {unwrap_or}", unwrap_or = poll.question.text.as_deref().unwrap_or("")));
     }
     if let Some(s) = m.message_snapshots.first() {
         let text = s.message.content.split_whitespace().collect::<Vec<_>>().join(" ");
-        return Some(format!("Forwarded: {}", if text.is_empty() { "a message" } else { &text }));
+        return Some(tf!("Forwarded: {is_empty}", is_empty = if text.is_empty() { tr("a message") } else { &text }));
     }
-    m.sticker_items.first().map(|s| format!("Sticker: {}", s.name))
+    m.sticker_items.first().map(|s| tf!("Sticker: {name}", name = s.name))
 }
 
 impl Forward {
@@ -192,10 +192,10 @@ fn poll_closed(poll: &Poll) -> bool {
 
 fn time_left(seconds: i64) -> String {
     match seconds {
-        ..60 => "less than a minute left".into(),
-        60..3600 => format!("{} min left", seconds / 60),
-        3600..86_400 => format!("{} h left", seconds / 3600),
-        _ => format!("{} d left", seconds / 86_400),
+        ..60 => tr("less than a minute left").into(),
+        60..3600 => tf!("{seconds60} min left", seconds60 = seconds / 60),
+        3600..86_400 => tf!("{seconds3600} h left", seconds3600 = seconds / 3600),
+        _ => tf!("{seconds86_400} d left", seconds86_400 = seconds / 86_400),
     }
 }
 
@@ -330,7 +330,7 @@ impl State {
                         let list = lenient(v).unwrap_or_default();
                         s.content.stickers.insert(guild, list);
                     }
-                    Err(e) => s.notice = Some(format!("Could not load this server's stickers: {e}")),
+                    Err(e) => s.notice = Some(tf!("Could not load this server's stickers: {e}", e = e)),
                 }
             });
         }
@@ -362,18 +362,18 @@ impl State {
     fn sticker_blocked(&self, sticker: &Sticker) -> Option<&'static str> {
         let guild = sticker.guild_id.as_deref()?;
         if sticker.available == Some(false) {
-            return Some("This server lost the boosts this sticker needs.");
+            return Some(tr("This server lost the boosts this sticker needs."));
         }
         if self.guild.as_deref() == Some(guild) {
             return None;
         }
         let nitro = self.me.as_ref().is_some_and(|me| matches!(me.premium_type, 2 | 3));
         if !nitro {
-            return Some("Stickers from other servers need Discord Nitro.");
+            return Some(tr("Stickers from other servers need Discord Nitro."));
         }
         let channel = self.channel.as_deref()?;
         (!self.can(channel, perm::USE_EXTERNAL_STICKERS))
-            .then_some("Stickers from other servers aren't allowed in this channel.")
+            .then_some(tr("Stickers from other servers aren't allowed in this channel."))
     }
 
     /// Sticker sections matching the search: this server's, other servers', then packs.
@@ -414,7 +414,7 @@ impl State {
             return;
         }
         self.content.picker = None;
-        self.send_special(json!({"sticker_ids": [sticker.id]}), "Sending the sticker", tx);
+        self.send_special(json!({"sticker_ids": [sticker.id]}), tr("Sending the sticker"), tx);
     }
 
     /// Posts a message made of something other than the draft, as a reply if one is set up. It
@@ -435,22 +435,22 @@ impl State {
 
     pub fn create_poll(&mut self, tx: &mut Tx) {
         let durations = [
-            ("1", "1 hour"),
-            ("4", "4 hours"),
-            ("8", "8 hours"),
-            ("24", "1 day"),
-            ("72", "3 days"),
-            ("168", "1 week"),
-            ("336", "2 weeks"),
+            ("1", tr("1 hour")),
+            ("4", tr("4 hours")),
+            ("8", tr("8 hours")),
+            ("24", tr("1 day")),
+            ("72", tr("3 days")),
+            ("168", tr("1 week")),
+            ("336", tr("2 weeks")),
         ];
         let dialog = Dialog::new(
-            "Create a poll",
-            "Post poll",
+            tr("Create a poll"),
+            tr("Post poll"),
             vec![
-                Field::text("question", "Question", ""),
-                Field::area("answers", "Answers, one per line", ""),
-                Field::choice("hours", "Ends after", durations, "24"),
-                Field::toggle("multi", "Allow several answers", false),
+                Field::text("question", tr("Question"), ""),
+                Field::area("answers", tr("Answers, one per line"), ""),
+                Field::choice("hours", tr("Ends after"), durations, "24"),
+                Field::toggle("multi", tr("Allow several answers"), false),
             ],
             |s, v, _| {
                 let question = v.text("question");
@@ -461,13 +461,13 @@ impl State {
                     .filter(|a| !a.is_empty())
                     .collect();
                 if question.is_empty() || question.chars().count() > 300 {
-                    return s.dialog_error("Write a question of up to 300 characters.");
+                    return s.dialog_error(tr("Write a question of up to 300 characters."));
                 }
                 if !(2..=10).contains(&answers.len()) {
-                    return s.dialog_error("Write 2 to 10 answers, each on its own line.");
+                    return s.dialog_error(tr("Write 2 to 10 answers, each on its own line."));
                 }
                 if let Some(long) = answers.iter().find(|a| a.chars().count() > 55) {
-                    return s.dialog_error(format!("“{long}” is longer than 55 characters."));
+                    return s.dialog_error(tf!("“{long}” is longer than 55 characters.", long = long));
                 }
                 let Some(channel) = s.channel.clone() else {
                     return s.close_dialog();
@@ -502,7 +502,7 @@ impl State {
     fn vote(&mut self, channel: &str, message: &str, answers: Vec<u32>) {
         self.content.ballots.remove(message);
         self.call_or_notice(
-            "Voting",
+            tr("Voting"),
             Request::put(
                 format!("/channels/{channel}/polls/{message}/answers/@me"),
                 json!({"answer_ids": answers}),
@@ -518,13 +518,13 @@ impl State {
         };
         let guild = self.channel_guild(&m.channel_id).map(str::to_owned);
         self.content.forward = Some(Forward::new(m, guild));
-        self.open_page("Forward to", forward_page);
+        self.open_page(tr("Forward to"), forward_page);
     }
 
     /// Channels and DMs we can post in, most recently visited first, matching the search.
     fn forward_targets(&self, query: &str) -> Vec<(&Channel, String)> {
         let query = query.trim().trim_start_matches(['#', '@']).to_lowercase();
-        let dms = self.dms.iter().map(|c| (c, "Direct message".to_owned()));
+        let dms = self.dms.iter().map(|c| (c, tr("Direct message").to_owned()));
         let channels = self.guilds.iter().flat_map(|g| {
             self.channels
                 .get(&g.id)
@@ -564,7 +564,7 @@ impl State {
                 Request::post(path.clone(), json!({"content": "", "message_reference": reference})),
                 move |s, result, _| {
                     if result.is_ok() && !comment.is_empty() {
-                        s.call_or_notice("Sending the comment", Request::post(path, json!({"content": comment})));
+                        s.call_or_notice(tr("Sending the comment"), Request::post(path, json!({"content": comment})));
                     }
                     let open = s.content.forward.as_mut().filter(|f| f.message == message);
                     match result {
@@ -575,7 +575,7 @@ impl State {
                                 if f.to.is_empty() {
                                     s.content.forward = None;
                                     s.close_page();
-                                    s.toast("Forwarded");
+                                    s.toast(tr("Forwarded"));
                                 }
                             }
                         }
@@ -584,8 +584,8 @@ impl State {
                                 f.sending = f.sending.saturating_sub(1);
                             }
                             let name = channel_label(s, &channel);
-                            s.notice = Some(format!("Forwarding to {name} failed: {e}"));
-                            s.toast(format!("Forwarding to {name} failed: {e}"));
+                            s.notice = Some(tf!("Forwarding to {name} failed: {e}", name = name, e = e));
+                            s.toast(tf!("Forwarding to {name} failed: {e}", name = name, e = e));
                         }
                     }
                 },
@@ -597,14 +597,14 @@ impl State {
         // Discord refuses to forward notices, polls and calls.
         if !m.is_notice() && m.poll.is_none() {
             let id = m.id.clone();
-            items.push(MenuItem::new("Forward", move |s, _| s.open_forward(&id)));
+            items.push(MenuItem::new(tr("Forward"), move |s, _| s.open_forward(&id)));
         }
         if let Some(poll) = &m.poll {
             let (channel, id) = (m.channel_id.clone(), m.id.clone());
             if self.is_mine(m) && !poll_closed(poll) {
-                items.push(MenuItem::new("End poll now", move |s, _| {
+                items.push(MenuItem::new(tr("End poll now"), move |s, _| {
                     s.call_or_notice(
-                        "Ending the poll",
+                        tr("Ending the poll"),
                         Request::post(format!("/channels/{channel}/polls/{id}/expire"), json!({})),
                     )
                 }));
@@ -652,7 +652,7 @@ pub(super) fn notice_view(m: &Message, p: &Pal) -> El {
     if m.kind != 24 {
         line = line.child(
             el().role("button")
-                .label(format!("View {}'s profile", author.display()))
+                .label(tf!("View {display}'s profile", display = author.display()))
                 .radius(sc(3.0))
                 .hover(p.hover)
                 .child(text(name).font(style(15.0, 600.0)).color(p.text))
@@ -665,11 +665,11 @@ pub(super) fn notice_view(m: &Message, p: &Pal) -> El {
         (6, Some(r)) => r.message_id.map(|id| {
             let channel = r.channel_id.unwrap_or_else(|| m.channel_id.clone());
             let jump = move |s: &mut State, tx: &mut Tx| s.go_to_message(&channel, &id, tx);
-            ("Go to the pinned message", Box::new(jump) as Box<_>)
+            (tr("Go to the pinned message"), Box::new(jump) as Box<_>)
         }),
         (18, Some(r)) => r.channel_id.map(|id| {
             let open = move |s: &mut State, tx: &mut Tx| s.open_channel(&id, tx);
-            ("Open the thread", Box::new(open) as Box<_>)
+            (tr("Open the thread"), Box::new(open) as Box<_>)
         }),
         _ => None,
     };
@@ -695,7 +695,7 @@ fn sticker_view(s: &State, sticker: &Sticker, size: f32, p: &Pal) -> El {
         .size(sc(size), sc(size))
         .center()
         .role("img")
-        .label(format!("Sticker: {}", sticker.name));
+        .label(tf!("Sticker: {name}", name = sticker.name));
     if let Some(animation) = s.content.lotties.get(&url) {
         return frame.child(
             rune::lottie_static(animation.clone(), 0.0, rune::VectorFit::Contain).size(sc(size), sc(size)),
@@ -730,7 +730,7 @@ fn forward_view(s: &State, m: &Message, forwarded: &SnapshotMessage, p: &Pal) ->
         .grow(1.0)
         .shrink()
         .gap(sc(4.0))
-        .child(text("↪ Forwarded").font(style(12.0, 600.0)).color(p.muted))
+        .child(text(tr("↪ Forwarded")).font(style(12.0, 600.0)).color(p.muted))
         .child(message_body(s, &copy, p));
     let source = m.message_reference.as_ref().and_then(|r| Some((r.channel_id.clone()?, r.message_id.clone()?)));
     let when = [copy.date_label(), copy.clock()].join(" ");
@@ -738,7 +738,7 @@ fn forward_view(s: &State, m: &Message, forwarded: &SnapshotMessage, p: &Pal) ->
         Some((channel, id)) if s.channel(&channel).is_some() => {
             el().key(format!("forward-source-{}", m.id))
                 .role("button")
-                .label("Go to the original message")
+                .label(tr("Go to the original message"))
                 .radius(sc(3.0))
                 .hover(p.hover)
                 .child(
@@ -782,11 +782,11 @@ fn poll_view(s: &State, m: &Message, poll: &Poll, p: &Pal) -> El {
         )
         .child(
             text(if closed {
-                "This poll has closed."
+                tr("This poll has closed.")
             } else if poll.allow_multiselect {
-                "Select one or more answers"
+                tr("Select one or more answers")
             } else {
-                "Select one answer"
+                tr("Select one answer")
             })
             .font(style(12.0, 400.0))
             .color(p.muted),
@@ -840,7 +840,7 @@ fn poll_view(s: &State, m: &Message, poll: &Poll, p: &Pal) -> El {
         let mut answer = el()
             .key(format!("poll-{}-{}", m.id, a.answer_id))
             .role(if poll.allow_multiselect { "checkbox" } else { "radio" })
-            .label(if results { format!("{label}, {count} votes, {percent}%") } else { label })
+            .label(if results { tf!("{label}, {count} votes, {percent}%", label = label, count = count, percent = percent) } else { label })
             .w_full()
             .radius(sc(6.0))
             .fill(p.hover)
@@ -875,19 +875,19 @@ fn poll_view(s: &State, m: &Message, poll: &Poll, p: &Pal) -> El {
     if !closed {
         let (channel, id) = (m.channel_id.clone(), m.id.clone());
         if voted {
-            foot = foot.child(button(format!("poll-unvote-{id}"), "Remove vote", Tone::Plain, p, move |s, _| {
+            foot = foot.child(button(format!("poll-unvote-{id}"), tr("Remove vote"), Tone::Plain, p, move |s, _| {
                 s.vote(&channel, &id, Vec::new())
             }));
         } else {
             let peek = id.clone();
-            let label = if peeking { "Back to voting" } else { "Show results" };
+            let label = if peeking { tr("Back to voting") } else { tr("Show results") };
             foot = foot.child(button(format!("poll-peek-{id}"), label, Tone::Plain, p, move |s, _| {
                 if !s.content.peeking.remove(&peek) {
                     s.content.peeking.insert(peek.clone());
                 }
             }));
             if !peeking && ballot.is_some_and(|b| !b.is_empty()) {
-                foot = foot.child(button(format!("poll-vote-{id}"), "Vote", Tone::Primary, p, move |s, _| {
+                foot = foot.child(button(format!("poll-vote-{id}"), tr("Vote"), Tone::Primary, p, move |s, _| {
                     let mut answers: Vec<u32> = s.content.ballots.get(&id).into_iter().flatten().copied().collect();
                     answers.sort_unstable();
                     s.content.peeking.remove(&id);
@@ -914,8 +914,8 @@ pub(super) fn sticker_picker_view(s: &State, p: &Pal) -> Option<El> {
     let picker = s.content.picker.as_ref()?;
     let input = text_input(&picker.query, body_style())
         .key("sticker-search")
-        .label("Search stickers")
-        .placeholder("Search stickers", p.muted)
+        .label(tr("Search stickers"))
+        .placeholder(tr("Search stickers"), p.muted)
         .color(p.text)
         .w_full()
         .h(sc(34.0))
@@ -932,11 +932,11 @@ pub(super) fn sticker_picker_view(s: &State, p: &Pal) -> Option<El> {
         .scroll(ScrollSpec::default());
     let note = |t: String, color| text(t).font(style(13.0, 400.0)).color(color).w_full().wrap();
     if let Packs::Failed(e) = &s.content.packs {
-        list = list.child(note(format!("Discord's sticker packs are unavailable: {e}"), p.danger));
+        list = list.child(note(tf!("Discord's sticker packs are unavailable: {e}", e = e), p.danger));
     }
     if groups.is_empty() {
         let loading = matches!(s.content.packs, Packs::Loading);
-        list = list.child(note(if loading { "Loading stickers…" } else { "No stickers found." }.into(), p.muted));
+        list = list.child(note(if loading { tr("Loading stickers…") } else { tr("No stickers found.") }.into(), p.muted));
     }
     for (name, stickers) in groups {
         list = list.child(text(name.to_uppercase()).font(style(11.0, 700.0)).color(p.muted));
@@ -946,7 +946,7 @@ pub(super) fn sticker_picker_view(s: &State, p: &Pal) -> Option<El> {
                 let chosen = (*sticker).clone();
                 el().key(format!("sticker-{}", sticker.id))
                     .role("button")
-                    .label(format!("Send {}", sticker.name))
+                    .label(tf!("Send {name}", name = sticker.name))
                     .help(blocked.map_or_else(|| sticker.name.clone(), str::to_owned))
                     .padding(sc(4.0))
                     .radius(sc(6.0))
@@ -985,16 +985,16 @@ fn forward_page(s: &State, p: &Pal) -> El {
     };
     let search = field(text_input(&f.query, body_style()))
         .key("forward-search")
-        .label("Search channels and people")
-        .placeholder("Search channels and people", p.muted)
+        .label(tr("Search channels and people"))
+        .placeholder(tr("Search channels and people"), p.muted)
         .on_edit(|s: &mut State| match &mut s.content.forward {
             Some(f) => &mut f.query,
             None => &mut s.scratch,
         });
     let comment = field(text_input(&f.comment, body_style()))
         .key("forward-comment")
-        .label("Add a message")
-        .placeholder("Add a message (optional)", p.muted)
+        .label(tr("Add a message"))
+        .placeholder(tr("Add a message (optional)"), p.muted)
         .on_edit(|s: &mut State| match &mut s.content.forward {
             Some(f) => &mut f.comment,
             None => &mut s.scratch,
@@ -1026,16 +1026,16 @@ fn forward_page(s: &State, p: &Pal) -> El {
                             f.to.remove(i);
                         }
                         None if f.to.len() < 5 => f.to.push(id.clone()),
-                        None => s.toast("Forward to at most 5 places at once"),
+                        None => s.toast(tr("Forward to at most 5 places at once")),
                     }
                 }),
         );
     }
     let label = match (f.sending, f.to.len()) {
-        (0, 0) => "Pick where to forward".to_owned(),
-        (0, 1) => "Forward".to_owned(),
-        (0, n) => format!("Forward to {n}"),
-        _ => "Forwarding…".to_owned(),
+        (0, 0) => tr("Pick where to forward").to_owned(),
+        (0, 1) => tr("Forward").to_owned(),
+        (0, n) => tf!("Forward to {n}", n = n),
+        _ => tr("Forwarding…").to_owned(),
     };
     let ready = f.sending == 0 && !f.to.is_empty();
     col()

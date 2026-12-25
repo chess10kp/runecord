@@ -56,12 +56,12 @@ impl State {
                 s.note_me(&v);
                 s.account.data.me = v;
             }
-            Err(e) => s.notice = Some(format!("Could not load your account: {e}")),
+            Err(e) => s.notice = Some(tf!("Could not load your account: {e}", e = e)),
         });
         self.load_account("/auth/sessions", |d| &mut d.sessions);
         self.load_account("/users/@me/connections", |d| &mut d.connections);
         self.load_account("/users/@me/settings", |d| &mut d.privacy);
-        self.open_page("My account", page);
+        self.open_page(tr("My account"), page);
     }
 
     fn load_account(&mut self, path: &str, slot: Slot) {
@@ -81,8 +81,8 @@ impl State {
 
     fn ask_username(&mut self, tx: &mut Tx) {
         let now = self.me.as_ref().map(|m| m.username.clone()).unwrap_or_default();
-        let fields = vec![Field::text("name", "Username", &now), Field::secret("password", "Current password")];
-        self.open_dialog(Dialog::new("Change username", "Save", fields, |s, v, _| {
+        let fields = vec![Field::text("name", tr("Username"), &now), Field::secret("password", tr("Current password"))];
+        self.open_dialog(Dialog::new(tr("Change username"), tr("Save"), fields, |s, v, _| {
             let body = json!({"username": v.text("name").trim(), "password": v.text("password")});
             s.submit_call(Request::patch("/users/@me", body), |s, v, _| s.account_changed(&v));
         }), tx);
@@ -90,22 +90,22 @@ impl State {
 
     fn ask_password(&mut self, tx: &mut Tx) {
         let fields = vec![
-            Field::secret("old", "Current password"),
-            Field::secret("new", "New password (8 to 72 characters)"),
-            Field::secret("again", "New password again"),
+            Field::secret("old", tr("Current password")),
+            Field::secret("new", tr("New password (8 to 72 characters)")),
+            Field::secret("again", tr("New password again")),
         ];
-        self.open_dialog(Dialog::new("Change password", "Change", fields, |s, v, _| {
+        self.open_dialog(Dialog::new(tr("Change password"), tr("Change"), fields, |s, v, _| {
             let new = v.text("new");
             if new != v.text("again") {
-                return s.dialog_error("The new passwords differ.");
+                return s.dialog_error(tr("The new passwords differ."));
             }
             if !(8..=72).contains(&new.chars().count()) {
-                return s.dialog_error("A password has 8 to 72 characters.");
+                return s.dialog_error(tr("A password has 8 to 72 characters."));
             }
             let body = json!({"password": v.text("old"), "new_password": new});
             s.submit_call(Request::patch("/users/@me", body), |s, v, _| {
                 s.account_changed(&v);
-                s.toast("Password changed: other devices are logged out");
+                s.toast(tr("Password changed: other devices are logged out"));
             });
         }), tx);
     }
@@ -117,10 +117,10 @@ impl State {
         }
         self.call(Request::put("/users/@me/email", json!({})), |s, result, tx| {
             if let Err(e) = result {
-                return s.notice = Some(format!("Could not start changing the email: {e}"));
+                return s.notice = Some(tf!("Could not start changing the email: {e}", e = e));
             }
-            let fields = vec![Field::note("Discord sent a code to your current address."), Field::text("code", "Code", "")];
-            s.open_dialog(Dialog::new("Change email", "Next", fields, |s, v, _| {
+            let fields = vec![Field::note(tr("Discord sent a code to your current address.")), Field::text("code", tr("Code"), "")];
+            s.open_dialog(Dialog::new(tr("Change email"), tr("Next"), fields, |s, v, _| {
                 let body = json!({"code": v.text("code").trim()});
                 s.submit_call(Request::post("/users/@me/email/verify-code", body), |s, v, tx| {
                     s.ask_new_email(v["token"].as_str().map(str::to_owned), tx)
@@ -130,11 +130,11 @@ impl State {
     }
 
     fn ask_new_email(&mut self, proof: Option<String>, tx: &mut Tx) {
-        let fields = vec![Field::text("email", "New email", ""), Field::secret("password", "Current password")];
-        self.open_dialog(Dialog::new("Change email", "Save", fields, move |s, v, _| {
+        let fields = vec![Field::text("email", tr("New email"), ""), Field::secret("password", tr("Current password"))];
+        self.open_dialog(Dialog::new(tr("Change email"), tr("Save"), fields, move |s, v, _| {
             let email = v.text("email").trim();
             if !email.contains('@') {
-                return s.dialog_error("Enter an email address.");
+                return s.dialog_error(tr("Enter an email address."));
             }
             let mut body = json!({"email": email, "password": v.text("password")});
             if let Some(proof) = &proof {
@@ -142,25 +142,25 @@ impl State {
             }
             s.submit_call(Request::patch("/users/@me", body), |s, v, _| {
                 s.account_changed(&v);
-                s.toast("Open the link Discord sent to the new address");
+                s.toast(tr("Open the link Discord sent to the new address"));
             });
         }), tx);
     }
 
     fn show_codes(&mut self, codes: String, tx: &mut Tx) {
         let copy = codes.clone();
-        let fields = vec![Field::note("Each code logs you in once without your phone. Keep them somewhere safe."), Field::note(codes)];
-        self.open_dialog(Dialog::new("Backup codes", "Copy", fields, move |s, _, tx| {
+        let fields = vec![Field::note(tr("Each code logs you in once without your phone. Keep them somewhere safe.")), Field::note(codes)];
+        self.open_dialog(Dialog::new(tr("Backup codes"), tr("Copy"), fields, move |s, _, tx| {
             tx.copy(copy.clone());
             s.close_dialog();
-            s.toast("Backup codes copied");
+            s.toast(tr("Backup codes copied"));
         }), tx);
     }
 
     /// Checks the password before showing a secret to set up.
     fn ask_totp(&mut self, tx: &mut Tx) {
-        let fields = vec![Field::secret("password", "Password")];
-        self.open_dialog(Dialog::new("Turn on two-factor login", "Next", fields, |s, v, _| {
+        let fields = vec![Field::secret("password", tr("Password"))];
+        self.open_dialog(Dialog::new(tr("Turn on two-factor login"), tr("Next"), fields, |s, v, _| {
             let password = v.text("password").to_owned();
             s.call(Request::post("/users/@me/mfa/totp/enable", json!({"password": password})), move |s, result, tx| {
                 match result {
@@ -176,14 +176,14 @@ impl State {
     fn ask_totp_code(&mut self, password: String, secret: String, tx: &mut Tx) {
         let spaced = secret.as_bytes().chunks(4).filter_map(|c| std::str::from_utf8(c).ok()).collect::<Vec<_>>().join(" ");
         let fields = vec![
-            Field::note("Add this key to your authenticator app, then enter the code it shows."),
+            Field::note(tr("Add this key to your authenticator app, then enter the code it shows.")),
             Field::note(spaced),
-            Field::text("code", "6-digit code", ""),
+            Field::text("code", tr("6-digit code"), ""),
         ];
-        self.open_dialog(Dialog::new("Turn on two-factor login", "Turn on", fields, move |s, v, _| {
+        self.open_dialog(Dialog::new(tr("Turn on two-factor login"), tr("Turn on"), fields, move |s, v, _| {
             let code: String = v.text("code").chars().filter(char::is_ascii_digit).collect();
             if code.len() != 6 {
-                return s.dialog_error("Enter the 6 digits your app shows.");
+                return s.dialog_error(tr("Enter the 6 digits your app shows."));
             }
             let body = json!({"password": password, "secret": secret, "code": code});
             s.submit_call(Request::post("/users/@me/mfa/totp/enable", body), |s, v, tx| {
@@ -195,8 +195,8 @@ impl State {
     }
 
     fn ask_totp_off(&mut self, tx: &mut Tx) {
-        let ask = "Your account will only need its password.";
-        self.open_dialog(Dialog::confirm("Turn off two-factor login", ask, "Turn off", |s, _, _| {
+        let ask = tr("Your account will only need its password.");
+        self.open_dialog(Dialog::confirm(tr("Turn off two-factor login"), ask, tr("Turn off"), |s, _, _| {
             s.submit_call(Request::post("/users/@me/mfa/totp/disable", json!({})), |s, v, _| {
                 s.account_changed(&v);
                 s.account.data.me["mfa_enabled"] = false.into();
@@ -206,16 +206,16 @@ impl State {
 
     /// Backup codes need the password and a key sent by email.
     fn ask_codes(&mut self, tx: &mut Tx) {
-        let fields = vec![Field::secret("password", "Password")];
-        self.open_dialog(Dialog::new("Backup codes", "Next", fields, |s, v, _| {
+        let fields = vec![Field::secret("password", tr("Password"))];
+        self.open_dialog(Dialog::new(tr("Backup codes"), tr("Next"), fields, |s, v, _| {
             let body = json!({"password": v.text("password")});
             s.submit_call(Request::post("/auth/verify/view-backup-codes-challenge", body), |s, challenge, tx| {
                 let fields = vec![
-                    Field::note("Discord sent a key to your email."),
-                    Field::text("key", "Key", ""),
-                    Field::toggle("new", "Make new codes; the old ones stop working", false),
+                    Field::note(tr("Discord sent a key to your email.")),
+                    Field::text("key", tr("Key"), ""),
+                    Field::toggle("new", tr("Make new codes; the old ones stop working"), false),
                 ];
-                s.open_dialog(Dialog::new("Backup codes", "Show", fields, move |s, v, _| {
+                s.open_dialog(Dialog::new(tr("Backup codes"), tr("Show"), fields, move |s, v, _| {
                     let new = v.on("new");
                     let nonce = &challenge[if new { "regenerate_nonce" } else { "nonce" }];
                     let body = json!({"key": v.text("key").trim(), "nonce": nonce, "regenerate": new});
@@ -228,17 +228,17 @@ impl State {
     fn end_sessions(&mut self, hashes: Vec<String>) {
         self.call(Request::post("/auth/sessions/logout", json!({"session_id_hashes": hashes})), |s, result, _| match result {
             Ok(_) => {
-                s.toast("Logged out there");
+                s.toast(tr("Logged out there"));
                 s.load_account("/auth/sessions", |d| &mut d.sessions);
             }
-            Err(e) => s.notice = Some(format!("Could not log it out: {e}")),
+            Err(e) => s.notice = Some(tf!("Could not log it out: {e}", e = e)),
         });
     }
 
     fn change_connection(&mut self, request: Request) {
         self.call(request, |s, result, _| match result {
             Ok(_) => s.load_account("/users/@me/connections", |d| &mut d.connections),
-            Err(e) => s.notice = Some(format!("Could not change the connection: {e}")),
+            Err(e) => s.notice = Some(tf!("Could not change the connection: {e}", e = e)),
         });
     }
 
@@ -247,14 +247,14 @@ impl State {
             Ok(v) => match v["url"].as_str().filter(|u| u.starts_with("https://")) {
                 Some(url) => {
                     if tx.open_url(url).is_ok() {
-                        s.toast("Finish in your browser, then open this page again");
+                        s.toast(tr("Finish in your browser, then open this page again"));
                     } else {
-                        s.notice = Some("No browser could be opened.".into());
+                        s.notice = Some(tr("No browser could be opened.").into());
                     }
                 }
-                None => s.notice = Some("Discord sent no link for that service.".into()),
+                None => s.notice = Some(tr("Discord sent no link for that service.").into()),
             },
-            Err(e) => s.notice = Some(format!("Could not start connecting: {e}")),
+            Err(e) => s.notice = Some(tf!("Could not start connecting: {e}", e = e)),
         });
     }
 
@@ -274,7 +274,7 @@ impl State {
         self.call(Request::patch("/users/@me/settings", change), move |s, result, _| {
             if let Err(e) = result {
                 show(&mut s.account.data, &Value::Object(before));
-                s.notice = Some(format!("Could not save that: {e}"));
+                s.notice = Some(tf!("Could not save that: {e}", e = e));
             }
         });
     }
@@ -282,21 +282,21 @@ impl State {
     /// Direct messages from one server's members, in its menu.
     pub(super) fn privacy_items(&self, guild: &str, items: &mut Vec<MenuItem>) {
         let g = guild.to_owned();
-        items.push(MenuItem::new("Direct messages from members", move |s, _| {
+        items.push(MenuItem::new(tr("Direct messages from members"), move |s, _| {
             let g = g.clone();
             s.call(Request::get("/users/@me/settings"), move |s, result, tx| {
                 let v = match result {
                     Ok(v) => v,
-                    Err(e) => return s.notice = Some(format!("Could not load your privacy settings: {e}")),
+                    Err(e) => return s.notice = Some(tf!("Could not load your privacy settings: {e}", e = e)),
                 };
                 let blocked: Vec<String> = v["restricted_guilds"].as_array().into_iter().flatten().filter_map(|x| x.as_str().map(str::to_owned)).collect();
-                let fields = vec![Field::toggle("allow", "People in this server can message you", !blocked.contains(&g))];
-                s.open_dialog(Dialog::new("Direct messages", "Save", fields, move |s, v, _| {
+                let fields = vec![Field::toggle("allow", tr("People in this server can message you"), !blocked.contains(&g))];
+                s.open_dialog(Dialog::new(tr("Direct messages"), tr("Save"), fields, move |s, v, _| {
                     let mut list: Vec<&String> = blocked.iter().filter(|b| **b != g).collect();
                     if !v.on("allow") {
                         list.push(&g);
                     }
-                    s.submit_call(Request::patch("/users/@me/settings", json!({"restricted_guilds": list})), |s, _, _| s.toast("Saved"));
+                    s.submit_call(Request::patch("/users/@me/settings", json!({"restricted_guilds": list})), |s, _, _| s.toast(tr("Saved")));
                 }), tx);
             });
         }));
@@ -331,8 +331,8 @@ fn entry(key: &str, label: &str, value: &str, p: &Pal, actions: Vec<El>) -> El {
 fn waiting(slot: &Option<Result<Value, String>>, p: &Pal) -> Result<Value, El> {
     let note = |t: String| text(t).font(style(14.0, 400.0)).color(p.muted).w_full().wrap();
     match slot {
-        None => Err(note("Loading…".into())),
-        Some(Err(e)) => Err(note(format!("Could not load this: {e}"))),
+        None => Err(note(tr("Loading…").into())),
+        Some(Err(e)) => Err(note(tf!("Could not load this: {e}", e = e))),
         Some(Ok(v)) => Ok(v.clone()),
     }
 }
@@ -351,21 +351,21 @@ fn page(s: &State, p: &Pal) -> El {
     let act = |key: &str, label: &str, press: fn(&mut State, &mut Tx)| button(key.to_owned(), label, Tone::Plain, p, press);
     let mut out = col().w_full().max_w(sc(640.0)).gap(sc(6.0));
     let email = masked(&get("email"));
-    let checked = if d.me["verified"] == true { "" } else { " (not confirmed)" };
+    let checked = if d.me["verified"] == true { "" } else { tr(" (not confirmed)") };
     out = out
-        .child(section("Login", p))
-        .child(entry("account-username", "Username", &get("username"), p, vec![act("change-username", "Change", |s, tx| s.ask_username(tx))]))
-        .child(entry("account-email", "Email", &format!("{email}{checked}"), p, vec![act("change-email", "Change", |s, tx| s.ask_email(tx))]))
-        .child(entry("account-password", "Password", "", p, vec![act("change-password", "Change", |s, tx| s.ask_password(tx))]));
+        .child(section(tr("Login"), p))
+        .child(entry("account-username", tr("Username"), &get("username"), p, vec![act("change-username", tr("Change"), |s, tx| s.ask_username(tx))]))
+        .child(entry("account-email", tr("Email"), &format!("{email}{checked}"), p, vec![act("change-email", tr("Change"), |s, tx| s.ask_email(tx))]))
+        .child(entry("account-password", tr("Password"), "", p, vec![act("change-password", tr("Change"), |s, tx| s.ask_password(tx))]));
     let two = d.me["mfa_enabled"] == true;
     let actions = if two {
-        vec![act("mfa-codes", "Backup codes", |s, tx| s.ask_codes(tx)), act("mfa-off", "Turn off", |s, tx| s.ask_totp_off(tx))]
+        vec![act("mfa-codes", tr("Backup codes"), |s, tx| s.ask_codes(tx)), act("mfa-off", tr("Turn off"), |s, tx| s.ask_totp_off(tx))]
     } else {
-        vec![act("mfa-on", "Turn on", |s, tx| s.ask_totp(tx))]
+        vec![act("mfa-on", tr("Turn on"), |s, tx| s.ask_totp(tx))]
     };
-    out = out.child(entry("account-mfa", "Two-factor login", if two { "On" } else { "Off" }, p, actions));
+    out = out.child(entry("account-mfa", tr("Two-factor login"), if two { tr("On") } else { tr("Off") }, p, actions));
 
-    out = out.child(section("Privacy", p));
+    out = out.child(section(tr("Privacy"), p));
     out = match waiting(&d.privacy, p) {
         Err(note) => out.child(note),
         Ok(v) => {
@@ -386,14 +386,14 @@ fn page(s: &State, p: &Pal) -> El {
                 }
                 json!({"friend_source_flags": flags})
             };
-            out.child(flag("privacy-dms", "Members of servers you join can message you", open, json!({"default_guilds_restricted": open})))
-                .child(flag("privacy-all", "Everyone can send you friend requests", from("all"), friends("all")))
-                .child(flag("privacy-friends", "Friends of friends can send you friend requests", from("all") || from("mutual_friends"), friends("mutual_friends")))
-                .child(flag("privacy-guilds", "Server members can send you friend requests", from("all") || from("mutual_guilds"), friends("mutual_guilds")))
+            out.child(flag("privacy-dms", tr("Members of servers you join can message you"), open, json!({"default_guilds_restricted": open})))
+                .child(flag("privacy-all", tr("Everyone can send you friend requests"), from("all"), friends("all")))
+                .child(flag("privacy-friends", tr("Friends of friends can send you friend requests"), from("all") || from("mutual_friends"), friends("mutual_friends")))
+                .child(flag("privacy-guilds", tr("Server members can send you friend requests"), from("all") || from("mutual_guilds"), friends("mutual_guilds")))
         }
     };
 
-    out = out.child(section("Devices", p));
+    out = out.child(section(tr("Devices"), p));
     out = match waiting(&d.sessions, p) {
         Err(note) => out.child(note),
         Ok(v) => {
@@ -401,22 +401,22 @@ fn page(s: &State, p: &Pal) -> El {
             let hashes: Vec<String> = list.iter().filter_map(|x| x["id_hash"].as_str().map(str::to_owned)).collect();
             let rows = list.iter().map(|x| {
                 let info = &x["client_info"];
-                let part = |k: &str| info[k].as_str().unwrap_or("Unknown").to_owned();
+                let part = |k: &str| info[k].as_str().unwrap_or(tr("Unknown")).to_owned();
                 let used = x["approx_last_used_time"].as_str().and_then(crate::model::epoch_seconds);
                 let ago = used.map(|t| markdown::relative(t - chrono::Utc::now().timestamp())).unwrap_or_default();
                 let hash = x["id_hash"].as_str().unwrap_or_default().to_owned();
-                let end = button(format!("session-end-{hash}"), "Log out", Tone::Plain, p, {
+                let end = button(format!("session-end-{hash}"), tr("Log out"), Tone::Plain, p, {
                     let hash = hash.clone();
                     move |s, _| s.end_sessions(vec![hash.clone()])
                 });
-                entry(&format!("session-{hash}"), &format!("{} on {}", part("platform"), part("os")), &format!("{} · {ago}", part("location")), p, vec![end])
+                entry(&format!("session-{hash}"), &tf!("{part} on {part2}", part = part("platform"), part2 = part("os")), &format!("{} · {ago}", part("location")), p, vec![end])
             });
             let out = out.children(rows);
             if hashes.len() > 1 {
-                out.child(row().child(button("session-end-all", "Log out everywhere", Tone::Danger, p, move |s, tx| {
+                out.child(row().child(button("session-end-all", tr("Log out everywhere"), Tone::Danger, p, move |s, tx| {
                     let hashes = hashes.clone();
-                    let ask = "This logs out every device in the list, this one too if it's there.";
-                    s.open_dialog(Dialog::confirm("Log out everywhere", ask, "Log out", move |s, _, _| {
+                    let ask = tr("This logs out every device in the list, this one too if it's there.");
+                    s.open_dialog(Dialog::confirm(tr("Log out everywhere"), ask, tr("Log out"), move |s, _, _| {
                         s.close_dialog();
                         // Discord takes 64 at a time.
                         for some in hashes.chunks(64) {
@@ -430,7 +430,7 @@ fn page(s: &State, p: &Pal) -> El {
         }
     };
 
-    out = out.child(section("Connections", p));
+    out = out.child(section(tr("Connections"), p));
     out = match waiting(&d.connections, p) {
         Err(note) => out.child(note),
         Ok(v) => out.children(v.as_array().into_iter().flatten().map(|c| {
@@ -440,15 +440,15 @@ fn page(s: &State, p: &Pal) -> El {
             let service = SERVICES.iter().find(|s| s.0 == of("type")).map_or(of("type"), |s| s.1.to_owned());
             let flip = {
                 let path = path.clone();
-                button(format!("connection-show-{}", of("id")), if shown { "Hide from profile" } else { "Show on profile" }, Tone::Plain, p, move |s, _| {
+                button(format!("connection-show-{}", of("id")), if shown { tr("Hide from profile") } else { tr("Show on profile") }, Tone::Plain, p, move |s, _| {
                     s.change_connection(Request::patch(path.clone(), json!({"visibility": u8::from(!shown)})))
                 })
             };
-            let remove = button(format!("connection-remove-{}", of("id")), "Remove", Tone::Plain, p, move |s, _| s.change_connection(Request::delete(path.clone())));
+            let remove = button(format!("connection-remove-{}", of("id")), tr("Remove"), Tone::Plain, p, move |s, _| s.change_connection(Request::delete(path.clone())));
             entry(&format!("connection-{}", of("id")), &service, &of("name"), p, vec![flip, remove])
         })),
     };
-    out.child(row().pt(sc(6.0)).child(button("connection-add", "Connect a service", Tone::Plain, p, |s, tx| {
+    out.child(row().pt(sc(6.0)).child(button("connection-add", tr("Connect a service"), Tone::Plain, p, |s, tx| {
         let at = tx.press_point().map_or(rune::PointerPress { x: 300.0, y: 300.0 }, |p| p.window());
         s.open_menu(at, SERVICES.iter().map(|&(id, name)| MenuItem::new(name, move |s, _| s.connect_service(id))).collect())
     })))

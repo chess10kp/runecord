@@ -704,26 +704,30 @@ fn timestamp(tok: &str) -> Option<String> {
         }
         _ => return None,
     };
-    Some(time.format(format).to_string())
+    Some(crate::i18n::date(&time, format))
 }
 
 /// "in 3 hours", "2 days ago".
 pub fn relative(seconds: i64) -> String {
+    // One and many, ago and ahead.
+    const SECONDS: [&str; 4] = ["{n} second ago", "{n} seconds ago", "in {n} second", "in {n} seconds"];
+    const MINUTES: [&str; 4] = ["{n} minute ago", "{n} minutes ago", "in {n} minute", "in {n} minutes"];
+    const HOURS: [&str; 4] = ["{n} hour ago", "{n} hours ago", "in {n} hour", "in {n} hours"];
+    const DAYS: [&str; 4] = ["{n} day ago", "{n} days ago", "in {n} day", "in {n} days"];
+    const MONTHS: [&str; 4] = ["{n} month ago", "{n} months ago", "in {n} month", "in {n} months"];
+    const YEARS: [&str; 4] = ["{n} year ago", "{n} years ago", "in {n} year", "in {n} years"];
     let n = seconds.unsigned_abs();
     let (count, unit) = match n {
-        0..45 => (n, "second"),
-        45..2_700 => (n.div_ceil(60).max(1), "minute"),
-        2_700..79_200 => ((n + 1_800) / 3_600, "hour"),
-        79_200..2_246_400 => ((n + 43_200) / 86_400, "day"),
-        2_246_400..27_648_000 => ((n + 1_296_000) / 2_592_000, "month"),
-        _ => ((n + 15_768_000) / 31_536_000, "year"),
+        0 => return crate::i18n::tr("now").into(),
+        1..45 => (n, SECONDS),
+        45..2_700 => (n.div_ceil(60).max(1), MINUTES),
+        2_700..79_200 => ((n + 1_800) / 3_600, HOURS),
+        79_200..2_246_400 => ((n + 43_200) / 86_400, DAYS),
+        2_246_400..27_648_000 => ((n + 1_296_000) / 2_592_000, MONTHS),
+        _ => ((n + 15_768_000) / 31_536_000, YEARS),
     };
-    let plural = if count == 1 { "" } else { "s" };
-    match (seconds, count) {
-        (_, 0) => "now".into(),
-        (1.., _) => format!("in {count} {unit}{plural}"),
-        _ => format!("{count} {unit}{plural} ago"),
-    }
+    let form = unit[usize::from(count != 1) + if seconds > 0 { 2 } else { 0 }];
+    crate::i18n::fill(form, &[("n", &count)])
 }
 
 fn custom_emoji(tok: &str) -> Option<Emoji> {

@@ -91,7 +91,7 @@ impl State {
     pub fn call_or_notice(&mut self, what: &'static str, request: Request) {
         self.call(request, move |s, result, _| {
             if let Err(e) = result {
-                s.notice = Some(format!("{what} failed: {e}"));
+                s.notice = Some(tf!("{what} failed: {e}", what = what, e = e));
             }
         });
     }

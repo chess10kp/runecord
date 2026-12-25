@@ -42,7 +42,7 @@ impl State {
             query: TextEdit::default(),
             picked: defaults,
         });
-        let title = component["placeholder"].as_str().filter(|p| !p.is_empty()).unwrap_or("Make a choice");
+        let title = component["placeholder"].as_str().filter(|p| !p.is_empty()).unwrap_or(tr("Make a choice"));
         self.open_page(title.to_owned(), picker_page);
     }
 
@@ -62,7 +62,7 @@ impl State {
         let Some(k) = &self.components.picker else { return };
         let min = k.component["min_values"].as_u64().unwrap_or(1) as usize;
         if k.picked.len() < min {
-            return self.toast(if min == 1 { "Choose something first".into() } else { format!("Choose at least {min}") });
+            return self.toast(if min == 1 { tr("Choose something first").into() } else { tf!("Choose at least {min}", min = min) });
         }
         let Some(k) = self.components.picker.take() else { return };
         self.close_page();
@@ -79,8 +79,8 @@ fn picker_page(s: &State, p: &Pal) -> El {
         list = list.child(
             text_input(&k.query, body_style())
                 .key("component-search")
-                .label("Search")
-                .placeholder("Search", p.muted)
+                .label(tr("Search"))
+                .placeholder(tr("Search"), p.muted)
                 .color(p.text)
                 .w_full()
                 .padding(sc(10.0))
@@ -108,7 +108,7 @@ fn picker_page(s: &State, p: &Pal) -> El {
                 .on_press(move |s: &mut State| s.toggle_pick(&value)),
         );
     }
-    list.child(row().w_full().justify_end().pt(sc(8.0)).child(button("component-submit", "Done", Tone::Primary, p, |s, tx| s.submit_picker(tx))))
+    list.child(row().w_full().justify_end().pt(sc(8.0)).child(button("component-submit", tr("Done"), Tone::Primary, p, |s, tx| s.submit_picker(tx))))
 }
 
 /// The components of a message, below its text.
@@ -156,8 +156,8 @@ fn component(s: &State, m: &Message, c: &Value, at: &str, p: &Pal) -> Option<El>
                 return Some(reading::cover(key, p));
             }
             let url = c["file"]["url"].as_str().filter(|u| u.starts_with("https://"))?.to_owned();
-            let name = c["name"].as_str().unwrap_or("File").to_owned();
-            row().child(button(format!("file-{at}"), &format!("Open {name}"), Tone::Plain, p, move |s, tx| s.follow_link(&url, tx)))
+            let name = c["name"].as_str().unwrap_or(tr("File")).to_owned();
+            row().child(button(format!("file-{at}"), &tf!("Open {name}", name = name), Tone::Plain, p, move |s, tx| s.follow_link(&url, tx)))
         }
         kind::SEPARATOR => {
             let gap = if c["spacing"] == 2 { 12.0 } else { 4.0 };
@@ -174,7 +174,7 @@ fn component(s: &State, m: &Message, c: &Value, at: &str, p: &Pal) -> Option<El>
             row().w_full().max_w(sc(520.0)).radius(sc(8.0)).fill(p.side).border(1.0, p.edge).children(bar).child(inside)
         }
         // Newer kinds are named, so a message is never blank.
-        _ => text("This part of the message can't be shown here.").font(style(13.0, 400.0)).color(p.muted),
+        _ => text(tr("This part of the message can't be shown here.")).font(style(13.0, 400.0)).color(p.muted),
     })
 }
 
@@ -192,7 +192,7 @@ fn button_view(s: &State, m: &Message, c: &Value, at: &str, p: &Pal) -> El {
         words.push("↗".into());
     }
     if style_id == 6 && words.is_empty() {
-        words.push("Open in store".into());
+        words.push(tr("Open in store").into());
     }
     let label = words.join(" ");
     let fill = match style_id {
@@ -244,11 +244,11 @@ fn select_view(s: &State, m: &Message, c: &Value, at: &str, p: &Pal) -> El {
         .filter_map(|o| o["label"].as_str())
         .collect();
     let label = if waiting {
-        "Waiting for the app…".to_owned()
+        tr("Waiting for the app…").to_owned()
     } else if !chosen.is_empty() {
         chosen.join(", ")
     } else {
-        c["placeholder"].as_str().filter(|t| !t.is_empty()).unwrap_or("Make a selection").to_owned()
+        c["placeholder"].as_str().filter(|t| !t.is_empty()).unwrap_or(tr("Make a selection")).to_owned()
     };
     let single = c["type"] == kind::STRING_SELECT && c["max_values"].as_u64().unwrap_or(1) == 1 && c["min_values"].as_u64() != Some(0);
     let (id, component) = (m.id.clone(), c.clone());
@@ -300,7 +300,7 @@ fn picture(s: &State, media: &Value, about: Option<&str>, width: f32, height: f3
     let frame = el()
         .key(format!("component-{at}"))
         .role("button")
-        .label(about.filter(|a| !a.is_empty()).unwrap_or("Picture").to_owned())
+        .label(about.filter(|a| !a.is_empty()).unwrap_or(tr("Picture")).to_owned())
         .size(sc(w), sc(h))
         .radius(sc(6.0))
         .fill(p.panel)

@@ -34,7 +34,7 @@ impl State {
 
     /// Has the security key answer Discord's request, for a login or a held change.
     pub(in crate::app) fn use_security_key(&mut self, challenge: &str, ticket: &str, pin: &str) {
-        self.toast("Touch your security key");
+        self.toast(tr("Touch your security key"));
         self.cmd(Cmd::SecurityKey { challenge: challenge.to_owned(), ticket: ticket.to_owned(), pin: pin.to_owned() });
     }
 
@@ -60,17 +60,17 @@ pub(in crate::app) fn qr_view(qr: &Qr, p: &Pal) -> El {
     let words = |t: String| text(t).font(style(14.0, 400.0)).color(p.muted).w_full().wrap();
     let mut out = col().w_full().gap(sc(14.0)).items_center();
     if let Some(e) = &qr.error {
-        return out.child(words(e.clone())).child(button("qr-again", "Get a new code", Tone::Primary, p, |s, _| s.start_qr()));
+        return out.child(words(e.clone())).child(button("qr-again", tr("Get a new code"), Tone::Primary, p, |s, _| s.start_qr()));
     }
     match &qr.step {
-        None => out = out.child(words("Getting a code…".into())),
+        None => out = out.child(words(tr("Getting a code…").into())),
         Some(Step::Code(link)) => {
             out = out
                 .child(code_view(link))
-                .child(words("On your phone, open Discord, go to your profile, then Settings and Scan QR code.".into()));
+                .child(words(tr("On your phone, open Discord, go to your profile, then Settings and Scan QR code.").into()));
         }
-        Some(Step::Scanned(name)) => out = out.child(words(format!("Hi {name}! Confirm the login on your phone."))),
-        Some(Step::Ticket(_)) => out = out.child(words("Logging in…".into())),
+        Some(Step::Scanned(name)) => out = out.child(words(tf!("Hi {name}! Confirm the login on your phone.", name = name))),
+        Some(Step::Ticket(_)) => out = out.child(words(tr("Logging in…").into())),
     }
     out
 }
@@ -90,7 +90,7 @@ fn code_view(link: &str) -> El {
         }
         out
     });
-    col().key("qr-code").role("img").label("Login code to scan").padding(sc(DOT * 4.0)).radius(sc(8.0)).fill(Color::WHITE).children(rows)
+    col().key("qr-code").role("img").label(tr("Login code to scan")).padding(sc(DOT * 4.0)).radius(sc(8.0)).fill(Color::WHITE).children(rows)
 }
 
 pub(in crate::app) fn scene_qr(s: &mut State) {

@@ -124,39 +124,39 @@ impl State {
         let u = user.clone();
         if friend {
             let v = user.clone();
-            items.push(MenuItem::new("Set a friend nickname", move |s, tx| s.edit_friend_nickname(&v, tx)));
-            items.push(MenuItem::danger("Remove friend", move |s, tx| {
+            items.push(MenuItem::new(tr("Set a friend nickname"), move |s, tx| s.edit_friend_nickname(&v, tx)));
+            items.push(MenuItem::danger(tr("Remove friend"), move |s, tx| {
                 let v = u.clone();
-                let ask = format!("Remove {} from your friends?", u.display());
-                s.open_dialog(Dialog::confirm("Remove friend", ask, "Remove", move |s, _, _| {
+                let ask = tf!("Remove {display} from your friends?", display = u.display());
+                s.open_dialog(Dialog::confirm(tr("Remove friend"), ask, tr("Remove"), move |s, _, _| {
                     s.close_dialog();
-                    s.relation_call("DELETE", &v, None, "Friend removed")
+                    s.relation_call("DELETE", &v, None, tr("Friend removed"))
                 }), tx);
             }));
         } else if asked {
             let v = user.id.clone();
-            items.push(MenuItem::new("Accept friend request", move |s, _| s.respond_friend_request(&v, true)));
+            items.push(MenuItem::new(tr("Accept friend request"), move |s, _| s.respond_friend_request(&v, true)));
         } else if sent {
-            items.push(MenuItem::new("Cancel friend request", move |s, _| s.relation_call("DELETE", &u, None, "Request cancelled")));
+            items.push(MenuItem::new(tr("Cancel friend request"), move |s, _| s.relation_call("DELETE", &u, None, tr("Request cancelled"))));
         } else if !user.bot && !blocked {
-            items.push(MenuItem::new("Add friend", move |s, _| s.relation_call("PUT", &u, Some(json!({"type": FRIEND})), "Friend request sent")));
+            items.push(MenuItem::new(tr("Add friend"), move |s, _| s.relation_call("PUT", &u, Some(json!({"type": FRIEND})), tr("Friend request sent"))));
         }
         let u = user.clone();
         if self.people.ignored.contains(&user.id) {
-            items.push(MenuItem::new("Stop ignoring", move |s, _| s.set_ignored(&u.id, false)));
+            items.push(MenuItem::new(tr("Stop ignoring"), move |s, _| s.set_ignored(&u.id, false)));
         } else if !blocked {
-            items.push(MenuItem::new("Ignore", move |s, _| s.set_ignored(&u.id, true)));
+            items.push(MenuItem::new(tr("Ignore"), move |s, _| s.set_ignored(&u.id, true)));
         }
         let u = user.clone();
         if blocked {
-            items.push(MenuItem::new("Unblock", move |s, _| s.relation_call("DELETE", &u, None, "Unblocked")));
+            items.push(MenuItem::new(tr("Unblock"), move |s, _| s.relation_call("DELETE", &u, None, tr("Unblocked"))));
         } else {
-            items.push(MenuItem::danger("Block", move |s, tx| {
+            items.push(MenuItem::danger(tr("Block"), move |s, tx| {
                 let v = u.clone();
-                let ask = format!("Block {}? They can't message you, and their messages in servers are hidden.", u.display());
-                s.open_dialog(Dialog::confirm("Block", ask, "Block", move |s, _, _| {
+                let ask = tf!("Block {display}? They can't message you, and their messages in servers are hidden.", display = u.display());
+                s.open_dialog(Dialog::confirm(tr("Block"), ask, tr("Block"), move |s, _, _| {
                     s.close_dialog();
-                    s.relation_call("PUT", &v, Some(json!({"type": BLOCKED})), "Blocked")
+                    s.relation_call("PUT", &v, Some(json!({"type": BLOCKED})), tr("Blocked"))
                 }), tx);
             }));
         }
@@ -169,7 +169,7 @@ impl State {
         self.call(request, move |s, result, _| match result {
             Ok(_) if on => {
                 s.people.ignored.insert(id);
-                s.toast("Ignored: their messages are hidden and silent");
+                s.toast(tr("Ignored: their messages are hidden and silent"));
             }
             Ok(_) => _ = s.people.ignored.remove(&id),
             Err(e) => s.notice = Some(e),
@@ -179,8 +179,8 @@ impl State {
     fn edit_friend_nickname(&mut self, user: &User, tx: &mut Tx) {
         let id = user.id.clone();
         let now = self.friends.iter().find(|r| r.friend_id() == id).and_then(|r| r.nickname.clone());
-        let fields = vec![Field::text("nick", "Only you see it", &now.unwrap_or_default())];
-        self.open_dialog(Dialog::new(format!("Nickname for {}", user.display()), "Save", fields, move |s, v, _| {
+        let fields = vec![Field::text("nick", tr("Only you see it"), &now.unwrap_or_default())];
+        self.open_dialog(Dialog::new(tf!("Nickname for {display}", display = user.display()), tr("Save"), fields, move |s, v, _| {
             let nick = Some(v.text("nick").trim().to_owned()).filter(|n| !n.is_empty());
             let id = id.clone();
             s.submit_call(Request::patch(format!("/users/@me/relationships/{id}"), json!({"nickname": nick})), move |s, _, _| {
@@ -192,11 +192,11 @@ impl State {
     }
 
     pub(in crate::app) fn ask_add_friend(&mut self, tx: &mut Tx) {
-        let fields = vec![Field::text("name", "Username", "")];
-        self.open_dialog(Dialog::new("Add a friend", "Send request", fields, |s, v, _| {
+        let fields = vec![Field::text("name", tr("Username"), "")];
+        self.open_dialog(Dialog::new(tr("Add a friend"), tr("Send request"), fields, |s, v, _| {
             let typed = v.text("name").trim().trim_start_matches('@').to_owned();
             if typed.is_empty() {
-                return s.dialog_error("Enter a username.");
+                return s.dialog_error(tr("Enter a username."));
             }
             // Bots and old accounts still have a four-digit tag.
             let (name, tag) = match typed.rsplit_once('#') {
@@ -204,7 +204,7 @@ impl State {
                 _ => (typed, None),
             };
             let body = json!({"username": name, "discriminator": tag});
-            s.submit_call(Request::post("/users/@me/relationships", body), |s, _, _| s.toast("Friend request sent"));
+            s.submit_call(Request::post("/users/@me/relationships", body), |s, _, _| s.toast(tr("Friend request sent")));
         }), tx);
     }
 }
@@ -231,15 +231,15 @@ pub(in crate::app) fn tabs_view(s: &State, p: &Pal) -> El {
     col()
         .w_full()
         .gap(sc(6.0))
-        .child(button("add-friend", "Add friend", Tone::Primary, p, |s, tx| s.ask_add_friend(tx)))
+        .child(button("add-friend", tr("Add friend"), Tone::Primary, p, |s, tx| s.ask_add_friend(tx)))
         .child(
             row()
                 .w_full()
                 .gap(sc(2.0))
-                .child(tab(Tab::Online, "Online", 0))
-                .child(tab(Tab::All, "All", 0))
-                .child(tab(Tab::Pending, "Pending", s.friend_requests.len()))
-                .child(tab(Tab::Blocked, "Blocked", 0)),
+                .child(tab(Tab::Online, tr("Online"), 0))
+                .child(tab(Tab::All, tr("All"), 0))
+                .child(tab(Tab::Pending, tr("Pending"), s.friend_requests.len()))
+                .child(tab(Tab::Blocked, tr("Blocked"), 0)),
         )
 }
 
@@ -268,19 +268,19 @@ pub(in crate::app) fn others_view(s: &State, p: &Pal) -> Vec<El> {
         Tab::Pending => SENT,
         Tab::Blocked => BLOCKED,
         Tab::Online if !s.friends.iter().any(|r| s.friend_listed(r.friend_id())) => {
-            return vec![text("No friends are online.").font(style(14.0, 400.0)).color(p.muted).padding(sc(8.0))];
+            return vec![text(tr("No friends are online.")).font(style(14.0, 400.0)).color(p.muted).padding(sc(8.0))];
         }
         _ => return Vec::new(),
     };
     let mut list: Vec<&User> = s.people.others.values().filter(|r| r.kind == kind).filter_map(|r| r.user.as_ref()).collect();
     list.sort_by_key(|u| u.display().to_lowercase());
     if list.is_empty() && (kind == BLOCKED || s.friend_requests.is_empty()) {
-        let words = if kind == BLOCKED { "You haven't blocked anyone." } else { "No pending requests." };
+        let words = if kind == BLOCKED { tr("You haven't blocked anyone.") } else { tr("No pending requests.") };
         return vec![text(words).font(style(14.0, 400.0)).color(p.muted).padding(sc(8.0))];
     }
     list.into_iter()
         .map(|u| {
-            let (label, done) = if kind == SENT { ("Cancel", "Request cancelled") } else { ("Unblock", "Unblocked") };
+            let (label, done) = if kind == SENT { (tr("Cancel"), tr("Request cancelled")) } else { (tr("Unblock"), tr("Unblocked")) };
             let target = u.clone();
             row()
                 .w_full()
@@ -297,18 +297,18 @@ pub(in crate::app) fn others_view(s: &State, p: &Pal) -> Vec<El> {
 /// Stands for a run of messages from blocked or ignored people.
 pub(in crate::app) fn hidden_run(first: &str, count: usize, p: &Pal) -> El {
     let open = first.to_owned();
-    let label = if count == 1 { "1 hidden message".to_owned() } else { format!("{count} hidden messages") };
+    let label = if count == 1 { tr("1 hidden message").to_owned() } else { tf!("{count} hidden messages", count = count) };
     row().w_full().px(sc(16.0)).py(sc(4.0)).child(
         el().key(format!("hidden-{first}"))
             .role("button")
-            .label(format!("Show {label}"))
+            .label(tf!("Show {label}", label = label))
             .focusable(true)
             .px(sc(8.0))
             .h(sc(26.0))
             .center()
             .radius(sc(4.0))
             .hover(p.hover)
-            .child(text(format!("{label} · Show")).font(style(13.0, 500.0)).color(p.muted))
+            .child(text(tf!("{label} · Show", label = label)).font(style(13.0, 500.0)).color(p.muted))
             .on_press(move |s: &mut State| _ = s.people.shown_blocked.insert(open.clone())),
     )
 }

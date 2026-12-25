@@ -9,6 +9,7 @@ mod gateway;
 mod gif;
 mod guild;
 mod history;
+mod i18n;
 mod markdown;
 mod model;
 mod passkey;

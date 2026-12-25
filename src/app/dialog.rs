@@ -439,7 +439,7 @@ pub(super) fn dialog_view(d: &Dialog, p: &Pal, viewport_height: f32) -> El {
                 .wrap(),
         );
     }
-    let action = if d.busy { "Working…" } else { &d.action };
+    let action = if d.busy { tr("Working…") } else { &d.action };
     let card = col()
         .role("dialog")
         .label(d.title.clone())
@@ -464,7 +464,7 @@ pub(super) fn dialog_view(d: &Dialog, p: &Pal, viewport_height: f32) -> El {
                 .justify_end()
                 .gap(sc(8.0))
                 .padding(sc(16.0))
-                .child(button("dialog-cancel", "Cancel", Tone::Plain, p, |s, tx| {
+                .child(button("dialog-cancel", tr("Cancel"), Tone::Plain, p, |s, tx| {
                     s.dismiss_dialog(tx)
                 }))
                 .child(
@@ -503,7 +503,7 @@ pub(super) fn page_view(s: &State, page: &Page, p: &Pal) -> El {
                         .color(p.text)
                         .grow(1.0),
                 )
-                .child(button("page-close", "Close", Tone::Plain, p, |s, _| s.close_page())),
+                .child(button("page-close", tr("Close"), Tone::Plain, p, |s, _| s.close_page())),
         )
         .child(divider(p.edge))
         .child(

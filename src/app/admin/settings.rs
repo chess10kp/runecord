@@ -54,13 +54,13 @@ impl State {
             c.is_textual() && powers != 0 && self.can(&c.id, perm::CREATE_INSTANT_INVITE)
         });
         if let Some(id) = first.map(|c| c.id.clone()) {
-            items.push(MenuItem::new("Invite people", move |s, tx| s.ask_invite(&id, tx)));
+            items.push(MenuItem::new(tr("Invite people"), move |s, tx| s.ask_invite(&id, tx)));
         }
         if let Some(tab) = TABS.iter().find(|t| powers & t.2 != 0).map(|t| t.0) {
-            items.push(MenuItem::new("Server settings", move |s, _| {
+            items.push(MenuItem::new(tr("Server settings"), move |s, _| {
                 s.open_tab(&g, tab);
                 let g = g.clone();
-                s.open_page("Server settings", move |s, p| page(s, &g, p));
+                s.open_page(tr("Server settings"), move |s, p| page(s, &g, p));
             }));
         }
     }
@@ -79,28 +79,28 @@ impl State {
         let channels = |voice: bool| {
             let list = self.channels.get(guild).into_iter().flatten();
             let named = list.filter(move |c| if voice { c.is_voice() } else { c.kind == 0 }).map(|c| (c.id.clone(), c.title()));
-            std::iter::once((String::new(), "None".to_owned())).chain(named).collect::<Vec<_>>()
+            std::iter::once((String::new(), tr("None").to_owned())).chain(named).collect::<Vec<_>>()
         };
         let fields = vec![
-            Field::text("name", "Server name", str_of(g, "name")),
-            Field::area("description", "Description", str_of(g, "description")),
-            Field::choice("verification", "Before talking, new members need", [
-                ("0", "Nothing"),
-                ("1", "A verified email"),
-                ("2", "An account over 5 minutes old"),
-                ("3", "10 minutes in the server"),
-                ("4", "A verified phone"),
+            Field::text("name", tr("Server name"), str_of(g, "name")),
+            Field::area("description", tr("Description"), str_of(g, "description")),
+            Field::choice("verification", tr("Before talking, new members need"), [
+                ("0", tr("Nothing")),
+                ("1", tr("A verified email")),
+                ("2", tr("An account over 5 minutes old")),
+                ("3", tr("10 minutes in the server")),
+                ("4", tr("A verified phone")),
             ], &n("verification_level")),
-            Field::choice("notify", "Notify members about", [("0", "All messages"), ("1", "Only mentions")], &n("default_message_notifications")),
-            Field::choice("filter", "Scan pictures from", [("0", "Nobody"), ("1", "Members without a role"), ("2", "Everyone")], &n("explicit_content_filter")),
-            Field::choice("system", "Announce joins and boosts in", channels(false), str_of(g, "system_channel_id")),
-            Field::choice("afk", "Move idle people in voice to", channels(true), str_of(g, "afk_channel_id")),
-            Field::choice("afk_after", "After", [("60", "1 minute"), ("300", "5 minutes"), ("900", "15 minutes"), ("1800", "30 minutes"), ("3600", "1 hour")], &n("afk_timeout")),
+            Field::choice("notify", tr("Notify members about"), [("0", tr("All messages")), ("1", tr("Only mentions"))], &n("default_message_notifications")),
+            Field::choice("filter", tr("Scan pictures from"), [("0", tr("Nobody")), ("1", tr("Members without a role")), ("2", tr("Everyone"))], &n("explicit_content_filter")),
+            Field::choice("system", tr("Announce joins and boosts in"), channels(false), str_of(g, "system_channel_id")),
+            Field::choice("afk", tr("Move idle people in voice to"), channels(true), str_of(g, "afk_channel_id")),
+            Field::choice("afk_after", tr("After"), [("60", tr("1 minute")), ("300", tr("5 minutes")), ("900", tr("15 minutes")), ("1800", tr("30 minutes")), ("3600", tr("1 hour"))], &n("afk_timeout")),
         ];
-        self.open_dialog(Dialog::new("Edit server", "Save", fields, move |s, v, _| {
+        self.open_dialog(Dialog::new(tr("Edit server"), tr("Save"), fields, move |s, v, _| {
             let name = v.text("name").trim();
             if !(2..=100).contains(&name.chars().count()) {
-                return s.dialog_error("A server name has 2 to 100 characters.");
+                return s.dialog_error(tr("A server name has 2 to 100 characters."));
             }
             let number = |k: &str| v.text(k).parse::<u64>().unwrap_or(0);
             let id = |k: &str| Some(v.text(k).to_owned()).filter(|c| !c.is_empty());
@@ -120,11 +120,11 @@ impl State {
 
     fn ask_transfer(&mut self, guild: &str, tx: &mut Tx) {
         let fields = vec![
-            Field::note("The new owner can do anything, including removing you. Only they can give it back."),
-            Field::text("user", "New owner's username", ""),
+            Field::note(tr("The new owner can do anything, including removing you. Only they can give it back.")),
+            Field::text("user", tr("New owner's username"), ""),
         ];
         let g = guild.to_owned();
-        self.open_dialog(Dialog::new("Transfer the server", "Transfer", fields, move |s, v, _| {
+        self.open_dialog(Dialog::new(tr("Transfer the server"), tr("Transfer"), fields, move |s, v, _| {
             let typed = v.text("user").trim().trim_start_matches('@').to_lowercase();
             let listed = s.members.get(&g).into_iter().flatten().filter_map(|i| match i {
                 MemberItem::Member { user, .. } => Some(user),
@@ -134,19 +134,19 @@ impl State {
             let user = listed.chain(found).find(|u| u.username.to_lowercase() == typed && !u.bot).map(|u| u.id.clone());
             let Some(user) = user.filter(|u| !s.is_me(u)) else {
                 s.look_up_members(&typed);
-                return s.dialog_error("No such member yet: check the username and try again in a moment.");
+                return s.dialog_error(tr("No such member yet: check the username and try again in a moment."));
             };
-            s.submit_call(Request::patch(format!("/guilds/{g}"), json!({"owner_id": user})), |s, _, _| s.toast("Server transferred"));
+            s.submit_call(Request::patch(format!("/guilds/{g}"), json!({"owner_id": user})), |s, _, _| s.toast(tr("Server transferred")));
         }).danger(), tx);
     }
 
     fn ask_delete_server(&mut self, guild: &str, tx: &mut Tx) {
         let name = self.guilds.iter().find(|x| x.id == guild).map_or(String::new(), |x| x.name.clone());
         let g = guild.to_owned();
-        let fields = vec![Field::note(format!("This deletes {name} and everything in it, for everyone.")), Field::text("name", "Type its name to confirm", "")];
-        self.open_dialog(Dialog::new("Delete the server", "Delete", fields, move |s, v, _| {
+        let fields = vec![Field::note(tf!("This deletes {name} and everything in it, for everyone.", name = name)), Field::text("name", tr("Type its name to confirm"), "")];
+        self.open_dialog(Dialog::new(tr("Delete the server"), tr("Delete"), fields, move |s, v, _| {
             if v.text("name").trim() != name {
-                return s.dialog_error("That isn't the server's name.");
+                return s.dialog_error(tr("That isn't the server's name."));
             }
             s.submit_call(Request::delete(format!("/guilds/{g}")), |s, _, _| s.close_page());
         }).danger(), tx);
@@ -154,12 +154,12 @@ impl State {
 
     fn add_emoji(&mut self, guild: &str, tx: &mut Tx) {
         let path = format!("/guilds/{guild}/emojis");
-        self.pick_image("Choose an emoji picture (up to 256 KB)", tx, move |s, image, tx| {
-            let fields = vec![Field::text("name", "Name, used as :name:", "")];
-            s.open_dialog(Dialog::new("Add emoji", "Add", fields, move |s, v, _| {
+        self.pick_image(tr("Choose an emoji picture (up to 256 KB)"), tx, move |s, image, tx| {
+            let fields = vec![Field::text("name", tr("Name, used as :name:"), "")];
+            s.open_dialog(Dialog::new(tr("Add emoji"), tr("Add"), fields, move |s, v, _| {
                 let name = v.text("name").trim().trim_matches(':').to_owned();
                 if !valid_emoji_name(&name) {
-                    return s.dialog_error("Use 2 to 32 letters, digits or underscores.");
+                    return s.dialog_error(tr("Use 2 to 32 letters, digits or underscores."));
                 }
                 s.submit_to_list(Request::post(path.clone(), json!({"name": name, "image": image})), &path);
             }), tx);
@@ -169,25 +169,25 @@ impl State {
     fn add_sticker(&mut self, guild: &str, tx: &mut Tx) {
         let path = format!("/guilds/{guild}/stickers");
         let options = FileDialogOptions {
-            title: "Choose a sticker (320 × 320, up to 512 KB)".into(),
-            filters: vec![("Stickers".into(), ["png", "gif", "json"].map(String::from).to_vec())],
+            title: tr("Choose a sticker (320 × 320, up to 512 KB)").into(),
+            filters: vec![(tr("Stickers").into(), ["png", "gif", "json"].map(String::from).to_vec())],
             ..Default::default()
         };
         tx.open_files(options, move |s: &mut State, result, tx| {
             let file = match result {
                 Ok(paths) => paths.and_then(|p| p.into_iter().next()),
-                Err(e) => return s.notice = Some(format!("File picker failed: {e}")),
+                Err(e) => return s.notice = Some(tf!("File picker failed: {e}", e = e)),
             };
             let Some(file) = file else { return };
             let fields = vec![
-                Field::text("name", "Name", ""),
-                Field::text("description", "Description", ""),
-                Field::text("tags", "Matching emoji, like 😀", ""),
+                Field::text("name", tr("Name"), ""),
+                Field::text("description", tr("Description"), ""),
+                Field::text("tags", tr("Matching emoji, like 😀"), ""),
             ];
-            s.open_dialog(Dialog::new("Add sticker", "Add", fields, move |s, v, _| {
+            s.open_dialog(Dialog::new(tr("Add sticker"), tr("Add"), fields, move |s, v, _| {
                 let (name, tags) = (v.text("name").trim(), v.text("tags").trim());
                 if !(2..=30).contains(&name.chars().count()) || tags.is_empty() {
-                    return s.dialog_error("Give it a name of 2 to 30 characters and a matching emoji.");
+                    return s.dialog_error(tr("Give it a name of 2 to 30 characters and a matching emoji."));
                 }
                 let mut request = Request::post(path.clone(), json!({"name": name, "description": v.text("description").trim(), "tags": tags}));
                 let kind = match file.extension().and_then(|e| e.to_str()) {
@@ -208,11 +208,11 @@ impl State {
 
     /// Renames something with one text field.
     fn rename_in_list(&mut self, title: &str, now: &str, path: String, list: String, check: fn(&str) -> bool, tx: &mut Tx) {
-        let fields = vec![Field::text("name", "Name", now)];
-        self.open_dialog(Dialog::new(title, "Save", fields, move |s, v, _| {
+        let fields = vec![Field::text("name", tr("Name"), now)];
+        self.open_dialog(Dialog::new(title, tr("Save"), fields, move |s, v, _| {
             let name = v.text("name").trim();
             if !check(name) {
-                return s.dialog_error("That name can't be used.");
+                return s.dialog_error(tr("That name can't be used."));
             }
             s.submit_to_list(Request::patch(path.clone(), json!({"name": name})), &list);
         }), tx);
@@ -222,12 +222,12 @@ impl State {
         let list = self.channels.get(guild).into_iter().flatten().filter(|c| matches!(c.kind, 0 | 5 | 15));
         let channels: Vec<(String, String)> = list.map(|c| (c.id.clone(), format!("#{}", c.title()))).collect();
         let at = old.map_or("", |o| str_of(o, "channel_id"));
-        let fields = vec![Field::text("name", "Name", old.map_or("runecord", |o| str_of(o, "name"))), Field::choice("channel", "Posts in", channels, at)];
+        let fields = vec![Field::text("name", tr("Name"), old.map_or("runecord", |o| str_of(o, "name"))), Field::choice("channel", tr("Posts in"), channels, at)];
         let (id, reload) = (old.map(|o| str_of(o, "id").to_owned()), format!("/guilds/{guild}/webhooks"));
-        self.open_dialog(Dialog::new(if id.is_some() { "Edit webhook" } else { "New webhook" }, "Save", fields, move |s, v, _| {
+        self.open_dialog(Dialog::new(if id.is_some() { tr("Edit webhook") } else { tr("New webhook") }, tr("Save"), fields, move |s, v, _| {
             let (name, channel) = (v.text("name").trim(), v.text("channel"));
             if name.is_empty() {
-                return s.dialog_error("Name the webhook.");
+                return s.dialog_error(tr("Name the webhook."));
             }
             let request = match &id {
                 Some(id) => Request::patch(format!("/webhooks/{id}"), json!({"name": name, "channel_id": channel})),
@@ -246,35 +246,35 @@ impl State {
             let list = meta[k].as_array().into_iter().flatten();
             list.filter_map(Value::as_str).collect::<Vec<_>>().join(", ")
         };
-        let mut fields = vec![Field::text("name", "Name", str_of(&o, "name")), Field::toggle("on", "On", o["enabled"] != false)];
+        let mut fields = vec![Field::text("name", tr("Name"), str_of(&o, "name")), Field::toggle("on", tr("On"), o["enabled"] != false)];
         if old.is_none() {
-            fields.push(Field::choice("kind", "Watch for", KINDS.map(|k| (k.0.to_string(), k.1)), "1"));
+            fields.push(Field::choice("kind", tr("Watch for"), KINDS.map(|k| (k.0.to_string(), tr(k.1))), "1"));
         }
         let new = old.is_none();
         if new || kind == 1 || kind == 6 {
-            fields.push(Field::area("words", "Words, separated by commas (* matches anything)", &words("keyword_filter")));
+            fields.push(Field::area("words", tr("Words, separated by commas (* matches anything)"), &words("keyword_filter")));
         }
         if new || kind == 4 {
             let on = |n: u64| meta["presets"].as_array().is_some_and(|p| p.contains(&json!(n)));
-            let presets = [(1, "Swearing"), (2, "Sexual content"), (3, "Slurs")];
-            fields.push(Field::checks("presets", "Ready-made word lists", presets.iter().map(|p| (p.0.to_string(), p.1.to_owned(), on(p.0))).collect()));
+            let presets = [(1, tr("Swearing")), (2, tr("Sexual content")), (3, tr("Slurs"))];
+            fields.push(Field::checks("presets", tr("Ready-made word lists"), presets.iter().map(|p| (p.0.to_string(), p.1.to_owned(), on(p.0))).collect()));
         }
         if new || matches!(kind, 1 | 4 | 6) {
-            fields.push(Field::area("allowed", "Always allowed words, separated by commas", &words("allow_list")));
+            fields.push(Field::area("allowed", tr("Always allowed words, separated by commas"), &words("allow_list")));
         }
         if new || kind == 5 {
-            fields.push(Field::text("mentions", "Most mentions in a message", &meta["mention_total_limit"].as_u64().unwrap_or(20).to_string()));
+            fields.push(Field::text("mentions", tr("Most mentions in a message"), &meta["mention_total_limit"].as_u64().unwrap_or(20).to_string()));
         }
         let alerts = self.channels.get(guild).into_iter().flatten().filter(|c| c.kind == 0).map(|c| (c.id.clone(), format!("#{}", c.title())));
-        let alerts: Vec<(String, String)> = std::iter::once((String::new(), "Nowhere".to_owned())).chain(alerts).collect();
+        let alerts: Vec<(String, String)> = std::iter::once((String::new(), tr("Nowhere").to_owned())).chain(alerts).collect();
         let alert = action(2).map_or("", |a| str_of(&a["metadata"], "channel_id")).to_owned();
-        fields.push(Field::toggle("block", "Block the message", new || action(1).is_some()));
-        fields.push(Field::choice("alert", "Send an alert in", alerts, &alert));
+        fields.push(Field::toggle("block", tr("Block the message"), new || action(1).is_some()));
+        fields.push(Field::choice("alert", tr("Send an alert in"), alerts, &alert));
         let timeout = action(3).and_then(|a| a["metadata"]["duration_seconds"].as_u64()).unwrap_or(0).to_string();
-        fields.push(Field::choice("timeout", "Time them out (word and mention rules)", [("0", "No"), ("60", "1 minute"), ("300", "5 minutes"), ("3600", "1 hour"), ("86400", "1 day")], &timeout));
+        fields.push(Field::choice("timeout", tr("Time them out (word and mention rules)"), [("0", tr("No")), ("60", tr("1 minute")), ("300", tr("5 minutes")), ("3600", tr("1 hour")), ("86400", tr("1 day"))], &timeout));
         let base = format!("/guilds/{guild}/auto-moderation/rules");
         let id = (!new).then(|| str_of(&o, "id").to_owned());
-        self.open_dialog(Dialog::new(if new { "New AutoMod rule" } else { "Edit AutoMod rule" }, "Save", fields, move |s, v, _| {
+        self.open_dialog(Dialog::new(if new { tr("New AutoMod rule") } else { tr("Edit AutoMod rule") }, tr("Save"), fields, move |s, v, _| {
             let kind = if new { v.text("kind").parse().unwrap_or(1) } else { kind };
             let split = |k: &str| v.text(k).split([',', '\n']).map(str::trim).filter(|w| !w.is_empty()).map(str::to_owned).collect::<Vec<_>>();
             // Parts of the rule this form doesn't show are sent back as they were.
@@ -285,19 +285,19 @@ impl State {
                     m["allow_list"] = json!(split("allowed"));
                     let patterns = m["regex_patterns"].as_array().is_some_and(|p| !p.is_empty());
                     if split("words").is_empty() && !patterns {
-                        return s.dialog_error("Add at least one word.");
+                        return s.dialog_error(tr("Add at least one word."));
                     }
                 }
                 4 => {
                     m["presets"] = json!(v.many("presets").iter().filter_map(|p| p.parse::<u64>().ok()).collect::<Vec<_>>());
                     m["allow_list"] = json!(split("allowed"));
                     if v.many("presets").is_empty() {
-                        return s.dialog_error("Choose at least one word list.");
+                        return s.dialog_error(tr("Choose at least one word list."));
                     }
                 }
                 5 => match v.text("mentions").trim().parse::<u64>() {
                     Ok(n) if (1..=50).contains(&n) => m["mention_total_limit"] = n.into(),
-                    _ => return s.dialog_error("The most mentions is a number from 1 to 50."),
+                    _ => return s.dialog_error(tr("The most mentions is a number from 1 to 50.")),
                 },
                 _ => {}
             }
@@ -314,11 +314,11 @@ impl State {
                 actions.push(json!({"type": 3, "metadata": {"duration_seconds": seconds}}));
             }
             if actions.is_empty() {
-                return s.dialog_error("Choose what the rule does.");
+                return s.dialog_error(tr("Choose what the rule does."));
             }
             let name = v.text("name").trim();
             if name.is_empty() {
-                return s.dialog_error("Name the rule.");
+                return s.dialog_error(tr("Name the rule."));
             }
             let mut body = json!({"name": name, "enabled": v.on("on"), "actions": actions, "trigger_metadata": m});
             let request = match &id {
@@ -344,6 +344,7 @@ fn page(s: &State, guild: &str, p: &Pal) -> El {
     let powers = s.powers(guild);
     let tabs = TABS.iter().filter(|t| powers & t.2 != 0).map(|&(tab, name, _)| {
         let on = s.admin.tab == tab;
+        let name = tr(name);
         let g = guild.to_owned();
         el().key(format!("server-tab-{tab:?}"))
             .role("tab")
@@ -392,20 +393,20 @@ fn overview(s: &State, guild: &str, p: &Pal) -> El {
     let path = format!("/guilds/{guild}");
     let note = |t: String| text(t).font(style(14.0, 400.0)).color(p.muted).w_full().wrap();
     let g = match s.admin.lists.get(&path) {
-        None => return note("Loading…".into()),
-        Some(Err(e)) => return note(format!("Could not load the server: {e}")),
+        None => return note(tr("Loading…").into()),
+        Some(Err(e)) => return note(tf!("Could not load the server: {e}", e = e)),
         Some(Ok(g)) => g,
     };
     let (a, b) = (guild.to_owned(), path.clone());
     let mut actions = vec![
-        button("server-edit", "Edit", Tone::Primary, p, move |s, tx| s.edit_overview(&a, tx)),
-        button("server-icon", "Change icon", Tone::Plain, p, move |s, tx| {
+        button("server-edit", tr("Edit"), Tone::Primary, p, move |s, tx| s.edit_overview(&a, tx)),
+        button("server-icon", tr("Change icon"), Tone::Plain, p, move |s, tx| {
             let path = b.clone();
-            s.pick_image("Choose a server icon", tx, move |s, data, _| s.change_list(Request::patch(path.clone(), json!({"icon": data})), &path))
+            s.pick_image(tr("Choose a server icon"), tx, move |s, data, _| s.change_list(Request::patch(path.clone(), json!({"icon": data})), &path))
         }),
     ];
     if g["icon"].is_string() {
-        actions.push(button("server-icon-remove", "Remove icon", Tone::Plain, p, move |s, _| s.change_list(Request::patch(path.clone(), json!({"icon": null})), &path)));
+        actions.push(button("server-icon-remove", tr("Remove icon"), Tone::Plain, p, move |s, _| s.change_list(Request::patch(path.clone(), json!({"icon": null})), &path)));
     }
     let mut out = col()
         .w_full()
@@ -418,8 +419,8 @@ fn overview(s: &State, guild: &str, p: &Pal) -> El {
         out = out.child(divider(p.edge)).child(
             row()
                 .gap(sc(8.0))
-                .child(button("server-transfer", "Transfer ownership", Tone::Danger, p, move |s, tx| s.ask_transfer(&a, tx)))
-                .child(button("server-delete", "Delete server", Tone::Danger, p, move |s, tx| s.ask_delete_server(&b, tx))),
+                .child(button("server-transfer", tr("Transfer ownership"), Tone::Danger, p, move |s, tx| s.ask_transfer(&a, tx)))
+                .child(button("server-delete", tr("Delete server"), Tone::Danger, p, move |s, tx| s.ask_delete_server(&b, tx))),
         );
     }
     out
@@ -431,17 +432,17 @@ fn entry_actions(list: &str, what: &'static str, v: &Value, check: fn(&str) -> b
     let path = format!("{list}/{id}");
     let (a, b, c, d) = (path.clone(), list.to_owned(), list.to_owned(), name.clone());
     vec![
-        button(format!("rename-{id}"), "Rename", Tone::Plain, p, move |s, tx| s.rename_in_list("Rename", &name, a.clone(), b.clone(), check, tx)),
-        button(format!("delete-{id}"), "Delete", Tone::Plain, p, move |s, tx| s.ask_delete(what, format!("Delete {d}?"), Request::delete(path.clone()), &c, tx)),
+        button(format!("rename-{id}"), tr("Rename"), Tone::Plain, p, move |s, tx| s.rename_in_list(tr("Rename"), &name, a.clone(), b.clone(), check, tx)),
+        button(format!("delete-{id}"), tr("Delete"), Tone::Plain, p, move |s, tx| s.ask_delete(what, tf!("Delete {d}?", d = d), Request::delete(path.clone()), &c, tx)),
     ]
 }
 
 fn emoji(s: &State, guild: &str, p: &Pal) -> El {
     let path = format!("/guilds/{guild}/emojis");
     let g = guild.to_owned();
-    let add = button("emoji-add", "Add emoji", Tone::Primary, p, move |s, tx| s.add_emoji(&g, tx));
-    listing(s, &path, "No emoji yet.", Some(add), p, |e| {
-        let by = e["user"]["username"].as_str().map_or(String::new(), |u| format!("Added by {u}"));
+    let add = button("emoji-add", tr("Add emoji"), Tone::Primary, p, move |s, tx| s.add_emoji(&g, tx));
+    listing(s, &path, tr("No emoji yet."), Some(add), p, |e| {
+        let by = e["user"]["username"].as_str().map_or(String::new(), |u| tf!("Added by {u}", u = u));
         let picture: Option<Emoji> = serde_json::from_value(e.clone()).ok();
         let url = picture.and_then(|e| e.image_url());
         let frame = el().size(sc(32.0), sc(32.0));
@@ -453,7 +454,7 @@ fn emoji(s: &State, guild: &str, p: &Pal) -> El {
             Some(u) => composing::emoji::wanting(frame, u),
             None => frame,
         };
-        let entry = line(format!("emoji-{}", str_of(e, "id")), &format!(":{}:", str_of(e, "name")), &by, p, entry_actions(&path, "Delete emoji", e, valid_emoji_name, p));
+        let entry = line(format!("emoji-{}", str_of(e, "id")), &format!(":{}:", str_of(e, "name")), &by, p, entry_actions(&path, tr("Delete emoji"), e, valid_emoji_name, p));
         row().w_full().gap(sc(8.0)).center_y().child(frame).child(entry.grow(1.0).shrink())
     })
 }
@@ -461,27 +462,27 @@ fn emoji(s: &State, guild: &str, p: &Pal) -> El {
 fn stickers(s: &State, guild: &str, p: &Pal) -> El {
     let path = format!("/guilds/{guild}/stickers");
     let g = guild.to_owned();
-    let add = button("sticker-add", "Add sticker", Tone::Primary, p, move |s, tx| s.add_sticker(&g, tx));
-    listing(s, &path, "No stickers yet.", Some(add), p, |e| {
+    let add = button("sticker-add", tr("Add sticker"), Tone::Primary, p, move |s, tx| s.add_sticker(&g, tx));
+    listing(s, &path, tr("No stickers yet."), Some(add), p, |e| {
         let fits = |n: &str| (2..=30).contains(&n.chars().count());
-        line(format!("sticker-{}", str_of(e, "id")), str_of(e, "name"), str_of(e, "description"), p, entry_actions(&path, "Delete sticker", e, fits, p))
+        line(format!("sticker-{}", str_of(e, "id")), str_of(e, "name"), str_of(e, "description"), p, entry_actions(&path, tr("Delete sticker"), e, fits, p))
     })
 }
 
 fn invites(s: &State, guild: &str, p: &Pal) -> El {
     let path = format!("/guilds/{guild}/invites");
-    listing(s, &path, "No invites.", None, p, |i| {
+    listing(s, &path, tr("No invites."), None, p, |i| {
         let code = str_of(i, "code").to_owned();
         let uses = i["uses"].as_u64().unwrap_or(0);
-        let most = i["max_uses"].as_u64().filter(|m| *m > 0).map_or(String::new(), |m| format!(" of {m}"));
+        let most = i["max_uses"].as_u64().filter(|m| *m > 0).map_or(String::new(), |m| tf!(" of {m}", m = m));
         let mut hint = format!("#{} · {uses}{most} uses", str_of(&i["channel"], "name"));
         if let Some(who) = i["inviter"]["username"].as_str() {
-            hint.push_str(&format!(" · by {who}"));
+            hint.push_str(&tf!(" · by {who}", who = who));
         }
         let (a, b, reload) = (code.clone(), code.clone(), path.clone());
         let actions = vec![
-            button(format!("invite-copy-{code}"), "Copy", Tone::Plain, p, move |_, tx| tx.copy(format!("https://discord.gg/{a}"))),
-            button(format!("invite-revoke-{code}"), "Revoke", Tone::Plain, p, move |s, _| s.change_list(Request::delete(format!("/invites/{b}")), &reload)),
+            button(format!("invite-copy-{code}"), tr("Copy"), Tone::Plain, p, move |_, tx| tx.copy(format!("https://discord.gg/{a}"))),
+            button(format!("invite-revoke-{code}"), tr("Revoke"), Tone::Plain, p, move |s, _| s.change_list(Request::delete(format!("/invites/{b}")), &reload)),
         ];
         line(format!("invite-row-{code}"), &code, &hint, p, actions)
     })
@@ -490,20 +491,20 @@ fn invites(s: &State, guild: &str, p: &Pal) -> El {
 fn webhooks(s: &State, guild: &str, p: &Pal) -> El {
     let path = format!("/guilds/{guild}/webhooks");
     let g = guild.to_owned();
-    let add = button("webhook-add", "New webhook", Tone::Primary, p, move |s, tx| s.edit_webhook(&g, None, tx));
-    listing(s, &path, "No webhooks.", Some(add), p, |w| {
+    let add = button("webhook-add", tr("New webhook"), Tone::Primary, p, move |s, tx| s.edit_webhook(&g, None, tx));
+    listing(s, &path, tr("No webhooks."), Some(add), p, |w| {
         let id = str_of(w, "id").to_owned();
         let place = s.channel(str_of(w, "channel_id")).map_or(String::new(), |c| format!("#{}", c.title()));
         let mut actions = Vec::new();
         if let Some(token) = w["token"].as_str() {
             let url = format!("https://discord.com/api/webhooks/{id}/{token}");
-            actions.push(button(format!("webhook-copy-{id}"), "Copy URL", Tone::Plain, p, move |_, tx| tx.copy(url.clone())));
+            actions.push(button(format!("webhook-copy-{id}"), tr("Copy URL"), Tone::Plain, p, move |_, tx| tx.copy(url.clone())));
         }
         let (g, old) = (guild.to_owned(), w.clone());
-        actions.push(button(format!("webhook-edit-{id}"), "Edit", Tone::Plain, p, move |s, tx| s.edit_webhook(&g, Some(&old), tx)));
+        actions.push(button(format!("webhook-edit-{id}"), tr("Edit"), Tone::Plain, p, move |s, tx| s.edit_webhook(&g, Some(&old), tx)));
         let (reload, name, target) = (path.clone(), str_of(w, "name").to_owned(), format!("/webhooks/{id}"));
-        actions.push(button(format!("webhook-delete-{id}"), "Delete", Tone::Plain, p, move |s, tx| {
-            s.ask_delete("Delete webhook", format!("Delete {name}? Whatever posts with it stops working."), Request::delete(target.clone()), &reload, tx)
+        actions.push(button(format!("webhook-delete-{id}"), tr("Delete"), Tone::Plain, p, move |s, tx| {
+            s.ask_delete(tr("Delete webhook"), tf!("Delete {name}? Whatever posts with it stops working.", name = name), Request::delete(target.clone()), &reload, tx)
         }));
         line(format!("webhook-{id}"), str_of(w, "name"), &place, p, actions)
     })
@@ -512,22 +513,22 @@ fn webhooks(s: &State, guild: &str, p: &Pal) -> El {
 fn automod(s: &State, guild: &str, p: &Pal) -> El {
     let path = format!("/guilds/{guild}/auto-moderation/rules");
     let g = guild.to_owned();
-    let add = button("rule-add", "New rule", Tone::Primary, p, move |s, tx| s.edit_rule(&g, None, tx));
-    listing(s, &path, "No AutoMod rules.", Some(add), p, |r| {
+    let add = button("rule-add", tr("New rule"), Tone::Primary, p, move |s, tx| s.edit_rule(&g, None, tx));
+    listing(s, &path, tr("No AutoMod rules."), Some(add), p, |r| {
         let id = str_of(r, "id").to_owned();
-        let kind = KINDS.iter().find(|k| r["trigger_type"] == k.0).map_or("Server rules", |k| k.1);
+        let kind = KINDS.iter().find(|k| r["trigger_type"] == k.0).map_or(tr("Server rules"), |k| tr(k.1));
         let on = r["enabled"] == true;
-        let hint = format!("{kind} · {}", if on { "On" } else { "Off" });
+        let hint = format!("{kind} · {}", if on { tr("On") } else { tr("Off") });
         let (target, reload) = (format!("{path}/{id}"), path.clone());
-        let flip = button(format!("rule-flip-{id}"), if on { "Turn off" } else { "Turn on" }, Tone::Plain, p, {
+        let flip = button(format!("rule-flip-{id}"), if on { tr("Turn off") } else { tr("Turn on") }, Tone::Plain, p, {
             let (target, reload) = (target.clone(), reload.clone());
             move |s, _| s.change_list(Request::patch(target.clone(), json!({"enabled": !on})), &reload)
         });
         let (g, old) = (guild.to_owned(), r.clone());
-        let edit = button(format!("rule-edit-{id}"), "Edit", Tone::Plain, p, move |s, tx| s.edit_rule(&g, Some(&old), tx));
+        let edit = button(format!("rule-edit-{id}"), tr("Edit"), Tone::Plain, p, move |s, tx| s.edit_rule(&g, Some(&old), tx));
         let name = str_of(r, "name").to_owned();
-        let delete = button(format!("rule-delete-{id}"), "Delete", Tone::Plain, p, move |s, tx| {
-            s.ask_delete("Delete rule", format!("Delete {name}?"), Request::delete(target.clone()), &reload, tx)
+        let delete = button(format!("rule-delete-{id}"), tr("Delete"), Tone::Plain, p, move |s, tx| {
+            s.ask_delete(tr("Delete rule"), tf!("Delete {name}?", name = name), Request::delete(target.clone()), &reload, tx)
         });
         line(format!("rule-{id}"), str_of(r, "name"), &hint, p, vec![flip, edit, delete])
     })

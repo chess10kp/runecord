@@ -10,12 +10,12 @@ pub(in crate::app) fn parse_color(s: &str) -> Option<u32> {
 
 /// When an account, message or server was made, from its id.
 pub(in crate::app) fn created(id: &str) -> Option<String> {
-    Some(made(id)?.format("%B %-d, %Y").to_string())
+    Some(i18n::date(&made(id)?, "%B %-d, %Y"))
 }
 
 /// [`created`] with the time of day.
 pub(in crate::app) fn created_at(id: &str) -> Option<String> {
-    Some(made(id)?.format("%B %-d, %Y %H:%M").to_string())
+    Some(i18n::date(&made(id)?, "%B %-d, %Y %H:%M"))
 }
 
 fn made(id: &str) -> Option<chrono::DateTime<chrono::Local>> {
@@ -26,18 +26,18 @@ fn made(id: &str) -> Option<chrono::DateTime<chrono::Local>> {
 impl State {
     pub(super) fn own_profile_items(&self) -> Vec<MenuItem> {
         let mut items = vec![
-            MenuItem::new("Edit profile", |s, _| s.edit_profile(None)),
-            MenuItem::new("Change avatar", |s, tx| {
-                s.pick_image("Choose an avatar", tx, |s, data, _| s.patch_me(json!({"avatar": data})))
+            MenuItem::new(tr("Edit profile"), |s, _| s.edit_profile(None)),
+            MenuItem::new(tr("Change avatar"), |s, tx| {
+                s.pick_image(tr("Choose an avatar"), tx, |s, data, _| s.patch_me(json!({"avatar": data})))
             }),
         ];
         let me = self.me.as_ref();
         if me.is_some_and(|m| m.avatar.is_some()) {
-            items.push(MenuItem::new("Remove avatar", |s, _| s.patch_me(json!({"avatar": null}))));
+            items.push(MenuItem::new(tr("Remove avatar"), |s, _| s.patch_me(json!({"avatar": null}))));
         }
         if me.is_some_and(|m| m.premium_type > 0) {
-            items.push(MenuItem::new("Change banner", |s, tx| {
-                s.pick_image("Choose a banner", tx, |s, data, _| s.patch_me(json!({"banner": data})))
+            items.push(MenuItem::new(tr("Change banner"), |s, tx| {
+                s.pick_image(tr("Choose a banner"), tx, |s, data, _| s.patch_me(json!({"banner": data})))
             }));
         }
         items
@@ -45,13 +45,13 @@ impl State {
 
     pub(super) fn server_profile_items(&self, guild: &str, items: &mut Vec<MenuItem>) {
         let g = guild.to_owned();
-        items.push(MenuItem::new("Edit server profile", move |s, _| s.edit_profile(Some(g.clone()))));
+        items.push(MenuItem::new(tr("Edit server profile"), move |s, _| s.edit_profile(Some(g.clone()))));
         if self.me.as_ref().is_some_and(|m| m.premium_type == 2) {
             let g = guild.to_owned();
-            items.push(MenuItem::new("Change server avatar", move |s, tx| {
+            items.push(MenuItem::new(tr("Change server avatar"), move |s, tx| {
                 let path = format!("/guilds/{g}/members/@me");
-                s.pick_image("Choose an avatar for this server", tx, move |s, data, _| {
-                    s.call_or_notice("Could not change the avatar", Request::patch(path, json!({"avatar": data})))
+                s.pick_image(tr("Choose an avatar for this server"), tx, move |s, data, _| {
+                    s.call_or_notice(tr("Could not change the avatar"), Request::patch(path, json!({"avatar": data})))
                 })
             }));
         }
@@ -62,9 +62,9 @@ impl State {
         self.call(Request::patch("/users/@me", change), |s, result, _| match result {
             Ok(v) => {
                 s.note_me(&v);
-                s.toast("Profile saved");
+                s.toast(tr("Profile saved"));
             }
-            Err(e) => s.notice = Some(format!("Could not save your profile: {e}")),
+            Err(e) => s.notice = Some(tf!("Could not save your profile: {e}", e = e)),
         });
     }
 
@@ -83,7 +83,7 @@ impl State {
         self.call(Request::get(format!("/users/{}/profile{query}", me.id)), move |s, result, tx| {
             let v = match result {
                 Ok(v) => v,
-                Err(e) => return s.notice = Some(format!("Could not load your profile: {e}")),
+                Err(e) => return s.notice = Some(tf!("Could not load your profile: {e}", e = e)),
             };
             match guild {
                 Some(g) => s.open_server_editor(g, &v, tx),
@@ -98,19 +98,19 @@ impl State {
         let color = p["accent_color"].as_u64().map(|c| format!("#{c:06x}")).unwrap_or_default();
         let old = (me.global_name.clone().unwrap_or_default(), get("pronouns"), get("bio"), color);
         let fields = vec![
-            Field::text("name", "Display name", &old.0),
-            Field::text("pronouns", "Pronouns", &old.1),
-            Field::area("bio", "About me", &old.2),
-            Field::text("color", "Banner colour, like #5865f2", &old.3),
+            Field::text("name", tr("Display name"), &old.0),
+            Field::text("pronouns", tr("Pronouns"), &old.1),
+            Field::area("bio", tr("About me"), &old.2),
+            Field::text("color", tr("Banner colour, like #5865f2"), &old.3),
         ];
-        self.open_dialog(Dialog::new("Edit profile", "Save", fields, move |s, v, _| {
+        self.open_dialog(Dialog::new(tr("Edit profile"), tr("Save"), fields, move |s, v, _| {
             let color = v.text("color").trim();
             let parsed = parse_color(color);
             if !color.is_empty() && parsed.is_none() {
-                return s.dialog_error("Write the colour as # and six hex digits.");
+                return s.dialog_error(tr("Write the colour as # and six hex digits."));
             }
             if v.text("bio").chars().count() > 190 {
-                return s.dialog_error("About me has at most 190 characters.");
+                return s.dialog_error(tr("About me has at most 190 characters."));
             }
             let profile = json!({"pronouns": v.text("pronouns").trim(), "bio": v.text("bio"), "accent_color": parsed});
             let name = v.text("name").trim().to_owned();
@@ -120,7 +120,7 @@ impl State {
                 if renamed {
                     s.patch_me(json!({"global_name": Some(name).filter(|n| !n.is_empty())}));
                 } else {
-                    s.toast("Profile saved");
+                    s.toast(tr("Profile saved"));
                 }
             });
         }), tx);
@@ -131,14 +131,14 @@ impl State {
         let nick = v["guild_member"]["nick"].as_str().unwrap_or_default().to_owned();
         let nitro = self.me.as_ref().is_some_and(|m| m.premium_type == 2);
         let mut fields = vec![
-            Field::text("nick", "Server nickname", &nick),
-            Field::text("pronouns", "Server pronouns", p["pronouns"].as_str().unwrap_or_default()),
+            Field::text("nick", tr("Server nickname"), &nick),
+            Field::text("pronouns", tr("Server pronouns"), p["pronouns"].as_str().unwrap_or_default()),
         ];
         if nitro {
-            fields.push(Field::area("bio", "About me in this server", p["bio"].as_str().unwrap_or_default()));
+            fields.push(Field::area("bio", tr("About me in this server"), p["bio"].as_str().unwrap_or_default()));
         }
-        let name = self.guilds.iter().find(|g| g.id == guild).map_or("this server".into(), |g| g.name.clone());
-        self.open_dialog(Dialog::new(format!("Your profile in {name}"), "Save", fields, move |s, v, _| {
+        let name = self.guilds.iter().find(|g| g.id == guild).map_or(tr("this server").into(), |g| g.name.clone());
+        self.open_dialog(Dialog::new(tf!("Your profile in {name}", name = name), tr("Save"), fields, move |s, v, _| {
             let mut profile = json!({"pronouns": v.text("pronouns").trim()});
             if nitro {
                 profile["bio"] = v.text("bio").into();
@@ -147,7 +147,7 @@ impl State {
             let (g, renamed) = (guild.clone(), new != nick);
             s.submit_call(Request::patch(format!("/guilds/{g}/profile/@me"), profile), move |s, _, _| {
                 if !renamed {
-                    return s.toast("Profile saved");
+                    return s.toast(tr("Profile saved"));
                 }
                 let nick = Some(new).filter(|n| !n.is_empty());
                 let request = Request::patch(format!("/guilds/{g}/members/@me"), json!({"nick": nick}));
@@ -156,9 +156,9 @@ impl State {
                         if let Some(me) = s.me.as_ref().map(|m| m.id.clone()) {
                             s.member_mut(&g, &me).nick = nick;
                         }
-                        s.toast("Profile saved");
+                        s.toast(tr("Profile saved"));
                     }
-                    Err(e) => s.notice = Some(format!("Could not change your nickname: {e}")),
+                    Err(e) => s.notice = Some(tf!("Could not change your nickname: {e}", e = e)),
                 });
             });
         }), tx);
@@ -183,8 +183,8 @@ impl State {
 
     pub(in crate::app) fn edit_note(&mut self, user: &User, tx: &mut Tx) {
         let id = user.id.clone();
-        let fields = vec![Field::area("note", "Only you can see this", self.note_on(&id).unwrap_or_default())];
-        self.open_dialog(Dialog::new(format!("Note about {}", user.display()), "Save", fields, move |s, v, _| {
+        let fields = vec![Field::area("note", tr("Only you can see this"), self.note_on(&id).unwrap_or_default())];
+        self.open_dialog(Dialog::new(tf!("Note about {display}", display = user.display()), tr("Save"), fields, move |s, v, _| {
             let note = v.text("note").trim().to_owned();
             let id = id.clone();
             s.submit_call(Request::put(format!("/users/@me/notes/{id}"), json!({"note": note})), move |s, _, _| {
@@ -204,15 +204,15 @@ pub(in crate::app) fn details_view(s: &State, user: &User, p: &Pal) -> Vec<El> {
     }
     let Some(d) = user.profile.as_deref() else { return out };
     if !d.badges.is_empty() {
-        out.push(head("Badges"));
+        out.push(head(tr("Badges")));
         out.push(line(d.badges.join(", ")));
     }
     if !d.connections.is_empty() {
-        out.push(head("Connections"));
+        out.push(head(tr("Connections")));
         out.extend(d.connections.iter().map(|(kind, name)| line(format!("{kind}: {name}"))));
     }
     if !d.mutual_friends.is_empty() {
-        out.push(head("Mutual friends"));
+        out.push(head(tr("Mutual friends")));
         out.push(row().w_full().wrap().gap(sc(4.0)).children(d.mutual_friends.iter().map(|u| {
             let friend = u.clone();
             crate::app::dialog::button(format!("mutual-{}", u.id), u.display(), crate::app::dialog::Tone::Plain, p, move |s, _| s.show_profile(friend.clone()))
@@ -224,7 +224,7 @@ pub(in crate::app) fn details_view(s: &State, user: &User, p: &Pal) -> Vec<El> {
 pub(in crate::app) fn note_view(s: &State, user: &User, p: &Pal) -> Option<El> {
     let note = s.note_on(&user.id)?;
     let target = user.clone();
-    let words = if note.is_empty() { "Add a note".to_owned() } else { format!("Note: {note}") };
+    let words = if note.is_empty() { tr("Add a note").to_owned() } else { tf!("Note: {note}", note = note) };
     Some(
         el().key("profile-note")
             .role("button")

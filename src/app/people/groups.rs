@@ -73,49 +73,49 @@ impl State {
     pub(super) fn dm_items(&self, c: &Channel, items: &mut Vec<MenuItem>) {
         let id = c.id.clone();
         let pinned = self.local.pinned_dms.contains(&id);
-        items.push(MenuItem::new(if pinned { "Unpin from the top" } else { "Pin to the top" }, move |s, _| {
+        items.push(MenuItem::new(if pinned { tr("Unpin from the top") } else { tr("Pin to the top") }, move |s, _| {
             if !s.local.pinned_dms.remove(&id) {
                 s.local.pinned_dms.insert(id.clone());
             }
         }));
         let id = c.id.clone();
         if c.kind == 1 {
-            items.push(MenuItem::new("New group with them", {
+            items.push(MenuItem::new(tr("New group with them"), {
                 let c = c.clone();
                 move |s, tx| s.ask_people(&c, tx)
             }));
-            items.push(MenuItem::new("Close DM", move |s, _| s.leave_dm(&id)));
+            items.push(MenuItem::new(tr("Close DM"), move |s, _| s.leave_dm(&id)));
             if let Some(u) = c.recipients.first() {
                 items.push(MenuItem::Separator);
                 self.relation_items(u, items);
             }
             return;
         }
-        items.push(MenuItem::new("Add people", {
+        items.push(MenuItem::new(tr("Add people"), {
             let c = c.clone();
             move |s, tx| s.ask_people(&c, tx)
         }));
-        items.push(MenuItem::new("Rename group", {
+        items.push(MenuItem::new(tr("Rename group"), {
             let (id, name) = (id.clone(), c.name.clone().unwrap_or_default());
             move |s, tx| {
                 let id = id.clone();
-                let fields = vec![Field::text("name", "Group name", &name)];
-                s.open_dialog(Dialog::new("Rename group", "Save", fields, move |s, v, _| {
+                let fields = vec![Field::text("name", tr("Group name"), &name)];
+                s.open_dialog(Dialog::new(tr("Rename group"), tr("Save"), fields, move |s, v, _| {
                     let body = json!({"name": v.text("name").trim()});
                     s.submit_call(Request::patch(format!("/channels/{id}"), body), |s, v, _| _ = s.note_dm(&v));
                 }), tx);
             }
         }));
-        items.push(MenuItem::new("Change group icon", {
+        items.push(MenuItem::new(tr("Change group icon"), {
             let id = id.clone();
             move |s, tx| {
                 let id = id.clone();
-                s.pick_image("Choose a group icon", tx, move |s, data, _| s.set_group_icon(&id, Some(data)));
+                s.pick_image(tr("Choose a group icon"), tx, move |s, data, _| s.set_group_icon(&id, Some(data)));
             }
         }));
         if c.icon.is_some() {
             let id = id.clone();
-            items.push(MenuItem::new("Remove group icon", move |s, _| s.set_group_icon(&id, None)));
+            items.push(MenuItem::new(tr("Remove group icon"), move |s, _| s.set_group_icon(&id, None)));
         }
         if c.owner_id.as_deref().is_some_and(|o| self.is_me(o)) && !c.recipients.is_empty() {
             let people = |act: fn(&mut State, &str, &User)| {
@@ -127,17 +127,17 @@ impl State {
                     })
                     .collect()
             };
-            items.push(MenuItem::sub("Remove from group", people(|s, id, u| {
-                s.call_or_notice("Could not remove them", Request::delete(format!("/channels/{id}/recipients/{}", u.id)))
+            items.push(MenuItem::sub(tr("Remove from group"), people(|s, id, u| {
+                s.call_or_notice(tr("Could not remove them"), Request::delete(format!("/channels/{id}/recipients/{}", u.id)))
             })));
-            items.push(MenuItem::sub("Make group owner", people(|s, id, u| {
-                s.call_or_notice("Could not change the owner", Request::patch(format!("/channels/{id}"), json!({"owner": u.id})))
+            items.push(MenuItem::sub(tr("Make group owner"), people(|s, id, u| {
+                s.call_or_notice(tr("Could not change the owner"), Request::patch(format!("/channels/{id}"), json!({"owner": u.id})))
             })));
         }
-        items.push(MenuItem::danger("Leave group", move |s, tx| {
+        items.push(MenuItem::danger(tr("Leave group"), move |s, tx| {
             let id = id.clone();
-            let ask = "You need to be added again to come back.";
-            s.open_dialog(Dialog::confirm("Leave group", ask, "Leave", move |s, _, _| {
+            let ask = tr("You need to be added again to come back.");
+            s.open_dialog(Dialog::confirm(tr("Leave group"), ask, tr("Leave"), move |s, _, _| {
                 s.close_dialog();
                 s.leave_dm(&id)
             }), tx);
@@ -148,7 +148,7 @@ impl State {
         let request = Request::patch(format!("/channels/{id}"), json!({"icon": icon}));
         self.call(request, |s, result, _| match result {
             Ok(v) => _ = s.note_dm(&v),
-            Err(e) => s.notice = Some(format!("Could not change the icon: {e}")),
+            Err(e) => s.notice = Some(tf!("Could not change the icon: {e}", e = e)),
         });
     }
 
@@ -156,7 +156,7 @@ impl State {
         let gone = id.to_owned();
         self.call(Request::delete(format!("/channels/{id}")), move |s, result, _| match result {
             Ok(_) => s.forget_dm(&gone),
-            Err(e) => s.notice = Some(format!("Could not close it: {e}")),
+            Err(e) => s.notice = Some(tf!("Could not close it: {e}", e = e)),
         });
     }
 
@@ -171,20 +171,20 @@ impl State {
             .map(|u| (u.id.clone(), u.display().to_owned(), false))
             .collect();
         if choices.is_empty() || room == 0 {
-            return self.toast(if room == 0 { "The group is full" } else { "No other friends to add" });
+            return self.toast(if room == 0 { tr("The group is full") } else { tr("No other friends to add") });
         }
         let (id, group) = (c.id.clone(), c.kind == 3);
         let there: Vec<String> = c.recipients.iter().map(|u| u.id.clone()).collect();
-        let fields = vec![Field::checks("people", format!("Up to {room} more"), choices)];
-        let title = if group { "Add people" } else { "New group" };
-        self.open_dialog(Dialog::new(title, if group { "Add" } else { "Create" }, fields, move |s, v, _| {
+        let fields = vec![Field::checks("people", tf!("Up to {room} more", room = room), choices)];
+        let title = if group { tr("Add people") } else { tr("New group") };
+        self.open_dialog(Dialog::new(title, if group { tr("Add") } else { tr("Create") }, fields, move |s, v, _| {
             let picked = v.many("people");
             if picked.is_empty() || picked.len() > room {
-                return s.dialog_error(format!("Choose 1 to {room} people."));
+                return s.dialog_error(tf!("Choose 1 to {room} people.", room = room));
             }
             if group {
                 for u in picked {
-                    s.call_or_notice("Could not add someone", Request::put(format!("/channels/{id}/recipients/{u}"), json!({})));
+                    s.call_or_notice(tr("Could not add someone"), Request::put(format!("/channels/{id}/recipients/{u}"), json!({})));
                 }
                 s.close_dialog();
             } else {
@@ -209,11 +209,11 @@ impl State {
             .filter(|c| friend && c.kind == 3 && !c.recipients.iter().any(|u| u.id == user.id))
             .map(|c| {
                 let path = format!("/channels/{}/recipients/{}", c.id, user.id);
-                MenuItem::new(c.title(), move |s, _| s.call_or_notice("Could not add them", Request::put(path.clone(), json!({}))))
+                MenuItem::new(c.title(), move |s, _| s.call_or_notice(tr("Could not add them"), Request::put(path.clone(), json!({}))))
             })
             .collect();
         if !groups.is_empty() {
-            items.push(MenuItem::sub("Add to group", groups));
+            items.push(MenuItem::sub(tr("Add to group"), groups));
         }
     }
 

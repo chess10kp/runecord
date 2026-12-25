@@ -118,7 +118,7 @@ impl State {
         let changed = self.expire_mutes(tx);
         let title = match self.total_badge() + self.others_badge() {
             0 => "runecord".to_owned(),
-            n => format!("({}) runecord", capped(n)),
+            n => tf!("({capped}) runecord", capped = capped(n)),
         };
         if self.notify.title != title {
             tx.set_title(title.clone());
@@ -142,7 +142,7 @@ impl State {
         self.mute_items(guild, items);
         let hide = self.notify.settings.get(guild).is_some_and(|s| s.hide_muted);
         let guild = guild.to_owned();
-        let label = if hide { "Show muted channels" } else { "Hide muted channels" };
+        let label = if hide { tr("Show muted channels") } else { tr("Hide muted channels") };
         items.push(MenuItem::new(label, move |s, _| {
             s.save_notify(&guild, serde_json::json!({"hide_muted_channels": !hide}))
         }));

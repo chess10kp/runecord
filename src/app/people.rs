@@ -70,7 +70,7 @@ impl State {
         use base64::Engine;
         let options = FileDialogOptions {
             title: title.into(),
-            filters: vec![("Images".into(), ["png", "jpg", "jpeg", "gif", "webp"].map(String::from).to_vec())],
+            filters: vec![(tr("Images").into(), ["png", "jpg", "jpeg", "gif", "webp"].map(String::from).to_vec())],
             ..Default::default()
         };
         tx.open_files(options, move |s: &mut State, result, tx| {
@@ -78,19 +78,19 @@ impl State {
                 Ok(Some(paths)) => paths.into_iter().next(),
                 Ok(None) => None,
                 Err(e) => {
-                    s.notice = Some(format!("File picker failed: {e}"));
+                    s.notice = Some(tf!("File picker failed: {e}", e = e));
                     None
                 }
             };
             let Some(path) = path else { return };
             let big = std::fs::metadata(&path).is_ok_and(|m| m.len() > 10 << 20);
-            let bytes = if big { Err("it's larger than 10 MB".into()) } else { std::fs::read(&path).map_err(|e| e.to_string()) };
-            match bytes.and_then(|b| Ok((image_type(&b).ok_or("it isn't a PNG, JPEG, GIF or WebP image")?, b))) {
+            let bytes = if big { Err(tr("it's larger than 10 MB").into()) } else { std::fs::read(&path).map_err(|e| e.to_string()) };
+            match bytes.and_then(|b| Ok((image_type(&b).ok_or(tr("it isn't a PNG, JPEG, GIF or WebP image"))?, b))) {
                 Ok((mime, b)) => {
                     let data = base64::engine::general_purpose::STANDARD.encode(b);
                     then(s, format!("data:{mime};base64,{data}"), tx);
                 }
-                Err(e) => s.notice = Some(format!("Can't use {}: {e}", path.display())),
+                Err(e) => s.notice = Some(tf!("Can't use {display}: {e}", display = path.display(), e = e)),
             }
         });
     }

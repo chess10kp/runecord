@@ -55,34 +55,34 @@ impl State {
         // We can only hand out what we have ourselves.
         let listed: Vec<_> = PERMISSIONS.iter().filter(|p| mine & p.0 != 0).collect();
         let shown: u64 = listed.iter().map(|p| p.0).sum();
-        let checks = listed.iter().map(|p| (p.0.to_string(), p.1.to_owned(), role.permissions & p.0 != 0)).collect();
+        let checks = listed.iter().map(|p| (p.0.to_string(), tr(p.1).to_owned(), role.permissions & p.0 != 0)).collect();
         let mut fields = Vec::new();
         if !everyone {
             let color = if role.color == 0 { String::new() } else { format!("#{:06x}", role.color) };
-            fields.push(Field::text("name", "Name", &role.name));
+            fields.push(Field::text("name", tr("Name"), &role.name));
             fields.push(Field::text("color", "Colour, like #5865f2", &color));
-            fields.push(Field::toggle("hoist", "List its members separately", role.hoist));
-            fields.push(Field::toggle("mention", "Anyone can mention it", role.mentionable));
+            fields.push(Field::toggle("hoist", tr("List its members separately"), role.hoist));
+            fields.push(Field::toggle("mention", tr("Anyone can mention it"), role.mentionable));
         }
-        fields.push(Field::checks("permissions", "Permissions", checks));
-        let title = if id.is_some() { "Edit role" } else { "Create role" };
+        fields.push(Field::checks("permissions", tr("Permissions"), checks));
+        let title = if id.is_some() { tr("Edit role") } else { tr("Create role") };
         let path = match id {
             Some(id) => format!("/guilds/{guild}/roles/{id}"),
             None => format!("/guilds/{guild}/roles"),
         };
         let new = id.is_none();
-        self.open_dialog(Dialog::new(title, "Save", fields, move |s, v, _| {
+        self.open_dialog(Dialog::new(title, tr("Save"), fields, move |s, v, _| {
             let chosen: u64 = v.many("permissions").iter().filter_map(|b| b.parse::<u64>().ok()).sum();
             let mut body = json!({"permissions": (chosen | role.permissions & !shown).to_string()});
             if !everyone {
                 let typed = v.text("color").trim();
                 let color = people::profile::parse_color(typed);
                 if !typed.is_empty() && color.is_none() {
-                    return s.dialog_error("Write the colour as # and six hex digits.");
+                    return s.dialog_error(tr("Write the colour as # and six hex digits."));
                 }
                 let name = v.text("name").trim();
                 if name.is_empty() {
-                    return s.dialog_error("Name the role.");
+                    return s.dialog_error(tr("Name the role."));
                 }
                 body["name"] = name.into();
                 body["color"] = color.unwrap_or(0).into();
@@ -90,7 +90,7 @@ impl State {
                 body["mentionable"] = v.on("mention").into();
             }
             // The gateway brings the role back.
-            s.submit_call(if new { Request::post(path.clone(), body) } else { Request::patch(path.clone(), body) }, |s, _, _| s.toast("Role saved"));
+            s.submit_call(if new { Request::post(path.clone(), body) } else { Request::patch(path.clone(), body) }, |s, _, _| s.toast(tr("Role saved")));
         }), tx);
     }
 
@@ -104,13 +104,13 @@ impl State {
         roles.swap(at, to);
         let floor = roles.len() as i32;
         let order: Vec<Value> = roles.iter().enumerate().map(|(i, r)| json!({"id": r.0, "position": floor - i as i32})).collect();
-        self.call_or_notice("Moving the role", Request::patch(format!("/guilds/{guild}/roles"), json!(order)));
+        self.call_or_notice(tr("Moving the role"), Request::patch(format!("/guilds/{guild}/roles"), json!(order)));
     }
 }
 
 pub(super) fn roles_view(s: &State, guild: &str, p: &Pal) -> El {
     let g = guild.to_owned();
-    let mut out = col().w_full().gap(sc(6.0)).child(row().child(button("role-new", "Create role", Tone::Primary, p, move |s, tx| s.edit_role(&g, None, tx))));
+    let mut out = col().w_full().gap(sc(6.0)).child(row().child(button("role-new", tr("Create role"), Tone::Primary, p, move |s, tx| s.edit_role(&g, None, tx))));
     let mine: Vec<&str> = s.grantable_roles(guild).iter().map(|r| r.id.as_str()).collect();
     let mut roles: Vec<_> = s.guild_info.get(guild).into_iter().flat_map(|i| &i.roles).collect();
     roles.sort_by_key(|r| -r.position);
@@ -118,25 +118,25 @@ pub(super) fn roles_view(s: &State, guild: &str, p: &Pal) -> El {
         let mut actions = Vec::new();
         let ours = mine.contains(&r.id.as_str());
         if ours {
-            for (key, glyph, label, down) in [("up", "↑", "Move up", false), ("down", "↓", "Move down", true)] {
+            for (key, glyph, label, down) in [("up", "↑", tr("Move up"), false), ("down", "↓", tr("Move down"), true)] {
                 let (g, id) = (guild.to_owned(), r.id.clone());
                 actions.push(button(format!("role-{key}-{}", r.id), glyph, Tone::Plain, p, move |s, _| s.move_role(&g, &id, down)).label(format!("{label} {}", r.name)));
             }
         }
         if ours || r.id == guild {
             let (g, id) = (guild.to_owned(), r.id.clone());
-            actions.push(button(format!("role-edit-{}", r.id), "Edit", Tone::Plain, p, move |s, tx| s.edit_role(&g, Some(&id), tx)));
+            actions.push(button(format!("role-edit-{}", r.id), tr("Edit"), Tone::Plain, p, move |s, tx| s.edit_role(&g, Some(&id), tx)));
         }
         if ours {
             let (path, name) = (format!("/guilds/{guild}/roles/{}", r.id), r.name.clone());
-            actions.push(button(format!("role-delete-{}", r.id), "Delete", Tone::Plain, p, move |s, tx| {
+            actions.push(button(format!("role-delete-{}", r.id), tr("Delete"), Tone::Plain, p, move |s, tx| {
                 let path = path.clone();
-                s.open_dialog(Dialog::confirm("Delete role", format!("Delete {name}? Everyone loses it."), "Delete", move |s, _, _| {
+                s.open_dialog(Dialog::confirm(tr("Delete role"), tf!("Delete {name}? Everyone loses it.", name = name), tr("Delete"), move |s, _, _| {
                     s.submit_call(Request::delete(path.clone()), |_, _, _| {});
                 }), tx)
             }));
         }
-        let hint = if r.permissions & perm::ADMINISTRATOR != 0 { "Administrator" } else { "" };
+        let hint = if r.permissions & perm::ADMINISTRATOR != 0 { tr("Administrator") } else { "" };
         let dot = el().size(sc(12.0), sc(12.0)).radius(sc(6.0)).fill(if r.color == 0 { p.muted } else { rgb(r.color) });
         out = out.child(row().w_full().gap(sc(8.0)).center_y().child(dot).child(line(format!("setting-role-{}", r.id), &r.name, hint, p, actions).grow(1.0).shrink()));
     }

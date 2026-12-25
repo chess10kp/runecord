@@ -14,11 +14,11 @@ impl State {
             })
             .collect();
         if !commands.is_empty() {
-            items.push(MenuItem::sub("Apps", commands));
+            items.push(MenuItem::sub(tr("Apps"), commands));
         } else if self.commands_unknown() {
-            items.push(MenuItem::new("Load app commands", |s, _| {
+            items.push(MenuItem::new(tr("Load app commands"), |s, _| {
                 s.load_commands();
-                s.toast("Loading app commands: open the menu again in a moment");
+                s.toast(tr("Loading app commands: open the menu again in a moment"));
             }));
         }
     }
@@ -28,7 +28,7 @@ impl State {
         let mut data = command.data(Vec::new(), &[]);
         data["target_id"] = target.into();
         if self.interact(crate::slash::RUN, &command.application_id, &channel, json!({"data": data})).is_some() {
-            self.toast(format!("Running {}", command.path));
+            self.toast(tf!("Running {path}", path = command.path));
         }
     }
 }

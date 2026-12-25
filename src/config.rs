@@ -85,6 +85,8 @@ pub struct Colors {
 #[serde(default, deny_unknown_fields)]
 pub struct Config {
     pub theme: Mode,
+    /// Interface language, like "es"; empty follows the system.
+    pub language: String,
     /// Temporary in-app alerts for messages outside the open channel.
     pub notification_mode: NotificationMode,
     /// Mutes from before they were kept on the account; moved there at the next login.
@@ -118,6 +120,7 @@ impl Default for Config {
     fn default() -> Self {
         Self {
             theme: Mode::Auto,
+            language: String::new(),
             notification_mode: NotificationMode::All,
             muted: Vec::new(),
             scale: 1.0,

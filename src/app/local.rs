@@ -78,7 +78,7 @@ impl State {
             .map_or(Ok(()), std::fs::create_dir_all)
             .and_then(|()| std::fs::write(&path, serde_json::to_vec(&local).unwrap_or_default()));
         if let Err(e) = written {
-            self.notice = Some(format!("Could not save {}: {e}", path.display()));
+            self.notice = Some(tf!("Could not save {display}: {e}", display = path.display(), e = e));
         }
         // Also after a failure, which would otherwise repeat on every frame.
         self.local_store.saved = local;

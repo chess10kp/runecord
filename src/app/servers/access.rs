@@ -34,7 +34,7 @@ impl State {
         let c = self.current_channel()?;
         let guild = self.channel_guild(&c.id);
         if guild.is_some_and(|g| self.servers.pending.contains(g)) {
-            return Some("Accept this server's rules to talk here.".into());
+            return Some(tr("Accept this server's rules to talk here.").into());
         }
         if self.can(&c.id, perm::SEND_MESSAGES) {
             return None;
@@ -45,8 +45,8 @@ impl State {
             .and_then(|i| i.timeout_until.as_deref())
             .and_then(crate::model::epoch_seconds);
         Some(match until {
-            Some(t) => format!("You're timed out for another {}.", span(t - now())),
-            None => "You don't have permission to send messages here.".into(),
+            Some(t) => tf!("You're timed out for another {span}.", span = span(t - now())),
+            None => tr("You don't have permission to send messages here.").into(),
         })
     }
 
@@ -111,7 +111,7 @@ impl State {
             return;
         }
         let source = c.id.clone();
-        items.push(MenuItem::new("Follow", move |s, tx| {
+        items.push(MenuItem::new(tr("Follow"), move |s, tx| {
             let choices: Vec<(String, String)> = s
                 .guilds
                 .iter()
@@ -120,13 +120,13 @@ impl State {
                 .map(|(g, c)| (c.id.clone(), format!("#{} in {}", c.title(), g.name)))
                 .collect();
             let Some(first) = choices.first().map(|c| c.0.clone()) else {
-                return s.toast("You need a server where you can manage webhooks");
+                return s.toast(tr("You need a server where you can manage webhooks"));
             };
             let source = source.clone();
-            let fields = vec![Field::choice("to", "Post this channel's announcements in", choices, &first)];
-            s.open_dialog(Dialog::new("Follow channel", "Follow", fields, move |s, v, _| {
+            let fields = vec![Field::choice("to", tr("Post this channel's announcements in"), choices, &first)];
+            s.open_dialog(Dialog::new(tr("Follow channel"), tr("Follow"), fields, move |s, v, _| {
                 let body = json!({"webhook_channel_id": v.text("to")});
-                s.submit_call(Request::post(format!("/channels/{source}/followers"), body), |s, _, _| s.toast("Channel followed"));
+                s.submit_call(Request::post(format!("/channels/{source}/followers"), body), |s, _, _| s.toast(tr("Channel followed")));
             }), tx);
         }));
     }
@@ -142,16 +142,16 @@ impl State {
             return;
         }
         let (channel, id) = (m.channel_id.clone(), m.id.clone());
-        items.push(MenuItem::new("Publish", move |s, _| {
+        items.push(MenuItem::new(tr("Publish"), move |s, _| {
             let (c, id) = (channel.clone(), id.clone());
             s.call(Request::post(format!("/channels/{c}/messages/{id}/crosspost"), json!({})), move |s, result, _| match result {
                 Ok(_) => {
                     if let Some(m) = s.messages.get_mut(&c).and_then(|l| l.iter_mut().find(|m| m.id == id)) {
                         m.flags |= CROSSPOSTED;
                     }
-                    s.toast("Published");
+                    s.toast(tr("Published"));
                 }
-                Err(e) => s.notice = Some(format!("Could not publish: {e}")),
+                Err(e) => s.notice = Some(tf!("Could not publish: {e}", e = e)),
             });
         }));
     }
@@ -176,13 +176,13 @@ pub(in crate::app) fn age_view(c: &Channel, p: &Pal) -> El {
         .grow(1.0)
         .center()
         .gap(sc(12.0))
-        .child(text("Age-restricted channel").font(style(22.0, 700.0)).color(p.text))
-        .child(text("It may contain adult content. Are you old enough to see it?").font(style(15.0, 400.0)).color(p.muted))
+        .child(text(tr("Age-restricted channel")).font(style(22.0, 700.0)).color(p.text))
+        .child(text(tr("It may contain adult content. Are you old enough to see it?")).font(style(15.0, 400.0)).color(p.muted))
         .child(
             row()
                 .gap(sc(8.0))
-                .child(button("age-back", "Go back", Tone::Plain, p, |s, _| s.set_channel(None)))
-                .child(button("age-continue", "Continue", Tone::Danger, p, move |s, _| {
+                .child(button("age-back", tr("Go back"), Tone::Plain, p, |s, _| s.set_channel(None)))
+                .child(button("age-continue", tr("Continue"), Tone::Danger, p, move |s, _| {
                     s.local.adult.insert(id.clone());
                 })),
         )

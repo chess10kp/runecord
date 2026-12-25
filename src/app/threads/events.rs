@@ -115,10 +115,10 @@ impl State {
                 s.thread_tools.events.insert(g.clone(), v.as_array().into_iter().flatten().filter_map(parse).collect());
                 s.load_interest(g);
             }
-            Err(e) => s.notice = Some(format!("Could not load the server's events: {e}")),
+            Err(e) => s.notice = Some(tf!("Could not load the server's events: {e}", e = e)),
         });
         let g = guild.to_owned();
-        self.open_page("Events", move |s, p| page(s, &g, p));
+        self.open_page(tr("Events"), move |s, p| page(s, &g, p));
     }
 
     fn load_interest(&mut self, guild: String) {
@@ -147,7 +147,7 @@ impl State {
                     e.interested = if on { e.interested + 1 } else { e.interested.saturating_sub(1) };
                 }
             }
-            Err(e) => s.notice = Some(format!("Could not save that: {e}")),
+            Err(e) => s.notice = Some(tf!("Could not save that: {e}", e = e)),
         });
     }
 
@@ -167,32 +167,32 @@ impl State {
             .collect();
         let e = old.clone().unwrap_or_default();
         let shown = |t: Option<i64>| t.and_then(local).map_or(String::new(), |t| t.format(FORMAT).to_string());
-        let places = std::iter::once((String::new(), "Somewhere else".to_owned())).chain(voice);
+        let places = std::iter::once((String::new(), tr("Somewhere else").to_owned())).chain(voice);
         let fields = vec![
-            Field::text("name", "Event name", &e.name),
-            Field::choice("channel", "Where", places, e.channel.as_deref().unwrap_or_default()),
-            Field::text("location", "Place or link, if somewhere else", e.location.as_deref().unwrap_or_default()),
-            Field::text("start", "Starts (YYYY-MM-DD HH:MM)", &shown(old.as_ref().map(|e| e.start))),
-            Field::text("end", "Ends (YYYY-MM-DD HH:MM)", &shown(e.end)),
-            Field::area("about", "Description", &e.about),
+            Field::text("name", tr("Event name"), &e.name),
+            Field::choice("channel", tr("Where"), places, e.channel.as_deref().unwrap_or_default()),
+            Field::text("location", tr("Place or link, if somewhere else"), e.location.as_deref().unwrap_or_default()),
+            Field::text("start", tr("Starts (YYYY-MM-DD HH:MM)"), &shown(old.as_ref().map(|e| e.start))),
+            Field::text("end", tr("Ends (YYYY-MM-DD HH:MM)"), &shown(e.end)),
+            Field::area("about", tr("Description"), &e.about),
         ];
-        let title = if old.is_some() { "Edit event" } else { "Create event" };
+        let title = if old.is_some() { tr("Edit event") } else { tr("Create event") };
         let guild = guild.to_owned();
-        self.open_dialog(Dialog::new(title, "Save", fields, move |s, v, _| {
+        self.open_dialog(Dialog::new(title, tr("Save"), fields, move |s, v, _| {
             let channel = Some(v.text("channel")).filter(|c| !c.is_empty());
             let location = v.text("location").trim();
             let start = typed_time(v.text("start"));
             let end = typed_time(v.text("end"));
             let wrong = if v.text("name").trim().is_empty() {
-                Some("Name the event.")
+                Some(tr("Name the event."))
             } else if start.is_none() {
-                Some("Write the start like 2026-05-01 18:30.")
+                Some(tr("Write the start like 2026-05-01 18:30."))
             } else if end.is_none() && (channel.is_none() || !v.text("end").trim().is_empty()) {
-                Some("Write the end like 2026-05-01 20:00.")
+                Some(tr("Write the end like 2026-05-01 20:00."))
             } else if end.is_some_and(|e| Some(e) <= start) {
-                Some("The event must end after it starts.")
+                Some(tr("The event must end after it starts."))
             } else if channel.is_none() && location.is_empty() {
-                Some("Say where the event is.")
+                Some(tr("Say where the event is."))
             } else {
                 None
             };
@@ -225,18 +225,18 @@ impl State {
             MenuItem::new(label, move |s, _| {
                 s.call(Request::patch(path.clone(), json!({"status": to})), |s, result, _| match result {
                     Ok(v) => _ = s.events_dispatch("GUILD_SCHEDULED_EVENT_UPDATE", &v),
-                    Err(e) => s.notice = Some(format!("Could not change the event: {e}")),
+                    Err(e) => s.notice = Some(tf!("Could not change the event: {e}", e = e)),
                 })
             })
         };
         let (guild, old) = (e.guild.clone(), e.clone());
-        let mut items = vec![MenuItem::new("Edit event", move |s, tx| s.edit_event(&guild, Some(old.clone()), tx))];
-        items.push(if e.status == 2 { status("End event", 3) } else { status("Start event", 2) });
+        let mut items = vec![MenuItem::new(tr("Edit event"), move |s, tx| s.edit_event(&guild, Some(old.clone()), tx))];
+        items.push(if e.status == 2 { status(tr("End event"), 3) } else { status(tr("Start event"), 2) });
         if e.status == 1 {
-            items.push(status("Cancel event", 4));
+            items.push(status(tr("Cancel event"), 4));
         }
-        items.push(MenuItem::danger("Delete event", move |s, _| {
-            s.call_or_notice("Could not delete the event", Request::delete(path.clone()))
+        items.push(MenuItem::danger(tr("Delete event"), move |s, _| {
+            s.call_or_notice(tr("Could not delete the event"), Request::delete(path.clone()))
         }));
         items
     }
@@ -247,34 +247,34 @@ fn page(s: &State, guild: &str, p: &Pal) -> El {
     let mut list = col().w_full().max_w(sc(640.0)).gap(sc(12.0));
     if s.server_permissions(guild) & (perm::CREATE_EVENTS | perm::MANAGE_EVENTS) != 0 {
         let g = guild.to_owned();
-        list = list.child(row().child(button("event-new", "Create event", Tone::Primary, p, move |s, tx| s.edit_event(&g, None, tx))));
+        list = list.child(row().child(button("event-new", tr("Create event"), Tone::Primary, p, move |s, tx| s.edit_event(&g, None, tx))));
     }
     let events = s.upcoming(guild);
     if events.is_empty() {
-        return list.child(text("No upcoming events.").font(style(14.0, 400.0)).color(p.muted));
+        return list.child(text(tr("No upcoming events.")).font(style(14.0, 400.0)).color(p.muted));
     }
     for e in events {
-        let when = local(e.start).map_or(String::new(), |t| t.format("%A, %B %-d at %H:%M").to_string());
-        let until = e.end.and_then(local).map_or(String::new(), |t| t.format(" until %B %-d, %H:%M").to_string());
+        let when = local(e.start).map_or(String::new(), |t| i18n::date(&t, "%A, %B %-d at %H:%M"));
+        let until = e.end.and_then(local).map_or(String::new(), |t| i18n::date(&t, " until %B %-d, %H:%M"));
         let place = match (&e.channel, &e.location) {
-            (Some(c), _) => s.channel(c).map_or("A voice channel".into(), |c| format!("♪ {}", c.title())),
+            (Some(c), _) => s.channel(c).map_or(tr("A voice channel").into(), |c| format!("♪ {}", c.title())),
             (None, Some(l)) => l.clone(),
             _ => String::new(),
         };
         let (g, id, mine) = (e.guild.clone(), e.id.clone(), e.mine);
         let mut actions = row().w_full().gap(sc(8.0)).center_y().child(
-            text(format!("{} interested", e.interested)).font(style(13.0, 500.0)).color(p.muted).grow(1.0),
+            text(tf!("{interested} interested", interested = e.interested)).font(style(13.0, 500.0)).color(p.muted).grow(1.0),
         );
         if s.may_edit_event(e) {
             let e = e.clone();
-            actions = actions.child(button(format!("event-more-{id}"), "Manage", Tone::Plain, p, move |s, tx| {
+            actions = actions.child(button(format!("event-more-{id}"), tr("Manage"), Tone::Plain, p, move |s, tx| {
                 let at = tx.press_point().map_or(rune::PointerPress { x: 500.0, y: 300.0 }, |p| p.window());
                 s.open_menu(at, s.event_menu(&e))
             }));
         }
         actions = actions.child(button(
             format!("event-interested-{id}"),
-            if mine { "✓ Interested" } else { "Interested" },
+            if mine { "✓ Interested" } else { tr("Interested") },
             if mine { Tone::Primary } else { Tone::Plain },
             p,
             move |s, _| s.set_interested(&g, &id, !mine),
@@ -287,7 +287,7 @@ fn page(s: &State, guild: &str, p: &Pal) -> El {
                 .gap(sc(6.0))
                 .radius(sc(8.0))
                 .fill(p.side)
-                .child(line(if e.status == 2 { "Happening now".into() } else { format!("{when}{until}") }, if e.status == 2 { p.green } else { p.link }))
+                .child(line(if e.status == 2 { tr("Happening now").into() } else { format!("{when}{until}") }, if e.status == 2 { p.green } else { p.link }))
                 .child(text(e.name.clone()).font(style(18.0, 700.0)).color(p.text).w_full().wrap())
                 .child(line(place, p.muted))
                 .children((!e.about.is_empty()).then(|| line(e.about.clone(), p.body)))

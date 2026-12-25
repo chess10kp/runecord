@@ -1016,7 +1016,7 @@ impl Message {
     /// "December 20, 2026" for the date separator, in local time.
     pub fn date_label(&self) -> String {
         self.local()
-            .map(|t| t.format("%B %-d, %Y").to_string())
+            .map(|t| crate::i18n::date(&t, "%B %-d, %Y"))
             .unwrap_or_default()
     }
 

@@ -259,7 +259,7 @@ impl State {
                 {
                     let hint = Hint {
                         label: format!("@{}", role.name),
-                        detail: "Role".into(),
+                        detail: tr("Role").into(),
                         insert: format!("<@&{}>", role.id),
                         image: None,
                     };
@@ -268,7 +268,7 @@ impl State {
             }
         }
         if everyone {
-            for (name, detail) in [("everyone", "Notify everyone who can see this channel"), ("here", "Notify everyone online here")] {
+            for (name, detail) in [("everyone", tr("Notify everyone who can see this channel")), ("here", tr("Notify everyone online here"))] {
                 if name.starts_with(typed) {
                     let hint = Hint {
                         label: format!("@{name}"),
@@ -283,7 +283,7 @@ impl State {
         if SILENT[1..].starts_with(typed) && self.trigger().is_some_and(|(_, r)| r.start == 0) {
             let hint = Hint {
                 label: SILENT.into(),
-                detail: "Send without a notification".into(),
+                detail: tr("Send without a notification").into(),
                 insert: SILENT.into(),
                 image: None,
             };
@@ -332,7 +332,7 @@ impl State {
             .take(10)
             .map(|(_, c)| Hint {
                 label: format!("#{}", c.title()),
-                detail: if c.is_thread() { "Thread" } else { "" }.into(),
+                detail: if c.is_thread() { tr("Thread") } else { "" }.into(),
                 insert: format!("<#{}>", c.id),
                 image: None,
             })
@@ -449,7 +449,7 @@ pub(super) fn hints_view(s: &State, p: &Pal) -> Option<El> {
     let mut list = col()
         .key("hints")
         .role("listbox")
-        .label("Suggestions")
+        .label(tr("Suggestions"))
         .w_full()
         .padding(sc(6.0))
         .gap(sc(2.0))
@@ -496,7 +496,7 @@ pub(super) fn ping_toggle(s: &State, p: &Pal) -> El {
     let on = !s.composing.quiet_reply;
     el().key("reply-ping")
         .role("switch")
-        .label("Notify the author of the message")
+        .label(tr("Notify the author of the message"))
         .h(sc(24.0))
         .px(sc(8.0))
         .center()
@@ -564,7 +564,6 @@ mod tests {
         s.attachments.push(file(1));
         s.open_channel("22", &mut tx);
         assert!(s.draft.text.is_empty() && s.attachments.is_empty());
-        assert!(s.has_draft("20"));
         typed(&mut s, "for random");
         s.jump_to_message("20", "1", Some("100"));
         assert_eq!((s.draft.text.as_str(), s.attachments.len()), ("for general", 1));

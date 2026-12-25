@@ -252,7 +252,7 @@ impl State {
                     Some(b) => s.notify.settings.insert(place, b),
                     None => s.notify.settings.remove(&place),
                 };
-                s.notice = Some(format!("Could not save the notification settings: {e}"));
+                s.notice = Some(tf!("Could not save the notification settings: {e}", e = e));
             }
         });
     }
@@ -270,16 +270,16 @@ impl State {
     pub(in crate::app) fn mute_items(&self, id: &str, items: &mut Vec<MenuItem>) {
         let what = id.to_owned();
         if self.is_muted(id) {
-            items.push(MenuItem::new("Unmute", move |s, _| s.set_muted(&what, false, None)));
+            items.push(MenuItem::new(tr("Unmute"), move |s, _| s.set_muted(&what, false, None)));
         } else {
             let choices = DURATIONS.iter().map(|&(label, seconds)| {
                 let id = what.clone();
-                MenuItem::new(label, move |s, _| s.set_muted(&id, true, seconds))
+                MenuItem::new(tr(label), move |s, _| s.set_muted(&id, true, seconds))
             });
-            items.push(MenuItem::sub("Mute", choices.collect()));
+            items.push(MenuItem::sub(tr("Mute"), choices.collect()));
         }
         let id = id.to_owned();
-        items.push(MenuItem::new("Notification settings", move |s, tx| s.open_notify_settings(&id, tx)));
+        items.push(MenuItem::new(tr("Notification settings"), move |s, tx| s.open_notify_settings(&id, tx)));
     }
 
     fn open_notify_settings(&mut self, id: &str, tx: &mut Tx) {
@@ -293,31 +293,31 @@ impl State {
         };
         let fallback = if server {
             if self.notify.quiet_servers.contains(id) {
-                "Server default (only mentions)"
+                tr("Server default (only mentions)")
             } else {
-                "Server default (all messages)"
+                tr("Server default (all messages)")
             }
         } else {
-            "Same as the server"
+            tr("Same as the server")
         };
         let mut fields = vec![Field::choice(
             "level",
-            "Notify me about",
-            [("3", fallback), ("0", "All messages"), ("1", "Only mentions"), ("2", "Nothing")],
+            tr("Notify me about"),
+            [("3", fallback), ("0", tr("All messages")), ("1", tr("Only mentions")), ("2", tr("Nothing"))],
             &(level as u8).to_string(),
         )];
         if place == DMS {
             fields = vec![Field::choice(
                 "level",
-                "Notify me about",
-                [("3", "All messages"), ("2", "Nothing")],
+                tr("Notify me about"),
+                [("3", tr("All messages")), ("2", tr("Nothing"))],
                 &(level as u8).to_string(),
             )];
         }
         if server {
-            fields.push(Field::toggle("everyone", "Ignore @everyone and @here", settings.suppress_everyone));
-            fields.push(Field::toggle("roles", "Ignore role mentions", settings.suppress_roles));
-            fields.push(Field::toggle("hide", "Hide muted channels", settings.hide_muted));
+            fields.push(Field::toggle("everyone", tr("Ignore @everyone and @here"), settings.suppress_everyone));
+            fields.push(Field::toggle("roles", tr("Ignore role mentions"), settings.suppress_roles));
+            fields.push(Field::toggle("hide", tr("Hide muted channels"), settings.hide_muted));
         }
         let name = if server {
             self.guilds.iter().find(|g| g.id == id).map_or(String::new(), |g| g.name.clone())
@@ -325,7 +325,7 @@ impl State {
             channel_label(self, id)
         };
         let id = id.to_owned();
-        let dialog = Dialog::new(format!("Notifications for {name}"), "Save", fields, move |s, v, _| {
+        let dialog = Dialog::new(tf!("Notifications for {name}", name = name), tr("Save"), fields, move |s, v, _| {
             let level: u64 = v.text("level").parse().unwrap_or(3);
             let change = if server {
                 json!({

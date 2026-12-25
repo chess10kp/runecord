@@ -225,8 +225,8 @@ impl State {
         let mut status = None;
         for source in &sources {
             match self.slash.indexes.get(source) {
-                Some(Index::Failed(e)) => return Some(format!("Couldn't load commands: {e}")),
-                None | Some(Index::Loading) => status = Some("Loading commands…".to_owned()),
+                Some(Index::Failed(e)) => return Some(tf!("Couldn't load commands: {e}", e = e)),
+                None | Some(Index::Loading) => status = Some(tr("Loading commands…").to_owned()),
                 Some(Index::Loaded(_)) => {}
             }
         }
@@ -477,7 +477,7 @@ impl State {
                         .map(|c| (c.name.clone(), String::new(), Some(c.value.clone()))),
                 );
                 if a.loading {
-                    popup.status = Some("Loading suggestions…".into());
+                    popup.status = Some(tr("Loading suggestions…").into());
                 }
             }
         } else if !option.choices.is_empty() {
@@ -491,7 +491,7 @@ impl State {
         } else {
             match option.kind {
                 slash::BOOLEAN => found.extend(
-                    [("True", true), ("False", false)]
+                    [(tr("True"), true), (tr("False"), false)]
                         .into_iter()
                         .filter(|(name, _)| starts_with_lower(name, &query))
                         .map(|(name, v)| (name.into(), String::new(), Some(v.into()))),
@@ -504,7 +504,7 @@ impl State {
                 ),
                 slash::ATTACHMENT => {
                     if self.attachments.is_empty() {
-                        popup.status = Some(format!("Attach a file to fill in {}", option.name));
+                        popup.status = Some(tf!("Attach a file to fill in {name}", name = option.name));
                     }
                     found.extend(
                         self.attachments
@@ -761,15 +761,15 @@ impl State {
     fn gif_status(&self, start: usize) -> Option<String> {
         let query = self.draft.text[start..].trim();
         if query.is_empty() {
-            return Some("Type a search after /gif.".into());
+            return Some(tr("Type a search after /gif.").into());
         }
         match self.slash.gifs.as_ref().and_then(|g| g.found.as_ref()) {
             Some((answered, found)) if answered == query => match found {
-                Ok(gifs) if gifs.is_empty() => Some("No GIFs found.".into()),
+                Ok(gifs) if gifs.is_empty() => Some(tr("No GIFs found.").into()),
                 Ok(_) => None,
-                Err(e) => Some(format!("GIF search failed: {e}")),
+                Err(e) => Some(tf!("GIF search failed: {e}", e = e)),
             },
-            _ => Some("Searching…".into()),
+            _ => Some(tr("Searching…").into()),
         }
     }
 
@@ -1086,7 +1086,7 @@ impl State {
             }
             // Don't post a command as text just because its list hasn't arrived.
             None if self.commands_loading() && names_command(&self.draft.text) => {
-                self.notice = Some("Commands are still loading; send again in a moment.".into());
+                self.notice = Some(tr("Commands are still loading; send again in a moment.").into());
                 None
             }
             None => Some(self.draft.text.trim().to_owned()),
@@ -1106,7 +1106,7 @@ impl State {
             }
         };
         let Some(session) = self.slash.session.clone() else {
-            self.notice = Some("Still connecting to Discord; send again in a moment.".into());
+            self.notice = Some(tr("Still connecting to Discord; send again in a moment.").into());
             return;
         };
         // Only the files the command names leave the box.
@@ -1163,7 +1163,7 @@ impl State {
             .pending
             .iter()
             .find(|p| Some(&p.channel) == self.channel.as_ref())?;
-        Some(format!("Running /{}…", p.path))
+        Some(tf!("Running /{path}…", path = p.path))
     }
 
     fn take_pending(&mut self, id: &Option<String>, nonce: &Option<String>) -> Option<Pending> {
@@ -1250,7 +1250,7 @@ impl State {
     pub(super) fn apply_roles(&mut self, guild: String, result: Result<Vec<GuildRole>, String>) {
         match result {
             Ok(roles) => self.guild_info.entry(guild).or_default().roles = roles,
-            Err(e) => self.notice = Some(format!("Couldn't load roles: {e}")),
+            Err(e) => self.notice = Some(tf!("Couldn't load roles: {e}", e = e)),
         }
     }
 
@@ -1275,7 +1275,7 @@ pub(super) fn popup_view(s: &State, p: &Pal) -> Option<El> {
     list = list.child(match &popup.command {
         Some(command) => signature(command, popup.active, p),
         None => col().w_full().px(sc(8.0)).py(sc(4.0)).child(
-            text("Commands")
+            text(tr("Commands"))
                 .font(style(12.0, 700.0))
                 .color(p.muted),
         ),
@@ -1360,7 +1360,7 @@ fn gif_grid(search: &GifSearch, selected: usize, p: &Pal) -> El {
                 cell()
                     .key(format!("slash-{i}"))
                     .role("button")
-                    .label(format!("GIF {}", i + 1))
+                    .label(tf!("GIF {i1}", i1 = i + 1))
                     .padding(sc(3.0))
                     .radius(sc(6.0))
                     .fill(if i == selected {

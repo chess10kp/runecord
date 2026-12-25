@@ -54,16 +54,16 @@ fn activity_line(a: &Value) -> Option<String> {
     let name = s("name").unwrap_or("something");
     Some(match a["type"].as_u64()? {
         0 => match s("details") {
-            Some(d) => format!("Playing {name}: {d}"),
-            None => format!("Playing {name}"),
+            Some(d) => tf!("Playing {name}: {d}", name = name, d = d),
+            None => tf!("Playing {name}", name = name),
         },
-        1 => format!("Streaming {}", s("details").unwrap_or(name)),
+        1 => tf!("Streaming {unwrap_or}", unwrap_or = s("details").unwrap_or(name)),
         2 => match (s("details"), s("state")) {
-            (Some(song), Some(by)) => format!("Listening to {song} by {}", by.replace(';', ",")),
-            (Some(song), None) => format!("Listening to {song}"),
-            _ => format!("Listening to {name}"),
+            (Some(song), Some(by)) => tf!("Listening to {song} by {replace}", song = song, replace = by.replace(';', ",")),
+            (Some(song), None) => tf!("Listening to {song}", song = song),
+            _ => tf!("Listening to {name}", name = name),
         },
-        3 => format!("Watching {}", s("details").unwrap_or(name)),
+        3 => tf!("Watching {unwrap_or}", unwrap_or = s("details").unwrap_or(name)),
         4 => {
             let emoji = a["emoji"]["name"].as_str().map(|n| {
                 if a["emoji"]["id"].is_string() { format!(":{n}:") } else { n.to_owned() }
@@ -71,7 +71,7 @@ fn activity_line(a: &Value) -> Option<String> {
             let parts: Vec<String> = emoji.into_iter().chain(s("state").map(str::to_owned)).collect();
             return (!parts.is_empty()).then(|| parts.join(" "));
         }
-        5 => format!("Competing in {name}"),
+        5 => tf!("Competing in {name}", name = name),
         _ => return None,
     })
 }
@@ -219,19 +219,19 @@ impl State {
         let c = self.people.own.custom.clone().unwrap_or_default();
         let shown = if c.emoji_id.is_some() { format!(":{}:", c.emoji) } else { c.emoji.clone() };
         let fields = vec![
-            Field::text("text", "What's happening?", &c.text),
-            Field::text("emoji", "Emoji (or :name: of a server emoji)", &shown),
+            Field::text("text", tr("What's happening?"), &c.text),
+            Field::text("emoji", tr("Emoji (or :name: of a server emoji)"), &shown),
             Field::choice(
                 "clear",
-                "Clear after",
-                [("0", "Don't clear"), ("1800", "30 minutes"), ("3600", "1 hour"), ("14400", "4 hours"), ("86400", "1 day")],
+                tr("Clear after"),
+                [("0", tr("Don't clear")), ("1800", tr("30 minutes")), ("3600", tr("1 hour")), ("14400", tr("4 hours")), ("86400", tr("1 day"))],
                 "0",
             ),
         ];
-        let dialog = Dialog::new("Custom status", "Save", fields, |s, v, _| {
+        let dialog = Dialog::new(tr("Custom status"), tr("Save"), fields, |s, v, _| {
             let text = v.text("text").trim().to_owned();
             if text.chars().count() > 128 {
-                return s.dialog_error("A custom status has at most 128 characters.");
+                return s.dialog_error(tr("A custom status has at most 128 characters."));
             }
             let typed = v.text("emoji").trim();
             let name = typed.trim_matches(':');
@@ -240,7 +240,7 @@ impl State {
                 match (found, crate::emoji::by_name(name)) {
                     (Some(e), _) => (name.to_owned(), e.id.as_ref().and_then(|i| i.parse().ok())),
                     (None, Some(e)) => (e.glyph.to_owned(), None),
-                    (None, None) => return s.dialog_error(format!("There's no emoji called {typed}.")),
+                    (None, None) => return s.dialog_error(tf!("There's no emoji called {typed}.", typed = typed)),
                 }
             } else {
                 (typed.to_owned(), None)
@@ -260,17 +260,18 @@ impl State {
             .iter()
             .map(|&(id, label)| {
                 let on = self.people.own.status == id;
+                let label = tr(label);
                 MenuItem::new(if on { format!("✓ {label}") } else { label.to_owned() }, move |s, _| s.set_status(id))
             })
             .collect();
         items.push(MenuItem::Separator);
-        items.push(MenuItem::new("Set a custom status", |s, tx| s.edit_custom_status(tx)));
+        items.push(MenuItem::new(tr("Set a custom status"), |s, tx| s.edit_custom_status(tx)));
         if self.people.own.custom.is_some() {
-            items.push(MenuItem::new("Clear the custom status", |s, _| s.set_custom_status(None)));
+            items.push(MenuItem::new(tr("Clear the custom status"), |s, _| s.set_custom_status(None)));
         }
         items.push(MenuItem::Separator);
-        items.push(MenuItem::sub("Switch account", self.account_menu()));
-        items.push(MenuItem::new("My account", |s, _| s.open_account()));
+        items.push(MenuItem::sub(tr("Switch account"), self.account_menu()));
+        items.push(MenuItem::new(tr("My account"), |s, _| s.open_account()));
         items.push(MenuItem::Separator);
         if let Some(me) = self.me.clone() {
             items.extend(self.user_menu(&me));
@@ -343,7 +344,7 @@ impl State {
             return format!("{emoji} {}", c.text).trim().to_owned();
         }
         let status = self.own_status();
-        STATUSES.iter().find(|s| s.0 == status).map_or("Online", |s| s.1).to_owned()
+        STATUSES.iter().find(|s| s.0 == status).map_or(tr("Online"), |s| tr(s.1)).to_owned()
     }
 }
 

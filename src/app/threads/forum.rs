@@ -63,9 +63,9 @@ impl State {
         let forum = self.current_channel()?;
         let n = self.thread_tools.post_tags.len();
         if n > 5 {
-            Some("Choose at most 5 tags.")
+            Some(tr("Choose at most 5 tags."))
         } else if n == 0 && forum.flags & NEEDS_TAG != 0 {
-            Some("This forum wants at least one tag.")
+            Some(tr("This forum wants at least one tag."))
         } else {
             None
         }
@@ -125,11 +125,11 @@ impl State {
     }
 
     pub(in crate::app) fn pick_post_files(&mut self, tx: &mut Tx) {
-        let options = FileDialogOptions { title: "Attach files to the post".into(), ..Default::default() };
+        let options = FileDialogOptions { title: tr("Attach files to the post").into(), ..Default::default() };
         tx.open_files(options, |s: &mut State, result, _| match result {
             Ok(Some(paths)) => s.add_attachment_paths(paths),
             Ok(None) => {}
-            Err(e) => s.notice = Some(format!("File picker failed: {e}")),
+            Err(e) => s.notice = Some(tf!("File picker failed: {e}", e = e)),
         });
     }
 }
@@ -173,9 +173,9 @@ pub(in crate::app) fn filter_bar(s: &State, forum: &Channel, p: &Pal) -> El {
         }));
     }
     let f = forum.id.clone();
-    let sort = if created { "Sort: newest" } else { "Sort: recent activity" };
+    let sort = if created { tr("Sort: newest") } else { tr("Sort: recent activity") };
     let g = forum.id.clone();
-    let layout = if gallery { "View: gallery" } else { "View: list" };
+    let layout = if gallery { tr("View: gallery") } else { tr("View: list") };
     bar.child(button("forum-sort", sort, Tone::Plain, p, move |s, _| {
         s.thread_tools.forums.entry(f.clone()).or_default().by_creation = Some(!created)
     }))
@@ -200,7 +200,7 @@ pub(in crate::app) fn post_extras(s: &State, forum: &Channel, p: &Pal) -> Vec<El
     }
     out.extend(composer_attachments(s, p));
     if s.can(&forum.id, perm::ATTACH_FILES) {
-        out.push(row().child(button("post-attach", "Attach files", Tone::Plain, p, |s, tx| s.pick_post_files(tx))));
+        out.push(row().child(button("post-attach", tr("Attach files"), Tone::Plain, p, |s, tx| s.pick_post_files(tx))));
     }
     out
 }

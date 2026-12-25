@@ -48,10 +48,10 @@ impl State {
         if above && has(perm::MANAGE_NICKNAMES) {
             let (path, name, id, g) = (path.clone(), name.clone(), user.id.clone(), guild.clone());
             let nick = self.member(&guild, &user.id).and_then(|m| m.nick.clone()).unwrap_or_default();
-            items.push(MenuItem::new("Change nickname", move |s, tx| {
+            items.push(MenuItem::new(tr("Change nickname"), move |s, tx| {
                 let (path, id, g) = (path.clone(), id.clone(), g.clone());
-                let fields = vec![Field::text("nick", "Nickname", &nick)];
-                s.open_dialog(Dialog::new(format!("Nickname for {name}"), "Save", fields, move |s, v, _| {
+                let fields = vec![Field::text("nick", tr("Nickname"), &nick)];
+                s.open_dialog(Dialog::new(tf!("Nickname for {name}", name = name), tr("Save"), fields, move |s, v, _| {
                     let nick = Some(v.text("nick").trim().to_owned()).filter(|n| !n.is_empty());
                     let (id, g) = (id.clone(), g.clone());
                     s.submit_call(Request::patch(path.clone(), json!({"nick": nick})), move |s, _, _| s.member_mut(&g, &id).nick = nick);
@@ -60,7 +60,7 @@ impl State {
         }
         if has(perm::MANAGE_ROLES) && (above || self.is_me(&user.id)) {
             let (u, g) = (user.clone(), guild.clone());
-            items.push(MenuItem::new("Change roles", move |s, tx| s.ask_roles(&g, &u, tx)));
+            items.push(MenuItem::new(tr("Change roles"), move |s, tx| s.ask_roles(&g, &u, tx)));
         }
         if !above {
             return;
@@ -70,14 +70,14 @@ impl State {
             let timed_out = until.and_then(crate::model::epoch_seconds).is_some_and(|t| t > chrono::Utc::now().timestamp());
             let (id, g) = (user.id.clone(), guild.clone());
             if timed_out {
-                items.push(MenuItem::new("End timeout", move |s, _| s.set_timeout(&g, &id, None, "")));
+                items.push(MenuItem::new(tr("End timeout"), move |s, _| s.set_timeout(&g, &id, None, "")));
             } else {
                 let name = name.clone();
-                items.push(MenuItem::danger("Time out", move |s, tx| {
+                items.push(MenuItem::danger(tr("Time out"), move |s, tx| {
                     let (id, g) = (id.clone(), g.clone());
-                    let spans = [("60", "1 minute"), ("300", "5 minutes"), ("600", "10 minutes"), ("3600", "1 hour"), ("86400", "1 day"), ("604800", "1 week")];
-                    let fields = vec![Field::choice("for", "They can't talk or react for", spans, "600"), Field::text("reason", "Reason (in the audit log)", "")];
-                    s.open_dialog(Dialog::new(format!("Time out {name}"), "Time out", fields, move |s, v, _| {
+                    let spans = [("60", tr("1 minute")), ("300", tr("5 minutes")), ("600", tr("10 minutes")), ("3600", tr("1 hour")), ("86400", tr("1 day")), ("604800", tr("1 week"))];
+                    let fields = vec![Field::choice("for", tr("They can't talk or react for"), spans, "600"), Field::text("reason", tr("Reason (in the audit log)"), "")];
+                    s.open_dialog(Dialog::new(tf!("Time out {name}", name = name), tr("Time out"), fields, move |s, v, _| {
                         let seconds = v.text("for").parse().unwrap_or(600);
                         s.set_timeout(&g, &id, Some(seconds), v.text("reason"));
                         s.close_dialog();
@@ -92,31 +92,31 @@ impl State {
         };
         if has(perm::KICK_MEMBERS) {
             let (path, name, id, g) = (path.clone(), name.clone(), user.id.clone(), guild.clone());
-            items.push(MenuItem::danger("Kick", move |s, tx| {
+            items.push(MenuItem::danger(tr("Kick"), move |s, tx| {
                 let (path, id, g) = (path.clone(), id.clone(), g.clone());
-                let fields = vec![Field::note("They can come back with a new invite."), Field::text("reason", "Reason (in the audit log)", "")];
-                s.open_dialog(Dialog::new(format!("Kick {name}?"), "Kick", fields, move |s, v, _| {
+                let fields = vec![Field::note(tr("They can come back with a new invite.")), Field::text("reason", tr("Reason (in the audit log)"), "")];
+                s.open_dialog(Dialog::new(tf!("Kick {name}?", name = name), tr("Kick"), fields, move |s, v, _| {
                     let (id, g) = (id.clone(), g.clone());
                     s.submit_call(Request::delete(path.clone()).reason(v.text("reason")), move |s, _, _| {
                         gone(s, &g, &id);
-                        s.toast("Kicked");
+                        s.toast(tr("Kicked"));
                     });
                 }).danger(), tx);
             }));
         }
         if has(perm::BAN_MEMBERS) {
             let (id, g) = (user.id.clone(), guild.clone());
-            items.push(MenuItem::danger("Ban", move |s, tx| {
+            items.push(MenuItem::danger(tr("Ban"), move |s, tx| {
                 let (id, g) = (id.clone(), g.clone());
-                let spans = [("0", "None"), ("3600", "The last hour"), ("86400", "The last day"), ("604800", "The last week")];
-                let fields = vec![Field::choice("wipe", "Delete their messages from", spans, "0"), Field::text("reason", "Reason (in the audit log)", "")];
-                s.open_dialog(Dialog::new(format!("Ban {name}?"), "Ban", fields, move |s, v, _| {
+                let spans = [("0", tr("None")), ("3600", tr("The last hour")), ("86400", tr("The last day")), ("604800", tr("The last week"))];
+                let fields = vec![Field::choice("wipe", tr("Delete their messages from"), spans, "0"), Field::text("reason", tr("Reason (in the audit log)"), "")];
+                s.open_dialog(Dialog::new(tf!("Ban {name}?", name = name), tr("Ban"), fields, move |s, v, _| {
                     let wipe: u64 = v.text("wipe").parse().unwrap_or(0);
                     let request = Request::put(format!("/guilds/{g}/bans/{id}"), json!({"delete_message_seconds": wipe}));
                     let (id, g) = (id.clone(), g.clone());
                     s.submit_call(request.reason(v.text("reason")), move |s, _, _| {
                         gone(s, &g, &id);
-                        s.toast("Banned");
+                        s.toast(tr("Banned"));
                     });
                 }).danger(), tx);
             }));
@@ -130,9 +130,9 @@ impl State {
         self.call(request.reason(reason), move |s, result, _| match result {
             Ok(_) => {
                 s.member_mut(&g, &u).timeout = until.clone();
-                s.toast(if until.is_some() { "Timed out" } else { "Timeout ended" });
+                s.toast(if until.is_some() { tr("Timed out") } else { tr("Timeout ended") });
             }
-            Err(e) => s.notice = Some(format!("Could not change the timeout: {e}")),
+            Err(e) => s.notice = Some(tf!("Could not change the timeout: {e}", e = e)),
         });
     }
 
@@ -155,14 +155,14 @@ impl State {
         }
         let roles = self.grantable_roles(guild);
         if roles.is_empty() {
-            return self.toast("There are no roles below yours");
+            return self.toast(tr("There are no roles below yours"));
         }
         let choices = roles.iter().map(|r| (r.id.clone(), r.name.clone(), has.contains(&r.id))).collect();
         // Roles we can't touch have to be sent back unchanged.
         let kept: Vec<String> = has.into_iter().filter(|h| !roles.iter().any(|r| r.id == *h)).collect();
         let (g, u) = (guild.to_owned(), user.id.clone());
-        let fields = vec![Field::checks("roles", "Roles", choices)];
-        self.open_dialog(Dialog::new(format!("Roles of {}", user.display()), "Save", fields, move |s, v, _| {
+        let fields = vec![Field::checks("roles", tr("Roles"), choices)];
+        self.open_dialog(Dialog::new(tf!("Roles of {display}", display = user.display()), tr("Save"), fields, move |s, v, _| {
             let roles: Vec<String> = kept.iter().chain(v.many("roles")).cloned().collect();
             let (g, u) = (g.clone(), u.clone());
             s.submit_call(Request::patch(format!("/guilds/{g}/members/{u}"), json!({"roles": roles})), move |s, _, _| s.member_mut(&g, &u).roles = roles);
@@ -175,9 +175,9 @@ impl State {
         }
         let on = self.is_selected(&m.id);
         let id = m.id.clone();
-        items.push(MenuItem::new(if on { "Deselect" } else { "Select" }, move |s, _| s.toggle_selected(&id)));
+        items.push(MenuItem::new(if on { tr("Deselect") } else { tr("Select") }, move |s, _| s.toggle_selected(&id)));
         let id = m.id.clone();
-        items.push(MenuItem::new("Select from here down", move |s, _| {
+        items.push(MenuItem::new(tr("Select from here down"), move |s, _| {
             let from: Vec<String> = s
                 .current_messages()
                 .iter()
@@ -204,7 +204,7 @@ impl State {
         match self.admin.selected.iter().position(|s| s == message) {
             Some(at) => _ = self.admin.selected.remove(at),
             None if self.admin.selected.len() < BULK_MOST => self.admin.selected.push(message.to_owned()),
-            None => self.toast("At most 100 messages at once"),
+            None => self.toast(tr("At most 100 messages at once")),
         }
     }
 
@@ -215,11 +215,11 @@ impl State {
         let age = |id: &String| id.parse::<u64>().map_or(0, |n| ((n >> 22) / 1000 + 1_420_070_400) as i64);
         // Discord refuses the whole batch over one old message; those go one at a time.
         let old: Vec<String> = ids.extract_if(.., |id| age(id) < oldest).collect();
-        let one = |s: &mut State, id: String| s.call_or_notice("Deleting", Request::delete(format!("/channels/{channel}/messages/{id}")));
+        let one = |s: &mut State, id: String| s.call_or_notice(tr("Deleting"), Request::delete(format!("/channels/{channel}/messages/{id}")));
         match ids.len() {
             0 => {}
             1 => one(self, ids.remove(0)),
-            _ => self.call_or_notice("Deleting", Request::post(format!("/channels/{channel}/messages/bulk-delete"), json!({"messages": ids}))),
+            _ => self.call_or_notice(tr("Deleting"), Request::post(format!("/channels/{channel}/messages/bulk-delete"), json!({"messages": ids}))),
         }
         for id in old {
             one(self, id);
@@ -233,7 +233,7 @@ pub(in crate::app) fn selection_bar(s: &State, p: &Pal) -> Option<El> {
     if n == 0 || s.channel.as_ref() != Some(&s.admin.selected_in) {
         return None;
     }
-    let label = if n == 1 { "1 message selected".to_owned() } else { format!("{n} messages selected") };
+    let label = if n == 1 { tr("1 message selected").to_owned() } else { tf!("{n} messages selected", n = n) };
     Some(
         row()
             .w_full()
@@ -243,10 +243,10 @@ pub(in crate::app) fn selection_bar(s: &State, p: &Pal) -> Option<El> {
             .radius(sc(6.0))
             .fill(p.side)
             .child(text(label).font(style(14.0, 600.0)).color(p.text).grow(1.0))
-            .child(button("select-cancel", "Cancel", Tone::Plain, p, |s, _| s.admin.selected.clear()))
-            .child(button("select-delete", "Delete", Tone::Danger, p, move |s, tx| {
-                let ask = format!("Delete {} selected messages? This can't be undone.", s.admin.selected.len());
-                s.open_dialog(Dialog::confirm("Delete messages", ask, "Delete", |s, _, _| {
+            .child(button("select-cancel", tr("Cancel"), Tone::Plain, p, |s, _| s.admin.selected.clear()))
+            .child(button("select-delete", tr("Delete"), Tone::Danger, p, move |s, tx| {
+                let ask = tf!("Delete {len} selected messages? This can't be undone.", len = s.admin.selected.len());
+                s.open_dialog(Dialog::confirm(tr("Delete messages"), ask, tr("Delete"), |s, _, _| {
                     s.close_dialog();
                     s.delete_selected();
                 }), tx)

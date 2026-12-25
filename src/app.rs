@@ -37,6 +37,7 @@ use crate::model::{
     snowflake_cmp,
 };
 use crate::slash::{IndexSource, parse_index};
+use crate::i18n::{self, tf, tr};
 use crate::worker::{self, Cmd, Event, FileRequest, FileSource, Handle, UploadFile, VoiceStatus};
 pub use rest::Request;
 use rune::TextStyle;
@@ -1324,7 +1325,7 @@ impl State {
             && let Some(path) = &self.history_path
             && let Err(e) = history::save(path, &self.recents)
         {
-            self.notice = Some(format!("Could not save history: {e}"));
+            self.notice = Some(tf!("Could not save history: {e}", e = e));
         }
     }
 
@@ -1467,11 +1468,11 @@ impl State {
             return;
         }
         if title.is_empty() || title.chars().count() > 100 {
-            self.post_error = Some("Post titles must be 1–100 characters.".into());
+            self.post_error = Some(tr("Post titles must be 1–100 characters.").into());
             return;
         }
         if content.is_empty() && self.attachments.is_empty() {
-            self.post_error = Some("Add a message to start the post.".into());
+            self.post_error = Some(tr("Add a message to start the post.").into());
             return;
         }
         if let Some(error) = self.tag_error() {
@@ -1483,7 +1484,7 @@ impl State {
             return;
         }
         if content.chars().count() > 2000 {
-            self.post_error = Some("Post messages must be 2,000 characters or less.".into());
+            self.post_error = Some(tr("Post messages must be 2,000 characters or less.").into());
             return;
         }
         self.post_error = None;
@@ -1550,11 +1551,11 @@ impl State {
             format!("#{}", notification.channel_name)
         };
         let title = if notification.is_mention {
-            format!("Mention in {place}")
+            tf!("Mention in {place}", place = place)
         } else if notification.is_dm {
-            format!("Direct message from {}", notification.author)
+            tf!("Direct message from {author}", author = notification.author)
         } else {
-            format!("New message in {place}")
+            tf!("New message in {place}", place = place)
         };
         let title = match self.account_tag() {
             Some(name) => format!("{title} ({name})"),
@@ -1597,21 +1598,17 @@ impl State {
             return Some(error.clone());
         }
         if file.loading || file.size.is_none() {
-            return Some("Checking file…".into());
+            return Some(tr("Checking file…").into());
         }
         let (max_file, max_total, file_mb, total_mb) = Self::upload_limits();
         if file.size.is_some_and(|size| size > max_file) {
-            return Some(format!(
-                "File is larger than the {file_mb} MiB per-file client limit."
-            ));
+            return Some(tf!("File is larger than the {file_mb} MiB per-file client limit.", file_mb = file_mb));
         }
         if self
             .attachment_total_size()
             .is_some_and(|total| total > max_total)
         {
-            return Some(format!(
-                "Combined attachments exceed the {total_mb} MiB client limit."
-            ));
+            return Some(tf!("Combined attachments exceed the {total_mb} MiB client limit.", total_mb = total_mb));
         }
         None
     }
@@ -1650,11 +1647,11 @@ impl State {
     fn attach_menu(&self) -> Vec<menu::MenuItem> {
         use menu::MenuItem;
         let mut items = vec![
-            MenuItem::new("Attach files", |s, tx| s.pick_attachments(tx)),
-            MenuItem::new("Create a poll", |s, tx| s.create_poll(tx)),
+            MenuItem::new(tr("Attach files"), |s, tx| s.pick_attachments(tx)),
+            MenuItem::new(tr("Create a poll"), |s, tx| s.create_poll(tx)),
         ];
         if self.can_record() {
-            items.push(MenuItem::new("Record a voice message", |s, tx| s.start_recording(tx)));
+            items.push(MenuItem::new(tr("Record a voice message"), |s, tx| s.start_recording(tx)));
         }
         items
     }
@@ -1665,13 +1662,13 @@ impl State {
         }
         tx.open_files(
             FileDialogOptions {
-                title: "Attach files to message".into(),
+                title: tr("Attach files to message").into(),
                 ..Default::default()
             },
             |s: &mut State, result, _| match result {
                 Ok(Some(paths)) => s.add_attachment_paths(paths),
                 Ok(None) => {}
-                Err(e) => s.notice = Some(format!("File picker failed: {e}")),
+                Err(e) => s.notice = Some(tf!("File picker failed: {e}", e = e)),
             },
         );
     }
@@ -1869,7 +1866,7 @@ impl State {
         };
         if wanted('@') {
             for c in self.dms.iter().filter(|c| Some(c.id.as_str()) != current) {
-                offer(c.title_ref(), "Direct Message", "@", visited(&c.id), &|| {
+                offer(c.title_ref(), tr("Direct Message"), "@", visited(&c.id), &|| {
                     Target::Channel {
                         guild: DMS.into(),
                         id: c.id.clone(),
@@ -1879,7 +1876,7 @@ impl State {
         }
         for g in &self.guilds {
             if wanted('*') {
-                offer(Cow::Borrowed(&g.name), "Server", "▣", usize::MAX, &|| {
+                offer(Cow::Borrowed(&g.name), tr("Server"), "▣", usize::MAX, &|| {
                     Target::Guild(g.id.clone())
                 });
             }
@@ -1906,7 +1903,7 @@ impl State {
             }
         }
         {
-            let verb = |id: &str| if self.is_muted(id) { "Unmute" } else { "Mute" };
+            let verb = |id: &str| if self.is_muted(id) { tr("Unmute") } else { tr("Mute") };
             if let Some(ch) = self.current_channel() {
                 let (what, name) = if ch.is_dm() {
                     ("conversation", format!("@{}", ch.title_ref()))
@@ -1915,7 +1912,7 @@ impl State {
                 };
                 offer(
                     format!("{} {what} {name}", verb(&ch.id)).into(),
-                    "Toggle notifications for the open conversation",
+                    tr("Toggle notifications for the open conversation"),
                     "⌀",
                     usize::MAX,
                     &|| Target::ToggleMute(ch.id.clone()),
@@ -1923,8 +1920,8 @@ impl State {
             }
             if let Some(g) = self.guild.as_deref().and_then(|id| self.guilds.iter().find(|g| g.id == id)) {
                 offer(
-                    format!("{} server {}", verb(&g.id), g.name).into(),
-                    "Toggle notifications for this server",
+                    tf!("{id} server {name}", id = verb(&g.id), name = g.name).into(),
+                    tr("Toggle notifications for this server"),
                     "⌀",
                     usize::MAX,
                     &|| Target::ToggleMute(g.id.clone()),
@@ -1932,15 +1929,15 @@ impl State {
             }
         }
         offer(
-            "Mute all servers".into(),
-            "Block notifications from every server",
+            tr("Mute all servers").into(),
+            tr("Block notifications from every server"),
             "⌀",
             usize::MAX,
             &|| Target::MuteAllServers,
         );
         offer(
-            "Unmute all servers".into(),
-            "Allow notifications from every server",
+            tr("Unmute all servers").into(),
+            tr("Allow notifications from every server"),
             "♪",
             usize::MAX,
             &|| Target::UnmuteAllServers,
@@ -1963,8 +1960,12 @@ impl State {
         for id in &changing {
             self.set_muted(id, mute, None);
         }
-        let (n, verb) = (changing.len(), if mute { "Muted" } else { "Unmuted" });
-        self.toast(format!("{verb} {n} server{}", if n == 1 { "" } else { "s" }));
+        self.toast(match (mute, changing.len()) {
+            (true, 1) => tr("Muted 1 server").to_owned(),
+            (true, n) => tf!("Muted {n} servers", n = n),
+            (false, 1) => tr("Unmuted 1 server").to_owned(),
+            (false, n) => tf!("Unmuted {n} servers", n = n),
+        });
     }
 
     pub fn pick(&mut self, target: Target, tx: &mut Tx) {
@@ -1975,7 +1976,7 @@ impl State {
             Target::ToggleMute(id) => {
                 let mute = !self.is_muted(&id);
                 self.set_muted(&id, mute, None);
-                return self.toast(if mute { "Muted" } else { "Unmuted" });
+                return self.toast(if mute { tr("Muted") } else { tr("Unmuted") });
             }
             Target::Guild(id) => self.visit_guild(&id, tx),
             Target::Channel { guild, id } => {
@@ -2262,7 +2263,7 @@ impl State {
         if let Some(path) = &self.history_path
             && let Err(e) = history::forget(path)
         {
-            self.notice = Some(format!("Could not clear history: {e}"));
+            self.notice = Some(tf!("Could not clear history: {e}", e = e));
         }
         self.fall_back(others, spawn);
     }
@@ -2303,7 +2304,7 @@ impl State {
                 if self.persist_token
                     && let Err(e) = auth::save(&user.id, &token)
                 {
-                    self.notice = Some(format!("Could not save token: {e}"));
+                    self.notice = Some(tf!("Could not save token: {e}", e = e));
                 }
                 let first = self.me.as_ref().is_none_or(|m| m.id != user.id);
                 self.me = Some(user);
@@ -2333,7 +2334,7 @@ impl State {
             }
             Event::LoggedOut => {
                 self.logout();
-                self.login_error = Some("Your session ended. Log in again.".into());
+                self.login_error = Some(tr("Your session ended. Log in again.").into());
             }
             Event::Qr(step) => self.note_qr(step),
             Event::SecurityKeySigned { ticket, result } => self.security_key_answered(ticket, result),
@@ -2430,7 +2431,7 @@ impl State {
             Event::DmCreated { user_id, channel } => {
                 self.pending_dms.remove(&user_id);
                 if channel.kind != 1 {
-                    self.notice = Some("Discord returned a non-direct channel for this DM".into());
+                    self.notice = Some(tr("Discord returned a non-direct channel for this DM").into());
                     return;
                 }
                 let existing_user = self
@@ -2447,7 +2448,7 @@ impl State {
             }
             Event::DmFailed { user_id, error } => {
                 self.pending_dms.remove(&user_id);
-                self.notice = Some(format!("Could not open DM: {error}"));
+                self.notice = Some(tf!("Could not open DM: {error}", error = error));
             }
             Event::GroupDmCreated(channel) => {
                 self.group_dm_creating = false;
@@ -2459,7 +2460,7 @@ impl State {
             }
             Event::GroupDmFailed(error) => {
                 self.group_dm_creating = false;
-                self.notice = Some(format!("Could not create group DM: {error}"))
+                self.notice = Some(tf!("Could not create group DM: {error}", error = error))
             }
             Event::FriendRequestAccepted(id) => {
                 self.pending_friend_updates.remove(&id);
@@ -2479,7 +2480,7 @@ impl State {
             }
             Event::FriendRequestFailed { user_id, error } => {
                 self.pending_friend_updates.remove(&user_id);
-                self.notice = Some(format!("Could not update friend request: {error}"))
+                self.notice = Some(tf!("Could not update friend request: {error}", error = error))
             }
             Event::GuildChannels { guild, channels } => {
                 self.observe_channels(&channels);
@@ -2545,7 +2546,7 @@ impl State {
             }
             Event::ForumThreadsFailed { forum, error } => {
                 self.forum_loading.remove(&forum);
-                self.notice = Some(format!("Could not load forum posts: {error}"));
+                self.notice = Some(tf!("Could not load forum posts: {error}", error = error));
             }
             Event::ArchivedThreads {
                 channel,
@@ -2612,7 +2613,7 @@ impl State {
                 if self.channel.as_deref() == Some(forum.as_str()) {
                     self.post_error = Some(error.clone());
                 }
-                self.notice = Some(format!("Could not create forum post: {error}"));
+                self.notice = Some(tf!("Could not create forum post: {error}", error = error));
             }
             Event::ThreadCreate(thread) | Event::ThreadUpdate(thread) => self.upsert_thread(thread),
             Event::ThreadDelete { id, parent } => self.remove_thread(&id, parent.as_deref()),
@@ -2673,7 +2674,7 @@ impl State {
                 {
                     self.ack_pending.remove(&channel);
                 }
-                self.notice = Some(format!("Could not mark channel as read: {error}"));
+                self.notice = Some(tf!("Could not mark channel as read: {error}", error = error));
             }
             Event::Older {
                 channel,
@@ -2783,9 +2784,9 @@ impl State {
             } => {
                 self.set_pin_state(&channel, &message, pinned);
                 self.notice = Some(if pinned {
-                    "Message pinned".into()
+                    tr("Message pinned").into()
                 } else {
-                    "Message unpinned".into()
+                    tr("Message unpinned").into()
                 });
                 if self.channel.as_deref() == Some(channel.as_str()) {
                     if self.panel == Some(ChannelPanel::Pins) {
@@ -2826,7 +2827,7 @@ impl State {
             } => {
                 if self.jump_request == request && self.channel.as_deref() == Some(channel.as_str())
                 {
-                    self.notice = Some(format!("Could not open message: {error}"));
+                    self.notice = Some(tf!("Could not open message: {error}", error = error));
                 }
             }
             Event::Members { guild, items } => {
@@ -2966,7 +2967,7 @@ impl State {
                 } else if let Some(channel) = self.background_upload(&nonce) {
                     self.end_background_upload(&channel, false);
                 }
-                self.notice = Some(format!("Send failed: {error}"));
+                self.notice = Some(tf!("Send failed: {error}", error = error));
             }
             Event::MessageUpdate {
                 channel,
@@ -3091,7 +3092,7 @@ impl State {
                     self.watching_stream = None;
                 }
                 if let Some(error) = error {
-                    self.notice = Some(format!("Screen-share watch failed: {error}"));
+                    self.notice = Some(tf!("Screen-share watch failed: {error}", error = error));
                 }
             }
             Event::VoiceServer { .. } => {}
@@ -3171,6 +3172,7 @@ impl State {
             Event::Error(e) => self.notice = Some(e),
             Event::ConfigChanged => match crate::config::reload() {
                 Ok(()) => {
+                    i18n::choose(&crate::config::get().language);
                     self.notification_mode = crate::config::get().notification_mode;
                     self.notice = None;
                 }
@@ -3274,9 +3276,9 @@ impl State {
             .collect();
         match names.as_slice() {
             [] => String::new(),
-            [a] => format!("{a} is typing…"),
-            [a, b] => format!("{a} and {b} are typing…"),
-            _ => "Several people are typing…".into(),
+            [a] => tf!("{a} is typing…", a = a),
+            [a, b] => tf!("{a} and {b} are typing…", a = a, b = b),
+            _ => tr("Several people are typing…").into(),
         }
     }
 
@@ -3535,9 +3537,9 @@ fn notification_preview(m: &Message) -> String {
     let clean = m.content.split_whitespace().collect::<Vec<_>>().join(" ");
     if clean.is_empty() {
         if m.attachments.is_empty() {
-            "New message".into()
+            tr("New message").into()
         } else {
-            "Sent an attachment".into()
+            tr("Sent an attachment").into()
         }
     } else if clean.chars().count() > 100 {
         format!("{}…", clean.chars().take(99).collect::<String>())
@@ -3854,26 +3856,26 @@ fn login_view(s: &State, dark: bool) -> El {
     let (title, sub);
 
     if let Some(qr) = &s.account.qr {
-        title = "Log in with your phone";
-        sub = "Scan this code with Discord's app.";
-        form = form.child(account::login::qr_view(qr, &p)).child(link_button("qr-back", "Back to login", &p, |s: &mut State| s.stop_qr()));
+        title = tr("Log in with your phone");
+        sub = tr("Scan this code with Discord's app.");
+        form = form.child(account::login::qr_view(qr, &p)).child(link_button("qr-back", tr("Back to login"), &p, |s: &mut State| s.stop_qr()));
     } else if let Some(m) = &s.mfa {
-        title = "Two-factor authentication";
+        title = tr("Two-factor authentication");
         let (what, hint) = if m.use_backup {
-            ("Backup code", "Enter one of the 8-character codes you saved.")
+            (tr("Backup code"), tr("Enter one of the 8-character codes you saved."))
         } else if m.use_sms {
             (
-                "SMS code",
+                tr("SMS code"),
                 if m.sms_sent {
-                    "We texted you a code."
+                    tr("We texted you a code.")
                 } else {
-                    "Request a code to your phone."
+                    tr("Request a code to your phone.")
                 },
             )
         } else {
             (
-                "Authenticator code",
-                "Enter the 6-digit code from your authenticator app.",
+                tr("Authenticator code"),
+                tr("Enter the 6-digit code from your authenticator app."),
             )
         };
         sub = hint;
@@ -3885,7 +3887,7 @@ fn login_view(s: &State, dark: bool) -> El {
                     text_input(&s.mfa_code, body_style())
                         .key("mfa-code")
                         .label(what)
-                        .placeholder(if m.use_backup { "8-character code" } else { "6-digit code" }, p.muted)
+                        .placeholder(if m.use_backup { tr("8-character code") } else { tr("6-digit code") }, p.muted)
                         .color(p.text)
                         .on_edit(|s: &mut State| &mut s.mfa_code)
                         .on_submit(move |s: &mut State, _: &mut Tx| submit(s)),
@@ -3894,7 +3896,7 @@ fn login_view(s: &State, dark: bool) -> El {
             ))
             .child(primary_button(
                 "verify",
-                if busy { "Verifying…" } else { "Verify" },
+                if busy { tr("Verifying…") } else { tr("Verify") },
                 !can,
                 &p,
                 submit,
@@ -3903,7 +3905,7 @@ fn login_view(s: &State, dark: bool) -> El {
         if m.sms && !m.use_sms {
             links = links.child(link_button(
                 "use-sms",
-                "Use SMS instead",
+                tr("Use SMS instead"),
                 &p,
                 |s: &mut State| {
                     if let Some(m) = &mut s.mfa {
@@ -3919,7 +3921,7 @@ fn login_view(s: &State, dark: bool) -> El {
         if m.use_sms && !m.sms_sent {
             links = links.child(link_button(
                 "send-sms",
-                "Text me a code",
+                tr("Text me a code"),
                 &p,
                 |s: &mut State| {
                     if let Some(m) = &s.mfa {
@@ -3932,7 +3934,7 @@ fn login_view(s: &State, dark: bool) -> El {
         if m.use_sms && m.totp {
             links = links.child(link_button(
                 "use-totp",
-                "Use authenticator app",
+                tr("Use authenticator app"),
                 &p,
                 |s: &mut State| {
                     if let Some(m) = &mut s.mfa {
@@ -3943,7 +3945,7 @@ fn login_view(s: &State, dark: bool) -> El {
             ));
         }
         if m.backup && !m.use_backup {
-            links = links.child(link_button("use-backup", "Use a backup code", &p, |s: &mut State| {
+            links = links.child(link_button("use-backup", tr("Use a backup code"), &p, |s: &mut State| {
                 if let Some(m) = &mut s.mfa {
                     m.use_backup = true;
                     s.mfa_code.clear();
@@ -3951,7 +3953,7 @@ fn login_view(s: &State, dark: bool) -> El {
             }));
         }
         if m.use_backup && (m.totp || m.sms) {
-            links = links.child(link_button("no-backup", "Use a code from your phone", &p, |s: &mut State| {
+            links = links.child(link_button("no-backup", tr("Use a code from your phone"), &p, |s: &mut State| {
                 if let Some(m) = &mut s.mfa {
                     m.use_backup = false;
                     s.mfa_code.clear();
@@ -3959,7 +3961,7 @@ fn login_view(s: &State, dark: bool) -> El {
             }));
         }
         if m.webauthn.is_some() {
-            links = links.child(link_button("use-key", "Use a security key (type its PIN above if it has one)", &p, |s: &mut State| {
+            links = links.child(link_button("use-key", tr("Use a security key (type its PIN above if it has one)"), &p, |s: &mut State| {
                 if let Some(m) = &s.mfa
                     && let Some(challenge) = m.webauthn.clone()
                 {
@@ -3972,7 +3974,7 @@ fn login_view(s: &State, dark: bool) -> El {
         }
         links = links.child(link_button(
             "mfa-back",
-            "Back to login",
+            tr("Back to login"),
             &p,
             |s: &mut State| {
                 s.mfa = None;
@@ -3982,21 +3984,21 @@ fn login_view(s: &State, dark: bool) -> El {
         ));
         form = form.child(links);
     } else {
-        title = "Welcome back!";
+        title = tr("Welcome back!");
         sub = match s.login_mode {
-            LoginMode::Email => "We're so excited to see you again!",
-            LoginMode::Token => "Paste a token to continue.",
+            LoginMode::Email => tr("We're so excited to see you again!"),
+            LoginMode::Token => tr("Paste a token to continue."),
         };
         match s.login_mode {
             LoginMode::Email => {
                 form = form
                     .child(labelled(
-                        "Email or phone number",
+                        tr("Email or phone number"),
                         &p,
                         boxed(
                             text_input(&s.email, body_style())
                                 .key("email")
-                                .label("Email")
+                                .label(tr("Email"))
                                 .placeholder("you@example.com", p.muted)
                                 .color(p.text)
                                 .on_edit(|s: &mut State| &mut s.email)
@@ -4005,12 +4007,12 @@ fn login_view(s: &State, dark: bool) -> El {
                         ),
                     ))
                     .child(labelled(
-                        "Password",
+                        tr("Password"),
                         &p,
                         boxed(
                             secret_input(&s.password, body_style())
                                 .key("password")
-                                .label("Password")
+                                .label(tr("Password"))
                                 .color(p.text)
                                 .on_secret_edit(|s: &mut State| &mut s.password)
                                 .on_submit(move |s: &mut State, _: &mut Tx| submit(s)),
@@ -4020,13 +4022,13 @@ fn login_view(s: &State, dark: bool) -> El {
             }
             LoginMode::Token => {
                 form = form.child(labelled(
-                    "Discord token",
+                    tr("Discord token"),
                     &p,
                     boxed(
                         text_input(&s.token_input, body_style())
                             .key("token")
-                            .label("Discord token")
-                            .placeholder("Paste your token", p.muted)
+                            .label(tr("Discord token"))
+                            .placeholder(tr("Paste your token"), p.muted)
                             .color(p.text)
                             .on_edit(|s: &mut State| &mut s.token_input)
                             .on_submit(move |s: &mut State, _: &mut Tx| submit(s)),
@@ -4037,14 +4039,14 @@ fn login_view(s: &State, dark: bool) -> El {
         }
         form = form.child(primary_button(
             "login",
-            if busy { "Logging in…" } else { "Log in" },
+            if busy { tr("Logging in…") } else { tr("Log in") },
             !can,
             &p,
             submit,
         ));
         let (label, next) = match s.login_mode {
-            LoginMode::Email => ("Have a token? Paste it instead", LoginMode::Token),
-            LoginMode::Token => ("Log in with email instead", LoginMode::Email),
+            LoginMode::Email => (tr("Have a token? Paste it instead"), LoginMode::Token),
+            LoginMode::Token => (tr("Log in with email instead"), LoginMode::Email),
         };
         form = form.child(link_button(
             "switch-mode",
@@ -4055,9 +4057,9 @@ fn login_view(s: &State, dark: bool) -> El {
                 s.login_error = None;
             },
         ))
-        .child(link_button("qr-login", "Log in with a QR code", &p, |s: &mut State| s.start_qr()));
+        .child(link_button("qr-login", tr("Log in with a QR code"), &p, |s: &mut State| s.start_qr()));
         if s.has_other_accounts() {
-            form = form.child(link_button("account-back", "Back to your account", &p, |s: &mut State| s.back_to_account(&mut Tx::default())));
+            form = form.child(link_button("account-back", tr("Back to your account"), &p, |s: &mut State| s.back_to_account(&mut Tx::default())));
         }
     }
     if let Some(e) = &s.login_error {
@@ -4166,11 +4168,11 @@ fn notification_banner(s: &State, p: &Pal) -> Option<El> {
         format!("#{title}")
     };
     let kind = if n.is_mention {
-        "Mention"
+        tr("Mention")
     } else if n.is_dm {
-        "Direct message"
+        tr("Direct message")
     } else {
-        "New message"
+        tr("New message")
     };
     let channel_id = n.channel_id.clone();
     let guild_id = n.guild_id.clone();
@@ -4179,7 +4181,7 @@ fn notification_banner(s: &State, p: &Pal) -> Option<El> {
     Some(
         el().key("incoming-notification")
             .role("button")
-            .label(format!("Open {place}"))
+            .label(tf!("Open {place}", place = place))
             .w_full()
             .padding(sc(10.0))
             .radius(sc(6.0))
@@ -4190,7 +4192,7 @@ fn notification_banner(s: &State, p: &Pal) -> Option<El> {
                     .w_full()
                     .gap(sc(2.0))
                     .child(
-                        text(format!("{kind} · {} in {place}{to}", n.author))
+                        text(tf!("{kind} · {author} in {place}{to}", kind = kind, author = n.author, place = place, to = to))
                             .font(style(13.0, 700.0))
                             .color(if n.is_mention { p.blurple } else { p.text }),
                     )
@@ -4288,7 +4290,7 @@ fn folder_view(
     let tile = el()
         .key(format!("folder-{id}"))
         .role("button")
-        .label(format!("Folder {name}"))
+        .label(tf!("Folder {name}", name = name))
         .expanded(open)
         .size(sc(48.0), sc(48.0))
         .radius(sc(16.0))
@@ -4297,7 +4299,7 @@ fn folder_view(
         .on_press(move |s: &mut State| s.toggle_folder(id))
         .on_secondary_press(move |s: &mut State, at, _: &mut Tx| s.open_menu(at, s.folder_menu(id)))
         .on_drag_payload(move |_: &State| Some(rune::DragPayload::new(servers::RailDrag::Folder(id))))
-        .drag_preview_label("Folder")
+        .drag_preview_label(tr("Folder"))
         .on_payload_drop(move |s: &mut State, payload, _, _| {
             if let Some(d) = payload.downcast_ref::<servers::RailDrag>() {
                 s.drop_on_rail(d, &servers::RailDrag::Folder(id));
@@ -4406,7 +4408,7 @@ fn rail_view(s: &State, p: &Pal, width: f32) -> El {
         .scroll(ScrollSpec::default());
     rail = rail.child(btn(
         FRIENDS,
-        "Friends",
+        tr("Friends"),
         None,
         s.guild.as_deref() == Some(FRIENDS),
         false,
@@ -4414,7 +4416,7 @@ fn rail_view(s: &State, p: &Pal, width: f32) -> El {
     ));
     rail = rail.child(btn(
         DMS,
-        "Direct Messages",
+        tr("Direct Messages"),
         None,
         s.guild.as_deref() == Some(DMS),
         s.dms_unread(),
@@ -4440,8 +4442,8 @@ fn rail_view(s: &State, p: &Pal, width: f32) -> El {
         let tile = el()
             .key("add-server")
             .role("button")
-            .label("Join or create a server")
-            .help("Join or create a server")
+            .label(tr("Join or create a server"))
+            .help(tr("Join or create a server"))
             .focusable(true)
             .size(sc(48.0), sc(48.0))
             .center()
@@ -4488,8 +4490,8 @@ fn voice_display_name(s: &State, id: &str) -> String {
 fn sidebar_view(s: &State, p: &Pal, width: f32) -> El {
     let friends_page = s.guild.as_deref() == Some(FRIENDS);
     let (heading, chans): (String, &[Channel]) = match s.guild.as_deref() {
-        Some(FRIENDS) => ("Friends".into(), &[]),
-        Some(DMS) | None => ("Direct Messages".into(), &s.dms[..]),
+        Some(FRIENDS) => (tr("Friends").into(), &[]),
+        Some(DMS) | None => (tr("Direct Messages").into(), &s.dms[..]),
         Some(id) => (
             s.guilds
                 .iter()
@@ -4505,9 +4507,9 @@ fn sidebar_view(s: &State, p: &Pal, width: f32) -> El {
             .key("create-group-dm")
             .role("button")
             .label(if s.group_dm_creating {
-                "Creating group DM"
+                tr("Creating group DM")
             } else {
-                "Create group DM from selected friends"
+                tr("Create group DM from selected friends")
             })
             .h(sc(34.0))
             .px(sc(10.0))
@@ -4517,12 +4519,9 @@ fn sidebar_view(s: &State, p: &Pal, width: f32) -> El {
             .hover(p.blurple_hover)
             .child(
                 text(if s.group_dm_creating {
-                    "Creating…".to_owned()
+                    tr("Creating…").to_owned()
                 } else {
-                    format!(
-                        "New group DM ({}/{MAX_GROUP_DM_RECIPIENTS})",
-                        s.group_dm_selection.len()
-                    )
+                    tf!("New group DM ({len}/{MAX_GROUP_DM_RECIPIENTS})", len = s.group_dm_selection.len(), MAX_GROUP_DM_RECIPIENTS = MAX_GROUP_DM_RECIPIENTS)
                 })
                     .font(style(13.0, 600.0))
                     .color(Color::WHITE),
@@ -4549,7 +4548,7 @@ fn sidebar_view(s: &State, p: &Pal, width: f32) -> El {
                     .center_y()
                     .gap(sc(4.0))
                     .child(
-                        text(format!("Request: {name}"))
+                        text(tf!("Request: {name}", name = name))
                             .font(style(13.0, 500.0))
                             .color(p.text)
                             .grow(1.0),
@@ -4557,9 +4556,9 @@ fn sidebar_view(s: &State, p: &Pal, width: f32) -> El {
                     .child(
                         el().role("button")
                             .label(if pending {
-                                format!("Updating {name}'s friend request")
+                                tf!("Updating {name}'s friend request", name = name)
                             } else {
-                                format!("Accept {}'s friend request", name)
+                                tf!("Accept {name}'s friend request", name = name)
                             })
                             .h(sc(30.0))
                             .px(sc(8.0))
@@ -4567,7 +4566,7 @@ fn sidebar_view(s: &State, p: &Pal, width: f32) -> El {
                             .radius(sc(4.0))
                             .hover(p.hover)
                             .child(
-                                text(if pending { "Working…" } else { "Accept" })
+                                text(if pending { tr("Working…") } else { tr("Accept") })
                                     .font(style(12.0, 600.0))
                                     .color(p.green),
                             )
@@ -4578,9 +4577,9 @@ fn sidebar_view(s: &State, p: &Pal, width: f32) -> El {
                     .child(
                         el().role("button")
                             .label(if pending {
-                                format!("Updating {name}'s friend request")
+                                tf!("Updating {name}'s friend request", name = name)
                             } else {
-                                format!("Decline {}'s friend request", name)
+                                tf!("Decline {name}'s friend request", name = name)
                             })
                             .h(sc(30.0))
                             .px(sc(8.0))
@@ -4588,7 +4587,7 @@ fn sidebar_view(s: &State, p: &Pal, width: f32) -> El {
                             .radius(sc(4.0))
                             .hover(p.hover)
                             .child(
-                                text(if pending { "Working…" } else { "Decline" })
+                                text(if pending { tr("Working…") } else { tr("Decline") })
                                     .font(style(12.0, 600.0))
                                     .color(p.danger),
                             )
@@ -4600,7 +4599,7 @@ fn sidebar_view(s: &State, p: &Pal, width: f32) -> El {
         }
         if s.friends_loading && !s.friends_loaded {
             list = list.child(
-                text("Loading friends…")
+                text(tr("Loading friends…"))
                     .font(style(14.0, 400.0))
                     .color(p.muted)
                     .padding(sc(8.0)),
@@ -4609,14 +4608,14 @@ fn sidebar_view(s: &State, p: &Pal, width: f32) -> El {
             let retry = el()
                 .key("friends-retry")
                 .role("button")
-                .label("Retry loading friends")
+                .label(tr("Retry loading friends"))
                 .h(sc(32.0))
                 .px(sc(10.0))
                 .center()
                 .radius(sc(4.0))
                 .fill(p.hover)
                 .hover(p.selected)
-                .child(text("Retry").font(style(13.0, 600.0)).color(p.link))
+                .child(text(tr("Retry")).font(style(13.0, 600.0)).color(p.link))
                 .on_press(|s: &mut State| s.load_friends());
             list = list.child(
                 col()
@@ -4624,7 +4623,7 @@ fn sidebar_view(s: &State, p: &Pal, width: f32) -> El {
                     .gap(sc(8.0))
                     .padding(sc(8.0))
                     .child(
-                        text(format!("Could not load friends: {error}"))
+                        text(tf!("Could not load friends: {error}", error = error))
                             .font(style(13.0, 400.0))
                             .color(p.danger)
                             .w_full()
@@ -4635,9 +4634,9 @@ fn sidebar_view(s: &State, p: &Pal, width: f32) -> El {
         } else if s.friends_tab_is_list() && s.friends.is_empty() {
             list = list.child(
                 text(if s.friends_loaded {
-                    "No friends yet."
+                    tr("No friends yet.")
                 } else {
-                    "Loading friends…"
+                    tr("Loading friends…")
                 })
                 .font(style(14.0, 400.0))
                 .color(p.muted)
@@ -4670,7 +4669,7 @@ fn sidebar_view(s: &State, p: &Pal, width: f32) -> El {
                         .child(
                             row()
                                 .role("button")
-                                .label(format!("Open DM with {name}"))
+                                .label(tf!("Open DM with {name}", name = name))
                                 .grow(1.0)
                                 .shrink()
                                 .h_full()
@@ -4689,9 +4688,9 @@ fn sidebar_view(s: &State, p: &Pal, width: f32) -> El {
                             el().key(format!("group-select-{}", group_user.id))
                                 .role("button")
                                 .label(if selected {
-                                    format!("Remove {name} from group DM selection")
+                                    tf!("Remove {name} from group DM selection", name = name)
                                 } else {
-                                    format!("Add {name} to group DM selection")
+                                    tf!("Add {name} to group DM selection", name = name)
                                 })
                                 .h(sc(30.0))
                                 .px(sc(7.0))
@@ -4699,7 +4698,7 @@ fn sidebar_view(s: &State, p: &Pal, width: f32) -> El {
                                 .radius(sc(4.0))
                                 .hover(p.hover)
                                 .child(
-                                    text(if selected { "Selected" } else { "Group" })
+                                    text(if selected { tr("Selected") } else { tr("Group") })
                                         .font(style(12.0, 600.0))
                                         .color(p.link),
                                 )
@@ -4710,13 +4709,13 @@ fn sidebar_view(s: &State, p: &Pal, width: f32) -> El {
                         .child(
                             el().key(format!("friend-profile-{}", profile.id))
                                 .role("button")
-                                .label(format!("View {name}'s profile"))
+                                .label(tf!("View {name}'s profile", name = name))
                                 .h(sc(30.0))
                                 .px(sc(8.0))
                                 .center()
                                 .radius(sc(4.0))
                                 .hover(p.hover)
-                                .child(text("Profile").font(style(12.0, 600.0)).color(p.link))
+                                .child(text(tr("Profile")).font(style(12.0, 600.0)).color(p.link))
                                 .on_press(move |s: &mut State| s.show_profile(profile.clone())),
                         ),
                 );
@@ -4724,7 +4723,7 @@ fn sidebar_view(s: &State, p: &Pal, width: f32) -> El {
         }
     } else if chans.is_empty() {
         list = list.child(
-            text("Nothing here yet.")
+            text(tr("Nothing here yet."))
                 .font(style(14.0, 400.0))
                 .color(p.muted)
                 .padding(sc(8.0)),
@@ -4741,7 +4740,7 @@ fn sidebar_view(s: &State, p: &Pal, width: f32) -> El {
         let count = s.upcoming(g).len();
         if count > 0 {
             let g = g.to_owned();
-            let label = if count == 1 { "1 event".to_owned() } else { format!("{count} events") };
+            let label = if count == 1 { tr("1 event").to_owned() } else { tf!("{count} events", count = count) };
             list = list.child(nav_item("server-events".into(), label, Some("◷"), false, false, 0, false, p, None, move |s, _| {
                 s.open_events(&g)
             }));
@@ -4827,7 +4826,7 @@ fn sidebar_view(s: &State, p: &Pal, width: f32) -> El {
                     list = list.child(
                         row()
                             .key(format!("voice-participant-{id}-{user}"))
-                            .label(format!("Voice participant {name}{flags}"))
+                            .label(tf!("Voice participant {name}{flags}", name = name, flags = flags))
                             .w_full()
                             .h(sc(26.0))
                             .px(sc(34.0))
@@ -4857,13 +4856,13 @@ fn sidebar_view(s: &State, p: &Pal, width: f32) -> El {
                             .child(
                                 el()
                                     .role("button")
-                                    .label(if start { "Go Live" } else { "Stop sharing" })
+                                    .label(if start { tr("Go Live") } else { tr("Stop sharing") })
                                     .px(sc(8.0))
                                     .h(sc(28.0))
                                     .center_y()
                                     .radius(sc(4.0))
                                     .hover(p.hover)
-                                    .child(text(if start { "Go Live" } else { "Stop sharing" }).font(style(12.0, 600.0)).color(p.link))
+                                    .child(text(if start { tr("Go Live") } else { tr("Stop sharing") }).font(style(12.0, 600.0)).color(p.link))
                                     .on_press(|s: &mut State| s.toggle_screen_share()),
                             ),
                     );
@@ -4882,7 +4881,7 @@ fn sidebar_view(s: &State, p: &Pal, width: f32) -> El {
                     let key = format!("guild:{guild}:{id}:{user}");
                     let watching = s.watching_stream.as_deref() == Some(key.as_str());
                     let name = voice_display_name(s, user);
-                    let label = if watching { format!("Stop watching {name}") } else { format!("Watch {name}") };
+                    let label = if watching { tf!("Stop watching {name}", name = name) } else { tf!("Watch {name}", name = name) };
                     let shown = format!("{} {label}", if watching { "■" } else { "▶" });
                     list = list.child(
                         el()
@@ -4970,7 +4969,7 @@ fn sidebar_view(s: &State, p: &Pal, width: f32) -> El {
             col()
                 .key("own-status")
                 .role("button")
-                .label("Set your status")
+                .label(tr("Set your status"))
                 .focusable(true)
                 .grow(1.0)
                 .shrink()
@@ -4988,7 +4987,7 @@ fn sidebar_view(s: &State, p: &Pal, width: f32) -> El {
                             p.muted
                         }))
                         .child(
-                            text(if s.online { s.own_line() } else { "Connecting…".into() })
+                            text(if s.online { s.own_line() } else { tr("Connecting…").into() })
                                 .font(style(12.0, 400.0))
                                 .color(p.muted),
                         ),
@@ -5001,13 +5000,13 @@ fn sidebar_view(s: &State, p: &Pal, width: f32) -> El {
         .child(
             el().key("settings")
                 .role("button")
-                .label("Settings")
+                .label(tr("Settings"))
                 .h(sc(30.0))
                 .px(sc(10.0))
                 .center()
                 .radius(sc(4.0))
                 .hover(p.hover)
-                .child(text("Settings").font(style(13.0, 500.0)).color(p.muted))
+                .child(text(tr("Settings")).font(style(13.0, 500.0)).color(p.muted))
                 .on_press(|s: &mut State| s.screen = Screen::Settings),
         );
     let voice_controls = if s.voice_channel.is_some() && s.worker.is_some()
@@ -5021,14 +5020,14 @@ fn sidebar_view(s: &State, p: &Pal, width: f32) -> El {
                     el()
                         .key("voice-mute")
                         .role("button")
-                        .label(if s.voice_muted { "Unmute microphone" } else { "Mute microphone" })
+                        .label(if s.voice_muted { tr("Unmute microphone") } else { tr("Mute microphone") })
                         .grow(1.0)
                         .h(sc(28.0))
                         .center()
                         .radius(sc(4.0))
                         .hover(p.hover)
                         .child(
-                            text(if s.voice_muted { "Unmute" } else { "Mute" })
+                            text(if s.voice_muted { tr("Unmute") } else { tr("Mute") })
                                 .font(style(12.0, 500.0))
                                 .color(p.text),
                         )
@@ -5038,14 +5037,14 @@ fn sidebar_view(s: &State, p: &Pal, width: f32) -> El {
                     el()
                         .key("voice-deafen")
                         .role("button")
-                        .label(if s.voice_deafened { "Undeafen" } else { "Deafen" })
+                        .label(if s.voice_deafened { tr("Undeafen") } else { tr("Deafen") })
                         .grow(1.0)
                         .h(sc(28.0))
                         .center()
                         .radius(sc(4.0))
                         .hover(p.hover)
                         .child(
-                            text(if s.voice_deafened { "Undeafen" } else { "Deafen" })
+                            text(if s.voice_deafened { tr("Undeafen") } else { tr("Deafen") })
                                 .font(style(12.0, 500.0))
                                 .color(p.text),
                         )
@@ -5059,23 +5058,23 @@ fn sidebar_view(s: &State, p: &Pal, width: f32) -> El {
         row().w_full().px(sc(8.0)).pb(sc(8.0)).child(
             el().key("panel-logout")
                 .role("button")
-                .label("Log out")
+                .label(tr("Log out"))
                 .grow(1.0)
                 .h(sc(28.0))
                 .center()
                 .radius(sc(4.0))
                 .fill(p.danger.alpha(0.18))
                 .hover(p.danger.alpha(0.3))
-                .child(text("Log out").font(style(13.0, 600.0)).color(p.danger))
+                .child(text(tr("Log out")).font(style(13.0, 600.0)).color(p.danger))
                 .on_press(|s: &mut State| s.logout()),
         ),
     );
     if let Some(controls) = voice_controls {
         let (status, tone) = match &s.voice_status {
-            None | Some(VoiceStatus::Connecting) => ("Voice connecting…".to_owned(), p.muted),
-            Some(VoiceStatus::Connected) => ("Voice connected".to_owned(), p.green),
-            Some(VoiceStatus::Retrying(why)) => (format!("Voice reconnecting: {why}"), p.danger),
-            Some(VoiceStatus::Failed(why)) => (format!("Voice failed: {why}"), p.danger),
+            None | Some(VoiceStatus::Connecting) => (tr("Voice connecting…").to_owned(), p.muted),
+            Some(VoiceStatus::Connected) => (tr("Voice connected").to_owned(), p.green),
+            Some(VoiceStatus::Retrying(why)) => (tf!("Voice reconnecting: {why}", why = why), p.danger),
+            Some(VoiceStatus::Failed(why)) => (tf!("Voice failed: {why}", why = why), p.danger),
         };
         panel = panel
             .child(
@@ -5316,7 +5315,7 @@ fn embed_media(s: &State, message: &str, e: &Embed, p: &Pal) -> Option<El> {
             None => {
                 let frame = frame.child(play_badge());
                 match link {
-                    Some(link) => frame.href(link).label("Open video"),
+                    Some(link) => frame.href(link).label(tr("Open video")),
                     None => frame,
                 }
             }
@@ -5328,7 +5327,7 @@ fn embed_media(s: &State, message: &str, e: &Embed, p: &Pal) -> Option<El> {
         None => return None,
     };
     let frame = media_frame(media.width, media.height, image_pixels(s, &url), p);
-    Some(media::viewable(frame, message, url, "Open image"))
+    Some(media::viewable(frame, message, url, tr("Open image")))
 }
 
 /// The address a video or sound plays from: Discord's media proxy only, like pictures.
@@ -5372,7 +5371,7 @@ fn video_surface(player: &Player) -> El {
 /// A clip this machine can't play (a missing GStreamer plugin, say) links out instead.
 fn playback_failed(player: Option<&Player>, link: &str, p: &Pal) -> Option<El> {
     matches!(player?.state(), PlayerState::Failed(_)).then(|| {
-        text("Couldn't play this here. Open in browser")
+        text(tr("Couldn't play this here. Open in browser"))
             .font(style(13.0, 500.0))
             .color(p.link)
             .href(link)
@@ -5396,7 +5395,7 @@ fn video_player(s: &State, url: &str, frame: El, link: Option<&str>, p: &Pal) ->
     let url = url.to_owned();
     frame
         .role("button")
-        .label(if playing { "Pause video" } else { "Play video" })
+        .label(if playing { tr("Pause video") } else { tr("Play video") })
         .on_press(move |s: &mut State| s.toggle_playback(&url, false))
 }
 
@@ -5425,7 +5424,7 @@ fn audio_player(s: &State, url: &str, link: Option<&str>, p: &Pal) -> El {
     let playing = player.is_some_and(Player::is_playing);
     let path = url.split(['?', '#']).next().unwrap_or(url);
     let name = path.rsplit('/').next().unwrap_or(path);
-    let label = format!("{} {name}", if playing { "Pause" } else { "Play" });
+    let label = format!("{} {name}", if playing { tr("Pause") } else { tr("Play") });
     let source = url.to_owned();
     row()
         .w_full()
@@ -5462,7 +5461,7 @@ fn message_body(s: &State, m: &Message, p: &Pal) -> El {
     if let Some(e) = s.editing.as_ref().filter(|e| e.id == m.id) {
         let input = text_input(&e.edit, body_style())
             .key("edit-input")
-            .label("Edit message")
+            .label(tr("Edit message"))
             .color(p.text)
             .w_full()
             .padding(sc(10.0))
@@ -5471,7 +5470,7 @@ fn message_body(s: &State, m: &Message, p: &Pal) -> El {
             .on_edit(|s: &mut State| &mut s.editing.get_or_insert_with(Editing::default).edit)
             .on_submit(|s: &mut State, tx: &mut Tx| s.commit_edit(tx));
         return col().w_full().gap(sc(4.0)).child(input).child(
-            text("Enter to save · Esc to cancel")
+            text(tr("Enter to save · Esc to cancel"))
                 .font(style(12.0, 400.0))
                 .color(p.muted),
         );
@@ -5479,7 +5478,7 @@ fn message_body(s: &State, m: &Message, p: &Pal) -> El {
     let mut body = col().w_full().gap(sc(4.0));
     if m.is_loading() && m.content.is_empty() && m.embeds.is_empty() && m.attachments.is_empty() {
         body = body.child(
-            text(format!("{} is thinking…", m.author.display()))
+            text(tf!("{display} is thinking…", display = m.author.display()))
                 .font(style(14.0, 400.0))
                 .color(p.muted),
         );
@@ -5519,7 +5518,7 @@ fn message_body(s: &State, m: &Message, p: &Pal) -> El {
             let mut chip = row()
                 .key(format!("react-{}-{}", m.id, r.emoji.api_key()))
                 .role("button")
-                .label(format!("React {}", r.emoji.label()))
+                .label(tf!("React {label}", label = r.emoji.label()))
                 .h(sc(26.0))
                 .px(sc(8.0))
                 .gap(sc(6.0))
@@ -5576,7 +5575,7 @@ fn invocation_line(m: &Message, p: &Pal) -> Option<El> {
             .center_y()
             .child(text("↳").font(style(13.0, 500.0)).color(p.muted))
             .child(
-                text(format!("{} used", user.display()))
+                text(tf!("{display} used", display = user.display()))
                     .font(style(13.0, 500.0))
                     .color(p.muted),
             )
@@ -5595,18 +5594,18 @@ fn ephemeral_footer(m: &Message, p: &Pal) -> El {
         .gap(sc(6.0))
         .center_y()
         .child(
-            text("Only you can see this ·")
+            text(tr("Only you can see this ·"))
                 .font(style(12.0, 400.0))
                 .color(p.muted),
         )
         .child(
             el().key(format!("dismiss-{}", m.id))
                 .role("button")
-                .label("Dismiss message")
+                .label(tr("Dismiss message"))
                 .focusable(true)
                 .radius(sc(3.0))
                 .hover(p.selected)
-                .child(text("Dismiss").font(style(12.0, 600.0)).color(p.link))
+                .child(text(tr("Dismiss")).font(style(12.0, 600.0)).color(p.link))
                 .on_press(move |s: &mut State| s.dismiss_message(&id)),
         )
 }
@@ -5627,7 +5626,7 @@ fn reply_preview(s: &State, m: &Message, p: &Pal) -> Option<El> {
         .collect();
     let snippet = match content::summary(r) {
         Some(summary) => summary,
-        None if snippet.is_empty() && !r.attachments.is_empty() => "Click to see attachment".into(),
+        None if snippet.is_empty() && !r.attachments.is_empty() => tr("Click to see attachment").into(),
         None => snippet,
     };
     let (channel, id) = (m.channel_id.clone(), r.id.clone());
@@ -5635,7 +5634,7 @@ fn reply_preview(s: &State, m: &Message, p: &Pal) -> Option<El> {
         row()
             .key(format!("reply-to-{}", m.id))
             .role("button")
-            .label(format!("Go to {}'s message", r.author.display()))
+            .label(tf!("Go to {display}'s message", display = r.author.display()))
             .radius(sc(3.0))
             .hover(p.hover)
             .on_press(move |s: &mut State, tx: &mut Tx| s.go_to_message(&channel, &id, tx))
@@ -5673,7 +5672,7 @@ fn messages_view(s: &State, p: &Pal) -> El {
     let list = s.channel.as_ref().and_then(|c| s.messages.get(c));
     if list.is_none_or(|l| l.is_empty()) {
         msgs = msgs.child(
-            text("No messages yet. Say hi!")
+            text(tr("No messages yet. Say hi!"))
                 .font(style(16.0, 400.0))
                 .color(p.muted)
                 .padding(sc(16.0)),
@@ -5719,7 +5718,7 @@ fn messages_view(s: &State, p: &Pal) -> El {
             .center_y()
             .child(
                 el().role("button")
-                    .label(format!("View {}'s profile", author.display()))
+                    .label(tf!("View {display}'s profile", display = author.display()))
                     .hover(p.hover)
                     .radius(sc(3.0))
                     .child(
@@ -5848,10 +5847,10 @@ fn composer_tools(s: &State, p: &Pal) -> El {
                 .child(text("GIF").font(style(11.0, 800.0)).color(p.muted))
                 .on_press(|s: &mut State, tx: &mut Tx| s.toggle_gif_picker(tx)),
         )
-        .child(icons::icon_button("composer-sticker", "Stickers", &icons::STICKER, s.sticker_picker_open(), p, |s, tx| {
+        .child(icons::icon_button("composer-sticker", tr("Stickers"), &icons::STICKER, s.sticker_picker_open(), p, |s, tx| {
             s.toggle_sticker_picker(tx)
         }))
-        .child(icons::icon_button("composer-emoji", "Emoji", &icons::EMOJI, emoji, p, |s, tx| {
+        .child(icons::icon_button("composer-emoji", tr("Emoji"), &icons::EMOJI, emoji, p, |s, tx| {
             s.toggle_composer_emoji_picker(tx)
         }))
 }
@@ -5874,7 +5873,7 @@ fn topic_line(c: Option<&Channel>) -> String {
 
 fn attachment_size(size: Option<u64>) -> String {
     match size {
-        None => "Checking size…".into(),
+        None => tr("Checking size…").into(),
         Some(bytes) if bytes < 1024 => format!("{bytes} B"),
         Some(bytes) if bytes < 1024 * 1024 => format!("{:.1} KiB", bytes as f64 / 1024.0),
         Some(bytes) => format!("{:.1} MiB", bytes as f64 / (1024.0 * 1024.0)),
@@ -5929,7 +5928,7 @@ fn composer_attachments(s: &State, p: &Pal) -> Option<El> {
             row = row.child(media::pending_buttons(s, id, p)).child(
                 el().key(format!("remove-upload-{}", file.id))
                     .role("button")
-                    .label(format!("Remove {}", file.name))
+                    .label(tf!("Remove {name}", name = file.name))
                     .h(sc(28.0))
                     .px(sc(8.0))
                     .center()
@@ -5982,7 +5981,7 @@ fn channel_label(s: &State, id: &str) -> String {
                 format!("#{}", c.title())
             }
         })
-        .unwrap_or_else(|| format!("channel {id}"))
+        .unwrap_or_else(|| tf!("channel {id}", id = id))
 }
 
 fn result_snippet(m: &Message) -> String {
@@ -5999,11 +5998,11 @@ fn result_snippet(m: &Message) -> String {
         .collect();
     if snippet.is_empty() {
         if !m.attachments.is_empty() {
-            "Attachment".into()
+            tr("Attachment").into()
         } else if !m.embeds.is_empty() {
-            "Embed".into()
+            tr("Embed").into()
         } else {
-            "(no text)".into()
+            tr("(no text)").into()
         }
     } else {
         snippet
@@ -6014,15 +6013,15 @@ fn search_panel(s: &State, p: &Pal) -> El {
     let dm_search = s.guild.as_deref() == Some(DMS);
     let input = text_input(&s.search_query, body_style())
         .key("search-input")
-        .label("Search messages")
+        .label(tr("Search messages"))
         .placeholder(
             if dm_search {
-                "Search this conversation".to_owned()
+                tr("Search this conversation").to_owned()
             } else if s.search_in_channel {
                 let title = s.current_channel().map(Channel::title).unwrap_or_default();
-                format!("Search #{title}")
+                tf!("Search #{title}", title = title)
             } else {
-                "Search this server".to_owned()
+                tr("Search this server").to_owned()
             },
             p.muted,
         )
@@ -6036,14 +6035,14 @@ fn search_panel(s: &State, p: &Pal) -> El {
     let form = row().w_full().gap(sc(8.0)).center_y().child(input).child(
         el().key("search-submit")
             .role("button")
-            .label("Search")
+            .label(tr("Search"))
             .h(sc(42.0))
             .px(sc(14.0))
             .center()
             .radius(sc(5.0))
             .fill(p.blurple)
             .hover(p.blurple_hover)
-            .child(text("Search").font(style(14.0, 600.0)).color(Color::WHITE))
+            .child(text(tr("Search")).font(style(14.0, 600.0)).color(Color::WHITE))
             .on_press(|s: &mut State| s.search()),
     );
     let mut body = col()
@@ -6056,7 +6055,7 @@ fn search_panel(s: &State, p: &Pal) -> El {
         .scroll(ScrollSpec::default());
     if s.search_loading {
         body = body.child(
-            text("Searching…")
+            text(tr("Searching…"))
                 .font(style(14.0, 500.0))
                 .color(p.muted)
                 .padding(sc(8.0)),
@@ -6073,7 +6072,7 @@ fn search_panel(s: &State, p: &Pal) -> El {
     } else if let Some(results) = &s.search_results {
         if results.is_empty() {
             body = body.child(
-                text("No messages found.")
+                text(tr("No messages found."))
                     .font(style(14.0, 400.0))
                     .color(p.muted)
                     .padding(sc(8.0)),
@@ -6088,11 +6087,7 @@ fn search_panel(s: &State, p: &Pal) -> El {
                 col()
                     .key(format!("search-result-{}", m.id))
                     .role("button")
-                    .label(format!(
-                        "{} in {}",
-                        m.author.display(),
-                        channel_label(s, &m.channel_id)
-                    ))
+                    .label(tf!("{display} in {channel_id}", display = m.author.display(), channel_id = channel_label(s, &m.channel_id)))
                     .w_full()
                     .gap(sc(4.0))
                     .padding(sc(12.0))
@@ -6136,11 +6131,11 @@ fn search_panel(s: &State, p: &Pal) -> El {
     } else {
         body = body.child(
             text(if dm_search {
-                "Search messages in this conversation. Search runs only when you submit the query."
+                tr("Search messages in this conversation. Search runs only when you submit the query.")
             } else if s.search_in_channel {
-                "Search messages in this channel. Search runs only when you submit the query."
+                tr("Search messages in this channel. Search runs only when you submit the query.")
             } else {
-                "Search messages across this server. Search runs only when you submit the query."
+                tr("Search messages across this server. Search runs only when you submit the query.")
             })
             .font(style(14.0, 400.0))
             .color(p.muted)
@@ -6161,7 +6156,7 @@ fn search_panel(s: &State, p: &Pal) -> El {
                 .gap(sc(8.0))
                 .center_y()
                 .child(
-                    text("Search messages")
+                    text(tr("Search messages"))
                         .font(style(16.0, 700.0))
                         .color(p.text)
                         .grow(1.0),
@@ -6169,13 +6164,13 @@ fn search_panel(s: &State, p: &Pal) -> El {
                 .child(
                     el().key("search-close")
                         .role("button")
-                        .label("Close search")
+                        .label(tr("Close search"))
                         .h(sc(28.0))
                         .px(sc(10.0))
                         .center()
                         .radius(sc(4.0))
                         .hover(p.hover)
-                        .child(text("Close").font(style(13.0, 500.0)).color(p.muted))
+                        .child(text(tr("Close")).font(style(13.0, 500.0)).color(p.muted))
                         .on_press(|s: &mut State| s.close_panel()),
                 ),
         )
@@ -6195,7 +6190,7 @@ fn pins_panel(s: &State, p: &Pal) -> El {
         .scroll(ScrollSpec::default());
     if s.pins_loading {
         body = body.child(
-            text("Loading pinned messages…")
+            text(tr("Loading pinned messages…"))
                 .font(style(14.0, 500.0))
                 .color(p.muted)
                 .padding(sc(8.0)),
@@ -6211,7 +6206,7 @@ fn pins_panel(s: &State, p: &Pal) -> El {
         );
     } else if s.pins_loaded && s.pins.is_empty() {
         body = body.child(
-            text("No pinned messages in this channel.")
+            text(tr("No pinned messages in this channel."))
                 .font(style(14.0, 400.0))
                 .color(p.muted)
                 .padding(sc(8.0)),
@@ -6226,7 +6221,7 @@ fn pins_panel(s: &State, p: &Pal) -> El {
             col()
                 .key(format!("pin-{}", m.id))
                 .role("button")
-                .label(format!("Pinned message from {}", m.author.display()))
+                .label(tf!("Pinned message from {display}", display = m.author.display()))
                 .w_full()
                 .gap(sc(4.0))
                 .padding(sc(12.0))
@@ -6252,13 +6247,13 @@ fn pins_panel(s: &State, p: &Pal) -> El {
                         .child(
                             el().key(format!("unpin-{}", m.id))
                                 .role("button")
-                                .label("Unpin message")
+                                .label(tr("Unpin message"))
                                 .h(sc(26.0))
                                 .px(sc(8.0))
                                 .center()
                                 .radius(sc(4.0))
                                 .hover(p.hover)
-                                .child(text("Unpin").font(style(12.0, 600.0)).color(p.danger))
+                                .child(text(tr("Unpin")).font(style(12.0, 600.0)).color(p.danger))
                                 .on_press(move |s: &mut State| {
                                     s.set_message_pin(&unpin_channel, &unpin_id, false)
                                 }),
@@ -6285,7 +6280,7 @@ fn pins_panel(s: &State, p: &Pal) -> El {
                 .px(sc(16.0))
                 .center_y()
                 .child(
-                    text("Pinned messages")
+                    text(tr("Pinned messages"))
                         .font(style(16.0, 700.0))
                         .color(p.text)
                         .grow(1.0),
@@ -6293,13 +6288,13 @@ fn pins_panel(s: &State, p: &Pal) -> El {
                 .child(
                     el().key("pins-close")
                         .role("button")
-                        .label("Close pins")
+                        .label(tr("Close pins"))
                         .h(sc(28.0))
                         .px(sc(10.0))
                         .center()
                         .radius(sc(4.0))
                         .hover(p.hover)
-                        .child(text("Close").font(style(13.0, 500.0)).color(p.muted))
+                        .child(text(tr("Close")).font(style(13.0, 500.0)).color(p.muted))
                         .on_press(|s: &mut State| s.close_panel()),
                 ),
         )
@@ -6318,7 +6313,7 @@ fn archived_threads_panel(s: &State, p: &Pal) -> El {
         .scroll(ScrollSpec::default());
     if s.archived_loading.contains(&channel) {
         body = body.child(
-            text("Loading archived threads…")
+            text(tr("Loading archived threads…"))
                 .font(style(14.0, 500.0))
                 .color(p.muted)
                 .padding(sc(8.0)),
@@ -6337,13 +6332,13 @@ fn archived_threads_panel(s: &State, p: &Pal) -> El {
             .child(
                 el().key("archived-retry")
                     .role("button")
-                    .label("Retry archived thread loading")
+                    .label(tr("Retry archived thread loading"))
                     .h(sc(30.0))
                     .px(sc(12.0))
                     .center()
                     .radius(sc(4.0))
                     .fill(p.hover)
-                    .child(text("Retry").font(style(13.0, 600.0)).color(p.link))
+                    .child(text(tr("Retry")).font(style(13.0, 600.0)).color(p.link))
                     .on_press(move |s: &mut State| {
                         s.archived_errors.remove(&retry);
                         s.archived_loading.insert(retry.clone());
@@ -6356,7 +6351,7 @@ fn archived_threads_panel(s: &State, p: &Pal) -> El {
         && s.archived_threads.get(&channel).is_none_or(Vec::is_empty)
     {
         body = body.child(
-            text("No public archived threads in this channel.")
+            text(tr("No public archived threads in this channel."))
                 .font(style(14.0, 400.0))
                 .color(p.muted)
                 .padding(sc(8.0)),
@@ -6364,7 +6359,7 @@ fn archived_threads_panel(s: &State, p: &Pal) -> El {
     }
     for thread in s.archived_threads.get(&channel).into_iter().flatten() {
         let id = thread.id.clone();
-        let details = format!("Started by {}", thread_author(s, thread));
+        let details = tf!("Started by {thread_author}", thread_author = thread_author(s, thread));
         body = body.child(
             row()
                 .key(format!("archived-thread-{}", thread.id))
@@ -6412,7 +6407,7 @@ fn archived_threads_panel(s: &State, p: &Pal) -> El {
                 .px(sc(16.0))
                 .center_y()
                 .child(
-                    text("Archived threads")
+                    text(tr("Archived threads"))
                         .font(style(16.0, 700.0))
                         .color(p.text)
                         .grow(1.0),
@@ -6420,13 +6415,13 @@ fn archived_threads_panel(s: &State, p: &Pal) -> El {
                 .child(
                     el().key("archived-close")
                         .role("button")
-                        .label("Close archived threads")
+                        .label(tr("Close archived threads"))
                         .h(sc(28.0))
                         .px(sc(10.0))
                         .center()
                         .radius(sc(4.0))
                         .hover(p.hover)
-                        .child(text("Close").font(style(13.0, 500.0)).color(p.muted))
+                        .child(text(tr("Close")).font(style(13.0, 500.0)).color(p.muted))
                         .on_press(|s: &mut State| s.close_panel()),
                 ),
         )
@@ -6454,9 +6449,9 @@ fn thread_author(s: &State, thread: &Channel) -> String {
         {
             return name;
         }
-        return format!("user {owner}");
+        return tf!("user {owner}", owner = owner);
     }
-    "Unknown author".into()
+    tr("Unknown author").into()
 }
 
 fn thread_tags(forum: &Channel, thread: &Channel) -> String {
@@ -6487,8 +6482,8 @@ fn forum_view(s: &State, p: &Pal) -> El {
     if s.creating_post {
         let title_input = text_input(&s.post_title, body_style())
             .key("forum-post-title")
-            .label("Post title")
-            .placeholder("Post title (1–100 characters)", p.muted)
+            .label(tr("Post title"))
+            .placeholder(tr("Post title (1–100 characters)"), p.muted)
             .color(p.text)
             .w_full()
             .h(sc(40.0))
@@ -6496,8 +6491,8 @@ fn forum_view(s: &State, p: &Pal) -> El {
             .on_edit(|s: &mut State| &mut s.post_title);
         let body_input = text_input(&s.post_body, body_style())
             .key("forum-post-body")
-            .label("Post message")
-            .placeholder("Start the conversation", p.muted)
+            .label(tr("Post message"))
+            .placeholder(tr("Start the conversation"), p.muted)
             .color(p.text)
             .w_full()
             .h(sc(42.0))
@@ -6534,9 +6529,9 @@ fn forum_view(s: &State, p: &Pal) -> El {
                     el().key("forum-post-submit")
                         .role("button")
                         .label(if s.post_sending {
-                            "Creating forum post"
+                            tr("Creating forum post")
                         } else {
-                            "Create forum post"
+                            tr("Create forum post")
                         })
                         .disabled(!valid)
                         .h(sc(32.0))
@@ -6550,9 +6545,9 @@ fn forum_view(s: &State, p: &Pal) -> El {
                         })
                         .child(
                             text(if s.post_sending {
-                                "Creating…"
+                                tr("Creating…")
                             } else {
-                                "Create post"
+                                tr("Create post")
                             })
                             .font(style(13.0, 600.0))
                             .color(Color::WHITE),
@@ -6562,14 +6557,14 @@ fn forum_view(s: &State, p: &Pal) -> El {
                 .child(
                     el().key("forum-post-cancel")
                         .role("button")
-                        .label("Cancel forum post")
+                        .label(tr("Cancel forum post"))
                         .disabled(s.post_sending)
                         .h(sc(32.0))
                         .px(sc(12.0))
                         .center()
                         .radius(sc(4.0))
                         .hover(p.hover)
-                        .child(text("Cancel").font(style(13.0, 500.0)).color(p.muted))
+                        .child(text(tr("Cancel")).font(style(13.0, 500.0)).color(p.muted))
                         .on_press(|s: &mut State| s.cancel_forum_post()),
                 ),
         );
@@ -6582,7 +6577,7 @@ fn forum_view(s: &State, p: &Pal) -> El {
                 .py(sc(12.0))
                 .center_y()
                 .child(
-                    text("Active posts")
+                    text(tr("Active posts"))
                         .font(style(13.0, 700.0))
                         .color(p.muted)
                         .grow(1.0),
@@ -6590,7 +6585,7 @@ fn forum_view(s: &State, p: &Pal) -> El {
                 .child(
                     el().key("forum-new-post")
                         .role("button")
-                        .label("Create a forum post")
+                        .label(tr("Create a forum post"))
                         .h(sc(30.0))
                         .px(sc(12.0))
                         .center()
@@ -6598,7 +6593,7 @@ fn forum_view(s: &State, p: &Pal) -> El {
                         .fill(p.blurple)
                         .hover(p.blurple_hover)
                         .child(
-                            text("New post")
+                            text(tr("New post"))
                                 .font(style(13.0, 600.0))
                                 .color(Color::WHITE),
                         )
@@ -6611,7 +6606,7 @@ fn forum_view(s: &State, p: &Pal) -> El {
     }
     if s.forum_loading.contains(&forum_id) {
         list = list.child(
-            text("Loading active posts…")
+            text(tr("Loading active posts…"))
                 .font(style(15.0, 400.0))
                 .color(p.muted)
                 .padding(sc(20.0)),
@@ -6620,9 +6615,9 @@ fn forum_view(s: &State, p: &Pal) -> El {
         let threads = s.listed_posts(forum);
         if threads.is_empty() {
             let label = if s.forum_loaded.contains(&forum_id) {
-                "No active posts in this forum."
+                tr("No active posts in this forum.")
             } else {
-                "Posts have not been loaded yet."
+                tr("Posts have not been loaded yet.")
             };
             let refresh = forum_id.clone();
             list = list.child(
@@ -6635,14 +6630,14 @@ fn forum_view(s: &State, p: &Pal) -> El {
                     .child(
                         el().key("forum-refresh")
                             .role("button")
-                            .label("Refresh posts")
+                            .label(tr("Refresh posts"))
                             .h(sc(30.0))
                             .px(sc(12.0))
                             .center()
                             .radius(sc(4.0))
                             .fill(p.hover)
                             .hover(p.selected)
-                            .child(text("Refresh").font(style(13.0, 600.0)).color(p.link))
+                            .child(text(tr("Refresh")).font(style(13.0, 600.0)).color(p.link))
                             .on_press(move |s: &mut State| {
                                 s.forum_loading.insert(refresh.clone());
                                 s.cmd(Cmd::OpenForum(refresh.clone()));
@@ -6654,16 +6649,16 @@ fn forum_view(s: &State, p: &Pal) -> El {
         } else {
             for thread in threads {
                 let id = thread.id.clone();
-                let mut details = vec![format!("Started by {}", thread_author(s, thread))];
+                let mut details = vec![tf!("Started by {thread_author}", thread_author = thread_author(s, thread))];
                 if let Some(count) = thread.message_count {
-                    details.push(format!("{count} messages"));
+                    details.push(tf!("{count} messages", count = count));
                 }
                 if let Some(meta) = &thread.thread_metadata {
                     if meta.locked {
-                        details.push("Locked".into());
+                        details.push(tr("Locked").into());
                     }
                     if meta.archived {
-                        details.push("Archived".into());
+                        details.push(tr("Archived").into());
                     }
                 }
                 let tags = thread_tags(forum, thread);
@@ -6715,7 +6710,7 @@ fn forum_view(s: &State, p: &Pal) -> El {
                                         .wrap(),
                                 )
                                 .children((!tags.is_empty()).then(|| {
-                                    text(format!("Tags: {tags}"))
+                                    text(tf!("Tags: {tags}", tags = tags))
                                         .font(style(12.0, 500.0))
                                         .color(p.link)
                                         .w_full()
@@ -6766,7 +6761,7 @@ fn main_view(s: &State, dark: bool, layout: ResponsiveLayout) -> El {
         head = head.child(
             el().key("thread-back")
                 .role("button")
-                .label(format!("Back to {}", parent.title()))
+                .label(tf!("Back to {title}", title = parent.title()))
                 .h(sc(30.0))
                 .px(sc(8.0))
                 .center()
@@ -6806,7 +6801,7 @@ fn main_view(s: &State, dark: bool, layout: ResponsiveLayout) -> El {
             .values()
             .any(|(voice_channel, _, _, _)| voice_channel.as_deref() == Some(channel_id.as_str()));
         if active || call_available {
-            let action = if active { "Leave call" } else { "Join call" };
+            let action = if active { tr("Leave call") } else { tr("Join call") };
             head = head.child(
                 el().key("private-voice")
                     .role("button")
@@ -6832,25 +6827,25 @@ fn main_view(s: &State, dark: bool, layout: ResponsiveLayout) -> El {
     }
     if layout.members_available && s.guild.as_deref() != Some(FRIENDS) {
         let on = crate::config::get().show_members;
-        head = head.child(icons::icon_button("members-toggle", "Toggle members", &icons::PEOPLE, on, &p, |s, _| {
+        head = head.child(icons::icon_button("members-toggle", tr("Toggle members"), &icons::PEOPLE, on, &p, |s, _| {
             tweak(s, |c| c.show_members = !c.show_members)
         }));
     }
     if s.current_search_target().is_some() {
         let on = s.panel == Some(ChannelPanel::Search);
-        head = head.child(icons::icon_button("search-open", "Search messages", &icons::SEARCH, on, &p, |s, tx| s.open_search(tx)));
+        head = head.child(icons::icon_button("search-open", tr("Search messages"), &icons::SEARCH, on, &p, |s, tx| s.open_search(tx)));
     }
     if s.channel.is_some() {
         let on = s.panel == Some(ChannelPanel::Pins);
-        head = head.child(icons::icon_button("pins-open", "Pinned messages", &icons::PIN, on, &p, |s, tx| s.open_pins(tx)));
+        head = head.child(icons::icon_button("pins-open", tr("Pinned messages"), &icons::PIN, on, &p, |s, tx| s.open_pins(tx)));
     }
     if cur.is_some_and(|channel| matches!(channel.kind, 0 | 5 | 15 | 16)) {
         let on = s.panel == Some(ChannelPanel::ArchivedThreads);
-        head = head.child(icons::icon_button("archived-open", "Browse archived threads", &icons::THREADS, on, &p, |s, tx| s.open_archived_threads(tx)));
+        head = head.child(icons::icon_button("archived-open", tr("Browse archived threads"), &icons::THREADS, on, &p, |s, tx| s.open_archived_threads(tx)));
     }
     if let Some(c) = cur {
         let id = c.id.clone();
-        head = head.child(icons::icon_button("channel-more", "More", &icons::MORE, false, &p, move |s, tx| {
+        head = head.child(icons::icon_button("channel-more", tr("More"), &icons::MORE, false, &p, move |s, tx| {
             let at = tx.press_point().map_or(rune::PointerPress { x: 700.0, y: 40.0 }, |p| p.window());
             s.open_menu(at, s.channel_menu(&id))
         }));
@@ -6861,7 +6856,7 @@ fn main_view(s: &State, dark: bool, layout: ResponsiveLayout) -> El {
                 .gap(sc(6.0))
                 .center_y()
                 .child(el().size(sc(8.0), sc(8.0)).radius(sc(4.0)).fill(p.muted))
-                .child(text("Offline").font(style(13.0, 500.0)).color(p.muted)),
+                .child(text(tr("Offline")).font(style(13.0, 500.0)).color(p.muted)),
         );
     }
 
@@ -6883,12 +6878,12 @@ fn main_view(s: &State, dark: bool, layout: ResponsiveLayout) -> El {
                 .center()
                 .gap(sc(8.0))
                 .child(
-                    text("Pick a conversation")
+                    text(tr("Pick a conversation"))
                         .font(style(24.0, 700.0))
                         .color(p.text),
                 )
                 .child(
-                    text("Choose a server and channel, or open a direct message.")
+                    text(tr("Choose a server and channel, or open a direct message."))
                         .font(style(16.0, 400.0))
                         .color(p.muted),
                 ),
@@ -6905,14 +6900,14 @@ fn main_view(s: &State, dark: bool, layout: ResponsiveLayout) -> El {
         footer = footer.child(
             el().key("notice")
                 .role("button")
-                .label("Dismiss")
+                .label(tr("Dismiss"))
                 .w_full()
                 .padding(sc(12.0))
                 .radius(sc(4.0))
                 .fill(p.danger.alpha(0.14))
                 .hover(p.danger.alpha(0.22))
                 .child(
-                    text(format!("{n}  (click to dismiss)"))
+                    text(tf!("{n}  (click to dismiss)", n = n))
                         .font(style(14.0, 500.0))
                         .color(p.danger)
                         .w_full()
@@ -6923,10 +6918,10 @@ fn main_view(s: &State, dark: bool, layout: ResponsiveLayout) -> El {
     }
     let can_send = s.can_send() && !read_only;
     let placeholder = match (&title, is_dm) {
-        _ if s.slow_left() > 0 => format!("Slowmode: wait {}", servers::access::span(s.slow_left())),
-        (Some(t), true) => format!("Message @{t}"),
-        (Some(t), false) => format!("Message #{t}"),
-        _ => "Select a channel to chat".into(),
+        _ if s.slow_left() > 0 => tf!("Slowmode: wait {slow_left}", slow_left = servers::access::span(s.slow_left())),
+        (Some(t), true) => tf!("Message @{t}", t = t),
+        (Some(t), false) => tf!("Message #{t}", t = t),
+        _ => tr("Select a channel to chat").into(),
     };
     let bar = if is_forum {
         row()
@@ -6937,7 +6932,7 @@ fn main_view(s: &State, dark: bool, layout: ResponsiveLayout) -> El {
             .radius(sc(8.0))
             .fill(p.composer)
             .child(
-                text("Choose a post to read its conversation.")
+                text(tr("Choose a post to read its conversation."))
                     .font(style(13.0, 500.0))
                     .color(p.muted),
             )
@@ -6957,12 +6952,12 @@ fn main_view(s: &State, dark: bool, layout: ResponsiveLayout) -> El {
                         .and_then(|channel| channel.thread_metadata.as_ref())
                         .is_some_and(|metadata| metadata.archived)
                     {
-                        "Archived threads are read-only.".to_owned()
+                        tr("Archived threads are read-only.").to_owned()
                     } else {
-                        "This thread is locked and read-only.".to_owned()
+                        tr("This thread is locked and read-only.").to_owned()
                     }
                 } else {
-                    "This channel is read-only.".to_owned()
+                    tr("This channel is read-only.").to_owned()
                 })
                 .font(style(13.0, 500.0))
                 .color(p.muted)
@@ -6970,14 +6965,14 @@ fn main_view(s: &State, dark: bool, layout: ResponsiveLayout) -> El {
             )
             .children(s.rules_wanted().map(|g| {
                 let g = g.to_owned();
-                dialog::button("read-rules", "Read the rules", dialog::Tone::Primary, &p, move |s, _| s.open_rules(&g))
+                dialog::button("read-rules", tr("Read the rules"), dialog::Tone::Primary, &p, move |s, _| s.open_rules(&g))
             }))
     } else {
         let text_style = body_style();
         let line = text_style.line_px();
         let field = text_input(&s.draft, text_style)
             .key("composer")
-            .label("Message")
+            .label(tr("Message"))
             .placeholder(placeholder, p.muted)
             .color(p.text)
             .w_full()
@@ -7010,8 +7005,8 @@ fn main_view(s: &State, dark: bool, layout: ResponsiveLayout) -> El {
             bar = bar.child(
                 el().key("attach")
                     .role("button")
-                    .label("Attach files and more")
-                    .help("Attach files and more")
+                    .label(tr("Attach files and more"))
+                    .help(tr("Attach files and more"))
                     .size(sc(32.0), sc(32.0))
                     .ml(6.0)
                     .center()
@@ -7030,7 +7025,7 @@ fn main_view(s: &State, dark: bool, layout: ResponsiveLayout) -> El {
             bar = bar.child(
                 el().key("send")
                     .role("button")
-                    .label("Send")
+                    .label(tr("Send"))
                     .h(sc(32.0))
                     .px(sc(14.0))
                     .mr(6.0)
@@ -7038,7 +7033,7 @@ fn main_view(s: &State, dark: bool, layout: ResponsiveLayout) -> El {
                     .radius(sc(4.0))
                     .fill(p.blurple)
                     .hover(p.blurple_hover)
-                    .child(text("Send").font(style(14.0, 600.0)).color(Color::WHITE))
+                    .child(text(tr("Send")).font(style(14.0, 600.0)).color(Color::WHITE))
                     .on_press(|s: &mut State, tx: &mut Tx| s.send_draft(tx)),
             );
         }
@@ -7055,7 +7050,7 @@ fn main_view(s: &State, dark: bool, layout: ResponsiveLayout) -> El {
                 .radius(sc(6.0))
                 .fill(p.hover)
                 .child(
-                    text(format!("Replying to {}", t.author.display()))
+                    text(tf!("Replying to {display}", display = t.author.display()))
                         .font(style(13.0, 500.0))
                         .color(p.muted)
                         .grow(1.0),
@@ -7064,7 +7059,7 @@ fn main_view(s: &State, dark: bool, layout: ResponsiveLayout) -> El {
                 .child(
                     el().key("reply-cancel")
                         .role("button")
-                        .label("Cancel reply")
+                        .label(tr("Cancel reply"))
                         .h(sc(24.0))
                         .px(sc(6.0))
                         .center()
@@ -7147,7 +7142,7 @@ fn switcher_view(s: &State, dark: bool) -> El {
     let mut list = col().w_full().gap(sc(2.0)).padding(sc(8.0));
     if entries.is_empty() {
         list = list.child(
-            text("No matches")
+            text(tr("No matches"))
                 .font(style(14.0, 400.0))
                 .color(p.muted)
                 .padding(sc(8.0)),
@@ -7190,8 +7185,8 @@ fn switcher_view(s: &State, dark: bool) -> El {
     }
     let input = text_input(&sw.query, body_style())
         .key("switcher-input")
-        .label("Jump to")
-        .placeholder("Where would you like to go?", p.muted)
+        .label(tr("Jump to"))
+        .placeholder(tr("Where would you like to go?"), p.muted)
         .color(p.text)
         .w_full()
         .h(sc(48.0))
@@ -7316,13 +7311,13 @@ fn profile_view(s: &State, dark: bool, viewport_height: f32) -> El {
         );
     } else if s.profile_loading {
         details = details.child(
-            text("Loading profile details…")
+            text(tr("Loading profile details…"))
                 .font(style(14.0, 400.0))
                 .color(p.muted),
         );
     } else if let Some(error) = &s.profile_error {
         details = details.child(
-            text(format!("Profile details unavailable: {error}"))
+            text(tf!("Profile details unavailable: {error}", error = error))
                 .font(style(13.0, 400.0))
                 .color(p.danger)
                 .w_full()
@@ -7330,14 +7325,14 @@ fn profile_view(s: &State, dark: bool, viewport_height: f32) -> El {
         );
     } else {
         details = details.child(
-            text("No bio provided.")
+            text(tr("No bio provided."))
                 .font(style(14.0, 400.0))
                 .color(p.muted),
         );
     }
     if let Some(profile) = user.profile.as_deref().filter(|p| !p.roles.is_empty()) {
         details = details.child(
-            text(format!("Roles: {}", profile.roles.join(", ")))
+            text(tf!("Roles: {join}", join = profile.roles.join(", ")))
                 .font(style(13.0, 400.0))
                 .color(p.muted)
                 .w_full()
@@ -7362,7 +7357,7 @@ fn profile_view(s: &State, dark: bool, viewport_height: f32) -> El {
             .collect::<Vec<_>>()
             .join(", ");
         details = details.child(
-            text(format!("Mutual servers: {mutual}"))
+            text(tf!("Mutual servers: {mutual}", mutual = mutual))
                 .font(style(13.0, 400.0))
                 .color(p.muted)
                 .w_full()
@@ -7371,26 +7366,26 @@ fn profile_view(s: &State, dark: bool, viewport_height: f32) -> El {
     }
     details = details.children(people::profile::details_view(s, user, &p));
     if let Some(day) = people::profile::created(&user.id) {
-        details = details.child(text(format!("On Discord since {day}")).font(style(13.0, 400.0)).color(p.muted));
+        details = details.child(text(tf!("On Discord since {day}", day = day)).font(style(13.0, 400.0)).color(p.muted));
     }
     details = details.children(people::profile::note_view(s, user, &p));
     let close = el()
         .key("profile-close")
         .role("button")
-        .label("Close profile")
+        .label(tr("Close profile"))
         .h(sc(34.0))
         .px(sc(12.0))
         .center()
         .radius(sc(4.0))
         .hover(p.hover)
-        .child(text("Close").font(style(13.0, 600.0)).color(p.muted))
+        .child(text(tr("Close")).font(style(13.0, 600.0)).color(p.muted))
         .on_press(|s: &mut State| s.close_profile());
     let more = user.clone();
     let mut actions = row()
         .w_full()
         .gap(sc(8.0))
         .justify_end()
-        .child(dialog::button("profile-more", "More", dialog::Tone::Plain, &p, move |s, tx| {
+        .child(dialog::button("profile-more", tr("More"), dialog::Tone::Plain, &p, move |s, tx| {
             let at = tx.press_point().map_or(rune::PointerPress { x: 520.0, y: 400.0 }, |p| p.window());
             s.open_menu(at, s.user_menu(&more))
         }))
@@ -7400,14 +7395,14 @@ fn profile_view(s: &State, dark: bool, viewport_height: f32) -> El {
         actions = actions.child(
             el().key("profile-message")
                 .role("button")
-                .label("Message")
+                .label(tr("Message"))
                 .h(sc(34.0))
                 .px(sc(14.0))
                 .center()
                 .radius(sc(4.0))
                 .fill(p.blurple)
                 .hover(p.blurple_hover)
-                .child(text("Message").font(style(13.0, 600.0)).color(Color::WHITE))
+                .child(text(tr("Message")).font(style(13.0, 600.0)).color(Color::WHITE))
                 .on_press(move |s: &mut State, tx: &mut Tx| {
                     s.close_profile();
                     s.open_dm_for(&target, tx);
@@ -7487,7 +7482,7 @@ fn members_view(s: &State, p: &Pal, width: f32) -> Option<El> {
     match s.members.get(guild) {
         None => {
             list = list.child(
-                text("Loading members…")
+                text(tr("Loading members…"))
                     .font(style(13.0, 500.0))
                     .color(p.muted)
                     .padding(sc(8.0)),
@@ -7499,9 +7494,9 @@ fn members_view(s: &State, p: &Pal, width: f32) -> Option<El> {
                     MemberItem::Group { id, .. } if id == "offline" && !s.local.show_offline => break,
                     MemberItem::Group { id, count } => {
                         let name = match id.as_str() {
-                            "online" => "ONLINE".to_owned(),
-                            "offline" => "OFFLINE".to_owned(),
-                            role => s.role(role).map_or("MEMBERS".into(), |r| r.name.to_uppercase()),
+                            "online" => tr("Online").to_uppercase(),
+                            "offline" => tr("Offline").to_uppercase(),
+                            role => s.role(role).map_or_else(|| tr("Members").to_uppercase(), |r| r.name.to_uppercase()),
                         };
                         list = list.child(
                             text(format!("{name} — {count}"))
@@ -7516,7 +7511,7 @@ fn members_view(s: &State, p: &Pal, width: f32) -> Option<El> {
                             row()
                                 .key(format!("member-{}", user.id))
                                 .role("button")
-                                .label(format!("View {}'s profile", user.display()))
+                                .label(tf!("View {display}'s profile", display = user.display()))
                                 .w_full()
                                 .h(sc(42.0))
                                 .px(sc(8.0))
@@ -7555,10 +7550,10 @@ fn members_view(s: &State, p: &Pal, width: f32) -> Option<El> {
                     .h(sc(48.0))
                     .px(sc(16.0))
                     .center_y()
-                    .child(text("Members").font(style(16.0, 700.0)).color(p.text).grow(1.0))
+                    .child(text(tr("Members")).font(style(16.0, 700.0)).color(p.text).grow(1.0))
                     .child(icons::icon_button(
                         "show-offline",
-                        "Show offline members",
+                        tr("Show offline members"),
                         &icons::PEOPLE,
                         s.local.show_offline,
                         p,
@@ -7690,7 +7685,7 @@ fn theme_preview_tile(
     el()
         .key(format!("theme-preview-{}", label.to_lowercase()))
         .role("button")
-        .label(format!("Select {label} theme"))
+        .label(tf!("Select {label} theme", label = label))
         .w(sc(140.0))
         .h(sc(70.0))
         .padding(sc(5.0))
@@ -7707,6 +7702,11 @@ fn theme_preview_tile(
                 .child(preview),
         )
         .on_press(move |s: &mut State| s.set_theme(mode))
+}
+
+fn set_language(s: &mut State, code: &'static str) {
+    tweak(s, move |c| c.language = code.to_owned());
+    i18n::choose(code);
 }
 
 fn setting_row(label: &str, hint: &str, p: &Pal, control: El) -> El {
@@ -7749,7 +7749,7 @@ fn settings_view(s: &State, dark: bool) -> El {
         accents = accents.child(
             el().key(format!("accent-{i}"))
                 .role("button")
-                .label(format!("Accent {hex}"))
+                .label(tf!("Accent {hex}", hex = hex))
                 .size(sc(28.0), sc(28.0))
                 .radius(sc(14.0))
                 .fill(c(&hex))
@@ -7768,7 +7768,7 @@ fn settings_view(s: &State, dark: bool) -> El {
     let toggle = |key: &str, on: bool, f: fn(&mut Config)| {
         segment(
             key,
-            if on { "On" } else { "Off" },
+            if on { tr("On") } else { tr("Off") },
             on,
             &p,
             move |s: &mut State| tweak(s, f),
@@ -7792,14 +7792,14 @@ fn settings_view(s: &State, dark: bool) -> El {
         .w_full()
         .gap(sc(4.0))
         .child(
-            text("Appearance")
+            text(tr("Appearance"))
                 .font(style(12.0, 700.0))
                 .color(p.muted)
                 .padding(sc(4.0)),
         )
         .child(setting_row(
-            "Theme",
-            "Follow the system or force one.",
+            tr("Theme"),
+            tr("Follow the system or force one."),
             &p,
             col()
                 .gap(sc(6.0))
@@ -7808,7 +7808,7 @@ fn settings_view(s: &State, dark: bool) -> El {
                         .gap(sc(6.0))
                         .child(theme_preview_tile(
                             Mode::Auto,
-                            "Auto",
+                            tr("Auto"),
                             cfg.theme == Mode::Auto,
                             &light_preview,
                             &dark_preview,
@@ -7816,7 +7816,7 @@ fn settings_view(s: &State, dark: bool) -> El {
                         ))
                         .child(theme_preview_tile(
                             Mode::Dark,
-                            "Dark",
+                            tr("Dark"),
                             cfg.theme == Mode::Dark,
                             &light_preview,
                             &dark_preview,
@@ -7836,7 +7836,7 @@ fn settings_view(s: &State, dark: bool) -> El {
                         ))
                         .child(theme_preview_tile(
                             Mode::Light,
-                            "Light",
+                            tr("Light"),
                             cfg.theme == Mode::Light,
                             &light_preview,
                             &dark_preview,
@@ -7845,16 +7845,23 @@ fn settings_view(s: &State, dark: bool) -> El {
                 ),
         ))
         .child(divider(p.edge))
+        .child(setting_row(tr("Language"), tr("Of runecord's own text."), &p, {
+            let now = crate::config::get().language.clone();
+            let system = segment("language-system", tr("System"), now.is_empty(), &p, |s| set_language(s, ""));
+            row().gap(sc(6.0)).child(system).children(i18n::LANGUAGES.iter().map(|l| {
+                segment(&format!("language-{}", l.code), l.name, now == l.code, &p, |s| set_language(s, l.code))
+            }))
+        }))
         .child(setting_row(
-            "Accent colour",
-            "Buttons, selection and links.",
+            tr("Accent colour"),
+            tr("Buttons, selection and links."),
             &p,
             accents,
         ))
         .child(divider(p.edge))
         .child(setting_row(
-            "Text size",
-            "Message text, in points.",
+            tr("Text size"),
+            tr("Message text, in points."),
             &p,
             stepper(
                 "font",
@@ -7866,8 +7873,8 @@ fn settings_view(s: &State, dark: bool) -> El {
         ))
         .child(divider(p.edge))
         .child(setting_row(
-            "Interface scale",
-            "Scales everything, text and spacing.",
+            tr("Interface scale"),
+            tr("Scales everything, text and spacing."),
             &p,
             stepper(
                 "scale",
@@ -7879,8 +7886,8 @@ fn settings_view(s: &State, dark: bool) -> El {
         ))
         .child(divider(p.edge))
         .child(setting_row(
-            "Channel list width",
-            "Pixels, before scale.",
+            tr("Channel list width"),
+            tr("Pixels, before scale."),
             &p,
             stepper(
                 "sidebar",
@@ -7892,15 +7899,15 @@ fn settings_view(s: &State, dark: bool) -> El {
         ))
         .child(divider(p.edge))
         .child(setting_row(
-            "Compact messages",
-            "Hide avatars and tighten spacing.",
+            tr("Compact messages"),
+            tr("Hide avatars and tighten spacing."),
             &p,
             toggle("compact", cfg.compact, |c| c.compact = !c.compact),
         ))
         .child(divider(p.edge))
         .child(setting_row(
-            "Members panel",
-            "Show online members of the current server.",
+            tr("Members panel"),
+            tr("Show online members of the current server."),
             &p,
             toggle("members", cfg.show_members, |c| {
                 c.show_members = !c.show_members
@@ -7908,47 +7915,47 @@ fn settings_view(s: &State, dark: bool) -> El {
         ))
         .child(divider(p.edge))
         .child(setting_row(
-            "Incoming alerts",
-            "DMs and mentions only; unread badges stay on.",
+            tr("Incoming alerts"),
+            tr("DMs and mentions only; unread badges stay on."),
             &p,
             row()
                 .gap(sc(6.0))
                 .child(notification_mode(
                     "notify-all",
-                    "All",
+                    tr("All"),
                     NotificationMode::All,
                 ))
                 .child(notification_mode(
                     "notify-priority",
-                    "Priority",
+                    tr("Priority"),
                     NotificationMode::Priority,
                 ))
                 .child(notification_mode(
                     "notify-off",
-                    "Off",
+                    tr("Off"),
                     NotificationMode::Off,
                 )),
         ))
         .child(el().h(sc(16.0)))
         .child(
-            text("Account")
+            text(tr("Account"))
                 .font(style(12.0, 700.0))
                 .color(p.muted)
                 .padding(sc(4.0)),
         )
         .children(notify::tray::settings_rows(&p))
         .child(setting_row(
-            "My account",
-            "Password, two-factor login, devices, connections and privacy.",
+            tr("My account"),
+            tr("Password, two-factor login, devices, connections and privacy."),
             &p,
-            dialog::button("settings-account", "Open", dialog::Tone::Plain, &p, |s, _| {
+            dialog::button("settings-account", tr("Open"), dialog::Tone::Plain, &p, |s, _| {
                 s.screen = Screen::Main;
                 s.open_account()
             }),
         ))
         .child(setting_row(
-            &format!("Logged in as {me}"),
-            "Removes the saved login from the OS keyring.",
+            &tf!("Logged in as {me}", me = me),
+            tr("Removes the saved login from the OS keyring."),
             &p,
             el().key("settings-logout")
                 .role("button")
@@ -7958,12 +7965,12 @@ fn settings_view(s: &State, dark: bool) -> El {
                 .radius(sc(4.0))
                 .fill(p.danger.alpha(0.18))
                 .hover(p.danger.alpha(0.3))
-                .child(text("Log out").font(style(14.0, 600.0)).color(p.danger))
+                .child(text(tr("Log out")).font(style(14.0, 600.0)).color(p.danger))
                 .on_press(|s: &mut State| s.logout()),
         ))
         .child(el().h(sc(8.0)))
         .child(
-            text(format!("Config file: {}", crate::config::path().display()))
+            text(tf!("Config file: {display}", display = crate::config::path().display()))
                 .font(style(12.0, 400.0))
                 .color(p.muted)
                 .w_full()
@@ -7979,7 +7986,7 @@ fn settings_view(s: &State, dark: bool) -> El {
                 .w_full()
                 .center_y()
                 .child(
-                    text("Settings")
+                    text(tr("Settings"))
                         .font(style(24.0, 700.0))
                         .color(p.text)
                         .grow(1.0),
@@ -7993,7 +8000,7 @@ fn settings_view(s: &State, dark: bool) -> El {
                         .radius(sc(4.0))
                         .fill(p.blurple)
                         .hover(p.blurple_hover)
-                        .child(text("Done").font(style(14.0, 600.0)).color(Color::WHITE))
+                        .child(text(tr("Done")).font(style(14.0, 600.0)).color(Color::WHITE))
                         .on_press(|s: &mut State| s.screen = Screen::Main),
                 ),
         )
@@ -9057,6 +9064,7 @@ pub fn spec() -> AppSpec<State> {
             let gateway = std::env::var("RUNECORD_GATEWAY").ok();
             // Headless scene snapshots (--scene/--snap) must never log in to a real account.
             let headless = std::env::args().any(|a| a == "--scene" || a == "--snap");
+            i18n::choose(&crate::config::get().language);
             s.persist_token = api.is_none() && gateway.is_none() && !headless;
             if !headless {
                 s.notification_mode = crate::config::get().notification_mode;

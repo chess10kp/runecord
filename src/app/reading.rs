@@ -104,7 +104,7 @@ impl State {
             'L' => {
                 let (_, channel, message) = parse_link(id)?;
                 let label = channel_label(self, self.channel(channel)?.id.as_str());
-                Some(if message.is_some() { format!("{label} › message") } else { label })
+                Some(if message.is_some() { tf!("{label} › message", label = label) } else { label })
             }
             _ => None,
         }
@@ -179,7 +179,7 @@ impl State {
         } else {
             match self.channel_guild(channel).or(guild) {
                 Some(g) => g.to_owned(),
-                None => return self.toast("You can't open that channel."),
+                None => return self.toast(tr("You can't open that channel.")),
             }
         };
         self.close_all_pages();
@@ -218,10 +218,10 @@ impl State {
                     if s.channel(&id).is_some() {
                         s.go_to(guild.as_deref(), &id, message.as_deref(), tx);
                     } else {
-                        s.toast("You can't open that channel.");
+                        s.toast(tr("You can't open that channel."));
                     }
                 }
-                Err(_) => s.toast("You don't have access to that channel."),
+                Err(_) => s.toast(tr("You don't have access to that channel.")),
             }
         });
     }
@@ -390,7 +390,7 @@ pub(super) fn divider_view(p: &Pal) -> El {
     row()
         .key("unread-divider")
         .role("separator")
-        .label("New messages")
+        .label(tr("New messages"))
         .w_full()
         .px(sc(16.0))
         .py(sc(4.0))
@@ -417,9 +417,9 @@ pub(super) fn unread_bar(s: &State, p: &Pal) -> Option<El> {
             .first()
             .is_some_and(|m| snowflake_cmp(&m.id, marker).is_gt());
     let label = match (count, more) {
-        (n, true) => format!("{n}+ new messages"),
-        (1, false) => "1 new message".into(),
-        (n, false) => format!("{n} new messages"),
+        (n, true) => tf!("{n}+ new messages", n = n),
+        (1, false) => tr("1 new message").into(),
+        (n, false) => tf!("{n} new messages", n = n),
     };
     Some(
         row()
@@ -433,7 +433,7 @@ pub(super) fn unread_bar(s: &State, p: &Pal) -> Option<El> {
             .child(
                 el().key("unread-jump")
                     .role("button")
-                    .label(format!("{label}: go to the first"))
+                    .label(tf!("{label}: go to the first", label = label))
                     .grow(1.0)
                     .child(text(label).font(style(13.0, 600.0)).color(Color::WHITE))
                     .on_press(|s: &mut State, tx: &mut Tx| s.jump_to_oldest_unread(tx)),
@@ -441,8 +441,8 @@ pub(super) fn unread_bar(s: &State, p: &Pal) -> Option<El> {
             .child(
                 el().key("unread-read")
                     .role("button")
-                    .label("Mark as read")
-                    .child(text("Mark as read").font(style(13.0, 600.0)).color(Color::WHITE))
+                    .label(tr("Mark as read"))
+                    .child(text(tr("Mark as read")).font(style(13.0, 600.0)).color(Color::WHITE))
                     .on_press(|s: &mut State, tx: &mut Tx| {
                         s.mark_channel_read(tx);
                     }),
@@ -455,19 +455,19 @@ pub(super) fn older_view(s: &State, p: &Pal) -> El {
     let line = row().w_full().center().gap(sc(8.0)).py(sc(8.0)).no_scroll_anchor();
     let note = |t: &str| text(t.to_owned()).font(style(13.0, 500.0)).color(p.muted);
     if s.channel.as_ref().is_some_and(|c| s.exhausted.contains(c)) {
-        return line.child(note("This is the start of the conversation."));
+        return line.child(note(tr("This is the start of the conversation.")));
     }
     if let Some(e) = &s.reading.older_error {
         return line
-            .child(note(&format!("Older messages didn't load: {e}")))
-            .child(button("load-older", "Try again", Tone::Plain, p, |s, _| {
+            .child(note(&tf!("Older messages didn't load: {e}", e = e)))
+            .child(button("load-older", tr("Try again"), Tone::Plain, p, |s, _| {
                 s.reading.older_error = None;
                 s.load_older();
             }));
     }
     // Keeps its height while loading, so nothing moves.
     line.h(sc(40.0))
-        .child(note(if s.loading_older { "Loading older messages…" } else { "" }))
+        .child(note(if s.loading_older { tr("Loading older messages…") } else { "" }))
 }
 
 /// The row under the last message while looking at older ones.
@@ -479,13 +479,13 @@ pub(super) fn newer_view(s: &State, p: &Pal) -> Option<El> {
     if let Some(e) = &s.reading.newer_error {
         line = line
             .child(
-                text(format!("Newer messages didn't load: {e}"))
+                text(tf!("Newer messages didn't load: {e}", e = e))
                     .font(style(13.0, 500.0))
                     .color(p.muted),
             )
-            .child(button("load-newer", "Try again", Tone::Plain, p, |s, _| s.load_newer()));
+            .child(button("load-newer", tr("Try again"), Tone::Plain, p, |s, _| s.load_newer()));
     }
-    Some(line.child(button("jump-present", "Jump to present", Tone::Plain, p, |s, tx| {
+    Some(line.child(button("jump-present", tr("Jump to present"), Tone::Plain, p, |s, tx| {
         s.jump_to_present(tx)
     })))
 }
@@ -574,7 +574,7 @@ pub(super) fn prose(s: &State, scope: &str, content: &str, mentions: &[User], p:
 pub(super) fn cover(key: u64, p: &Pal) -> El {
     el().key(format!("cover-{key}"))
         .role("button")
-        .label("Show spoiler")
+        .label(tr("Show spoiler"))
         .px(sc(14.0))
         .h(sc(44.0))
         .center()

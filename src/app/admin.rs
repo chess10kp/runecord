@@ -70,7 +70,7 @@ impl State {
     /// Asks before a deletion.
     fn ask_delete(&mut self, title: &str, question: String, request: Request, list: &str, tx: &mut Tx) {
         let list = list.to_owned();
-        self.open_dialog(Dialog::confirm(title, question, "Delete", move |s, _, _| s.submit_to_list(request.clone(), &list)), tx);
+        self.open_dialog(Dialog::confirm(title, question, tr("Delete"), move |s, _, _| s.submit_to_list(request.clone(), &list)), tx);
     }
 }
 
@@ -82,8 +82,8 @@ fn str_of<'a>(v: &'a Value, key: &str) -> &'a str {
 fn rows<'a>(s: &'a State, path: &str, empty: &str, p: &Pal) -> Result<Vec<&'a Value>, El> {
     let note = |t: String| text(t).font(style(14.0, 400.0)).color(p.muted).w_full().wrap();
     match s.admin.lists.get(path) {
-        None => Err(note("Loading…".into())),
-        Some(Err(e)) => Err(note(format!("Could not load this: {e}"))),
+        None => Err(note(tr("Loading…").into())),
+        Some(Err(e)) => Err(note(tf!("Could not load this: {e}", e = e))),
         Some(Ok(v)) => {
             let list: Vec<&Value> = v.as_array().into_iter().flatten().collect();
             if list.is_empty() { Err(note(empty.to_owned())) } else { Ok(list) }

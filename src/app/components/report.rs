@@ -29,8 +29,8 @@ impl State {
     pub(super) fn start_report(&mut self, kind: &'static str, target: Value) {
         self.call(Request::get(format!("/reporting/menu/{kind}")), move |s, result, _| match result {
             Ok(menu) if menu["root_node_id"].is_u64() => s.show_report(kind, target, menu),
-            Ok(_) => s.notice = Some("Discord sent a report form runecord can't read.".into()),
-            Err(e) => s.notice = Some(format!("Could not start a report: {e}")),
+            Ok(_) => s.notice = Some(tr("Discord sent a report form runecord can't read.").into()),
+            Err(e) => s.notice = Some(tf!("Could not start a report: {e}", e = e)),
         });
     }
 
@@ -45,7 +45,7 @@ impl State {
             typed: HashMap::new(),
             sending: false,
         });
-        self.open_page("Report", page);
+        self.open_page(tr("Report"), page);
     }
 
     fn report_go(&mut self, node: u64) {
@@ -85,8 +85,8 @@ impl State {
                 s.components.report = None;
             }
             match result {
-                Ok(_) => s.toast("Report sent"),
-                Err(e) => s.notice = Some(format!("The report wasn't sent: {e}")),
+                Ok(_) => s.toast(tr("Report sent")),
+                Err(e) => s.notice = Some(tf!("The report wasn't sent: {e}", e = e)),
             }
         });
     }
@@ -102,7 +102,7 @@ impl State {
         let checks: Vec<&str> = elements(node).filter(|e| e["type"] == "checkbox").filter_map(|e| e["name"].as_str()).collect();
         let answered = |k: &&str| r.answers.get(*k).is_some_and(|a| !a.is_empty());
         if node["is_multi_select_required"] == true && !checks.iter().any(answered) {
-            return self.toast("Choose at least one answer");
+            return self.toast(tr("Choose at least one answer"));
         }
         match (node["button"]["type"].as_str(), node["button"]["target"].as_u64()) {
             (Some("next"), Some(target)) => self.report_go(target),
@@ -149,17 +149,17 @@ fn page(s: &State, p: &Pal) -> El {
     }
     let mut foot = row().w_full().gap(sc(8.0)).justify_end().pt(sc(8.0));
     if r.path.len() > 1 {
-        foot = foot.child(button("report-back", "Back", Tone::Plain, p, |s, _| {
+        foot = foot.child(button("report-back", tr("Back"), Tone::Plain, p, |s, _| {
             if let Some(r) = &mut s.components.report {
                 r.path.pop();
             }
         }));
     }
     let next = match node["button"]["type"].as_str() {
-        Some("submit") if r.sending => Some("Sending…"),
-        Some("submit") => Some("Submit report"),
-        Some("next") => Some("Next"),
-        Some("done" | "cancel") => Some("Done"),
+        Some("submit") if r.sending => Some(tr("Sending…")),
+        Some("submit") => Some(tr("Submit report")),
+        Some("next") => Some(tr("Next")),
+        Some("done" | "cancel") => Some(tr("Done")),
         _ => None,
     };
     if let Some(label) = next {
@@ -209,7 +209,7 @@ fn element(r: &Report, e: &Value, p: &Pal) -> Vec<El> {
         }
         "free_text" => {
             static EMPTY: std::sync::OnceLock<TextEdit> = std::sync::OnceLock::new();
-            let title = data["title"].as_str().unwrap_or("Details").to_owned();
+            let title = data["title"].as_str().unwrap_or(tr("Details")).to_owned();
             let edit = r.typed.get(&name).unwrap_or_else(|| EMPTY.get_or_init(TextEdit::default));
             let input = text_input(edit, body_style())
                 .key(format!("report-{name}"))

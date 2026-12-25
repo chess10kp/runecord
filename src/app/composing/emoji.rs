@@ -53,17 +53,17 @@ impl State {
         let nitro = self.me.as_ref().is_some_and(|me| me.premium_type != 0);
         let here = self.guild.as_deref() == Some(guild);
         if emoji.animated && !nitro {
-            return Some("Animated emoji need Discord Nitro.");
+            return Some(tr("Animated emoji need Discord Nitro."));
         }
         if here {
             return None;
         }
         if !nitro {
-            return Some("Emoji from other servers need Discord Nitro.");
+            return Some(tr("Emoji from other servers need Discord Nitro."));
         }
         let channel = self.channel.as_deref()?;
         (!self.can(channel, perm::USE_EXTERNAL_EMOJIS))
-            .then_some("Emoji from other servers aren't allowed in this channel.")
+            .then_some(tr("Emoji from other servers aren't allowed in this channel."))
     }
 
     /// Every server's own emoji, the open server's first.
@@ -178,10 +178,10 @@ impl State {
                 .collect();
             found.extend(emoji::all().iter().filter_map(|i| Some((i.rank(&query)?, self.unicode_choice(i)))));
             found.sort_by_key(|f| f.0);
-            section("Results".into(), found.into_iter().map(|f| f.1).collect());
+            section(tr("Results").into(), found.into_iter().map(|f| f.1).collect());
             return rows;
         }
-        section("Frequently used".into(), self.frequent_emoji());
+        section(tr("Frequently used").into(), self.frequent_emoji());
         let here = self.guild.as_deref();
         let mut guilds: Vec<&Guild> = self.guilds.iter().collect();
         guilds.sort_by_key(|g| Some(g.id.as_str()) != here);
@@ -239,9 +239,9 @@ fn cell(s: &State, c: &Choice, composing: bool, p: &Pal) -> El {
     el().key(format!("emoji-choice-{}", c.emoji.api_key()))
         .role("button")
         .label(if composing {
-            format!("Insert {}", c.name)
+            tf!("Insert {name}", name = c.name)
         } else {
-            format!("Add {} reaction", c.name)
+            tf!("Add {name} reaction", name = c.name)
         })
         .help(blocked.map_or_else(|| format!(":{}:", c.name), str::to_owned))
         .size(sc(CELL), sc(CELL))
@@ -260,8 +260,8 @@ pub(in crate::app) fn picker_view(s: &State, p: &Pal) -> El {
     let composing = picker.message.is_none();
     let input = text_input(&picker.query, body_style())
         .key("emoji-picker-search")
-        .label("Search emoji")
-        .placeholder("Search emoji", p.muted)
+        .label(tr("Search emoji"))
+        .placeholder(tr("Search emoji"), p.muted)
         .color(p.text)
         .grow(1.0)
         .h(sc(34.0))
@@ -275,8 +275,8 @@ pub(in crate::app) fn picker_view(s: &State, p: &Pal) -> El {
     let tone_button = el()
         .key("emoji-tone")
         .role("button")
-        .label("Change skin tone")
-        .help("Change skin tone")
+        .label(tr("Change skin tone"))
+        .help(tr("Change skin tone"))
         .size(sc(34.0), sc(34.0))
         .center()
         .radius(sc(5.0))
@@ -286,7 +286,7 @@ pub(in crate::app) fn picker_view(s: &State, p: &Pal) -> El {
     let close = el()
         .key("emoji-picker-close")
         .role("button")
-        .label("Close emoji picker")
+        .label(tr("Close emoji picker"))
         .size(sc(26.0), sc(26.0))
         .center()
         .radius(sc(4.0))
@@ -313,7 +313,7 @@ pub(in crate::app) fn picker_view(s: &State, p: &Pal) -> El {
                 .gap(sc(8.0))
                 .center_y()
                 .child(
-                    text(format!("Custom emoji unavailable: {error}"))
+                    text(tf!("Custom emoji unavailable: {error}", error = error))
                         .font(style(12.0, 400.0))
                         .color(p.muted)
                         .grow(1.0),
@@ -321,20 +321,20 @@ pub(in crate::app) fn picker_view(s: &State, p: &Pal) -> El {
                 .child(
                     el().key("emoji-picker-retry")
                         .role("button")
-                        .label("Retry custom emoji load")
+                        .label(tr("Retry custom emoji load"))
                         .h(sc(26.0))
                         .px(sc(8.0))
                         .center()
                         .radius(sc(4.0))
                         .fill(p.hover)
-                        .child(text("Retry").font(style(12.0, 600.0)).color(p.link))
+                        .child(text(tr("Retry")).font(style(12.0, 600.0)).color(p.link))
                         .on_press(move |s: &mut State| s.retry_guild_emojis(&guild)),
                 ),
         );
     }
     let rows = Rc::new(s.picker_rows());
     if rows.is_empty() {
-        return panel.child(text("No emoji matches.").font(style(12.0, 400.0)).color(p.muted));
+        return panel.child(text(tr("No emoji matches.")).font(style(12.0, 400.0)).color(p.muted));
     }
     if picker.query.text.trim().is_empty() {
         let mut bar = row().w_full().gap(sc(1.0));

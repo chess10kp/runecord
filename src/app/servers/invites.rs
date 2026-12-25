@@ -82,7 +82,7 @@ impl State {
         }
         self.call(Request::post(format!("/invites/{code}"), json!({})), |s, result, tx| match result {
             Ok(v) => s.await_guild(&v["guild"], tx),
-            Err(e) => s.notice = Some(format!("Could not join: {e}")),
+            Err(e) => s.notice = Some(tf!("Could not join: {e}", e = e)),
         });
     }
 
@@ -103,41 +103,41 @@ impl State {
         let path = format!("/invites/{code}?with_counts=true&with_expiration=true");
         self.call(Request::get(path), move |s, result, tx| match result.map(|v| parse(&v)) {
             Ok(Some(i)) => {
-                let words = format!("{} members, {} online", i.members, i.online);
+                let words = tf!("{members} members, {online} online", members = i.members, online = i.online);
                 let name = i.guild.name.clone();
                 s.servers.invites.insert(code.clone(), Some(Ok(i)));
-                s.open_dialog(Dialog::new(format!("Join {name}?"), "Join", vec![Field::note(words)], move |s, _, tx| {
+                s.open_dialog(Dialog::new(tf!("Join {name}?", name = name), tr("Join"), vec![Field::note(words)], move |s, _, tx| {
                     s.close_dialog();
                     s.join(&code, tx)
                 }), tx);
             }
-            Ok(None) => s.notice = Some("That invite isn't for a server.".into()),
-            Err(e) => s.notice = Some(format!("That invite doesn't work: {e}")),
+            Ok(None) => s.notice = Some(tr("That invite isn't for a server.").into()),
+            Err(e) => s.notice = Some(tf!("That invite doesn't work: {e}", e = e)),
         });
     }
 
     pub(in crate::app) fn add_server_menu(&self) -> Vec<MenuItem> {
         vec![
-            MenuItem::new("Join with an invite", |s, tx| {
-                let fields = vec![Field::text("link", "Invite link or code", "")];
-                s.open_dialog(Dialog::new("Join a server", "Continue", fields, |s, v, _| {
+            MenuItem::new(tr("Join with an invite"), |s, tx| {
+                let fields = vec![Field::text("link", tr("Invite link or code"), "")];
+                s.open_dialog(Dialog::new(tr("Join a server"), tr("Continue"), fields, |s, v, _| {
                     let typed = v.text("link").trim().to_owned();
                     let code = parse_invite(&typed).unwrap_or(&typed);
                     if code.is_empty() || !code.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
-                        return s.dialog_error("Enter an invite like discord.gg/example.");
+                        return s.dialog_error(tr("Enter an invite like discord.gg/example."));
                     }
                     let code = code.to_owned();
                     s.close_dialog();
                     s.open_invite(&code);
                 }), tx);
             }),
-            MenuItem::new("Create a server", |s, tx| {
-                let name = s.me.as_ref().map_or(String::new(), |m| format!("{}'s server", m.display()));
-                let fields = vec![Field::text("name", "Server name", &name)];
-                s.open_dialog(Dialog::new("Create a server", "Create", fields, |s, v, _| {
+            MenuItem::new(tr("Create a server"), |s, tx| {
+                let name = s.me.as_ref().map_or(String::new(), |m| tf!("{display}'s server", display = m.display()));
+                let fields = vec![Field::text("name", tr("Server name"), &name)];
+                s.open_dialog(Dialog::new(tr("Create a server"), tr("Create"), fields, |s, v, _| {
                     let name = v.text("name").trim().to_owned();
                     if !(2..=100).contains(&name.chars().count()) {
-                        return s.dialog_error("A server name has 2 to 100 characters.");
+                        return s.dialog_error(tr("A server name has 2 to 100 characters."));
                     }
                     s.submit_call(Request::post("/guilds", json!({"name": name})), |s, v, tx| s.await_guild(&v, tx));
                 }), tx);
@@ -148,20 +148,20 @@ impl State {
     pub(super) fn membership_items(&self, guild: &str, items: &mut Vec<MenuItem>) {
         if self.servers.pending.contains(guild) {
             let g = guild.to_owned();
-            items.push(MenuItem::new("Accept the rules", move |s, _| s.open_rules(&g)));
+            items.push(MenuItem::new(tr("Accept the rules"), move |s, _| s.open_rules(&g)));
         }
         let g = guild.to_owned();
-        items.push(MenuItem::new("Channels and roles for me", move |s, _| s.start_onboarding(&g, true)));
+        items.push(MenuItem::new(tr("Channels and roles for me"), move |s, _| s.start_onboarding(&g, true)));
         let owner = self.guild_info.get(guild).and_then(|i| i.owner_id.as_deref());
         if owner.is_some_and(|o| self.is_me(o)) {
             return;
         }
         let g = guild.to_owned();
         let name = self.guilds.iter().find(|x| x.id == guild).map_or(String::new(), |x| x.name.clone());
-        items.push(MenuItem::danger("Leave server", move |s, tx| {
+        items.push(MenuItem::danger(tr("Leave server"), move |s, tx| {
             let g = g.clone();
-            let ask = format!("Leave {name}? You need a new invite to come back.");
-            s.open_dialog(Dialog::confirm("Leave server", ask, "Leave", move |s, _, _| {
+            let ask = tf!("Leave {name}? You need a new invite to come back.", name = name);
+            s.open_dialog(Dialog::confirm(tr("Leave server"), ask, tr("Leave"), move |s, _, _| {
                 // The gateway then says the server is gone.
                 s.submit_call(Request::delete(format!("/users/@me/guilds/{g}")).body(json!({"lurking": false})), |_, _, _| {});
             }), tx);
@@ -210,7 +210,7 @@ impl State {
         self.call(Request::get(format!("/guilds/{guild}/member-verification?with_guild=false")), move |s, result, tx| {
             match result {
                 Ok(form) => s.show_rules(guild, form, tx),
-                Err(e) => s.notice = Some(format!("Could not load the server's rules: {e}")),
+                Err(e) => s.notice = Some(tf!("Could not load the server's rules: {e}", e = e)),
             }
         });
     }
@@ -220,7 +220,7 @@ impl State {
         let questions: Vec<Value> = form["form_fields"].as_array().cloned().unwrap_or_default();
         let mut fields = Vec::new();
         for (key, q) in KEYS.into_iter().zip(&questions) {
-            let label = q["label"].as_str().unwrap_or("Question").to_owned();
+            let label = q["label"].as_str().unwrap_or(tr("Question")).to_owned();
             let strings = |v: &Value| -> Vec<String> {
                 v.as_array().into_iter().flatten().filter_map(|x| x.as_str().map(str::to_owned)).collect()
             };
@@ -239,7 +239,7 @@ impl State {
             }
         }
         let version = form["version"].clone();
-        self.open_dialog(Dialog::new("Server rules", "Submit", fields, move |s, v, _| {
+        self.open_dialog(Dialog::new(tr("Server rules"), tr("Submit"), fields, move |s, v, _| {
             let mut answered = questions.clone();
             for (key, q) in KEYS.into_iter().zip(answered.iter_mut()) {
                 let response = match q["field_type"].as_str().unwrap_or_default() {
@@ -248,7 +248,7 @@ impl State {
                     _ => json!(v.text(key).trim()),
                 };
                 if q["required"] != false && (response == json!(false) || response == json!("")) {
-                    return s.dialog_error("Answer every required question to continue.");
+                    return s.dialog_error(tr("Answer every required question to continue."));
                 }
                 q["response"] = response;
             }
@@ -257,10 +257,10 @@ impl State {
             s.submit_call(Request::put(format!("/guilds/{g}/requests/@me"), body), move |s, v, _| {
                 // Servers that review applications answer with one still waiting.
                 if v["application_status"] == "SUBMITTED" {
-                    s.toast("Sent: a moderator will review it");
+                    s.toast(tr("Sent: a moderator will review it"));
                 } else {
                     s.servers.pending.remove(&g);
-                    s.toast("You can talk here now");
+                    s.toast(tr("You can talk here now"));
                 }
             });
         }), tx);
@@ -272,7 +272,7 @@ impl State {
         self.call(Request::get(format!("/guilds/{g}/onboarding")), move |s, result, tx| {
             let v = match result {
                 Ok(v) => v,
-                Err(e) if asked => return s.notice = Some(format!("Could not load the server's questions: {e}")),
+                Err(e) if asked => return s.notice = Some(tf!("Could not load the server's questions: {e}", e = e)),
                 Err(_) => Value::Null,
             };
             let prompts: Vec<Value> = v["prompts"]
@@ -285,7 +285,7 @@ impl State {
             if v["enabled"] == true && !prompts.is_empty() {
                 s.show_onboarding(g, prompts, &v["responses"], asked, tx);
             } else if asked {
-                s.toast("This server has no questions to answer");
+                s.toast(tr("This server has no questions to answer"));
             } else if s.servers.pending.contains(&g) {
                 s.open_rules(&g);
             }
@@ -307,18 +307,18 @@ impl State {
             });
             fields.push(Field::checks(key, title, options.collect::<Vec<_>>()));
         }
-        let title = if again { "Channels and roles for me" } else { "Welcome" };
-        self.open_dialog(Dialog::new(title, "Save", fields, move |s, v, _| {
+        let title = if again { tr("Channels and roles for me") } else { tr("Welcome") };
+        self.open_dialog(Dialog::new(title, tr("Save"), fields, move |s, v, _| {
             let mut answers = Vec::new();
             for (key, p) in KEYS.into_iter().zip(&prompts) {
                 let picked: Vec<&String> = v.many(key).iter().filter(|x| !x.is_empty()).collect();
                 if p["required"] == true && picked.is_empty() {
                     let title = p["title"].as_str().unwrap_or_default();
-                    return s.dialog_error(format!("Answer \"{title}\" to continue."));
+                    return s.dialog_error(tf!("Answer \"{title}\" to continue.", title = title));
                 }
                 if p["single_select"] == true && picked.len() > 1 {
                     let title = p["title"].as_str().unwrap_or_default();
-                    return s.dialog_error(format!("Choose only one answer for \"{title}\"."));
+                    return s.dialog_error(tf!("Choose only one answer for \"{title}\".", title = title));
                 }
                 answers.extend(picked.into_iter().cloned());
             }
@@ -333,7 +333,7 @@ impl State {
             let path = format!("/guilds/{guild}/onboarding-responses");
             let g = guild.clone();
             s.submit_call(if again { Request::put(path, body) } else { Request::post(path, body) }, move |s, _, _| {
-                s.toast("Saved");
+                s.toast(tr("Saved"));
                 if s.servers.pending.contains(&g) {
                     s.open_rules(&g);
                 }
@@ -360,8 +360,8 @@ pub(in crate::app) fn cards(s: &State, m: &Message, p: &Pal) -> Vec<El> {
                 .fill(p.side)
                 .border(1.0, p.edge);
             match state {
-                None => card.child(line("Loading invite…".into(), 14.0, 400.0, p.muted)),
-                Some(Err(e)) => card.child(line(format!("This invite doesn't work: {e}"), 14.0, 400.0, p.muted).wrap().shrink()),
+                None => card.child(line(tr("Loading invite…").into(), 14.0, 400.0, p.muted)),
+                Some(Err(e)) => card.child(line(tf!("This invite doesn't work: {e}", e = e), 14.0, 400.0, p.muted).wrap().shrink()),
                 Some(Ok(i)) => {
                     let joined = s.guilds.iter().any(|g| g.id == i.guild.id);
                     let code = code.to_owned();
@@ -372,11 +372,11 @@ pub(in crate::app) fn cards(s: &State, m: &Message, p: &Pal) -> Vec<El> {
                                 .shrink()
                                 .gap(sc(2.0))
                                 .child(line(i.guild.name.clone(), 15.0, 700.0, p.text))
-                                .child(line(format!("{} online · {} members", i.online, i.members), 12.0, 400.0, p.muted)),
+                                .child(line(tf!("{online} online · {members} members", online = i.online, members = i.members), 12.0, 400.0, p.muted)),
                         )
                         .child(button(
                             format!("join-{}-{code}", m.id),
-                            if joined { "Open" } else { "Join" },
+                            if joined { tr("Open") } else { tr("Join") },
                             Tone::Primary,
                             p,
                             move |s, tx| s.join(&code, tx),

@@ -118,7 +118,7 @@ impl State {
         self.servers.pending.remove(id);
         if self.guild.as_deref() == Some(id) {
             self.visit_guild(DMS, tx);
-            self.toast(format!("You're no longer in {name}"));
+            self.toast(tf!("You're no longer in {name}", name = name));
         }
     }
 }
