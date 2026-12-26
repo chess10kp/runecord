@@ -3238,15 +3238,12 @@ impl State {
                 }
             }
             Event::Error(e) => self.notice = Some(e),
-            Event::ConfigChanged => match crate::config::reload() {
-                Ok(()) => {
-                    i18n::choose(&crate::config::get().language);
-                    composing::spelling::choose();
-                    self.notification_mode = crate::config::get().notification_mode;
-                    self.notice = None;
-                }
-                Err(e) => self.notice = Some(e),
-            },
+            Event::ConfigChanged => {
+                self.notice = crate::config::reload().err();
+                i18n::choose(&crate::config::get().language);
+                composing::spelling::choose();
+                self.notification_mode = crate::config::get().notification_mode;
+            }
         }
     }
 
@@ -8864,6 +8861,7 @@ pub fn spec() -> AppSpec<State> {
             s.persist_token = api.is_none() && gateway.is_none() && !headless;
             if !headless {
                 s.notification_mode = crate::config::get().notification_mode;
+                s.notice = crate::config::problem();
             }
             s.system_notifications = !headless;
             // Mock runs keep visit history in memory only, like the token.

@@ -1,6 +1,7 @@
 //! User configuration: `~/.config/runecord/config.toml` (override with `RUNECORD_CONFIG`).
 //! It is created with documented defaults on first run and reloaded live when the file changes.
 
+use crate::i18n::tf;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 use std::sync::{Arc, OnceLock, RwLock};
@@ -195,6 +196,9 @@ pub struct Config {
     pub light: Colors,
     /// For the named colour schemes.
     pub scheme: Colors,
+    /// What the file has that this version can't use, written back so that a newer one still can.
+    #[serde(skip)]
+    pub skipped: toml::Table,
 }
 
 impl Default for Config {
@@ -242,6 +246,7 @@ impl Default for Config {
             dark: Colors::default(),
             light: Colors::default(),
             scheme: Colors::default(),
+            skipped: toml::Table::new(),
         }
     }
 }
@@ -361,8 +366,70 @@ pub fn path() -> PathBuf {
     base.join("runecord").join("config.toml")
 }
 
+/// Settings that are unknown or don't fit are left out, into `skipped`; only broken TOML is an error.
 pub fn parse(src: &str) -> Result<Config, String> {
-    toml::from_str::<Config>(src).map(Config::clamped).map_err(|e| format!("config.toml: {}", e.message()))
+    let table: toml::Table = src.parse().map_err(|e: toml::de::Error| format!("config.toml: {}", e.message()))?;
+    if let Ok(c) = table.clone().try_into::<Config>() {
+        return Ok(c.clamped());
+    }
+    let one = |key: &str, value: toml::Value| toml::Table::from_iter([(key.to_owned(), value)]);
+    let fits = |t: toml::Table| t.try_into::<Config>().is_ok();
+    let (mut good, mut skipped) = (toml::Table::new(), toml::Table::new());
+    for (key, value) in table {
+        if fits(one(&key, value.clone())) {
+            good.insert(key, value);
+            continue;
+        }
+        match value {
+            // A section we know keeps its other settings.
+            toml::Value::Table(section) if fits(one(&key, toml::Table::new().into())) => {
+                let (fit, rest): (toml::Table, toml::Table) = section.into_iter().partition(|(k, v)| fits(one(&key, one(k, v.clone()).into())));
+                good.insert(key.clone(), fit.into());
+                skipped.insert(key, rest.into());
+            }
+            value => {
+                skipped.insert(key, value);
+            }
+        }
+    }
+    let c: Config = good.try_into().map_err(|e: toml::de::Error| format!("config.toml: {}", e.message()))?;
+    Ok(Config { skipped, ..c.clamped() })
+}
+
+/// Names what was skipped, like "theme, dark.glow".
+fn warning(skipped: &toml::Table) -> Option<String> {
+    let names = skipped.iter().flat_map(|(key, value)| match value {
+        toml::Value::Table(section) if !section.is_empty() => section.keys().map(|k| format!("{key}.{k}")).collect(),
+        _ => vec![key.clone()],
+    });
+    let names = names.collect::<Vec<_>>().join(", ");
+    (!names.is_empty()).then(|| tf!("config.toml: ignored settings this version doesn't know or can't read: {names}", names = names))
+}
+
+/// The file for `next`, with what was skipped in `old` unless it has been set since.
+fn written(old: &Config, next: &Config) -> Result<String, String> {
+    let text = |c: &Config| toml::Table::try_from(c).map_err(|e| e.to_string());
+    if next.skipped.is_empty() {
+        return toml::to_string_pretty(next).map_err(|e| e.to_string());
+    }
+    let (before, mut out) = (text(old)?, text(next)?);
+    for (key, value) in &next.skipped {
+        match (value, out.get_mut(key)) {
+            (toml::Value::Table(section), Some(toml::Value::Table(now))) => {
+                let was = before.get(key).and_then(|v| v.as_table());
+                for (k, v) in section {
+                    if now.get(k) == was.and_then(|w| w.get(k)) {
+                        now.insert(k.clone(), v.clone());
+                    }
+                }
+            }
+            (_, now) if now.as_deref() == before.get(key) => {
+                out.insert(key.clone(), value.clone());
+            }
+            _ => {}
+        }
+    }
+    toml::to_string_pretty(&out).map_err(|e| e.to_string())
 }
 
 fn cell() -> &'static RwLock<Arc<Config>> {
@@ -380,15 +447,22 @@ pub fn set(c: Config) {
     }
 }
 
-/// Reads the file. A missing file means defaults. On a parse error the old config stays.
+fn read() -> Result<Config, String> {
+    std::fs::read_to_string(path()).map_or_else(|_| Ok(Config::default()), |src| parse(&src))
+}
+
+/// Reads the file. A missing file means defaults. If it is broken the old config stays; settings
+/// newly skipped are an error too, but the rest applies.
 pub fn reload() -> Result<(), String> {
-    match std::fs::read_to_string(path()) {
-        Ok(src) => parse(&src).map(set),
-        Err(_) => {
-            set(Config::default());
-            Ok(())
-        }
-    }
+    let c = read()?;
+    let news = if c.skipped == get().skipped { None } else { warning(&c.skipped) };
+    set(c);
+    news.map_or(Ok(()), Err)
+}
+
+/// What is wrong with the file, if anything.
+pub fn problem() -> Option<String> {
+    read().map_or_else(Some, |c| warning(&c.skipped))
 }
 
 /// Creates the default file if there is none, then loads.
@@ -404,13 +478,15 @@ pub fn init() -> Result<(), String> {
 }
 
 /// Applies `f` to the current config, clamps, stores and writes it to disk.
-/// Writing re-serialises the file, so hand-written comments are not kept.
+/// Writing re-serialises the file, so hand-written comments are not kept. A broken file is left alone.
 pub fn update(f: impl FnOnce(&mut Config)) -> Result<(), String> {
-    let mut next = (*get()).clone();
+    let old = get();
+    let mut next = (*old).clone();
     f(&mut next);
     let next = next.clamped();
-    let text = toml::to_string_pretty(&next).map_err(|e| e.to_string())?;
+    let text = written(&old, &next)?;
     set(next);
+    read().map_err(|e| tf!("Not saved until you fix the file. {e}", e = e))?;
     let p = path();
     if let Some(dir) = p.parent() {
         let _ = std::fs::create_dir_all(dir);
@@ -458,14 +534,38 @@ mod tests {
     }
 
     #[test]
-    fn overrides_parse_clamp_and_unknown_keys_are_rejected() {
+    fn overrides_parse_and_clamp() {
         let c = parse("scale = 9.0\ncompact = true\nnotification_mode = \"priority\"\nupload_file_limit_mb = 300\nupload_total_limit_mb = 0\n[dark]\naccent = \"#ff0000\"").unwrap();
         assert_eq!(c.scale, 3.0);
         assert!(c.compact);
         assert_eq!((c.upload_file_limit_mb, c.upload_total_limit_mb), (300, 0));
         assert_eq!(c.notification_mode, NotificationMode::Priority);
         assert_eq!(c.dark.accent.as_deref(), Some("#ff0000"));
-        assert!(parse("scal = 1").unwrap_err().contains("scal"));
+    }
+
+    #[test]
+    fn unusable_settings_are_skipped_named_and_kept_in_the_file() {
+        let src = "scal = 1\ntheme = \"neon\"\ncompact = true\n[dark]\naccent = \"#ff0000\"\nglow = \"#00ff00\"\n[hud]\non = true";
+        let c = parse(src).unwrap();
+        assert!(c.compact && c.theme == Mode::Auto);
+        assert_eq!(c.dark.accent.as_deref(), Some("#ff0000"));
+        let said = warning(&c.skipped).unwrap();
+        for name in ["scal", "theme", "dark.glow", "hud.on"] {
+            assert!(said.contains(name), "{said}");
+        }
+        assert!(!said.contains("accent"));
+
+        // Changing something else keeps them all; choosing a theme replaces the unknown one.
+        let next = Config { compact: false, ..c.clone() };
+        let back: toml::Table = written(&c, &next).unwrap().parse().unwrap();
+        assert_eq!((back["scal"].as_integer(), back["theme"].as_str(), back["compact"].as_bool()), (Some(1), Some("neon"), Some(false)));
+        assert_eq!((back["dark"]["glow"].as_str(), back["dark"]["accent"].as_str()), (Some("#00ff00"), Some("#ff0000")));
+        assert_eq!(back["hud"]["on"].as_bool(), Some(true));
+        let next = Config { theme: Mode::Nord, ..c.clone() };
+        let back = parse(&written(&c, &next).unwrap()).unwrap();
+        assert!(back.theme == Mode::Nord && back.skipped.contains_key("scal") && !back.skipped.contains_key("theme"));
+        assert!(warning(&parse(DEFAULT_FILE).unwrap().skipped).is_none());
+        assert!(parse("theme = ").is_err());
     }
 
     #[test]
