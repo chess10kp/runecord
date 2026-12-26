@@ -22,6 +22,14 @@ pub(in crate::app) fn parse_invite(url: &str) -> Option<&str> {
     (!code.is_empty() && code.chars().all(ok)).then_some(code)
 }
 
+/// The code in a template's link, or typed alone.
+fn parse_template(typed: &str) -> Option<&str> {
+    let bare = typed.trim().trim_start_matches("https://").trim_start_matches("http://");
+    let code = ["discord.new/", "discord.com/template/"].iter().find_map(|h| bare.strip_prefix(h)).unwrap_or(bare);
+    let code = code.split(['?', '#', '/']).next()?;
+    (!code.is_empty() && code.chars().all(|c| c.is_ascii_alphanumeric())).then_some(code)
+}
+
 /// Invite codes in a message, without repeats.
 fn codes(content: &str) -> Vec<&str> {
     let mut found = Vec::new();
@@ -88,7 +96,7 @@ impl State {
     }
 
     /// Opens a server we just joined or made; its channels come from the gateway.
-    fn await_guild(&mut self, guild: &Value, tx: &mut Tx) {
+    pub(super) fn await_guild(&mut self, guild: &Value, tx: &mut Tx) {
         self.close_dialog();
         let Some(id) = guild["id"].as_str() else { return };
         if self.channels.contains_key(id) {
@@ -121,6 +129,8 @@ impl State {
         vec![
             MenuItem::new(tr("Join with an invite"), |s, tx| s.ask_join_server(tx)),
             MenuItem::new(tr("Create a server"), |s, tx| s.ask_create_server(tx)),
+            MenuItem::new(tr("Create a server from a template"), |s, tx| s.ask_template(tx)),
+            MenuItem::new(tr("Discover servers"), |s, _| s.open_discovery()),
         ]
     }
 
@@ -147,6 +157,33 @@ impl State {
                 return s.dialog_error(tr("A server name has 2 to 100 characters."));
             }
             s.submit_call(Request::post("/guilds", json!({"name": name})), |s, v, tx| s.await_guild(&v, tx));
+        }), tx);
+    }
+
+    pub(in crate::app) fn ask_template(&mut self, tx: &mut Tx) {
+        let fields = vec![Field::text("link", tr("Template link or code"), "")];
+        self.open_dialog(Dialog::new(tr("Create a server from a template"), tr("Continue"), fields, |s, v, _| {
+            let Some(code) = parse_template(v.text("link")).map(str::to_owned) else {
+                return s.dialog_error(tr("Enter a template like discord.new/example."));
+            };
+            s.submit_call(Request::get(format!("/guilds/templates/{code}")), move |s, t, tx| s.show_template(&code, &t, tx));
+        }), tx);
+    }
+
+    fn show_template(&mut self, code: &str, t: &Value, tx: &mut Tx) {
+        let source = &t["serialized_source_guild"];
+        let many = |k: &str| source[k].as_array().map_or(0, Vec::len);
+        let mut fields = vec![Field::note(tf!("{channels} channels and {roles} roles, used {times} times", channels = many("channels"), roles = many("roles"), times = t["usage_count"].as_u64().unwrap_or(0)))];
+        fields.extend(t["description"].as_str().filter(|d| !d.is_empty()).map(Field::note));
+        fields.push(Field::text("name", tr("Server name"), t["name"].as_str().unwrap_or_default()));
+        let path = format!("/guilds/templates/{code}");
+        let title = tf!("Template: {name}", name = t["name"].as_str().unwrap_or_default());
+        self.open_dialog(Dialog::new(title, tr("Create"), fields, move |s, v, _| {
+            let name = v.text("name");
+            if !(2..=100).contains(&name.chars().count()) {
+                return s.dialog_error(tr("A server name has 2 to 100 characters."));
+            }
+            s.submit_call(Request::post(path.clone(), json!({"name": name})), |s, v, tx| s.await_guild(&v, tx));
         }), tx);
     }
 
@@ -426,6 +463,21 @@ mod tests {
         assert_eq!(parse_invite("https://discord.com/channels/1/2"), None);
         assert_eq!(parse_invite("https://evil.example/discord.gg/abc"), None);
         assert_eq!(codes("join <https://discord.gg/a> or discord.gg/b, again discord.gg/a."), ["a", "b"]);
+    }
+
+    #[test]
+    fn a_template_is_shown_then_made_into_a_server() {
+        assert_eq!(parse_template("https://discord.new/2TffvPucqHkN"), Some("2TffvPucqHkN"));
+        assert_eq!(parse_template(" discord.com/template/abc?x=1"), Some("abc"));
+        assert_eq!(parse_template("https://evil.example/abc"), None);
+        let (mut s, mut rx) = testing::state();
+        let mut tx = Tx::default();
+        s.show_template("abc", &json!({"name": "Club", "usage_count": 3, "serialized_source_guild": {"channels": [{}, {}], "roles": [{}]}}), &mut tx);
+        s.submit_dialog(&mut tx);
+        let (id, r) = testing::next_call(&mut rx).unwrap();
+        assert_eq!((r.path.as_str(), r.body), ("/guilds/templates/abc", Some(json!({"name": "Club"}))));
+        s.answer_call(id, Ok(json!({"id": "900"})), &mut tx);
+        assert_eq!(s.servers.awaited.as_deref(), Some("900"));
     }
 
     #[test]

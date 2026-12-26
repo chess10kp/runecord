@@ -144,7 +144,7 @@ type Submit = Rc<dyn Fn(&mut State, &Values, &mut Tx)>;
 pub struct Dialog {
     id: u64,
     title: String,
-    fields: Vec<Field>,
+    pub(super) fields: Vec<Field>,
     action: String,
     tone: Tone,
     submit: Submit,

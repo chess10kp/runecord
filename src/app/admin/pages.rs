@@ -18,7 +18,7 @@ fn server<'a>(s: &'a State, guild: &str) -> &'a Value {
 }
 
 /// The server's channels of some kinds as answers, after "None".
-fn channel_choices(s: &State, guild: &str, none: &str, fits: impl Fn(&Channel) -> bool) -> Vec<(Value, String)> {
+pub(super) fn channel_choices(s: &State, guild: &str, none: &str, fits: impl Fn(&Channel) -> bool) -> Vec<(Value, String)> {
     let all = s.channels.get(guild).map_or(&[][..], Vec::as_slice);
     let named = sidebar_order(all, &HashSet::new()).into_iter().filter(|c| fits(c)).map(|c| {
         let mark = if c.is_voice() { "🔊 " } else { "#" };
@@ -1093,7 +1093,7 @@ pub(super) fn community(s: &State, guild: &str, p: &Pal) -> El {
             tr("More in Discord"),
             tr("These pages open in your browser."),
             p,
-            row().gap(sc(8.0)).child(more("community-onboarding", tr("Onboarding"))).child(more("community-insights", tr("Server Insights"))).child(more("community-discovery", tr("Discovery"))),
+            row().gap(sc(8.0)).child(more("community-insights", tr("Server Insights"))).child(more("community-discovery", tr("Discovery"))),
         ))
         .child(rule(p))
         .child(

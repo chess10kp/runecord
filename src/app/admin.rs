@@ -1,9 +1,10 @@
 //! Moderation, and server, channel and role settings.
 
-mod channels;
+pub(super) mod channels;
 pub(super) mod log;
 mod members;
 pub(super) mod moderation;
+mod onboarding;
 mod pages;
 mod roles;
 pub(super) mod settings;
@@ -15,6 +16,8 @@ use serde_json::{Value, json};
 
 #[derive(Default)]
 pub struct Admin {
+    /// How wide the window is, before scale; pages leave columns out of a narrow one.
+    pub(super) width: std::cell::Cell<f32>,
     /// What Discord sent for each settings list, by path.
     lists: HashMap<String, Result<Value, String>>,
     tab: settings::Tab,

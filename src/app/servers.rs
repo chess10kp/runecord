@@ -2,6 +2,7 @@
 
 pub(super) mod access;
 pub(super) mod invites;
+pub(super) mod discovery;
 mod layout;
 mod live;
 
@@ -16,6 +17,7 @@ use serde_json::{Value, json};
 pub struct Servers {
     /// By code; `None` while it loads.
     invites: HashMap<String, Option<Result<invites::Invite, String>>>,
+    discovery: discovery::Discovery,
     /// Servers waiting for us to accept their rules.
     pending: HashSet<String>,
     /// A server we just joined or made, opened once it arrives.

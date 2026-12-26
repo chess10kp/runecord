@@ -116,6 +116,8 @@ const COMMANDS: &[Command] = &[
     command("New group DM", "message", "Ctrl+Shift+T", always, State::new_group_dm),
     command("Join with an invite", "server", "", always, State::ask_join_server),
     command("Create a server", "new", "", always, State::ask_create_server),
+    command("Create a server from a template", "new", "", always, State::ask_template),
+    command("Discover servers", "public explore find join", "", always, |s, _| s.open_discovery()),
     command("Member list", "show hide people", "Ctrl+U", in_channel, |s, _| tweak(s, |c| c.show_members = !c.show_members)),
     command("Toggle streamer mode", "hide email private", "", always, |s, _| tweak(s, |c| c.streamer_mode = !c.streamer_mode)),
     command("Collapse / expand categories", "sidebar", "Ctrl+Shift+A", in_server, |s, _| s.toggle_all_categories()),

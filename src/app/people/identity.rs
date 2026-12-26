@@ -132,6 +132,25 @@ impl State {
             .map(|r| rgb(r.color))
     }
 
+    /// The icon of the person's highest role that has one.
+    pub(in crate::app) fn role_mark(&self, user: &str, p: &Pal) -> Option<El> {
+        let guild = self.here()?;
+        let member = self.member(guild, user)?;
+        let roles = self.guild_info.get(guild)?.roles.iter().filter(|r| member.roles.contains(&r.id));
+        let role = roles.filter(|r| r.icon.is_some() || r.unicode_emoji.is_some()).max_by_key(|r| r.position)?;
+        let frame = el().label(role.name.clone()).help(role.name.clone());
+        if let Some(emoji) = &role.unicode_emoji {
+            return Some(frame.child(text(emoji.clone()).font(style(14.0, 500.0)).color(p.text)));
+        }
+        let url = role.icon_url()?;
+        let frame = frame.size(sc(18.0), sc(18.0)).key(format!("role-icon-{user}"));
+        let frame = match self.images.get(&url) {
+            Some(img) => frame.pixels_fit(img.pixels(), SurfaceFit::Fit),
+            None => frame,
+        };
+        Some(composing::emoji::wanting(frame, url))
+    }
+
     pub(in crate::app) fn color_here(&self, user: &str) -> Option<Color> {
         self.role_color(self.here()?, user)
     }

@@ -24,6 +24,7 @@ pub(in crate::app) enum Tab {
     Bans,
     Community,
     Welcome,
+    Onboarding,
     Widget,
     Template,
     Vanity,
@@ -53,7 +54,7 @@ const GROUPS: [(&str, &[(Tab, &str, u64)]); 7] = [
         (Tab::Log, "Audit Log", perm::VIEW_AUDIT_LOG),
         (Tab::Bans, "Bans", perm::BAN_MEMBERS),
     ]),
-    ("Community", &[(Tab::Community, "Overview", perm::MANAGE_GUILD), (Tab::Welcome, "Welcome Screen", perm::MANAGE_GUILD)]),
+    ("Community", &[(Tab::Community, "Overview", perm::MANAGE_GUILD), (Tab::Onboarding, "Onboarding", perm::MANAGE_GUILD | perm::MANAGE_ROLES), (Tab::Welcome, "Welcome Screen", perm::MANAGE_GUILD)]),
     ("Other", &[
         (Tab::Widget, "Widget", perm::MANAGE_GUILD),
         (Tab::Template, "Server Template", perm::MANAGE_GUILD),
@@ -79,6 +80,7 @@ fn sources(tab: Tab, guild: &str, powers: u64) -> Vec<String> {
         Tab::AutoMod => of("auto-moderation/rules"),
         Tab::Bans => vec![log::bans_path(guild)],
         Tab::Welcome => of("welcome-screen"),
+        Tab::Onboarding => of("onboarding"),
         Tab::Widget => of("widget"),
         Tab::Template => of("templates"),
         Tab::Vanity => of("vanity-url"),
@@ -246,6 +248,7 @@ impl State {
                 w["enabled"] = has_feature(&g, "WELCOME_SCREEN_ENABLED").into();
                 w
             }), &["description"]),
+            Tab::Onboarding => (got(format!("/guilds/{guild}/onboarding")), &[]),
             Tab::Vanity => (got(format!("/guilds/{guild}/vanity-url")), &["code"]),
             Tab::Access => (got(format!("/guilds/{guild}/member-verification")).zip(server()).map(|(v, g)| pages::rules_base(&v, &g)), &["rule"]),
             Tab::Template => (Some(json!({"name": "", "description": ""})), &["name", "description"]),
@@ -284,6 +287,10 @@ impl State {
             Tab::Profile | Tab::Tag => format!("/guilds/{guild}/profile"),
             Tab::Engagement | Tab::Boosts | Tab::Community => format!("/guilds/{guild}"),
             Tab::Welcome => format!("/guilds/{guild}/welcome-screen"),
+            Tab::Onboarding => {
+                changes = onboarding::body(&self.admin.draft);
+                format!("/guilds/{guild}/onboarding")
+            }
             Tab::Vanity => format!("/guilds/{guild}/vanity-url"),
             Tab::Access => {
                 changes = pages::rules_body(&self.admin.draft);
@@ -302,7 +309,8 @@ impl State {
         self.admin.draft.saving = true;
         self.admin.draft.error = None;
         let tab = self.admin.tab;
-        self.call(Request::patch(path.clone(), Value::Object(changes)), move |s, result, _| {
+        let method = if tab == Tab::Onboarding { "PUT" } else { "PATCH" };
+        self.call(Request::new(method, path.clone()).body(Value::Object(changes)), move |s, result, _| {
             if s.admin.tab != tab || !s.admin.draft.saving {
                 return;
             }
@@ -606,7 +614,7 @@ fn frame(s: &State, guild: &str, p: &Pal) -> El {
             .on_press(move |s: &mut State, tx: &mut Tx| s.follow_link(&url, tx))
     };
     for (heading, pages) in GROUPS {
-        let open: Vec<_> = pages.iter().filter(|t| powers & t.2 != 0 && (t.0 != Tab::Welcome || community)).collect();
+        let open: Vec<_> = pages.iter().filter(|t| powers & t.2 != 0 && (!matches!(t.0, Tab::Welcome | Tab::Onboarding) || community)).collect();
         if open.is_empty() {
             continue;
         }
@@ -664,6 +672,7 @@ fn frame(s: &State, guild: &str, p: &Pal) -> El {
         Tab::Bans => log::bans_view(s, guild, p),
         Tab::Community => pages::community(s, guild, p),
         Tab::Welcome => pages::welcome(s, guild, p),
+        Tab::Onboarding => onboarding::view(s, guild, p),
         Tab::Widget => pages::widget(s, guild, p),
         Tab::Template => pages::template(s, guild, p),
         Tab::Vanity => pages::vanity(s, guild, p),
@@ -711,6 +720,11 @@ fn frame(s: &State, guild: &str, p: &Pal) -> El {
         .h_full()
         .child(col().key("settings-nav").w(sc(218.0)).h_full().fill(p.side).items_end().scroll(ScrollSpec::default()).child(nav))
         .child(main)
+}
+
+/// How wide the open page is, inside its margins.
+pub(super) fn room(s: &State) -> f32 {
+    (s.admin.width.get() - 218.0 - 56.0).min(740.0) - 80.0
 }
 
 /// Whether the open page has something its bar would save.
@@ -1116,6 +1130,12 @@ pub(in crate::app) fn scene_role_permissions(s: &mut State) {
     s.admin.role_tab = roles::RoleTab::Permissions;
 }
 
+pub(in crate::app) fn scene_onboarding(s: &mut State) {
+    scene_open(s, Tab::Onboarding);
+    s.admin.lists.insert("/guilds/100/onboarding".into(), Ok(onboarding::sample()));
+    s.settle_draft();
+}
+
 pub(in crate::app) fn scene_automod(s: &mut State) {
     scene_open(s, Tab::AutoMod);
     let rules = json!([{"id": "1", "name": "Bad words", "trigger_type": 4, "enabled": true, "actions": [{"type": 1}]}, {"id": "2", "name": "Mention floods", "trigger_type": 5, "enabled": false, "actions": [{"type": 2}]}]);
@@ -1257,7 +1277,7 @@ mod tests {
                     let (mut s, _rx) = opened(tab);
                     s.admin.lists.get_mut("/guilds/100").unwrap().as_mut().unwrap()["features"] = features;
                     for path in sources(tab, "100", perm::ALL) {
-                        let answer = if tab == Tab::Welcome { json!({}) } else { answer.clone() };
+                        let answer = if matches!(tab, Tab::Welcome | Tab::Onboarding) { json!({}) } else { answer.clone() };
                         s.admin.lists.entry(path).or_insert(Ok(answer));
                     }
                     s.settle_draft();

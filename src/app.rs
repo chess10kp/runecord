@@ -4828,6 +4828,8 @@ fn sidebar_view(s: &State, p: &Pal, width: f32) -> El {
             }));
         }
     }
+    let ours = s.guild.as_deref().is_some_and(|g| s.may_move_channels(g));
+    let arrange = |line: El, ch: &Channel| if ours && !ch.is_dm() { admin::channels::draggable(line, ch) } else { line };
     for ch in ordered {
         if s.hidden_by_mute(ch) || !s.visible(ch) {
             continue;
@@ -4835,7 +4837,7 @@ fn sidebar_view(s: &State, p: &Pal, width: f32) -> El {
         let id = ch.id.clone();
         if ch.is_category() {
             let shut = s.collapsed.contains(&ch.id);
-            list = list.child(
+            list = list.child(arrange(
                 row()
                     .key(format!("cat-{}", ch.id))
                     .role("button")
@@ -4867,11 +4869,13 @@ fn sidebar_view(s: &State, p: &Pal, width: f32) -> El {
                         let id = ch.id.clone();
                         move |s: &mut State, at, _: &mut Tx| s.open_menu(at, s.channel_menu(&id))
                     }),
-            );
+                ch,
+            ));
             continue;
         }
         if ch.is_voice() {
-            list = list.children(calls::voice_channel_view(s, ch, p));
+            let mut rows = calls::voice_channel_view(s, ch, p).into_iter();
+            list = list.children(rows.next().map(|line| arrange(line, ch))).children(rows);
             continue;
         }
         let lead = ch.is_dm().then(|| match &ch.recipients[..] {
@@ -4887,7 +4891,7 @@ fn sidebar_view(s: &State, p: &Pal, width: f32) -> El {
         };
         let unread = s.has_unread(ch);
         let badge = s.channel_badge(ch);
-        list = list.child(nav_item(
+        let line = nav_item(
             format!("chan-{}", ch.id),
             ch.title(),
             glyph,
@@ -4902,7 +4906,8 @@ fn sidebar_view(s: &State, p: &Pal, width: f32) -> El {
         .on_secondary_press({
             let id = ch.id.clone();
             move |s: &mut State, at, _: &mut Tx| s.open_menu(at, s.channel_menu(&id))
-        }));
+        });
+        list = list.child(arrange(line, ch));
         for t in s.sidebar_threads(&ch.id) {
             let (id, menu) = (t.id.clone(), t.id.clone());
             let item = nav_item(
@@ -5761,6 +5766,7 @@ fn messages_view(s: &State, p: &Pal) -> El {
                     )
                     .on_press(move |s: &mut State| s.show_profile(author.clone())),
             )
+            .children(s.role_mark(&m.author.id, p))
             .children(people::flair::tag(s, &m.author, p))
             .child(
                 text(m.clock().to_owned())
@@ -7369,10 +7375,11 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         crate::config::Mode::Light => false,
     };
     let cfg = crate::config::get();
-    s.content.hold_still(cx.system_reduced_motion());
     let [width, height] = cx
         .layout_size("app-root")
         .unwrap_or([1040.0, 700.0]);
+    s.content.hold_still(cx.system_reduced_motion());
+    s.admin.width.set(width / cfg.scale);
     let layout = responsive_layout(width, &cfg);
     let base = match s.screen {
         Screen::Login => login_view(s, dark),
@@ -9080,6 +9087,8 @@ pub fn spec() -> AppSpec<State> {
             ("soundboard", calls::scene_soundboard),
             ("call-video", video::scene_call),
             ("flair", people::flair::scene_flair),
+            ("discovery", servers::discovery::scene_discovery),
+            ("onboarding", admin::settings::scene_onboarding),
             ("share-options", video::scene_share),
             ("attachments", media::scene_attachments),
             ("image-viewer", media::scene_image_viewer),

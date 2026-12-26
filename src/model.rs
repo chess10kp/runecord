@@ -170,6 +170,21 @@ pub struct GuildRole {
     pub permissions: u64,
     #[serde(default, deserialize_with = "null_default")]
     pub mentionable: bool,
+    /// An app's or the boosters' role, which nobody can be given.
+    #[serde(default, deserialize_with = "null_default")]
+    pub managed: bool,
+    #[serde(default)]
+    pub icon: Option<String>,
+    /// An emoji shown instead of a picture.
+    #[serde(default)]
+    pub unicode_emoji: Option<String>,
+}
+
+impl GuildRole {
+    pub fn icon_url(&self) -> Option<String> {
+        let hash = self.icon.as_deref().filter(|h| !h.is_empty())?;
+        Some(format!("https://cdn.discordapp.com/role-icons/{}/{hash}.png?size=64", self.id))
+    }
 }
 
 /// What a channel allows or denies one role or member.

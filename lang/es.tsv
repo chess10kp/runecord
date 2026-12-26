@@ -1399,3 +1399,56 @@ Marks misspelled words. No dictionaries are installed: add one with the system's
 Marks misspelled words, with suggestions in the menu.	Marca las faltas de ortografía, con sugerencias en el menú.
 Spellcheck	Ortografía
 Toggle streamer mode	Activar o desactivar el modo streamer
+Onboarding	Incorporación
+Discover servers	Descubrir servidores
+Create a server from a template	Crear un servidor desde una plantilla
+Template link or code	Enlace o código de plantilla
+Enter a template like discord.new/example.	Escribe una plantilla como discord.new/ejemplo.
+{channels} channels and {roles} roles, used {times} times	{channels} canales y {roles} roles, usada {times} veces
+Template: {name}	Plantilla: {name}
+Could not load the server: {e}	No se pudo cargar el servidor: {e}
+Made on {day}	Creado el {day}
+Search public servers	Buscar servidores públicos
+No public servers match.	No hay servidores públicos que coincidan.
+Emoji	Emoji
+Stickers	Pegatinas
+Default channels	Canales predeterminados
+Everyone starts with these	Todos empiezan con estos
+People can choose several answers	Se pueden elegir varias respuestas
+An answer is required	Es obligatorio responder
+Ask when people join, not only in Channels & Roles	Preguntar al entrar, no solo en Canales y roles
+Show the answers as a list to open	Mostrar las respuestas como lista desplegable
+A question has 1 to 100 characters.	Una pregunta tiene de 1 a 100 caracteres.
+Answer	Respuesta
+Description (optional)	Descripción (opcional)
+Opens these channels	Abre estos canales
+Gives these roles	Da estos roles
+An answer has 1 to 50 characters, and its description up to 100.	Una respuesta tiene de 1 a 50 caracteres, y su descripción hasta 100.
+Choose a channel or a role this answer gives.	Elige un canal o un rol que dé esta respuesta.
+New members answer questions, and get the channels and roles that fit.	Los miembros nuevos responden preguntas y reciben los canales y roles adecuados.
+One answer	Una respuesta
+Several answers	Varias respuestas
+Required	Obligatoria
+Only in Channels & Roles	Solo en Canales y roles
+Edit {name}	Editar {name}
+Add an answer	Añadir una respuesta
+Enable Onboarding	Activar la incorporación
+Discord needs at least 7 default channels, 5 of them open to talk in, unless questions count too.	Discord necesita al menos 7 canales predeterminados, 5 de ellos abiertos para hablar, salvo que las preguntas también cuenten.
+Count the channels questions give	Contar los canales que dan las preguntas
+Choose channels	Elegir canales
+Questions	Preguntas
+Add a question	Añadir una pregunta
+Name or ID	Nombre o ID
+Write a name.	Escribe un nombre.
+No member has that name	Ningún miembro tiene ese nombre
+Members found	Miembros encontrados
+Choose somebody.	Elige a alguien.
+A new picture	Una imagen nueva
+A picture	Una imagen
+Choose a picture	Elegir una imagen
+Choose a role icon	Elegir un icono de rol
+Use an emoji	Usar un emoji
+Role icon	Icono del rol
+Write an emoji, or its name like :star:.	Escribe un emoji, o su nombre como :star:.
+Shown next to the names of its members.	Se muestra junto a los nombres de sus miembros.
+Channels: {channels} · Roles: {roles}	Canales: {channels} · Roles: {roles}

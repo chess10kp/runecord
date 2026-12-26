@@ -131,7 +131,7 @@ pub(super) enum RoleTab {
 
 fn base(r: &crate::model::GuildRole) -> Value {
     let hex = if r.color == 0 { String::new() } else { format!("#{:06x}", r.color) };
-    json!({"name": r.name, "hex": hex, "hoist": r.hoist, "mentionable": r.mentionable, "permissions": r.permissions.to_string()})
+    json!({"name": r.name, "hex": hex, "hoist": r.hoist, "mentionable": r.mentionable, "permissions": r.permissions.to_string(), "icon": r.icon, "unicode_emoji": r.unicode_emoji})
 }
 
 /// The draft's changes as Discord takes them.
@@ -215,18 +215,26 @@ impl State {
         self.call(Request::post(format!("/guilds/{}/members-search", self.admin.guild), body), move |s, result, _| _ = s.admin.lists.insert(key, result));
     }
 
-    /// Gives a role or takes it away.
-    fn change_role_member(&mut self, user: &str, give: bool) {
+    /// Gives a role to some members, or takes it from one.
+    fn change_role_member(&mut self, users: &[String], give: bool) {
         let Some(role) = self.admin.role.clone() else { return };
-        let (guild, key, user) = (self.admin.guild.clone(), self.members_key(), user.to_owned());
-        let path = format!("/guilds/{guild}/members/{user}/roles/{role}");
-        let request = if give { Request::put(path, json!({})) } else { Request::delete(path) };
+        let Some(user) = users.first().cloned() else { return };
+        let (guild, key) = (self.admin.guild.clone(), self.members_key());
+        let request = if give {
+            Request::patch(format!("/guilds/{guild}/roles/{role}/members"), json!({"member_ids": users}))
+        } else {
+            Request::delete(format!("/guilds/{guild}/members/{user}/roles/{role}"))
+        };
         self.call(request, move |s, result, _| match result {
-            Ok(_) if give => {
-                s.load_role_members();
+            // Discord answers with the members by id. The search takes a while to notice them.
+            Ok(v) if give => {
+                if let Some(list) = s.admin.lists.get_mut(&key).and_then(|r| r.as_mut().ok()).and_then(|v| v["members"].as_array_mut()) {
+                    let new = v.as_object().into_iter().flat_map(|m| m.values()).filter(|m| m["user"].is_object());
+                    let new: Vec<Value> = new.filter(|m| list.iter().all(|l| l["member"]["user"]["id"] != m["user"]["id"])).map(|m| json!({"member": m})).collect();
+                    list.splice(0..0, new);
+                }
                 s.load_list(format!("/guilds/{guild}/roles/member-counts"));
             }
-            // The search takes a while to notice, so the row goes at once.
             Ok(_) => {
                 if let Some(list) = s.admin.lists.get_mut(&key).and_then(|r| r.as_mut().ok()).and_then(|v| v["members"].as_array_mut()) {
                     list.retain(|m| m["member"]["user"]["id"] != user.as_str());
@@ -238,41 +246,59 @@ impl State {
     }
 
     fn ask_role_member(&mut self, tx: &mut Tx) {
-        let fields = vec![Field::text("user", tr("Username or ID"), "")];
+        let fields = vec![Field::text("user", tr("Name or ID"), "")];
         self.open_dialog(Dialog::new(tr("Add Members"), tr("Add"), fields, |s, v, _| {
             let typed = v.text("user").trim_start_matches('@').to_lowercase();
             if typed.is_empty() {
-                return s.dialog_error(tr("Write a username."));
+                return s.dialog_error(tr("Write a name."));
             }
             let guild = s.admin.guild.clone();
             if members::is_id(&typed) {
                 s.dialog = None;
-                return s.change_role_member(&typed, true);
+                return s.change_role_member(&[typed], true);
             }
             // `members/search` is for bots: Discord locks user accounts that call it.
-            let body = json!({"or_query": {}, "and_query": {"usernames": {"or_query": [&typed]}}, "limit": 10});
-            s.submit_call(Request::post(format!("/guilds/{guild}/members-search"), body), move |s, found, _| {
+            let body = json!({"or_query": {}, "and_query": {"usernames": {"or_query": [&typed]}}, "limit": 25});
+            s.submit_call(Request::post(format!("/guilds/{guild}/members-search"), body), move |s, found, tx| {
                 if found["code"] == members::INDEXING {
                     return s.toast(tr("Discord is still indexing this server. Try again in a minute."));
                 }
-                let mut users = found["members"].as_array().into_iter().flatten().map(|m| &m["member"]["user"]);
-                let user = users.find(|u| u["username"].as_str().is_some_and(|n| n.eq_ignore_ascii_case(&typed)));
-                match user.and_then(|u| u["id"].as_str()) {
-                    Some(id) => s.change_role_member(id, true),
-                    None => s.toast(tr("No member has that username")),
+                let users: Vec<(String, String, bool)> = found["members"].as_array().into_iter().flatten().filter_map(|m| {
+                    let user: User = serde_json::from_value(m["member"]["user"].clone()).ok()?;
+                    let name = m["member"]["nick"].as_str().unwrap_or(user.display());
+                    let label = format!("{name} (@{})", user.username);
+                    let exact = user.username.eq_ignore_ascii_case(&typed);
+                    Some((user.id, label, exact))
+                }).collect();
+                if let Some(exact) = users.iter().find(|u| u.2) {
+                    return s.change_role_member(&[exact.0.clone()], true);
                 }
+                if users.is_empty() {
+                    return s.toast(tr("No member has that name"));
+                }
+                // Display names and nicknames can be anyone's, so the choice is ours.
+                s.open_dialog(Dialog::new(tr("Add Members"), tr("Add"), vec![Field::checks("users", tr("Members found"), users)], |s, v, _| {
+                    if v.many("users").is_empty() {
+                        return s.dialog_error(tr("Choose somebody."));
+                    }
+                    let users = v.many("users").to_vec();
+                    s.close_dialog();
+                    s.change_role_member(&users, true);
+                }), tx);
             });
         }), tx);
     }
 
-    fn move_role(&mut self, guild: &str, id: &str, down: bool) {
+    /// `to` says where in the list of ours the role goes, from where it is.
+    fn move_role(&mut self, guild: &str, id: &str, to: impl FnOnce(&[&str], usize) -> usize) {
         let mut roles: Vec<(String, i32)> = self.grantable_roles(guild).iter().map(|r| (r.id.clone(), r.position)).collect();
         let Some(at) = roles.iter().position(|r| r.0 == id) else { return };
-        let to = if down { at + 1 } else { at.wrapping_sub(1) };
-        if to >= roles.len() {
+        let to = to(&roles.iter().map(|r| r.0.as_str()).collect::<Vec<_>>(), at);
+        if to >= roles.len() || to == at {
             return;
         }
-        roles.swap(at, to);
+        let role = roles.remove(at);
+        roles.insert(to, role);
         let floor = roles.len() as i32;
         let order: Vec<Value> = roles.iter().enumerate().map(|(i, r)| json!({"id": r.0, "position": floor - i as i32})).collect();
         self.call_or_notice(tr("Moving the role"), Request::patch(format!("/guilds/{guild}/roles"), json!(order)));
@@ -284,7 +310,7 @@ impl State {
         if id != guild && self.may_edit(guild, id) {
             for (name, down) in [(tr("Move up"), false), (tr("Move down"), true)] {
                 let (g, id) = (guild.to_owned(), id.to_owned());
-                items.push(MenuItem::new(name, move |s, _| s.move_role(&g, &id, down)));
+                items.push(MenuItem::new(name, move |s, _| s.move_role(&g, &id, |_, at| if down { at + 1 } else { at.wrapping_sub(1) })));
             }
             let (path, name, id) = (format!("/guilds/{guild}/roles/{id}"), self.role_of(guild, id).map_or(String::new(), |r| r.name.clone()), id.to_owned());
             items.push(MenuItem::danger(tr("Delete role"), move |s, tx| {
@@ -314,6 +340,9 @@ impl Draft {
         self.value("permissions").as_str().and_then(|p| p.parse().ok()).unwrap_or(0)
     }
 }
+
+/// A role being dragged to another place in the list.
+struct RoleDrag(String);
 
 fn dot(color: u32, size: f32, p: &Pal) -> El {
     el().size(sc(size), sc(size)).radius(sc(size / 2.0)).fill(if color == 0 { p.muted } else { rgb(color) })
@@ -354,7 +383,8 @@ pub(super) fn roles_view(s: &State, guild: &str, p: &Pal) -> El {
         )
         .on_press(move |s: &mut State| s.open_role(&everyone));
     let listed: Vec<_> = roles.iter().filter(|r| r.id != guild).collect();
-    let rows = listed.iter().filter(|r| r.name.to_lowercase().contains(&typed)).map(|r| {
+    let shown: Vec<_> = listed.iter().filter(|r| r.name.to_lowercase().contains(&typed)).collect();
+    let rows = shown.iter().map(|r| {
         let (a, b) = (r.id.clone(), r.id.clone());
         let count = counts.and_then(|c| c[&r.id].as_u64()).map_or(String::new(), |n| n.to_string());
         let ours = s.may_edit(guild, &r.id);
@@ -371,6 +401,19 @@ pub(super) fn roles_view(s: &State, guild: &str, p: &Pal) -> El {
             })
             .child(menu_button(guild, &r.id, p))
             .on_press(move |s: &mut State| s.open_role(&b))
+    });
+    let rows = rows.zip(&shown).map(|(line, r)| {
+        if !s.may_edit(guild, &r.id) {
+            return line;
+        }
+        let (dragged, here, g) = (r.id.clone(), r.id.clone(), guild.to_owned());
+        line.on_drag_payload(move |_: &State| Some(rune::DragPayload::new(RoleDrag(dragged.clone()))))
+            .drag_preview_label(r.name.clone())
+            .on_payload_drop(move |s: &mut State, payload, _, _| {
+                if let Some(RoleDrag(id)) = payload.downcast_ref::<RoleDrag>() {
+                    s.move_role(&g, id, |list, at| list.iter().position(|r| *r == here).unwrap_or(at));
+                }
+            })
     });
     sheet()
         .child(title(tr("Roles"), p))
@@ -392,32 +435,27 @@ pub(super) fn roles_view(s: &State, guild: &str, p: &Pal) -> El {
 
 fn role_page(s: &State, guild: &str, open: &crate::model::GuildRole, roles: &[&crate::model::GuildRole], p: &Pal) -> El {
     let everyone = open.id == guild;
-    let side = col()
-        .w(sc(180.0))
-        .gap(sc(4.0))
+    let back = row()
+        .w_full()
+        .h(sc(32.0))
+        .center_y()
         .child(
-            row()
-                .w_full()
-                .h(sc(32.0))
-                .center_y()
-                .child(
-                    el().key("roles-back")
-                        .role("button")
-                        .label(tr("Back"))
-                        .focusable(true)
-                        .grow(1.0)
-                        .child(text(format!("←  {}", tr("Back").to_uppercase())).font(style(14.0, 700.0)).color(p.muted))
-                        .on_press(|s: &mut State| {
-                            if !s.keeps_draft() {
-                                s.admin.role = None;
-                                s.admin.draft = Draft::default();
-                                s.admin.find = TextEdit::default();
-                            }
-                        }),
-                )
-                .child(icons::icon_button("role-new", tr("Create Role"), &icons::PLUS, false, p, |s, _| s.new_role())),
+            el().key("roles-back")
+                .role("button")
+                .label(tr("Back"))
+                .focusable(true)
+                .grow(1.0)
+                .child(text(format!("←  {}", tr("Back").to_uppercase())).font(style(14.0, 700.0)).color(p.muted))
+                .on_press(|s: &mut State| {
+                    if !s.keeps_draft() {
+                        s.admin.role = None;
+                        s.admin.draft = Draft::default();
+                        s.admin.find = TextEdit::default();
+                    }
+                }),
         )
-        .children(roles.iter().map(|r| {
+        .child(icons::icon_button("role-new", tr("Create Role"), &icons::PLUS, false, p, |s, _| s.new_role()));
+    let others = roles.iter().map(|r| {
             let on = r.id == open.id;
             let id = r.id.clone();
             let shown = if on && !everyone { s.admin.draft.typed("name").to_owned() } else { r.name.clone() };
@@ -438,7 +476,7 @@ fn role_page(s: &State, guild: &str, open: &crate::model::GuildRole, roles: &[&c
                 .child(dot(r.color, 12.0, p))
                 .child(text(shown).font(style(14.0, 500.0)).color(p.text))
                 .on_press(move |s: &mut State| s.open_role(&id))
-        }));
+    });
     let counts = s.admin.lists.get(&format!("/guilds/{guild}/roles/member-counts")).and_then(|r| r.as_ref().ok());
     let count = counts.and_then(|c| c[&open.id].as_u64()).unwrap_or(0);
     let tabs = [(RoleTab::Display, tr("Display").to_owned()), (RoleTab::Permissions, tr("Permissions").to_owned()), (RoleTab::Members, tf!("Manage Members ({count})", count = count))];
@@ -476,12 +514,17 @@ fn role_page(s: &State, guild: &str, open: &crate::model::GuildRole, roles: &[&c
                 .w_full()
                 .h(sc(32.0))
                 .center_y()
-                .child(text(tf!("Edit role — {name}", name = open.name).to_uppercase()).font(style(14.0, 700.0)).color(p.text).grow(1.0).shrink())
+                .child(text(tf!("Edit role — {name}", name = open.name).to_uppercase()).font(style(14.0, 700.0)).color(p.text).w(0.0).grow(1.0).min_w(0.0).max_lines(1))
                 .child(menu_button(guild, &open.id, p)),
         )
         .child(col().w_full().child(row().gap(sc(24.0)).children(tabs)).child(divider(p.selected)))
         .children((!ours).then(|| para(tr("Role is locked because it is your highest ranked role or has a higher rank than it."), p)))
         .child(body);
+    if room(s) < 600.0 {
+        // No room for the list beside it: only the way back stays.
+        return col().w_full().gap(sc(12.0)).child(back).child(row().w_full().child(main));
+    }
+    let side = col().w(sc(180.0)).gap(sc(4.0)).child(back).children(others);
     row().w_full().gap(sc(24.0)).child(side).child(main)
 }
 
@@ -540,6 +583,7 @@ fn display(s: &State, p: &Pal) -> El {
         .child(rule(p))
         .child(part(tr("Role color"), tr("Members use the color of the highest role they have on the roles list."), p, colors))
         .child(part(tr("Custom color"), "", p, input(s, "hex", tr("Custom color"), p).placeholder("#99aab5", p.muted)))
+        .children(role_icon(s, p))
         .child(col().w_full().radius(sc(4.0)).border(1.0, p.hover).child(sample(Color::WHITE, c("#313338"))).child(sample(c("#313338"), c("#dbdee1"))))
         .child(rule(p))
         .child(switch_row("role-hoist", tr("Display role members separately from online members"), "", hoist, p, move |s, _| s.admin.draft.put("hoist", (!hoist).into())))
@@ -552,6 +596,52 @@ fn display(s: &State, p: &Pal) -> El {
             p,
             move |s, _| s.admin.draft.put("mentionable", (!mention).into()),
         ))
+}
+
+/// The picture or emoji next to the names of the role's members, which boosts unlock.
+fn role_icon(s: &State, p: &Pal) -> Option<El> {
+    let path = format!("/guilds/{}", s.admin.guild);
+    let server = s.admin.lists.get(&path)?.as_ref().ok()?;
+    if !has_feature(server, "ROLE_ICONS") {
+        return None;
+    }
+    let d = &s.admin.draft;
+    let (picture, emoji) = (d.value("icon").as_str(), d.value("unicode_emoji").as_str());
+    let now = match (emoji, picture) {
+        (Some(e), _) => e.to_owned(),
+        (None, Some(data)) if data.starts_with("data:") => tr("A new picture").to_owned(),
+        (None, Some(_)) => tr("A picture").to_owned(),
+        (None, None) => tr("None").to_owned(),
+    };
+    let tools = row()
+        .gap(sc(8.0))
+        .center_y()
+        .child(text(now).font(style(16.0, 500.0)).color(p.text))
+        .child(button("role-icon-picture", tr("Choose a picture"), Tone::Plain, p, |s, tx| {
+            s.pick_image(tr("Choose a role icon"), tx, |s, data, _| {
+                s.admin.draft.put("icon", data.into());
+                s.admin.draft.put("unicode_emoji", Value::Null);
+            })
+        }))
+        .child(button("role-icon-emoji", tr("Use an emoji"), Tone::Plain, p, |s, tx| {
+            s.open_dialog(Dialog::new(tr("Role icon"), tr("Done"), vec![Field::text("emoji", tr("Emoji"), "")], |s, v, _| {
+                let typed = v.text("emoji");
+                let glyph = crate::emoji::by_name(typed.trim_matches(':')).map_or(typed, |e| e.glyph).to_owned();
+                if glyph.is_empty() || glyph.is_ascii() {
+                    return s.dialog_error(tr("Write an emoji, or its name like :star:."));
+                }
+                s.admin.draft.put("icon", Value::Null);
+                s.admin.draft.put("unicode_emoji", glyph.into());
+                s.close_dialog();
+            }), tx)
+        }))
+        .children((picture.is_some() || emoji.is_some()).then(|| {
+            button("role-icon-none", tr("Remove"), Tone::Plain, p, |s, _| {
+                s.admin.draft.put("icon", Value::Null);
+                s.admin.draft.put("unicode_emoji", Value::Null);
+            })
+        }));
+    Some(part(tr("Role icon"), tr("Shown next to the names of its members."), p, tools))
 }
 
 fn permissions(s: &State, guild: &str, ours: bool, p: &Pal) -> El {
@@ -600,7 +690,7 @@ fn role_members(s: &State, ours: bool, p: &Pal) -> El {
         let id = str_of(u, "id").to_owned();
         table_row(format!("role-member-{id}"), p)
             .child(cell(0.0, row().gap(sc(8.0)).center_y().child(person(s, u, 24.0, p)).child(text(str_of(u, "username").to_owned()).font(style(13.0, 400.0)).color(p.muted))))
-            .children(ours.then(|| round(format!("role-member-remove-{id}"), tr("Remove"), &icons::DELETE, p.muted, p, move |s, _| s.change_role_member(&id, false))))
+            .children(ours.then(|| round(format!("role-member-remove-{id}"), tr("Remove"), &icons::DELETE, p.muted, p, move |s, _| s.change_role_member(std::slice::from_ref(&id), false))))
     }))
 }
 
@@ -626,8 +716,39 @@ mod tests {
         let (_, r) = calls::next_call(&mut rx).unwrap();
         assert_eq!((r.method, r.path.as_str()), ("PATCH", "/guilds/100/roles/2"));
         assert_eq!(r.body.unwrap(), json!({"permissions": (perm::BAN_MEMBERS | perm::KICK_MEMBERS).to_string()}));
-        s.move_role("100", "2", true);
+        s.move_role("100", "2", |_, at| at + 1);
         assert!(calls::next_call(&mut rx).is_none(), "nothing is below it");
+    }
+
+    #[test]
+    fn members_are_added_by_exact_username_or_by_choosing_among_names() {
+        let (mut s, mut rx) = calls::state();
+        let mut tx = Tx::default();
+        with_role(&mut s, perm::MANAGE_ROLES);
+        s.admin.guild = "100".into();
+        s.admin.role = Some("2".into());
+        let key = s.members_key();
+        s.admin.lists.insert(key.clone(), Ok(json!({"members": []})));
+        let mut search = |s: &mut State, typed: &str| {
+            s.ask_role_member(&mut tx);
+            if let Some(d) = &mut s.dialog { d.fields[0] = Field::text("user", "", typed) }
+            s.submit_dialog(&mut tx);
+            let (id, _) = calls::next_call(&mut rx).unwrap();
+            s.answer_call(id, Ok(json!({"members": [{"member": {"nick": "Bobby", "user": {"id": "9", "username": "bob"}}}]})), &mut tx);
+            if s.dialog.is_some() {
+                s.submit_dialog(&mut tx);
+                assert!(calls::next_call(&mut rx).is_none(), "nobody is chosen yet");
+                s.close_dialog();
+                return;
+            }
+            let (id, r) = calls::next_call(&mut rx).unwrap();
+            assert_eq!((r.method, r.path.as_str(), r.body), ("PATCH", "/guilds/100/roles/2/members", Some(json!({"member_ids": ["9"]}))));
+            s.answer_call(id, Ok(json!({"9": {"user": {"id": "9", "username": "bob"}}})), &mut tx);
+            while calls::next_call(&mut rx).is_some() {}
+        };
+        search(&mut s, "bobby");
+        search(&mut s, "@Bob");
+        assert_eq!(s.admin.lists[&key].as_ref().unwrap()["members"][0]["member"]["user"]["id"], "9", "shown at once");
     }
 
     #[test]

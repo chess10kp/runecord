@@ -5,6 +5,21 @@ use super::*;
 const TEXT: &str = "0";
 const CATEGORY: u8 = 4;
 
+/// A channel being dragged to another place in the list.
+pub(in crate::app) struct ChannelDrag(pub String);
+
+/// Lets a row of the channel list be dragged, and take others.
+pub(in crate::app) fn draggable(line: El, c: &Channel) -> El {
+    let (dragged, here) = (c.id.clone(), c.id.clone());
+    line.on_drag_payload(move |_: &State| Some(rune::DragPayload::new(ChannelDrag(dragged.clone()))))
+        .drag_preview_label(c.title())
+        .on_payload_drop(move |s: &mut State, payload, _, _| {
+            if let Some(ChannelDrag(id)) = payload.downcast_ref::<ChannelDrag>() {
+                s.drop_channel(id, &here);
+            }
+        })
+}
+
 impl State {
     pub(super) fn channel_admin_items(&self, c: &Channel, items: &mut Vec<MenuItem>) {
         if c.is_dm() || c.is_thread() {
@@ -161,6 +176,41 @@ impl State {
         self.call_or_notice(tr("Moving the channel"), Request::patch(format!("/guilds/{guild}/channels"), json!(order)));
     }
 
+    pub(in crate::app) fn may_move_channels(&self, guild: &str) -> bool {
+        self.powers(guild) & perm::MANAGE_CHANNELS != 0
+    }
+
+    /// Puts a dragged channel where `target` is, or into it when that's a category.
+    pub(in crate::app) fn drop_channel(&mut self, dragged: &str, target: &str) {
+        let Some(guild) = self.guild.clone() else { return };
+        let all = self.channels.get(&guild).map_or(&[][..], Vec::as_slice);
+        let find = |id: &str| all.iter().find(|c| c.id == id);
+        let (Some(c), Some(t)) = (find(dragged), find(target)) else { return };
+        if c.id == t.id || (c.is_category() && !t.is_category()) {
+            return;
+        }
+        let into = t.is_category() && !c.is_category();
+        let parent = if into { Some(t.id.clone()) } else { t.parent_id.clone() };
+        // Voice channels are always listed after the others.
+        let mut beside: Vec<&Channel> = all.iter().filter(|o| o.parent_id == parent && o.is_category() == c.is_category() && o.is_voice() == c.is_voice()).collect();
+        beside.sort_by_key(|c| (c.position, c.id.parse::<u64>().unwrap_or(0)));
+        let from = beside.iter().position(|o| o.id == c.id);
+        let to = beside.iter().position(|o| o.id == t.id).filter(|_| !into).unwrap_or(beside.len());
+        if let Some(from) = from {
+            beside.remove(from);
+        }
+        beside.insert(to.min(beside.len()), c);
+        let moved = c.parent_id != parent;
+        let order: Vec<Value> = beside.iter().enumerate().map(|(i, o)| {
+            let mut line = json!({"id": o.id, "position": i});
+            if moved && o.id == c.id {
+                line["parent_id"] = json!(parent);
+            }
+            line
+        }).collect();
+        self.call_or_notice(tr("Moving the channel"), Request::patch(format!("/guilds/{guild}/channels"), json!(order)));
+    }
+
     /// Picks whose permissions to change in a channel.
     fn ask_overwrite(&mut self, channel: &str, tx: &mut Tx) {
         let Some(c) = self.channel(channel) else { return };
@@ -262,5 +312,23 @@ mod tests {
         s.edit_overwrite("20", false, "9", &mut tx);
         s.submit_dialog(&mut tx);
         assert_eq!(calls::next_call(&mut rx).unwrap().1.method, "DELETE", "no rules left");
+    }
+
+    #[test]
+    fn a_dragged_channel_lands_before_the_one_it_is_dropped_on_or_in_the_category() {
+        let (mut s, mut rx) = calls::state();
+        with_role(&mut s, perm::ADMINISTRATOR);
+        s.guild = Some("100".into());
+        let channel = |id: &str, kind: u8, position: i32, parent: Option<&str>| Channel { id: id.into(), kind, position, parent_id: parent.map(Into::into), ..Default::default() };
+        s.channels.insert("100".into(), vec![channel("1", 0, 0, None), channel("2", 0, 1, None), channel("3", 0, 2, None), channel("8", 4, 0, None), channel("9", 0, 0, Some("8"))]);
+        let mut sent = |s: &mut State, dragged: &str, target: &str| {
+            s.drop_channel(dragged, target);
+            calls::next_call(&mut rx).map(|(_, r)| r.body.unwrap())
+        };
+        assert_eq!(sent(&mut s, "3", "1").unwrap(), json!([{"id": "3", "position": 0}, {"id": "1", "position": 1}, {"id": "2", "position": 2}]));
+        assert_eq!(sent(&mut s, "1", "3").unwrap(), json!([{"id": "2", "position": 0}, {"id": "3", "position": 1}, {"id": "1", "position": 2}]));
+        assert_eq!(sent(&mut s, "2", "8").unwrap(), json!([{"id": "9", "position": 0}, {"id": "2", "position": 1, "parent_id": "8"}]));
+        assert_eq!(sent(&mut s, "9", "1").unwrap()[0], json!({"id": "9", "position": 0, "parent_id": null}));
+        assert!(sent(&mut s, "8", "1").is_none() && sent(&mut s, "1", "1").is_none());
     }
 }

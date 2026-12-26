@@ -159,6 +159,8 @@ pub(super) fn members_view(s: &State, guild: &str, p: &Pal) -> El {
             s.admin.sort = v.parse().unwrap_or(1);
             s.search_members();
         }));
+    // Names need the room more than how somebody joined.
+    let (made_too, how_too) = (room(s) >= 560.0, room(s) >= 640.0);
     let key = list_key(guild);
     if let Some(note) = waiting(s, &key, p) {
         return out.child(note);
@@ -214,8 +216,8 @@ pub(super) fn members_view(s: &State, guild: &str, p: &Pal) -> El {
                         .child(text(if quiet { tr("Timed out").to_owned() } else { user.username.clone() }).font(style(12.0, 400.0)).color(if quiet { p.danger } else { p.muted }).w_full().max_lines(1)),
                 )))
             .child(cell(104.0, word(joined, p.body)))
-            .child(cell(104.0, word(made, p.body)))
-            .child(cell(104.0, word(how(m), p.muted)))
+            .children(made_too.then(|| cell(104.0, word(made, p.body))))
+            .children(how_too.then(|| cell(104.0, word(how(m), p.muted))))
             .child(cell(130.0, row().gap(sc(4.0)).center_y().children(role).children(more)))
             .child(round(format!("member-more-{}", user.id), tr("More Options"), &icons::MORE, p.muted, p, move |s, tx| {
                 let at = tx.press_point().map_or(rune::PointerPress { x: 600.0, y: 300.0 }, |p| p.window());
@@ -225,7 +227,11 @@ pub(super) fn members_view(s: &State, guild: &str, p: &Pal) -> El {
     });
     let total = v["total_result_count"].as_u64().unwrap_or(list.len() as u64);
     let step = |key: &str, name: &str, to: usize, ok: bool| link(key, name, if ok { p.text } else { p.muted }, move |s, _| s.admin.page = to).disabled(!ok);
-    out.child(heads(&[(tr("Name"), 0.0), (tr("Member Since"), 104.0), (tr("Joined Discord"), 104.0), (tr("Join Method"), 104.0), (tr("Roles"), 174.0)], p))
+    let mut names = vec![(tr("Name"), 0.0), (tr("Member Since"), 104.0)];
+    names.extend(made_too.then(|| (tr("Joined Discord"), 104.0)));
+    names.extend(how_too.then(|| (tr("Join Method"), 104.0)));
+    names.push((tr("Roles"), 174.0));
+    out.child(heads(&names, p))
         .child(divider(p.selected))
         .children(rows)
         .child(
