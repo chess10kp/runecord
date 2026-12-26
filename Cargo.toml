@@ -1,6 +1,6 @@
 [package]
 name = "runecord"
-version = "0.3.2"
+version = "0.4.0"
 edition = "2024"
 description = "Unofficial Discord client for Linux built on the Rune GPU UI"
 license = "GPL-3.0-only"
