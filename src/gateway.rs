@@ -183,6 +183,7 @@ pub enum GatewayEvent {
         channel: Option<String>,
         self_mute: bool,
         self_deaf: bool,
+        self_video: bool,
     },
 
     /// The token was rejected (close 4004).
@@ -206,6 +207,7 @@ pub enum GwCmd {
         channel: Option<String>,
         self_mute: bool,
         self_deaf: bool,
+        self_video: bool,
     },
     StreamCreate { guild: String, channel: String, preferred_region: Option<String> },
     StreamDelete { stream_key: String },
@@ -548,6 +550,7 @@ struct PendingVoiceState {
     channel: Option<String>,
     self_mute: bool,
     self_deaf: bool,
+    self_video: bool,
 }
 
 impl PendingVoiceState {
@@ -558,7 +561,8 @@ impl PendingVoiceState {
                 "guild_id": self.guild,
                 "channel_id": self.channel,
                 "self_mute": self.self_mute,
-                "self_deaf": self.self_deaf
+                "self_deaf": self.self_deaf,
+                "self_video": self.self_video
             }
         })
     }
@@ -569,6 +573,7 @@ impl PendingVoiceState {
             channel: self.channel.clone(),
             self_mute: self.self_mute,
             self_deaf: self.self_deaf,
+            self_video: self.self_video,
         }
     }
 }
@@ -815,8 +820,8 @@ async fn connect_once(
                         cancel_pending_stream_watch(pending_stream, &stream_key);
                         let _ = events.send(GatewayEvent::StreamWatchCancelled(stream_key));
                     }
-                    GwCmd::VoiceStateUpdate { guild, channel, self_mute, self_deaf } => {
-                        let request = PendingVoiceState { guild, channel, self_mute, self_deaf };
+                    GwCmd::VoiceStateUpdate { guild, channel, self_mute, self_deaf, self_video } => {
+                        let request = PendingVoiceState { guild, channel, self_mute, self_deaf, self_video };
                         let _ = events.send(request.event());
                         if ready {
                             if ws.send(Ws::text(request.payload().to_string())).await.is_err() {
@@ -1265,6 +1270,7 @@ mod tests {
             channel: Some("call-channel".into()),
             self_mute: true,
             self_deaf: false,
+            self_video: false,
         });
         flush_pending_voice(&mut sink, &events, &mut pending).await.unwrap();
         assert!(pending.is_none());
@@ -1275,6 +1281,7 @@ mod tests {
                 channel: Some("call-channel".into()),
                 self_mute: true,
                 self_deaf: false,
+                self_video: false,
             })
         );
         let payload = server.await.unwrap();

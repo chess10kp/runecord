@@ -27,9 +27,14 @@ pub(crate) mod video;
 pub(crate) mod stream;
 #[path = "voice/capture.rs"]
 pub(crate) mod capture;
+#[path = "voice/picture.rs"]
+pub mod picture;
+#[path = "voice/share_sound.rs"]
+mod share_sound;
 #[path = "voice/broadcast.rs"]
 pub(crate) mod broadcast;
 
+pub use capture::{CameraTest, Quality, may_share};
 pub use audio::{MicrophoneTest, list_devices};
 pub use transport::VoiceStatus;
 

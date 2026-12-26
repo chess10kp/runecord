@@ -1,17 +1,80 @@
-//! Linux screen capture via the XDG ScreenCast portal/PipeWire or X11.
+//! Screen capture through the ScreenCast portal or X11, and cameras, encoded to H.264.
 use std::{
     os::fd::AsRawFd,
     os::unix::fs::OpenOptionsExt,
-    path::PathBuf,
+    path::{Path, PathBuf},
     process::Stdio,
 };
 use tokio::{io::AsyncReadExt, time::{Duration, timeout}};
 use ashpd::desktop::{PersistMode, Session, screencast::{CursorMode, Screencast, SelectSourcesOptions, SourceType}};
 use tokio::process::{Child, ChildStdout, Command};
 
-const WIDTH: u32 = 1280;
-const HEIGHT: u32 = 720;
-const FPS: u32 = 30;
+/// How a video is sent.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Quality {
+    pub height: u32,
+    pub fps: u32,
+}
+
+pub(super) const CAMERA: Quality = Quality { height: 720, fps: 30 };
+
+impl Quality {
+    pub fn width(self) -> u32 {
+        self.height * 16 / 9
+    }
+
+    /// Kilobits per second that look decent for screen content.
+    pub fn kbps(self) -> u32 {
+        let base = match self.height {
+            0..=720 => 2_500,
+            721..=1080 => 4_500,
+            1081..=1440 => 7_000,
+            _ => 12_000,
+        };
+        if self.fps > 30 { base * 3 / 2 } else if self.fps < 30 { base * 2 / 3 } else { base }
+    }
+}
+
+/// Whether an account (Nitro kind) may share at this quality in a server with this boost level.
+pub fn may_share(quality: Quality, premium_type: u8, premium_tier: u8) -> bool {
+    let (height, fps) = match (premium_type, premium_tier) {
+        (2, _) => (2160, 60),
+        (1, _) | (_, 2..) => (1080, 60),
+        (_, 1) => (720, 60),
+        _ => (720, 30),
+    };
+    quality.height <= height && quality.fps <= fps
+}
+
+/// GStreamer elements that encode `source` to H.264 on stdout, and a small picture now and then.
+fn pipeline(source: &[String], quality: Quality, preview: Option<&Path>) -> Vec<String> {
+    let mut out = source.to_vec();
+    let mut then = |words: &[&str]| out.extend(words.iter().map(|w| (*w).to_owned()));
+    let rate = format!("video/x-raw,framerate={}/1", quality.fps);
+    let size = format!("video/x-raw,format=I420,width={},height={},pixel-aspect-ratio=1/1", quality.width(), quality.height);
+    let (bitrate, interval) = (format!("bitrate={}", quality.kbps()), format!("key-int-max={}", quality.fps * 2));
+    // videorate not in drop-only mode, which demands a fixed input rate.
+    then(&["!", "queue", "!", "videorate", "!", &rate, "!", "videoconvert", "!", "videoscale", "add-borders=true", "!", &size, "!", "tee", "name=t"]);
+    then(&["t.", "!", "queue", "!", "x264enc", "tune=zerolatency", "speed-preset=ultrafast", &bitrate, &interval, "aud=true", "byte-stream=true"]);
+    then(&["!", "h264parse", "config-interval=-1", "!", "video/x-h264,stream-format=byte-stream,alignment=au", "!", "fdsink", "fd=1", "sync=false"]);
+    if let Some(file) = preview {
+        then(&["t.", "!", "queue", "leaky=downstream", "max-size-buffers=1", "!", "videorate", "!", "video/x-raw,framerate=1/60"]);
+        then(&["!", "videoscale", "add-borders=true", "!", "video/x-raw,width=640,height=360,pixel-aspect-ratio=1/1", "!", "videoconvert"]);
+        then(&["!", "jpegenc", "quality=80", "!", "multifilesink", &format!("location={}", file.display())]);
+    }
+    out
+}
+
+fn launch(pipeline: &[String]) -> Result<Child, String> {
+    Command::new("gst-launch-1.0").arg("-q").args(pipeline)
+        .stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::inherit()).kill_on_drop(true).spawn()
+        .map_err(|e| if e.kind() == std::io::ErrorKind::NotFound {
+            "GStreamer is needed for this: install gst-launch-1.0 with the good and ugly plugins".to_owned()
+        } else {
+            format!("start GStreamer: {e}")
+        })
+}
+
 const MAX_FRAME_BYTES: usize = 16 * 1024 * 1024;
 
 pub(crate) struct CaptureSession {
@@ -23,17 +86,29 @@ pub(crate) struct CaptureSession {
 }
 
 impl CaptureSession {
-    pub(crate) async fn start() -> Result<Self, String> {
+    pub(crate) async fn start(quality: Quality) -> Result<Self, String> {
         if std::env::var_os("WAYLAND_DISPLAY").is_some() {
-            Self::start_portal().await
+            Self::start_portal(quality).await
         } else if std::env::var_os("DISPLAY").is_some() {
-            Self::start_x11()
+            Self::start_x11(quality)
         } else {
             Err("screen sharing requires a Wayland portal or X11 display".into())
         }
     }
 
-    async fn start_portal() -> Result<Self, String> {
+    /// A camera like `/dev/video0`.
+    pub(crate) fn start_camera(device: &str) -> Result<Self, String> {
+        let source = ["v4l2src".into(), format!("device={device}"), "do-timestamp=true".into(), "!".into(), "decodebin".into()];
+        let child = launch(&pipeline(&source, CAMERA, None))?;
+        Self::reading(child, None, PathBuf::new())
+    }
+
+    fn reading(mut child: Child, portal: Option<Session<Screencast>>, preview_file: PathBuf) -> Result<Self, String> {
+        let stdout = child.stdout.take().ok_or("capture pipeline stdout unavailable")?;
+        Ok(Self { child, stdout, portal, buffered: Vec::new(), preview_file })
+    }
+
+    async fn start_portal(quality: Quality) -> Result<Self, String> {
         let proxy = Screencast::new().await.map_err(|e| format!("connect to screen-cast portal: {e}"))?;
         let portal = proxy.create_session(Default::default()).await.map_err(|e| format!("create screen-cast session: {e}"))?;
         let selected = timeout(Duration::from_secs(120), proxy.select_sources(&portal, SelectSourcesOptions::default()
@@ -59,39 +134,27 @@ impl CaptureSession {
             return Err("make PipeWire portal descriptor inheritable".into());
         }
         let preview_file = create_preview_file()?;
-        let preview_sink = format!("location={}", preview_file.display());
-        let child = Command::new("gst-launch-1.0")
-            // wlroots offers a variable frame rate and only produces frames on damage: resend the
-            // last buffer, and let videorate (not drop-only, which demands a fixed input) pace it.
-            .args(["-q", "pipewiresrc", &format!("fd={fd}"), &format!("path={}", stream.pipe_wire_node_id()), "do-timestamp=true", "keepalive-time=33", "!", "video/x-raw", "!", "queue", "!", "videorate", "!", &format!("video/x-raw,framerate={FPS}/1"), "!", "videoconvert", "!", "videoscale", "!", &format!("video/x-raw,format=I420,width={WIDTH},height={HEIGHT}"), "!", "tee", "name=t", "t.", "!", "queue", "!", "x264enc", "tune=zerolatency", "speed-preset=ultrafast", "bitrate=1800", "key-int-max=60", "aud=true", "byte-stream=true", "!", "h264parse", "config-interval=-1", "!", "video/x-h264,stream-format=byte-stream,alignment=au", "!", "fdsink", "fd=1", "sync=false", "t.", "!", "queue", "leaky=downstream", "max-size-buffers=1", "!", "videorate", "!", "video/x-raw,framerate=1/60", "!", "videoscale", "add-borders=true", "!", "video/x-raw,width=640,height=360,pixel-aspect-ratio=1/1", "!", "videoconvert", "!", "jpegenc", "quality=80", "!", "multifilesink", &preview_sink])
-            .stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::inherit()).kill_on_drop(true).spawn();
+        // wlroots only produces frames on damage: resend the last buffer.
+        let source = ["pipewiresrc".into(), format!("fd={fd}"), format!("path={}", stream.pipe_wire_node_id()), "do-timestamp=true".into(), "keepalive-time=33".into()];
+        let child = launch(&pipeline(&source, quality, Some(&preview_file)));
         unsafe { libc::fcntl(fd, libc::F_SETFD, flags); }
         drop(remote);
-        let mut child = match child {
-            Ok(child) => child,
+        match child {
+            Ok(child) => Self::reading(child, Some(portal), preview_file),
             Err(e) => {
                 let _ = std::fs::remove_file(&preview_file);
                 let _ = portal.close().await;
-                return Err(format!("start PipeWire H.264 pipeline: {e}"));
+                Err(e)
             }
-        };
-        let stdout = child.stdout.take().ok_or("PipeWire pipeline stdout unavailable")?;
-        Ok(Self { child, stdout, portal: Some(portal), buffered: Vec::new(), preview_file })
+        }
     }
 
-    fn start_x11() -> Result<Self, String> {
+    fn start_x11(quality: Quality) -> Result<Self, String> {
         let display = std::env::var("DISPLAY").map_err(|e| format!("read X11 DISPLAY: {e}"))?;
         let preview_file = create_preview_file()?;
-        let preview_sink = format!("location={}", preview_file.display());
-        let mut child = Command::new("gst-launch-1.0")
-            .args(["-q", "ximagesrc", &format!("display-name={display}"), "use-damage=false", "show-pointer=true", "!", "queue", "!", "videoconvert", "!", "videoscale", "!", &format!("video/x-raw,format=I420,width={WIDTH},height={HEIGHT},framerate={FPS}/1"), "!", "tee", "name=t", "t.", "!", "queue", "!", "x264enc", "tune=zerolatency", "speed-preset=ultrafast", "bitrate=1800", "key-int-max=60", "aud=true", "byte-stream=true", "!", "h264parse", "config-interval=-1", "!", "video/x-h264,stream-format=byte-stream,alignment=au", "!", "fdsink", "fd=1", "sync=false", "t.", "!", "queue", "leaky=downstream", "max-size-buffers=1", "!", "videorate", "!", "video/x-raw,framerate=1/60", "!", "videoscale", "add-borders=true", "!", "video/x-raw,width=640,height=360,pixel-aspect-ratio=1/1", "!", "videoconvert", "!", "jpegenc", "quality=80", "!", "multifilesink", &preview_sink])
-            .stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).kill_on_drop(true).spawn()
-            .map_err(|e| {
-                let _ = std::fs::remove_file(&preview_file);
-                format!("start X11 H.264 pipeline (install GStreamer ximagesrc/x264enc): {e}")
-            })?;
-        let stdout = child.stdout.take().ok_or("X11 pipeline stdout unavailable")?;
-        Ok(Self { child, stdout, portal: None, buffered: Vec::new(), preview_file })
+        let source = ["ximagesrc".into(), format!("display-name={display}"), "use-damage=false".into(), "show-pointer=true".into()];
+        let child = launch(&pipeline(&source, quality, Some(&preview_file))).inspect_err(|_| _ = std::fs::remove_file(&preview_file))?;
+        Self::reading(child, None, preview_file)
     }
 
     pub(crate) async fn next_access_unit(&mut self) -> Result<Vec<u8>, String> {
@@ -113,7 +176,7 @@ impl CaptureSession {
             let count = self.stdout.read(&mut chunk).await.map_err(|e| format!("read H.264 capture: {e}"))?;
             if count == 0 {
                 let status = self.child.try_wait().map_err(|e| e.to_string())?;
-                return Err(format!("screen capture pipeline ended before another frame ({status:?})"));
+                return Err(format!("the capture ended ({})", status.map_or_else(|| "no picture".to_owned(), |s| s.to_string())));
             }
             self.buffered.extend_from_slice(&chunk[..count]);
         }
@@ -135,6 +198,36 @@ impl CaptureSession {
 }
 impl Drop for CaptureSession {
     fn drop(&mut self) { self.stop(); }
+}
+
+/// Shows the camera as the picture `preview` until dropped.
+pub struct CameraTest(#[expect(dead_code)] tokio::sync::oneshot::Sender<()>);
+
+impl CameraTest {
+    /// `failed` is called from another thread.
+    pub fn start(device: String, failed: impl FnOnce(String) + Send + 'static) -> Self {
+        let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
+        std::thread::spawn(move || {
+            let runtime = match tokio::runtime::Builder::new_current_thread().enable_all().build() {
+                Ok(runtime) => runtime,
+                Err(error) => return failed(error.to_string()),
+            };
+            let shown = async {
+                let mut capture = CaptureSession::start_camera(&device)?;
+                let screen = super::picture::Screen::new("preview".into());
+                loop {
+                    screen.push(capture.next_access_unit().await?);
+                }
+            };
+            let ended: Option<Result<(), String>> = runtime.block_on(async {
+                tokio::select! { _ = stopped => None, ended = shown => Some(ended) }
+            });
+            if let Some(Err(error)) = ended {
+                failed(error);
+            }
+        });
+        Self(stop)
+    }
 }
 
 fn create_preview_file() -> Result<PathBuf, String> {
@@ -170,6 +263,27 @@ mod tests {
         let data = [0,0,0,1,9,0xf0,0,0,1,0x65,1,2,0,0,0,1,9,0xf0,0,0,1,0x41,3];
         assert_eq!(aud_boundaries(&data), [0, 12]);
     }
+    #[test]
+    fn quality_follows_nitro_and_boosts() {
+        let q = |height, fps| Quality { height, fps };
+        let best = |premium: u8, tier: u8| [q(2160, 60), q(1440, 30), q(1080, 60), q(720, 60), q(720, 30)].into_iter().find(|q| may_share(*q, premium, tier)).unwrap();
+        assert_eq!(best(0, 0), q(720, 30));
+        assert_eq!(best(3, 0), q(720, 30), "Nitro Basic");
+        assert_eq!(best(0, 1), q(720, 60));
+        assert_eq!(best(0, 3), q(1080, 60));
+        assert_eq!(best(1, 0), q(1080, 60));
+        assert_eq!(best(2, 0), q(2160, 60));
+        assert!(q(1080, 60).kbps() > q(1080, 30).kbps() && q(1080, 30).kbps() > q(720, 30).kbps());
+    }
+
+    #[test]
+    fn a_pipeline_asks_for_the_chosen_quality() {
+        let words = pipeline(&["src".into()], Quality { height: 1080, fps: 60 }, None).join(" ");
+        assert!(words.contains("width=1920,height=1080") && words.contains("framerate=60/1") && words.contains("key-int-max=120"));
+        assert!(!words.contains("jpegenc"));
+        assert!(pipeline(&["src".into()], CAMERA, Some(Path::new("/x.jpg"))).join(" ").ends_with("location=/x.jpg"));
+    }
+
     #[tokio::test]
     async fn stop_kills_capture_process() {
         let mut child = Command::new("sleep").arg("60").stdout(Stdio::piped()).spawn().unwrap();

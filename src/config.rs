@@ -145,6 +145,12 @@ pub struct Config {
     /// Audio device ids; empty is the system's default.
     pub input_device: String,
     pub output_device: String,
+    /// Path of the camera.
+    pub camera_device: String,
+    /// Screen sharing; limited further by Nitro and boosts.
+    pub share_height: u32,
+    pub share_fps: u32,
+    pub share_sound: bool,
     /// 1.0 leaves the sound as it is.
     pub input_volume: f32,
     pub output_volume: f32,
@@ -184,6 +190,10 @@ impl Default for Config {
             upload_total_limit_mb: 25,
             input_device: String::new(),
             output_device: String::new(),
+            camera_device: "/dev/video0".into(),
+            share_height: 720,
+            share_fps: 30,
+            share_sound: false,
             input_volume: 1.0,
             output_volume: 1.0,
             soundboard_volume: 0.5,
@@ -243,6 +253,10 @@ upload_total_limit_mb = 25  # combined cap (at least per-file cap, at most 512 M
 # Voice. Devices are easiest to pick in the settings; empty is the system's default.
 input_device = ""
 output_device = ""
+camera_device = "/dev/video0"
+share_height = 720
+share_fps = 30
+share_sound = false
 input_volume = 1.0      # 0 to 2
 output_volume = 1.0
 soundboard_volume = 0.5 # sounds people play in calls, 0 to 1

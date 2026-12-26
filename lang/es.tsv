@@ -453,7 +453,6 @@ GIFs are unavailable: {e}	Los GIF no están disponibles: {e}
 Get a new code	Obtener un código nuevo
 Getting a code…	Obteniendo un código…
 Give it a name of 2 to 30 characters and a matching emoji.	Ponle un nombre de 2 a 30 caracteres y un emoji relacionado.
-Go Live	Transmitir
 Go back	Volver
 Go somewhere or run a command	Ve a un sitio o ejecuta un comando
 Go to	Ir a
@@ -1359,3 +1358,22 @@ Stay in the audience	Seguir en el público
 Lower hand	Bajar la mano
 Raise hand	Levantar la mano
 Call	Llamar
+Could not use the camera: {why}	No se pudo usar la cámara: {why}
+Resolution	Resolución
+Frames per second	Imágenes por segundo
+Share the sound of other programs	Compartir el sonido de otros programas
+Higher quality needs Nitro or a boosted server.	Una calidad mayor necesita Nitro o un servidor con mejoras.
+Share your screen	Compartir pantalla
+Choose what to share	Elegir qué compartir
+{name}'s screen	Pantalla de {name}
+Loading the picture…	Cargando la imagen…
+Watch	Ver
+Leave full screen	Salir de pantalla completa
+Full screen	Pantalla completa
+Camera	Cámara
+Share	Compartir
+Back to chat	Volver al chat
+No camera is connected.	No hay ninguna cámara conectada.
+Camera preview	Vista previa de la cámara
+Stop preview	Detener vista previa
+Show the call	Mostrar la llamada

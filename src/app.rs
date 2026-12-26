@@ -25,6 +25,7 @@ mod settings_proto;
 mod shortcuts;
 mod slash;
 mod threads;
+mod video;
 mod voice;
 
 use crate::auth;
@@ -359,6 +360,9 @@ pub struct State {
     calls: rest::Calls,
     voice: voice::Voice,
     calling: calls::Calling,
+    video: video::Video,
+    /// Our camera is on.
+    self_video: bool,
     mfa_confirm: mfa::Mfa,
     local: local::Local,
     local_store: local::Store,
@@ -1408,6 +1412,7 @@ impl State {
         self.set_channel(Some(id.to_owned()));
         self.viewing_around = false;
         self.record_visit();
+        self.show_call(false);
         if self.channel(id).is_some_and(Channel::is_forum) {
             // Threads of servers not opened yet change unseen, so a list isn't kept for long.
             let recent = self.forum_loaded.contains(id)
@@ -3129,6 +3134,7 @@ impl State {
             }
             Event::VoiceServer { .. } => {}
             Event::VoiceStatus(VoiceStatus::Speaking(user, on)) => self.note_speaking(user, on),
+            Event::VoiceStatus(VoiceStatus::CameraFailed(why)) => self.camera_failed(&why),
             Event::VoiceStatus(status) => {
                 if status != VoiceStatus::Connected {
                     self.quiet_everyone();
@@ -5001,7 +5007,7 @@ fn sidebar_view(s: &State, p: &Pal, width: f32) -> El {
     if let Some(controls) = voice_controls {
         let (status, tone) = match &s.voice_status {
             None | Some(VoiceStatus::Connecting) => (tr("Voice connecting…").to_owned(), p.muted),
-            Some(VoiceStatus::Connected | VoiceStatus::Speaking(..)) => (tr("Voice connected").to_owned(), p.green),
+            Some(VoiceStatus::Connected | VoiceStatus::Speaking(..) | VoiceStatus::CameraFailed(_)) => (tr("Voice connected").to_owned(), p.green),
             Some(VoiceStatus::Retrying(why)) => (tf!("Voice reconnecting: {why}", why = why), p.danger),
             Some(VoiceStatus::Failed(why)) => (tf!("Voice failed: {why}", why = why), p.danger),
         };
@@ -5011,9 +5017,19 @@ fn sidebar_view(s: &State, p: &Pal, width: f32) -> El {
                     .w_full()
                     .px(sc(8.0))
                     .pb(sc(4.0))
-                    .child(text(status).font(style(12.0, 500.0)).color(tone).w_full().wrap()),
+                    .child(
+                        el().key("call-show")
+                            .role("button")
+                            .label(tr("Show the call"))
+                            .w_full()
+                            .radius(sc(4.0))
+                            .hover(p.hover)
+                            .child(text(status).font(style(12.0, 500.0)).color(tone).w_full().wrap())
+                            .on_press(|s: &mut State| s.show_call(!s.call_shown())),
+                    ),
             )
-            .child(controls);
+            .child(controls)
+            .child(el().w_full().px(sc(8.0)).pb(sc(8.0)).child(video::call_buttons(s, p)));
     }
     col()
         .w(width)
@@ -7120,7 +7136,7 @@ fn main_view(s: &State, dark: bool, layout: ResponsiveLayout) -> El {
         .child(rail_view(s, &p, layout.rail_width))
         .child(sidebar_view(s, &p, layout.sidebar_width))
         .child(divider_v(p.edge))
-        .child(main);
+        .child(if s.call_shown() { video::call_view(s, &p) } else { main });
     if layout.members_visible
         && let Some(members) = members_view(s, &p, sc(240.0))
     {
@@ -7368,6 +7384,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     } else if s.screen == Screen::Main && s.switcher.is_some() {
         overlays.push(shortcuts::palette::view(s, dark, height));
     }
+    overlays.extend(video::full_view(s, &p));
     overlays.extend(calls::ring_view(s, &p));
     overlays.extend(s.menu.as_ref().map(|menu| menu::view(menu, &p)));
     overlays.extend(s.toast.as_ref().map(|(message, _)| rest::toast_view(message, &p)));
@@ -9006,6 +9023,8 @@ pub fn spec() -> AppSpec<State> {
             ("incoming-call", calls::scene_incoming),
             ("stage", calls::scene_stage),
             ("soundboard", calls::scene_soundboard),
+            ("call-video", video::scene_call),
+            ("share-options", video::scene_share),
             ("attachments", media::scene_attachments),
             ("image-viewer", media::scene_image_viewer),
             ("autocomplete", composing::scene_autocomplete),
@@ -9047,6 +9066,7 @@ pub fn spec() -> AppSpec<State> {
             // Headless scene snapshots show stills and never start playback.
             if !headless {
                 s.media_waker = Some(waker.clone());
+                worker::picture::on_picture(waker.clone());
             }
             // A closed window isn't polled: its events are taken in through the app's handle.
             let wake: Waker = Arc::new(move || {

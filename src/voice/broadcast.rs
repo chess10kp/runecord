@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 use tokio::{net::UdpSocket, sync::{Mutex, mpsc}, task::JoinHandle, time::{timeout, sleep}};
 use tokio_tungstenite::{connect_async, tungstenite::Message};
 
-use super::{VoiceConnectionInfo, capture::CaptureSession, dave::{DaveOutbound, VoiceDave}, rtp::VoiceRtpCrypto};
+use super::{VoiceConnectionInfo, capture::{CaptureSession, Quality}, dave::{DaveOutbound, VoiceDave}, rtp::VoiceRtpCrypto};
 
 const MODES: [&str; 2] = ["aead_aes256_gcm_rtpsize", "aead_xchacha20_poly1305_rtpsize"];
 const UDP_DISCOVERY_LEN: usize = 74;
@@ -25,6 +25,8 @@ pub(crate) async fn broadcast(
     api: crate::api::Api,
     stream_key: String,
     preview_ready: Arc<dyn Fn(String, Arc<[u8]>) + Send + Sync>,
+    quality: Quality,
+    sound: bool,
 ) -> Result<(), String> {
     let server_id = create["rtc_server_id"].as_str().ok_or("broadcast create missing RTC server id")?;
     let channel_id = create["rtc_channel_id"].as_str().ok_or("broadcast create missing RTC channel id")?;
@@ -34,7 +36,7 @@ pub(crate) async fn broadcast(
     let rtc_server_id = server_id.parse().map_err(|_| "invalid RTC server id")?;
     let dave = std::sync::Arc::new(Mutex::new(VoiceDave::for_stream(owner_id, rtc_server_id)?));
     if std::env::var_os("RUNECORD_DEBUG").is_some() { eprintln!("screen-share: waiting for screen selection"); }
-    let mut capture = CaptureSession::start().await?;
+    let mut capture = CaptureSession::start(quality).await?;
     if std::env::var_os("RUNECORD_DEBUG").is_some() { eprintln!("screen-share: portal capture started"); }
     let preview_path = capture.preview_file();
     let preview_api = api.clone();
@@ -72,6 +74,11 @@ pub(crate) async fn broadcast(
         }
     });
     let mut capture_task = AbortTask(Some(capture_task));
+    let (sound_tx, mut sound_rx) = mpsc::channel::<Vec<u8>>(8);
+    let mut sound_task = AbortTask(sound.then(|| tokio::spawn(super::share_sound::run(sound_tx))));
+    let (mut sound_sequence, mut sound_timestamp) = (0u16, 0u32);
+    // Our own picture, as the others see it.
+    let screen = super::picture::Screen::new(format!("stream:{stream_key}"));
     let url = super::stream::voice_gateway_url(endpoint)?;
     let (ws, _) = timeout(Duration::from_secs(10), connect_async(url)).await
         .map_err(|_| "broadcast stream gateway connect timed out")?
@@ -141,7 +148,7 @@ pub(crate) async fn broadcast(
                                     let (address, local_port) = super::stream::parse_discovery(&response[..len], audio_ssrc)?;
                                     writer.send(Message::Text(broadcast_select(&address, local_port, &mode).to_string().into())).await.map_err(|e| e.to_string())?;
                                     writer.send(Message::Text(broadcast_speaking(audio_ssrc).to_string().into())).await.map_err(|e| e.to_string())?;
-                                    writer.send(Message::Text(broadcast_video_state(audio_ssrc, video_ssrc, rtx_ssrc).to_string().into())).await.map_err(|e| e.to_string())?;
+                                    writer.send(Message::Text(broadcast_video_state(audio_ssrc, video_ssrc, rtx_ssrc, quality).to_string().into())).await.map_err(|e| e.to_string())?;
                                     socket = Some(udp);
                                     if std::env::var_os("RUNECORD_DEBUG").is_some() { eprintln!("screen-share: broadcast Ready ssrc={audio_ssrc} video_ssrc={video_ssrc}"); }
                                 }
@@ -172,6 +179,7 @@ pub(crate) async fn broadcast(
                 }
                 frame = frames_rx.recv(), if crypto.is_some() && socket.is_some() => {
                     let frame = frame.ok_or("screen capture stopped unexpectedly")?;
+                    screen.push(frame.clone());
                     // Nothing can be sent until a viewer joins and forms the end-to-end group.
                     let Some(encoded) = dave.lock().await.encrypt_h264(&frame)? else {
                         if !waiting_logged && std::env::var_os("RUNECORD_DEBUG").is_some() {
@@ -196,8 +204,25 @@ pub(crate) async fn broadcast(
                         video_packet_logged = true;
                     }
                 }
+                Some(opus) = sound_rx.recv(), if crypto.is_some() && socket.is_some() => {
+                    // Sound may start late or stop for a while: its clock runs on.
+                    let now = (started.elapsed().as_millis() * 48) as u32;
+                    if now.wrapping_sub(sound_timestamp) > 48 * 100 { sound_timestamp = now; }
+                    let sealed = dave.lock().await.encrypt_opus(&opus)?;
+                    if let (Some(sealed), Some(crypto), Some(udp)) = (sealed, crypto.as_mut(), socket.as_ref()) {
+                        let packet = crypto.encrypt(sound_sequence, sound_timestamp, audio_ssrc, &sealed)?;
+                        udp.send(&packet).await.map_err(|e| format!("send broadcast sound: {e}"))?;
+                        sound_sequence = sound_sequence.wrapping_add(1);
+                    }
+                    sound_timestamp = sound_timestamp.wrapping_add(960);
+                }
+                joined = async { sound_task.0.as_mut().expect("sound task guarded").await }, if sound_task.0.is_some() => {
+                    // The picture goes on without it.
+                    sound_task.0 = None;
+                    if let Ok(Err(error)) = joined { super::transport::log(format_args!("sharing sound stopped: {error}")); }
+                }
                 joined = async { capture_task.0.as_mut().expect("capture task guarded").await }, if capture_task.0.is_some() => {
-                    return Err(format!("screen capture task ended: {joined:?}"));
+                    return Err(match joined { Ok(Err(error)) => error, other => format!("screen capture task ended: {other:?}") });
                 }
             }
         }
@@ -215,10 +240,10 @@ fn broadcast_select(address: &str, port: u16, mode: &str) -> Value {
     ],"rtc_connection_id":uuid::Uuid::new_v4().to_string()}})
 }
 fn broadcast_speaking(audio_ssrc: u32) -> Value { json!({"op":5,"d":{"speaking":2,"delay":0,"ssrc":audio_ssrc}}) }
-fn broadcast_video_state(audio_ssrc: u32, video_ssrc: u32, rtx_ssrc: u32) -> Value {
-    json!({"op":12,"d":{"audio_ssrc":audio_ssrc,"video_ssrc":video_ssrc,"rtx_ssrc":rtx_ssrc,"streams":[{"type":"video","rid":VIDEO_RID,"ssrc":video_ssrc,"rtx_ssrc":rtx_ssrc,"active":true,"quality":100,"max_bitrate":2_500_000,"max_framerate":30,"max_resolution":{"type":"fixed","width":1280,"height":720}}]}})
+pub(crate) fn broadcast_video_state(audio_ssrc: u32, video_ssrc: u32, rtx_ssrc: u32, quality: Quality) -> Value {
+    json!({"op":12,"d":{"audio_ssrc":audio_ssrc,"video_ssrc":video_ssrc,"rtx_ssrc":rtx_ssrc,"streams":[{"type":"video","rid":VIDEO_RID,"ssrc":video_ssrc,"rtx_ssrc":rtx_ssrc,"active":true,"quality":100,"max_bitrate":quality.kbps() * 1000,"max_framerate":quality.fps,"max_resolution":{"type":"fixed","width":quality.width(),"height":quality.height}}]}})
 }
-fn parse_video_ssrcs(value: &Value) -> Result<(u32,u32), String> {
+pub(crate) fn parse_video_ssrcs(value: &Value) -> Result<(u32,u32), String> {
     let streams = value["d"]["streams"].as_array().ok_or("broadcast READY missing video streams")?;
     let stream = streams.iter().find(|stream| stream["rid"].as_str() == Some(VIDEO_RID)).or_else(|| streams.first()).ok_or("broadcast READY has no video stream")?;
     let video = u32::try_from(stream["ssrc"].as_u64().ok_or("broadcast READY missing video SSRC")?).map_err(|_| "invalid video SSRC")?;
@@ -258,7 +283,10 @@ mod tests {
         assert_eq!(select["d"]["codecs"][1]["payload_type"], VIDEO_PT);
         assert_eq!(select["d"]["codecs"][1]["encode"], true);
         assert_eq!(broadcast_speaking(8)["d"]["speaking"], 2);
-        assert_eq!(broadcast_video_state(8, 9, 10)["d"]["streams"][0]["ssrc"], 9);
+        let state = broadcast_video_state(8, 9, 10, Quality { height: 1080, fps: 60 });
+        assert_eq!(state["d"]["streams"][0]["ssrc"], 9);
+        assert_eq!(state["d"]["streams"][0]["max_resolution"]["width"], 1920);
+        assert_eq!(state["d"]["streams"][0]["max_framerate"], 60);
     }
     #[test]
     fn ready_video_source_prefers_screen_rid_and_parses_rtx() {

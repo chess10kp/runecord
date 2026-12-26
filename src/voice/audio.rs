@@ -19,9 +19,11 @@ use tokio::{
 };
 
 use super::{
+    capture::CaptureSession,
     dave::VoiceDave,
     dsp::{self, Cleaner, Gate},
     opus::{VoiceOpusDecoder, VoiceOpusEncoder},
+    picture::{Part, Receiver, Screen, keyframe_request},
     rtp::{self, VoiceRtpCrypto},
     settings,
     transport::log,
@@ -33,14 +35,16 @@ pub(super) const CHANNELS: usize = 2;
 /// Samples of one channel in 20 ms, as much as each packet carries.
 const FRAME: usize = 960;
 const INPUT_QUEUE: usize = 8;
+/// RTP payload type of audio; the others carry video.
+const OPUS_KIND: u8 = 120;
 /// Discord echoes these on the media socket. Sending them keeps the NAT mapping open while muted.
 const PING_INTERVAL: Duration = Duration::from_secs(5);
 const PING: [u8; 4] = 0x1337_CAFE_u32.to_be_bytes();
 const PONG: [u8; 4] = 0x1337_F00D_u32.to_be_bytes();
 
 /// Marks the end of what someone says, so decoders don't invent more.
-const SILENCE: [u8; 3] = [0xf8, 0xff, 0xfe];
-const SILENT_FRAMES: u32 = 5;
+pub(super) const SILENCE: [u8; 3] = [0xf8, 0xff, 0xfe];
+pub(super) const SILENT_FRAMES: u32 = 5;
 /// Frames sent after the last loud one, so that words aren't cut off.
 const VOICE_HOLD: u32 = 15;
 const KEY_HOLD: u32 = 10;
@@ -53,6 +57,7 @@ const QUIET_AFTER: Duration = Duration::from_millis(250);
 pub(crate) struct VoiceAudioControl {
     pub self_mute: bool,
     pub self_deaf: bool,
+    pub camera: bool,
 }
 
 #[derive(Debug, PartialEq)]
@@ -62,6 +67,98 @@ pub(crate) enum AudioEvent {
     Sending(bool),
     /// Someone else can be heard, or no longer.
     Heard(u64, bool),
+    /// Our camera is about to be sent, or no longer.
+    Camera(bool),
+    CameraFailed(String),
+}
+
+/// The speaker of the call, and its rate, for sound that comes from elsewhere.
+static CALL_OUTPUT: Mutex<Option<(Arc<Mutex<Mixer>>, u32)>> = Mutex::new(None);
+
+/// Plays 48 kHz stereo from `owner` along with the call.
+pub(super) fn play_along(ssrc: u32, owner: u64, pcm: &[f32]) {
+    let output = CALL_OUTPUT.lock().ok().and_then(|output| output.clone());
+    if let Some((mixer, rate)) = output
+        && let Ok(mut mixer) = mixer.lock()
+    {
+        let volume = crate::config::get().output_volume * settings::volume_of(owner);
+        mixer.push(ssrc, &resample_stereo(pcm, RATE, rate), rate as usize * CHANNELS / 2, volume);
+    }
+}
+
+fn set_call_output(output: Option<(Arc<Mutex<Mixer>>, u32)>) {
+    if let Ok(mut current) = CALL_OUTPUT.lock() {
+        *current = output;
+    }
+}
+
+/// The call's speaker, given up when the call ends.
+struct CallOutput;
+
+impl Drop for CallOutput {
+    fn drop(&mut self) {
+        set_call_output(None);
+    }
+}
+
+/// Video sent and received beside the audio.
+pub(crate) struct CallVideo {
+    /// Our video's SSRC, where the server takes video.
+    pub ssrc: Option<u32>,
+    /// Whose camera each SSRC is.
+    pub cameras: Arc<Mutex<HashMap<u32, u64>>>,
+    pub me: String,
+}
+
+/// Our camera while it is on.
+struct Camera {
+    frames: mpsc::Receiver<Result<Vec<u8>, String>>,
+    task: tokio::task::JoinHandle<()>,
+    screen: Screen,
+    started: tokio::time::Instant,
+}
+
+impl Camera {
+    fn start(me: &str) -> Self {
+        let (tx, frames) = mpsc::channel(2);
+        let device = crate::config::get().camera_device.clone();
+        let task = tokio::spawn(async move {
+            let mut capture = match CaptureSession::start_camera(&device) {
+                Ok(capture) => capture,
+                Err(error) => {
+                    let _ = tx.send(Err(error)).await;
+                    return;
+                }
+            };
+            loop {
+                match capture.next_access_unit().await {
+                    // One that can't be sent in time is left out.
+                    Ok(frame) => _ = tx.try_send(Ok(frame)),
+                    Err(error) => {
+                        let _ = tx.send(Err(error)).await;
+                        return;
+                    }
+                }
+                if tx.is_closed() {
+                    return;
+                }
+            }
+        });
+        Self { frames, task, screen: Screen::new(format!("camera:{me}")), started: tokio::time::Instant::now() }
+    }
+}
+
+impl Drop for Camera {
+    fn drop(&mut self) {
+        self.task.abort();
+    }
+}
+
+async fn camera_frame(camera: &mut Option<Camera>) -> Result<Vec<u8>, String> {
+    match camera {
+        Some(camera) => camera.frames.recv().await.unwrap_or_else(|| Err("the camera stopped".into())),
+        None => std::future::pending().await,
+    }
 }
 
 /// Packet counts, logged for diagnostics.
@@ -196,6 +293,7 @@ pub(crate) async fn run(
     mut control: watch::Receiver<VoiceAudioControl>,
     mut cancel: watch::Receiver<bool>,
     events: mpsc::UnboundedSender<AudioEvent>,
+    video: CallVideo,
 ) -> Result<(), String> {
     if *cancel.borrow() {
         return Ok(());
@@ -209,6 +307,13 @@ pub(crate) async fn run(
     let mut devices = open()?;
     let mut chosen = chosen_devices();
     log(format_args!("audio devices started, speaker at {} Hz", devices.output_rate));
+    set_call_output(Some((Arc::clone(&output), devices.output_rate)));
+    let _output = CallOutput;
+    let mut camera: Option<Camera> = None;
+    let (mut video_sequence, mut transport_sequence) = (0u16, 0u16);
+    let mut watched = HashMap::<u32, (u64, Receiver)>::new();
+    let mut keyframes = tokio::time::interval(Duration::from_secs(1));
+    keyframes.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
 
     let mut microphone = Microphone::new();
     let mut encoder = VoiceOpusEncoder::new()?;
@@ -240,6 +345,19 @@ pub(crate) async fn run(
                     }
                 }
                 if state.self_deaf && let Ok(mut mixer) = output.lock() { mixer.queues.clear(); }
+                if state.camera != camera.is_some() {
+                    match (state.camera, video.ssrc) {
+                        (true, Some(_)) => {
+                            let _ = events.send(AudioEvent::Camera(true));
+                            camera = Some(Camera::start(&video.me));
+                        }
+                        (true, None) => _ = events.send(AudioEvent::CameraFailed("this call takes no video".into())),
+                        (false, _) => {
+                            camera = None;
+                            let _ = events.send(AudioEvent::Camera(false));
+                        }
+                    }
+                }
             }
             _ = cancel.changed() => return Ok(()),
             _ = ping.tick() => {
@@ -249,6 +367,32 @@ pub(crate) async fn run(
                 pings = pings.wrapping_add(1);
                 socket.send(&request).await.map_err(|e| format!("voice UDP ping failed: {e}"))?;
                 log(format_args!("{traffic:?}"));
+            }
+            frame = camera_frame(&mut camera) => {
+                let (Ok(frame), Some(ssrc), Some(on)) = (&frame, video.ssrc, &camera) else {
+                    camera = None;
+                    let _ = events.send(AudioEvent::Camera(false));
+                    let _ = events.send(AudioEvent::CameraFailed(frame.err().unwrap_or_default()));
+                    continue;
+                };
+                on.screen.push(frame.clone());
+                let at = (on.started.elapsed().as_micros() * 9 / 100) as u32;
+                let Some(sealed) = dave.lock().map_err(|_| "DAVE state poisoned")?.encrypt_h264(frame)? else { continue };
+                let parts = super::video::packetize_h264(&sealed, 1100)?;
+                for (i, part) in parts.iter().enumerate() {
+                    let packet = crypto.encrypt_video(video_sequence, at, ssrc, i + 1 == parts.len(), transport_sequence, part)?;
+                    socket.send(&packet).await.map_err(|e| format!("camera send failed: {e}"))?;
+                    video_sequence = video_sequence.wrapping_add(1);
+                    transport_sequence = transport_sequence.wrapping_add(1);
+                }
+            }
+            _ = keyframes.tick() => {
+                let sending = video.cameras.lock().map(|c| c.clone()).unwrap_or_default();
+                watched.retain(|source, _| sending.contains_key(source));
+                for (source, _) in watched.iter().filter(|(_, (_, screen))| screen.need_keyframe) {
+                    let request = crypto.encrypt_rtcp(&keyframe_request(ssrc, *source))?;
+                    socket.send(&request).await.map_err(|e| format!("keyframe request failed: {e}"))?;
+                }
             }
             _ = check.tick() => {
                 let now = tokio::time::Instant::now();
@@ -261,7 +405,11 @@ pub(crate) async fn run(
                 if reopen.is_some_and(|at| at <= now) {
                     chosen = chosen_devices();
                     match open() {
-                        Ok(opened) => { devices = opened; reopen = None; }
+                        Ok(opened) => {
+                            devices = opened;
+                            set_call_output(Some((Arc::clone(&output), devices.output_rate)));
+                            reopen = None;
+                        }
                         Err(error) => {
                             log(format_args!("could not reopen audio devices: {error}"));
                             reopen = Some(now + Duration::from_secs(2));
@@ -322,6 +470,18 @@ pub(crate) async fn run(
                 }
                 let Ok(speaker) = rtp::packet_ssrc(datagram) else { continue; };
                 let Ok(plain) = crypto.decrypt(datagram) else { continue; };
+                if datagram[1] & 0x7f != OPUS_KIND {
+                    let owner = video.cameras.lock().ok().and_then(|c| c.get(&speaker).copied());
+                    let (Some(owner), Some(part)) = (owner, Part::of(datagram)) else { continue };
+                    // Someone else may have got this SSRC since.
+                    if watched.get(&speaker).is_none_or(|(user, _)| *user != owner) {
+                        watched.insert(speaker, (owner, Receiver::new(format!("camera:{owner}"))));
+                    }
+                    let (_, screen) = watched.get_mut(&speaker).expect("just inserted");
+                    let mut dave = dave.lock().map_err(|_| "DAVE state poisoned")?;
+                    screen.packet(part, &plain, |frame| dave.decrypt_h264(owner, frame));
+                    continue;
+                }
                 let (opus, user) = {
                     let mut dave = dave.lock().map_err(|_| "DAVE state poisoned")?;
                     (dave.decrypt_opus(speaker, &plain), dave.user_of(speaker))

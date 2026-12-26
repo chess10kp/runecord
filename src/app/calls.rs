@@ -64,6 +64,7 @@ impl State {
         self.voice_status = None;
         self.watching_stream = None;
         self.self_stream = false;
+        self.self_video = false;
         self.calling = Calling::default();
         sounds::stop_ring();
     }
@@ -590,7 +591,7 @@ pub(super) fn voice_channel_view(s: &State, ch: &Channel, p: &Pal) -> Vec<El> {
         row()
             .key(format!("voice-{id}"))
             .role("button")
-            .label(format!("{} ({})", ch.title(), if active { "leave" } else { "join" }))
+            .label(format!("{} ({})", ch.title(), if active { "show" } else { "join" }))
             .w_full()
             .min_h(sc(34.0))
             .px(sc(8.0))
@@ -608,7 +609,7 @@ pub(super) fn voice_channel_view(s: &State, ch: &Channel, p: &Pal) -> Vec<El> {
                     .child(text(ch.title()).font(style(16.0, 500.0)).color(if active { p.text } else { p.muted }).w_full().max_lines(1))
                     .children(about.map(|about| text(about.clone()).font(style(12.0, 400.0)).color(p.muted).w_full().max_lines(1))),
             )
-            .on_press(move |s: &mut State| s.join_voice_channel(guild.clone(), join.clone()))
+            .on_press(move |s: &mut State| if active { s.show_call(!s.call_shown()) } else { s.join_voice_channel(guild.clone(), join.clone()) })
             .on_secondary_press({
                 let id = id.clone();
                 move |s: &mut State, at, _: &mut Tx| s.open_menu(at, s.channel_menu(&id))
@@ -660,10 +661,6 @@ pub(super) fn voice_channel_view(s: &State, ch: &Channel, p: &Pal) -> Vec<El> {
         }
     }
     if s.voice_guild.is_some() {
-        if !stage {
-            let label = if s.self_stream { tr("Stop sharing") } else { tr("Go Live") };
-            out.push(small_link(format!("stream-local-{id}"), label, p, |s, _| s.toggle_screen_share()));
-        }
         if s.can(&id, perm::USE_SOUNDBOARD) {
             out.push(small_link(format!("soundboard-{id}"), tr("Soundboard"), p, |s, _| s.open_soundboard()));
         }
@@ -683,7 +680,7 @@ pub(super) fn voice_channel_view(s: &State, ch: &Channel, p: &Pal) -> Vec<El> {
     out
 }
 
-fn scene_people(s: &mut State, kind: u8) {
+pub(super) fn scene_people(s: &mut State, kind: u8) {
     scene_main(s);
     s.me = Some(demo_user("1", "Ann"));
     s.guild_info.clear();

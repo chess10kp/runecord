@@ -3,7 +3,7 @@
 
 #[path = "voice.rs"]
 mod voice;
-pub use voice::{MicrophoneTest, VoiceStatus, dsp, list_devices, recorder, settings as voice_settings, sounds};
+pub use voice::{CameraTest, MicrophoneTest, Quality, VoiceStatus, dsp, list_devices, may_share, picture, recorder, settings as voice_settings, sounds};
 
 use crate::app::Request;
 use crate::api::{Api, ApiError, LoginStep, UploadLimits};
@@ -239,6 +239,7 @@ pub enum Cmd {
         channel: Option<String>,
         self_mute: bool,
         self_deaf: bool,
+        self_video: bool,
     },
     WatchStream { stream_key: String },
     StopWatching { stream_key: String },
@@ -726,6 +727,7 @@ pub fn start(wake: Waker, api_base: String, gateway_url: String) -> Handle {
                             channel,
                             self_mute,
                             self_deaf,
+                            self_video,
                         } => {
                             if let Some(g) = &gw {
                                 let _ = g.send(GwCmd::VoiceStateUpdate {
@@ -733,6 +735,7 @@ pub fn start(wake: Waker, api_base: String, gateway_url: String) -> Handle {
                                     channel,
                                     self_mute,
                                     self_deaf,
+                                    self_video,
                                 });
                             }
                         }
@@ -883,8 +886,8 @@ async fn login(
             std::sync::Arc::new(move |status| status_out.send(Event::VoiceStatus(status)));
         while let Some(ev) = gw_rx.recv().await {
             match ev {
-                GatewayEvent::VoiceRequest { guild, channel, self_mute, self_deaf } => {
-                    let _ = audio_control_tx.send(voice::audio::VoiceAudioControl { self_mute, self_deaf });
+                GatewayEvent::VoiceRequest { guild, channel, self_mute, self_deaf, self_video } => {
+                    let _ = audio_control_tx.send(voice::audio::VoiceAudioControl { self_mute, self_deaf, camera: self_video });
                     let changed = pairer.request(guild, channel);
                     if changed {
                         rejoin = false;
@@ -905,7 +908,7 @@ async fn login(
                         let audio = *audio_control_tx.borrow();
                         pairer.reset();
                         if let Some(gw) = gw_commands.upgrade() {
-                            let _ = gw.send(GwCmd::VoiceStateUpdate { guild, channel: Some(channel), self_mute: audio.self_mute, self_deaf: audio.self_deaf });
+                            let _ = gw.send(GwCmd::VoiceStateUpdate { guild, channel: Some(channel), self_mute: audio.self_mute, self_deaf: audio.self_deaf, self_video: audio.camera });
                         }
                     }
                 }
@@ -926,7 +929,7 @@ async fn login(
                     // Another client signed in to this account has its own session id.
                     let local = pairer.is_self(&user) && own_session.as_deref() == Some(session.as_str());
                     if local {
-                        let _ = audio_control_tx.send(voice::audio::VoiceAudioControl { self_mute, self_deaf });
+                        audio_control_tx.send_modify(|audio| (audio.self_mute, audio.self_deaf) = (self_mute, self_deaf));
                     }
                     let taken_over = pairer.is_self(&user) && !local && channel.is_some() && (voice_task.is_some() || rejoin);
                     let info = if local { pairer.state(guild.clone(), channel.clone(), &user, session.clone()) } else { None };
@@ -1211,7 +1214,9 @@ fn replace_stream_broadcast(
         let notify = std::sync::Arc::new(move |stream_key, bytes| {
             preview_out.send(Event::StreamPreview { stream_key, bytes: Some(bytes) });
         });
-        let result = voice::broadcast::broadcast(parent, create, server, api, cleanup_key.clone(), notify).await;
+        let cfg = crate::config::get();
+        let quality = voice::Quality { height: cfg.share_height, fps: cfg.share_fps };
+        let result = voice::broadcast::broadcast(parent, create, server, api, cleanup_key.clone(), notify, quality, cfg.share_sound).await;
         if let Err(error) = &result {
             out.send(Event::Error(format!("Screen-share broadcast failed: {error}")));
             if let Some(gateway) = gateway.upgrade() {

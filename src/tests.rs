@@ -1689,7 +1689,7 @@ fn voice_after_a_drop(resumes: bool, moved: bool) -> Vec<Value> {
     let h = worker::start(Arc::new(|| {}), base, gw_url);
     h.cmds.send(Cmd::Login("good-token".into())).unwrap();
     recv_until(&h, |e| matches!(e, Event::Online(true)));
-    h.cmds.send(Cmd::VoiceStateUpdate { guild: Some("100".into()), channel: Some("12".into()), self_mute: true, self_deaf: false }).unwrap();
+    h.cmds.send(Cmd::VoiceStateUpdate { guild: Some("100".into()), channel: Some("12".into()), self_mute: true, self_deaf: false, self_video: false }).unwrap();
     recv_until(&h, |e| matches!(e, Event::Online(false)));
     recv_until(&h, |e| matches!(e, Event::Online(true)));
     std::thread::sleep(Duration::from_millis(400));
@@ -1699,7 +1699,7 @@ fn voice_after_a_drop(resumes: bool, moved: bool) -> Vec<Value> {
 #[test]
 fn a_call_outlives_a_reconnect() {
     assert!(voice_after_a_drop(true, false).is_empty(), "a resumed session is still in the call");
-    let again = json!({"guild_id": "100", "channel_id": "12", "self_mute": true, "self_deaf": false});
+    let again = json!({"guild_id": "100", "channel_id": "12", "self_mute": true, "self_deaf": false, "self_video": false});
     assert_eq!(voice_after_a_drop(false, false), [again]);
     assert!(voice_after_a_drop(false, true).is_empty(), "a phone has taken the call over");
 }

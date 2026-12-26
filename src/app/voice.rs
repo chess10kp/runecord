@@ -70,6 +70,7 @@ impl State {
         }
         self.sync_talk_key();
         self.ask_statuses();
+        self.video_tick(tx);
         self.sync_ring();
         if self.voice.test.is_none() {
             return false;
@@ -269,6 +270,8 @@ fn page(s: &State, p: &Pal) -> El {
         .child(device_row("mic", tr("Microphone"), &cfg.input_device, s.voice.devices.as_ref().map(|d| &d.0), p, |c, id| c.input_device = id))
         .child(line())
         .child(device_row("speaker", tr("Speaker"), &cfg.output_device, s.voice.devices.as_ref().map(|d| &d.1), p, |c, id| c.output_device = id))
+        .child(line())
+        .child(video::camera_settings(s, p))
         .child(line())
         .child(setting_row(tr("Microphone volume"), tr("How loud you are for others."), p, stepper("mic-volume", percent(cfg.input_volume), p,
             |s| tweak(s, |c| step(&mut c.input_volume, -0.1)), |s| tweak(s, |c| step(&mut c.input_volume, 0.1)))))

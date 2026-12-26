@@ -2,6 +2,7 @@
 //! negotiation, heartbeats and reconnects. Audio itself runs in [`super::audio`].
 
 use std::{
+    collections::HashMap,
     net::SocketAddr,
     sync::{Arc, Mutex},
     time::Duration,
@@ -18,7 +19,7 @@ use tokio_tungstenite::{connect_async, tungstenite::Message};
 
 use super::{
     VoiceConnectionInfo,
-    audio::{self, AudioEvent, VoiceAudioControl},
+    audio::{self, AudioEvent, CallVideo, VoiceAudioControl},
     dave::{DaveOutbound, VoiceDave},
     rtp::VoiceRtpCrypto,
 };
@@ -39,6 +40,8 @@ pub enum VoiceStatus {
     Retrying(String),
     /// Discord refused the connection; only rejoining can help.
     Failed(String),
+    /// Our camera can't be used; the call goes on.
+    CameraFailed(String),
     /// This person (which may be us) started or stopped talking.
     Speaking(String, bool),
 }
@@ -109,6 +112,8 @@ struct Transport {
     socket: UdpSocket,
     ssrc: u32,
     mode: &'static str,
+    /// SSRCs for our camera and its retransmissions.
+    video: Option<(u32, u32)>,
 }
 
 /// State that outlives individual websockets so a resume keeps audio running.
@@ -123,6 +128,9 @@ struct Connection {
     established: bool,
     audio: Option<(watch::Sender<bool>, JoinHandle<()>)>,
     ssrc: u32,
+    video: Option<(u32, u32)>,
+    /// Whose camera each video SSRC is.
+    cameras: Arc<Mutex<HashMap<u32, u64>>>,
     audio_events: (mpsc::UnboundedSender<AudioEvent>, mpsc::UnboundedReceiver<AudioEvent>),
 }
 
@@ -142,6 +150,8 @@ impl Connection {
             established: false,
             audio: None,
             ssrc: 0,
+            video: None,
+            cameras: Arc::default(),
             audio_events: mpsc::unbounded_channel(),
         }
     }
@@ -176,7 +186,7 @@ impl Connection {
                 (Some(id), seq, hello)
             }
             None => {
-                let hello = json!({"op":0,"d":{"server_id":info.server_id,"channel_id":info.channel_id,"user_id":info.user_id,"session_id":info.session_id,"token":info.token,"max_dave_protocol_version":davey::DAVE_PROTOCOL_VERSION}});
+                let hello = json!({"op":0,"d":{"server_id":info.server_id,"channel_id":info.channel_id,"user_id":info.user_id,"session_id":info.session_id,"token":info.token,"video":true,"streams":[{"type":"video","rid":"100","quality":100}],"max_dave_protocol_version":davey::DAVE_PROTOCOL_VERSION}});
                 (None, 0, hello)
             }
         };
@@ -195,6 +205,8 @@ impl Connection {
                         (self.status)(VoiceStatus::Speaking(self.info.user_id.clone(), on));
                         send_json(&mut writer, speaking(self.ssrc, on)).await?;
                     }
+                    AudioEvent::Camera(on) => send_json(&mut writer, own_video(self.ssrc, self.video.filter(|_| on))).await?,
+                    AudioEvent::CameraFailed(why) => (self.status)(VoiceStatus::CameraFailed(why)),
                 },
                 _ = tokio::time::sleep_until(next_heartbeat) => {
                     if !heartbeat_acked {
@@ -258,11 +270,14 @@ impl Connection {
                             };
                             log(format_args!("ready: ssrc={} mode={}", opened.ssrc, opened.mode));
                             send_json(&mut writer, select_protocol).await?;
+                            // Needed once before any video can come.
+                            send_json(&mut writer, own_video(opened.ssrc, None)).await?;
+                            send_json(&mut writer, json!({"op":15,"d":{"any":100}})).await?;
                             session_id = Some(self.info.session_id.clone());
                             transport = Some(opened);
                         }
                         4 => {
-                            let Some(Transport { socket, ssrc, mode }) = transport.take() else {
+                            let Some(Transport { socket, ssrc, mode, video }) = transport.take() else {
                                 // Discord may repeat the description of the transport in use.
                                 if self.audio.is_some() {
                                     continue;
@@ -276,12 +291,15 @@ impl Connection {
                             if self.open_audio {
                                 // Tells the others whose audio this will be.
                                 send_json(&mut writer, speaking(ssrc, false)).await?;
+                                self.video = video;
                                 self.start_audio(socket, ssrc, crypto);
                             }
                             self.established = true;
                             (self.status)(VoiceStatus::Connected);
                         }
                         6 => heartbeat_acked = true,
+                        12 => note_camera(&self.cameras, data),
+                        13 => note_camera(&self.cameras, &json!({"user_id": data["user_id"]})),
                         8 => {
                             heartbeat_every = Duration::from_millis(data["heartbeat_interval"].as_u64().unwrap_or(HEARTBEAT_FALLBACK_MS).max(1));
                             next_heartbeat = tokio::time::Instant::now() + heartbeat_every;
@@ -302,10 +320,11 @@ impl Connection {
         let (cancel, cancel_rx) = watch::channel(false);
         let control = self.control.clone();
         let dave = Arc::clone(&self.dave);
+        let video = CallVideo { ssrc: self.video.map(|v| v.0), cameras: Arc::clone(&self.cameras), me: self.info.user_id.clone() };
         self.ssrc = ssrc;
         let events = self.audio_events.0.clone();
         let task = tokio::spawn(async move {
-            if let Err(error) = audio::run(socket, ssrc, crypto, dave, control, cancel_rx, events.clone()).await {
+            if let Err(error) = audio::run(socket, ssrc, crypto, dave, control, cancel_rx, events.clone(), video).await {
                 log(format_args!("audio stopped: {error}"));
                 let _ = events.send(AudioEvent::Failed(error));
             }
@@ -322,6 +341,26 @@ impl Connection {
             task.abort();
             let _ = task.await;
         }
+    }
+}
+
+/// Tells the others about our camera, or that there is none.
+fn own_video(audio_ssrc: u32, video: Option<(u32, u32)>) -> Value {
+    match video {
+        Some((video, rtx)) => super::broadcast::broadcast_video_state(audio_ssrc, video, rtx, super::capture::CAMERA),
+        None => json!({"op":12,"d":{"audio_ssrc":audio_ssrc,"video_ssrc":0,"rtx_ssrc":0,"streams":[]}}),
+    }
+}
+
+/// Remembers the best picture someone sends, if any.
+fn note_camera(cameras: &Mutex<HashMap<u32, u64>>, data: &Value) {
+    let Some(user) = data["user_id"].as_str().and_then(|id| id.parse::<u64>().ok()) else { return };
+    let ssrc = |v: &Value| v.as_u64().and_then(|n| u32::try_from(n).ok()).filter(|n| *n != 0);
+    let active = data["streams"].as_array().into_iter().flatten().filter(|s| s["active"] != false);
+    let best = active.max_by_key(|s| s["quality"].as_u64().unwrap_or(0)).and_then(|s| ssrc(&s["ssrc"])).or_else(|| ssrc(&data["video_ssrc"]));
+    if let Ok(mut cameras) = cameras.lock() {
+        cameras.retain(|_, owner| *owner != user);
+        cameras.extend(best.map(|ssrc| (ssrc, user)));
     }
 }
 
@@ -355,8 +394,12 @@ async fn open_transport(ready: &Value) -> Result<(Transport, Value), String> {
         .map_err(|_| "UDP discovery timed out")?
         .map_err(|e| e.to_string())?;
     let (address, port) = parse_discovery(&response[..len], ssrc)?;
-    let select = json!({"op":1,"d":{"protocol":"udp","data":{"address":address,"port":port,"mode":mode}}});
-    Ok((Transport { socket, ssrc, mode }, select))
+    let select = json!({"op":1,"d":{"protocol":"udp","data":{"address":address,"port":port,"mode":mode},"codecs":[
+        {"name":"opus","type":"audio","priority":1000,"payload_type":120},
+        {"name":"H264","type":"video","priority":1000,"payload_type":103,"rtx_payload_type":104,"encode":true,"decode":true}
+    ]}});
+    let video = super::broadcast::parse_video_ssrcs(&json!({"d": ready})).ok();
+    Ok((Transport { socket, ssrc, mode, video }, select))
 }
 
 fn session_crypto(data: &Value, offered: &str) -> Result<VoiceRtpCrypto, String> {
@@ -488,6 +531,19 @@ mod tests {
         let mut connection = Connection::new(info, VoiceDave::new(1, 2), control_rx, status);
         connection.open_audio = false;
         (connection, seen, control_tx)
+    }
+
+    #[test]
+    fn cameras_are_known_by_the_best_picture_sent() {
+        let cameras = Mutex::default();
+        note_camera(&cameras, &json!({"user_id": "7", "video_ssrc": 10, "streams": [
+            {"ssrc": 10, "quality": 50, "active": true}, {"ssrc": 12, "quality": 100, "active": true}, {"ssrc": 14, "quality": 200, "active": false}]}));
+        note_camera(&cameras, &json!({"user_id": "8", "video_ssrc": 20}));
+        assert_eq!(*cameras.lock().unwrap(), HashMap::from([(12, 7), (20, 8)]));
+        note_camera(&cameras, &json!({"user_id": "7", "video_ssrc": 0, "streams": []}));
+        assert_eq!(*cameras.lock().unwrap(), HashMap::from([(20, 8)]));
+        assert_eq!(own_video(1, Some((2, 3)))["d"]["video_ssrc"], 2);
+        assert_eq!(own_video(1, None)["d"]["streams"], json!([]));
     }
 
     #[tokio::test]

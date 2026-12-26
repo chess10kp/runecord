@@ -15,6 +15,7 @@ pub mod perm {
     pub const MANAGE_GUILD: u64 = 1 << 5;
     pub const ADD_REACTIONS: u64 = 1 << 6;
     pub const VIEW_AUDIT_LOG: u64 = 1 << 7;
+    pub const STREAM: u64 = 1 << 9;
     pub const VIEW_CHANNEL: u64 = 1 << 10;
     pub const SEND_MESSAGES: u64 = 1 << 11;
     pub const SEND_TTS_MESSAGES: u64 = 1 << 12;
@@ -57,6 +58,8 @@ pub mod perm {
 pub struct GuildInfo {
     pub owner_id: Option<String>,
     pub roles: Vec<GuildRole>,
+    /// Boost level.
+    pub premium_tier: u8,
     /// Our role ids.
     pub my_roles: Vec<String>,
     pub my_nick: Option<String>,
@@ -148,9 +151,10 @@ pub enum GuildUpdate {
         nick: Option<String>,
         timeout_until: Option<String>,
     },
-    Owner {
+    Changed {
         guild: String,
         owner_id: String,
+        premium_tier: u8,
     },
 }
 
@@ -177,9 +181,15 @@ fn owner(guild: &Value) -> Option<String> {
     text(&guild["properties"]["owner_id"]).or_else(|| text(&guild["owner_id"]))
 }
 
+fn premium_tier(guild: &Value) -> u8 {
+    let tier = guild["properties"]["premium_tier"].as_u64().or_else(|| guild["premium_tier"].as_u64());
+    tier.map_or(0, |t| t.min(3) as u8)
+}
+
 fn guild_info(guild: &Value, member: Option<&Value>) -> GuildInfo {
     GuildInfo {
         owner_id: owner(guild),
+        premium_tier: premium_tier(guild),
         roles: guild["roles"]
             .as_array()
             .into_iter()
@@ -220,9 +230,10 @@ pub fn parse_dispatch(kind: &str, data: &Value, me: &str) -> Option<GuildUpdate>
             guild: text(&data["id"])?,
             info: guild_info(data, own_member(&data["members"], me)),
         },
-        "GUILD_UPDATE" => GuildUpdate::Owner {
+        "GUILD_UPDATE" => GuildUpdate::Changed {
             guild: text(&data["id"])?,
             owner_id: owner(data)?,
+            premium_tier: premium_tier(data),
         },
         "GUILD_ROLE_CREATE" | "GUILD_ROLE_UPDATE" => GuildUpdate::RoleUpsert {
             guild: text(&data["guild_id"])?,

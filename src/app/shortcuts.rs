@@ -154,6 +154,9 @@ impl State {
             self.notice = res.err();
             return true;
         }
+        if ev.key == Key::Escape && self.dialog.is_none() && self.pages.is_empty() && self.menu.is_none() && self.leave_picture(tx) {
+            return true;
+        }
         if self.viewer_key(ev, tx) {
             return true;
         }
@@ -265,7 +268,7 @@ impl State {
             ('m', true, false) => self.toggle_voice_mute(),
             ('d', true, false) => self.toggle_voice_deafen(),
             ('e', true, false) => self.disconnect_voice(),
-            ('g', true, false) => self.toggle_screen_share(),
+            ('g', true, false) => self.ask_screen_share(tx),
             ('w', true, false) => self.toggle_stream_watch(),
             ('o', true, false) => self.toggle_amoled_theme(),
             ('\'', false, false) => self.join_open_dm_call(),
@@ -897,11 +900,14 @@ impl State {
         }
     }
     pub(super) fn voice_state(&self, guild: Option<String>, channel: Option<String>, mute: bool, deaf: bool) -> bool {
+        // A camera stays on in this call only.
+        let self_video = self.self_video && channel == self.voice_channel;
         self.worker.as_ref().is_some_and(|worker| worker.cmds.send(Cmd::VoiceStateUpdate {
             guild,
             channel,
             self_mute: mute,
             self_deaf: deaf,
+            self_video,
         }).is_ok())
     }
 
@@ -933,6 +939,7 @@ impl State {
         if self.voice_channel.as_deref() == Some(channel.as_str()) {
             self.disconnect_voice();
         } else {
+            self.self_video = false;
             self.voice_state(guild, Some(channel), self.voice_muted, self.voice_deafened);
         }
     }
@@ -1599,6 +1606,10 @@ mod tests {
         s.live.insert("9".into());
         for c in ['m', 'd', 'g', 'w', 'w', 'e'] {
             s.on_key(&chord(c), &mut tx);
+            if c == 'g' {
+                assert!(s.dialog.is_some(), "asks what to share");
+                s.submit_dialog(&mut tx);
+            }
         }
         let cmds = sent(&mut rx);
         assert!(matches!(
