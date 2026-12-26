@@ -1638,6 +1638,72 @@ fn member_list_subscription_round_trip() {
     panic!("no member list");
 }
 
+/// Joins a call muted, then the connection drops. What voice states the client sends after that.
+fn voice_after_a_drop(resumes: bool, moved: bool) -> Vec<Value> {
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let base = rt.block_on(mock_http(Arc::default()));
+    let sent: Arc<Mutex<Vec<(usize, Value)>>> = Arc::default();
+    let record = sent.clone();
+    let gw_url = rt.block_on(async move {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            for conn in 0usize.. {
+                let (sock, _) = listener.accept().await.unwrap();
+                let mut ws = tokio_tungstenite::accept_async(sock).await.unwrap();
+                let mut comp = Compress::new(Compression::default(), true);
+                zsend(&mut ws, &mut comp, json!({"op": 10, "d": {"heartbeat_interval": 60000}})).await;
+                let first: Value = serde_json::from_str(ws.next().await.unwrap().unwrap().to_text().unwrap()).unwrap();
+                if first["op"] == 6 && !resumes {
+                    zsend(&mut ws, &mut comp, json!({"op": 9, "d": false})).await;
+                    continue;
+                } else if first["op"] == 6 {
+                    zsend(&mut ws, &mut comp, json!({"op": 0, "t": "RESUMED", "s": 9, "d": {}})).await;
+                } else {
+                    let session = format!("s{conn}");
+                    zsend(&mut ws, &mut comp, json!({"op": 0, "t": "READY", "s": 1, "d": {"session_id": session, "resume_gateway_url": format!("ws://127.0.0.1:{port}"), "user": {"id": "1"}}})).await;
+                    // The lost session is still listed, and perhaps a phone took the call over.
+                    let mut states = Vec::new();
+                    if conn > 0 {
+                        states.push(json!({"channel_id": "12", "user_id": "1", "session_id": "s0"}));
+                    }
+                    if conn > 0 && moved {
+                        states.push(json!({"channel_id": "12", "user_id": "1", "session_id": "phone"}));
+                    }
+                    zsend(&mut ws, &mut comp, json!({"op": 0, "t": "READY_SUPPLEMENTAL", "s": 2, "d": {"guilds": [{"id": "100", "voice_states": states}]}})).await;
+                }
+                while let Some(Ok(frame)) = ws.next().await {
+                    let Ws::Text(txt) = frame else { continue };
+                    let v: Value = serde_json::from_str(txt.as_str()).unwrap();
+                    if v["op"] == 4 {
+                        record.lock().unwrap().push((conn, v["d"].clone()));
+                        if conn == 0 {
+                            break;
+                        }
+                    }
+                }
+            }
+        });
+        format!("ws://127.0.0.1:{port}/?v=9&encoding=json&compress=zlib-stream")
+    });
+    let h = worker::start(Arc::new(|| {}), base, gw_url);
+    h.cmds.send(Cmd::Login("good-token".into())).unwrap();
+    recv_until(&h, |e| matches!(e, Event::Online(true)));
+    h.cmds.send(Cmd::VoiceStateUpdate { guild: Some("100".into()), channel: Some("12".into()), self_mute: true, self_deaf: false }).unwrap();
+    recv_until(&h, |e| matches!(e, Event::Online(false)));
+    recv_until(&h, |e| matches!(e, Event::Online(true)));
+    std::thread::sleep(Duration::from_millis(400));
+    sent.lock().unwrap().iter().filter(|(conn, _)| *conn > 0).map(|(_, v)| v.clone()).collect()
+}
+
+#[test]
+fn a_call_outlives_a_reconnect() {
+    assert!(voice_after_a_drop(true, false).is_empty(), "a resumed session is still in the call");
+    let again = json!({"guild_id": "100", "channel_id": "12", "self_mute": true, "self_deaf": false});
+    assert_eq!(voice_after_a_drop(false, false), [again]);
+    assert!(voice_after_a_drop(false, true).is_empty(), "a phone has taken the call over");
+}
+
 async fn zsend_sink<K>(ws: &mut K, c: &mut Compress, v: Value)
 where
     K: futures_util::Sink<Ws> + Unpin,

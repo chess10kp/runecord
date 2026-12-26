@@ -255,6 +255,8 @@ pub enum Cmd {
     FetchText {
         url: String,
     },
+    /// Plays a soundboard sound here.
+    PlaySound { id: String, volume: f32 },
     /// Encode a recording (48 kHz stereo) and send it as a voice message.
     SendVoiceMessage {
         channel: String,
@@ -535,6 +537,8 @@ pub enum Event {
         /// The state of this client, not of another one signed in to the same account.
         local: bool,
     },
+    /// A new gateway session: who is in which call is told again.
+    CallsRestart,
     /// Media connection progress for the voice channel this client is in.
     VoiceStatus(VoiceStatus),
     StreamCreate(serde_json::Value),
@@ -871,6 +875,9 @@ async fn login(
         let mut requested_broadcast: Option<(String, String)> = None;
         let (audio_control_tx, audio_control_rx) = tokio::sync::watch::channel(voice::audio::VoiceAudioControl::default());
         let mut own_session: Option<String> = None;
+        // The session before this one, which Discord may still list in our call.
+        let mut lost_session: Option<String> = None;
+        let mut rejoin = false;
         let status_out = fwd.clone();
         let voice_status: voice::transport::StatusSink =
             std::sync::Arc::new(move |status| status_out.send(Event::VoiceStatus(status)));
@@ -880,6 +887,7 @@ async fn login(
                     let _ = audio_control_tx.send(voice::audio::VoiceAudioControl { self_mute, self_deaf });
                     let changed = pairer.request(guild, channel);
                     if changed {
+                        rejoin = false;
                         parent_info = None;
                         wanted_stream = None;
                         requested_broadcast = None;
@@ -889,18 +897,38 @@ async fn login(
                         if let Some(task) = voice_task.take() { task.abort(); }
                     }
                 }
-                GatewayEvent::Dispatch { kind, data } => fwd.send(Event::Dispatch { kind, data }),
+                GatewayEvent::Dispatch { kind, data } => {
+                    // Now it is known whether the call moved to another device meanwhile.
+                    let rejoin = kind == "READY_SUPPLEMENTAL" && std::mem::take(&mut rejoin);
+                    fwd.send(Event::Dispatch { kind, data });
+                    if let Some((guild, channel)) = pairer.wanted().filter(|_| rejoin) {
+                        let audio = *audio_control_tx.borrow();
+                        pairer.reset();
+                        if let Some(gw) = gw_commands.upgrade() {
+                            let _ = gw.send(GwCmd::VoiceStateUpdate { guild, channel: Some(channel), self_mute: audio.self_mute, self_deaf: audio.self_deaf });
+                        }
+                    }
+                }
                 GatewayEvent::Session(id) => {
+                    // A call belongs to the session it was joined from.
+                    if own_session.as_ref().is_some_and(|old| *old != id) {
+                        rejoin = !pairer.is_idle();
+                        lost_session = own_session.take();
+                        fwd.send(Event::CallsRestart);
+                    }
                     own_session = Some(id.clone());
                     fwd.send(Event::Session(id))
                 }
                 GatewayEvent::VoiceState { guild, channel, user, session, self_mute, self_deaf, self_stream } => {
+                    if pairer.is_self(&user) && lost_session.as_deref() == Some(session.as_str()) {
+                        continue;
+                    }
                     // Another client signed in to this account has its own session id.
                     let local = pairer.is_self(&user) && own_session.as_deref() == Some(session.as_str());
                     if local {
                         let _ = audio_control_tx.send(voice::audio::VoiceAudioControl { self_mute, self_deaf });
                     }
-                    let taken_over = pairer.is_self(&user) && !local && channel.is_some() && voice_task.is_some();
+                    let taken_over = pairer.is_self(&user) && !local && channel.is_some() && (voice_task.is_some() || rejoin);
                     let info = if local { pairer.state(guild.clone(), channel.clone(), &user, session.clone()) } else { None };
                     if let Some(info) = info {
                         parent_info = Some(info.clone());
@@ -1073,15 +1101,8 @@ async fn login(
                 GatewayEvent::GuildChannelDelete { guild, id } => fwd.send(Event::GuildChannelDelete { guild, id }),
                 GatewayEvent::Disconnected(why) => {
                     gateway_debug(&format!("disconnected: {why}"));
+                    // A call goes on: it has its own connection, and this one usually resumes.
                     fwd.send(Event::Online(false));
-                    pairer.reset();
-                    parent_info = None;
-                    wanted_stream = None;
-                    requested_broadcast = None;
-                    if let Some((_, task)) = stream_watch.take() { task.abort(); }
-                    if let Some((_, task)) = stream_broadcast.take() { task.abort(); }
-                    if let Some(cancel) = cancel_tx.take() { let _ = cancel.send(true); }
-                    if let Some(task) = voice_task.take() { task.abort(); }
                 }
                 GatewayEvent::MessageCreate(m) => fwd.send(Event::Message(*m)),
                 GatewayEvent::MessageUpdate {
@@ -1595,6 +1616,11 @@ async fn handle(api: Api, cmd: Cmd, out: Out) {
                 None
             };
             out.send(Event::Image { url, bytes })
+        }
+        Cmd::PlaySound { id, volume } => {
+            if let Some(bytes) = fetch_bytes(&format!("https://cdn.discordapp.com/soundboard-sounds/{id}")).await {
+                voice::sounds::play_file(bytes.to_vec(), volume);
+            }
         }
         Cmd::GifSearch(query) => {
             let result = api

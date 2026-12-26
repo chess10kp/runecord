@@ -29,7 +29,7 @@ impl State {
     }
 
     pub(super) fn is_speaking(&self, user: &str) -> bool {
-        self.voice.speaking.contains(user) && self.voice_sessions.get(user).is_some_and(|(_, _, muted, deaf)| !muted && !deaf)
+        self.voice.speaking.contains(user) && self.voice_sessions.get(user).is_some_and(|(_, _, muted, deaf)| !muted && !deaf) && self.may_be_heard(user)
     }
 
     pub(super) fn quiet_everyone(&mut self) {
@@ -59,8 +59,18 @@ impl State {
         }
     }
 
+    /// The desktop knows the push-to-talk key once, whichever account is shown.
+    pub(super) fn take_talk_key(&mut self, from: &mut State) {
+        self.voice.talk_key = from.voice.talk_key.take();
+    }
+
     pub(super) fn voice_tick(&mut self, tx: &mut Tx) -> bool {
+        if self.is_behind() {
+            return false;
+        }
         self.sync_talk_key();
+        self.ask_statuses();
+        self.sync_ring();
         if self.voice.test.is_none() {
             return false;
         }
@@ -94,7 +104,7 @@ impl State {
         });
     }
 
-    fn volume_of(&self, user: &str) -> f32 {
+    pub(super) fn volume_of(&self, user: &str) -> f32 {
         self.local.volumes.get(user).copied().unwrap_or(1.0)
     }
 
@@ -110,6 +120,9 @@ impl State {
 
     /// Gives the audio thread the volumes of the account that is logged in.
     pub(super) fn share_volumes(&self) {
+        if self.is_behind() {
+            return;
+        }
         voice_settings::set_people(self.local.volumes.iter().filter_map(|(id, v)| Some((id.parse().ok()?, v.clamp(0.0, 2.0)))).collect());
     }
 

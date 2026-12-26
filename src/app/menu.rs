@@ -263,10 +263,12 @@ impl State {
         self.admin_user_items(user, items);
         self.account_user_items(user, items);
         self.voice_user_items(user, items);
+        self.call_user_items(user, items);
     }
 
     /// Entries features add to a channel's menu.
     fn feature_channel_items(&self, c: &Channel, items: &mut Vec<MenuItem>) {
+        self.call_channel_items(c, items);
         self.content_channel_items(c, items);
         self.components_channel_items(c, items);
         self.reading_channel_items(c, items);

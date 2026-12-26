@@ -1308,3 +1308,54 @@ When someone enters or leaves your call.	Cuando alguien entra o sale de tu llama
 Microphone, speaker, push to talk and sounds.	Micrófono, altavoz, pulsar para hablar y sonidos.
  · speaking	 · hablando
 Stop	Detener
+Calling	Llamar
+Incoming call	Llamada entrante
+You can't call this person.	No puedes llamar a esta persona.
+Declining	Rechazar
+Changing the stage	Cambiar el escenario
+Invite to speak	Invitar a hablar
+Move to audience	Pasar al público
+Remove server mute	Quitar silencio del servidor
+Server mute	Silenciar en el servidor
+Muting	Silenciar
+Remove server deafen	Quitar ensordecimiento del servidor
+Server deafen	Ensordecer en el servidor
+Deafening	Ensordecer
+Moving	Mover
+Move to	Mover a
+Disconnect	Desconectar
+Disconnecting	Desconectar
+Edit stage	Editar escenario
+Start stage	Iniciar escenario
+Start	Iniciar
+Write a topic of up to 120 characters.	Escribe un tema de hasta 120 caracteres.
+Channel status	Estado del canal
+What are you up to here?	¿Qué hacéis aquí?
+A status has at most 500 characters.	Un estado tiene como máximo 500 caracteres.
+Set channel status	Definir estado del canal
+End stage	Terminar escenario
+Ending the stage	Terminar el escenario
+Expand	Expandir
+Collapse	Contraer
+Collapse all categories	Contraer todas las categorías
+Soundboard	Panel de sonidos
+You can't play this sound here.	No puedes reproducir este sonido aquí.
+Playing the sound	Reproducir el sonido
+Soundboard volume	Volumen del panel de sonidos
+For sounds anyone plays, on this computer.	Para los sonidos que reproduce cualquiera, en este equipo.
+Discord's sounds	Sonidos de Discord
+Loading sounds…	Cargando sonidos…
+This server has no sounds of its own.	Este servidor no tiene sonidos propios.
+Play {name}	Reproducir {name}
+{name} is calling	{name} está llamando
+ · server deafened	 · ensordecido por el servidor
+ · server muted	 · silenciado por el servidor
+ · deafened	 · ensordecido
+ · muted	 · silenciado
+Speakers	Oradores
+Audience	Público
+You're invited to speak.	Te invitan a hablar.
+Stay in the audience	Seguir en el público
+Lower hand	Bajar la mano
+Raise hand	Levantar la mano
+Call	Llamar

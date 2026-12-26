@@ -1049,7 +1049,8 @@ impl State {
             return;
         }
         self.cmd(Cmd::Reload);
-        // Also ends any call here: the old gateway session goes away with the reload.
+        // The old gateway session goes away, and any call here with it.
+        self.end_call();
         self.apply(Event::Online(false), tx);
         self.notice = None;
         self.messages.clear();

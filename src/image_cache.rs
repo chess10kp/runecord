@@ -15,7 +15,7 @@ pub fn cacheable(url: &str) -> bool {
         .strip_prefix("https://cdn.discordapp.com/")
         .or_else(|| url.strip_prefix("https://media.discordapp.net/"));
     let kind = path.and_then(|p| p.split('/').next());
-    matches!(kind, Some("avatars" | "banners" | "icons" | "channel-icons" | "guilds" | "emojis" | "stickers"))
+    matches!(kind, Some("avatars" | "banners" | "icons" | "channel-icons" | "guilds" | "emojis" | "stickers" | "soundboard-sounds"))
 }
 
 pub fn directory() -> Option<PathBuf> {

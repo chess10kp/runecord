@@ -114,6 +114,11 @@ impl VoicePairer {
         self.last_connection = None;
     }
 
+    /// Server and channel of the call we want to be in.
+    pub(crate) fn wanted(&self) -> Option<(Option<String>, String)> {
+        self.requested.clone()
+    }
+
     /// No voice channel is currently wanted.
     pub(crate) fn is_idle(&self) -> bool {
         self.requested.is_none()

@@ -148,6 +148,8 @@ pub struct Config {
     /// 1.0 leaves the sound as it is.
     pub input_volume: f32,
     pub output_volume: f32,
+    /// For sounds people play in calls.
+    pub soundboard_volume: f32,
     pub talk: Talk,
     /// How loud speech has to be to be sent, in dB below full scale.
     pub voice_threshold_db: f32,
@@ -184,6 +186,7 @@ impl Default for Config {
             output_device: String::new(),
             input_volume: 1.0,
             output_volume: 1.0,
+            soundboard_volume: 0.5,
             talk: Talk::default(),
             voice_threshold_db: -50.0,
             push_to_talk_key: "F8".into(),
@@ -210,6 +213,7 @@ impl Config {
         self.upload_total_limit_mb = self.upload_total_limit_mb.clamp(self.upload_file_limit_mb, 512);
         self.input_volume = self.input_volume.clamp(0.0, 2.0);
         self.output_volume = self.output_volume.clamp(0.0, 2.0);
+        self.soundboard_volume = self.soundboard_volume.clamp(0.0, 1.0);
         self.voice_threshold_db = self.voice_threshold_db.clamp(-90.0, 0.0);
         self
     }
@@ -241,6 +245,7 @@ input_device = ""
 output_device = ""
 input_volume = 1.0      # 0 to 2
 output_volume = 1.0
+soundboard_volume = 0.5 # sounds people play in calls, 0 to 1
 talk = "voice"          # "voice" (while you speak), "key" (push-to-talk) or "always"
 voice_threshold_db = -50.0
 push_to_talk_key = "F8" # like "ctrl+shift+t"

@@ -138,6 +138,7 @@ impl State {
         changed |= self.threads_dispatch(kind, data, tx);
         changed |= self.admin_dispatch(kind, data, tx);
         changed |= self.account_dispatch(kind, data, tx);
+        changed |= self.calls_dispatch(kind, data, tx);
         changed
     }
 

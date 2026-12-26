@@ -38,6 +38,7 @@ line_icon!(SEARCH = "M11 3a8 8 0 1 0 0 16 8 8 0 0 0 0-16M21 21l-4.35-4.35");
 line_icon!(THREADS = "M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2zM8 8h8M8 12h5");
 line_icon!(MORE = "M12 12h.01M19 12h.01M5 12h.01");
 line_icon!(PLUS = "M5 12h14M12 5v14");
+line_icon!(PLAY = "M6 3l14 9-14 9z");
 
 /// A square button showing only an icon, named by its tooltip.
 pub(super) fn icon_button(

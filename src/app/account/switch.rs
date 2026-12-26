@@ -60,6 +60,7 @@ impl State {
         // Pictures decode for the shown account only; the ones on their way here are asked for
         // again when it is.
         other.cache = self.cache.take();
+        other.take_talk_key(self);
         let loaded = &self.images;
         self.requested.retain(|url| loaded.contains_key(url));
         other.account.spawn = spawn;
@@ -71,6 +72,7 @@ impl State {
             others.push(other);
         }
         self.account.others = others;
+        self.share_volumes();
         self.save_accounts();
         if let Some(channel) = self.account.was_open.take()
             && self.channel(&channel).is_some()

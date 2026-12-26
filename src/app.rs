@@ -2,6 +2,7 @@
 
 mod account;
 mod admin;
+mod calls;
 mod components;
 mod composing;
 mod content;
@@ -357,6 +358,7 @@ pub struct State {
     reactions: reactions::Reactions,
     calls: rest::Calls,
     voice: voice::Voice,
+    calling: calls::Calling,
     mfa_confirm: mfa::Mfa,
     local: local::Local,
     local_store: local::Store,
@@ -3021,6 +3023,7 @@ impl State {
                     }
                 }
             }
+            Event::CallsRestart => self.calls_restart(),
             Event::Session(id) => self.slash.session = Some(id),
             Event::CommandIndex { source, result } => {
                 self.apply_command_index(source, result);
@@ -3141,17 +3144,6 @@ impl State {
             }
             Event::Online(on) => {
                 self.online = on;
-                if !on {
-                    self.quiet_everyone();
-                    self.voice_sessions.clear();
-                    self.live.clear();
-                    self.voice_channel = None;
-                    self.voice_guild = None;
-                    self.voice_muted = false;
-                    self.voice_deafened = false;
-                    self.voice_status = None;
-                    self.watching_stream = None;
-                }
             }
             Event::Image { url, bytes } => {
                 if self.take_lottie(&url, bytes.as_deref()) || self.take_original(&url, bytes.as_ref()) {
@@ -4174,7 +4166,10 @@ fn nav_item(
         text(label)
             .font(style(16.0, if unread { 700.0 } else { 500.0 }))
             .color(if strong { p.text } else if muted { p.muted.alpha(0.5) } else { p.muted })
-            .grow(1.0),
+            .w(0.0)
+            .grow(1.0)
+            .min_w(0.0)
+            .max_lines(1),
     );
     if badge > 0 {
         r = r.children(notify::badge_view(badge));
@@ -4827,140 +4822,16 @@ fn sidebar_view(s: &State, p: &Pal, width: f32) -> El {
                         if !s.collapsed.remove(&id) {
                             s.collapsed.insert(id.clone());
                         }
+                    })
+                    .on_secondary_press({
+                        let id = ch.id.clone();
+                        move |s: &mut State, at, _: &mut Tx| s.open_menu(at, s.channel_menu(&id))
                     }),
             );
             continue;
         }
         if ch.is_voice() {
-            let id = ch.id.clone();
-            let guild = s.guild.clone();
-            let active = s.voice_channel.as_deref() == Some(id.as_str());
-            let command_id = id.clone();
-            list = list.child(
-                row()
-                    .key(format!("voice-{id}"))
-                    .role("button")
-                    .label(format!("{} ({})", ch.title(), if active { "leave" } else { "join" }))
-                    .w_full()
-                    .h(sc(34.0))
-                    .px(sc(8.0))
-                    .gap(sc(8.0))
-                    .center_y()
-                    .child(
-                        text(if active { "◉" } else { "♪" })
-                            .font(style(18.0, 500.0))
-                            .color(if active { p.green } else { p.muted })
-                            .w(sc(22.0)),
-                    )
-                    .child(
-                        text(ch.title())
-                            .font(style(16.0, 500.0))
-                            .color(if active { p.text } else { p.muted })
-                            .grow(1.0),
-                    )
-                    .on_press(move |s: &mut State| {
-                        s.join_voice_channel(guild.clone(), command_id.clone());
-                    }),
-            );
-            for (user, (channel, _, muted, deafened)) in &s.voice_sessions {
-                if channel.as_deref() == Some(id.as_str()) {
-                    let person = s.voice_user(user);
-                    let speaking = s.is_speaking(user);
-                    let name = voice_display_name(s, user);
-                    let flags = match (*muted, *deafened) {
-                        (_, true) => " · deafened",
-                        (true, false) => " · muted",
-                        _ => "",
-                    };
-                    list = list.child(
-                        row()
-                            .key(format!("voice-participant-{id}-{user}"))
-                            .label(tf!("Voice participant {name}{flags}", name = name, flags = if speaking { tr(" · speaking") } else { flags }))
-                            .w_full()
-                            .h(sc(30.0))
-                            .pl(sc(32.0))
-                            .pr(sc(8.0))
-                            .gap(sc(8.0))
-                            .center_y()
-                            .radius(sc(4.0))
-                            .hover(p.hover)
-                            .child(
-                                avatar(s, person.display(), user, 20.0, person.avatar_url(), p)
-                                    .radius(sc(10.0))
-                                    .border(2.0, if speaking { p.green } else { Color::TRANSPARENT }),
-                            )
-                            .child(
-                                text(format!("{name}{flags}"))
-                                    .font(style(13.0, if speaking { 600.0 } else { 400.0 }))
-                                    .color(if speaking { p.text } else { p.muted })
-                                    .w(0.0)
-                                    .grow(1.0)
-                                    .min_w(0.0)
-                                    .max_lines(1),
-                            )
-                            .on_secondary_press(move |s: &mut State, at, _: &mut Tx| s.open_menu(at, s.user_menu(&person))),
-                    );
-                    if let Some(image) = s.stream_previews.get(user) {
-                        list = list.child(
-                            el().key(format!("stream-preview-{user}"))
-                                .w(sc(160.0)).h(sc(90.0)).ml(sc(34.0))
-                                .pixels_fit(image.pixels(), SurfaceFit::Fit),
-                        );
-                    }
-                }
-            }
-            if active {
-                if s.worker.is_some() && s.voice_guild.is_some() {
-                    let start = !s.self_stream;
-                    list = list.child(
-                        row()
-                            .key(format!("stream-local-{id}"))
-                            .gap(sc(6.0))
-                            .child(
-                                el()
-                                    .role("button")
-                                    .label(if start { tr("Go Live") } else { tr("Stop sharing") })
-                                    .px(sc(8.0))
-                                    .h(sc(28.0))
-                                    .center_y()
-                                    .radius(sc(4.0))
-                                    .hover(p.hover)
-                                    .child(text(if start { tr("Go Live") } else { tr("Stop sharing") }).font(style(12.0, 600.0)).color(p.link))
-                                    .on_press(|s: &mut State| s.toggle_screen_share()),
-                            ),
-                    );
-                }
-            }
-            // Discord sends stream details only once asked, so offer what voice states announce.
-            if active && s.worker.is_some() {
-                for (user, (channel, ..)) in &s.voice_sessions {
-                    if channel.as_deref() != Some(id.as_str())
-                        || !s.live.contains(user)
-                        || s.me.as_ref().is_some_and(|me| me.id == *user)
-                    {
-                        continue;
-                    }
-                    let guild = s.voice_guild.as_deref().unwrap_or_default();
-                    let key = format!("guild:{guild}:{id}:{user}");
-                    let watching = s.watching_stream.as_deref() == Some(key.as_str());
-                    let name = voice_display_name(s, user);
-                    let label = if watching { tf!("Stop watching {name}", name = name) } else { tf!("Watch {name}", name = name) };
-                    let shown = format!("{} {label}", if watching { "■" } else { "▶" });
-                    list = list.child(
-                        el()
-                            .key(format!("stream-watch-{user}"))
-                            .role("button")
-                            .label(label)
-                            .px(sc(8.0))
-                            .h(sc(28.0))
-                            .center_y()
-                            .radius(sc(4.0))
-                            .hover(p.hover)
-                            .child(text(shown).font(style(12.0, 500.0)).color(p.link))
-                            .on_press(move |s: &mut State| s.toggle_watch_key(&key)),
-                    );
-                }
-            }
+            list = list.children(calls::voice_channel_view(s, ch, p));
             continue;
         }
         let lead = ch.is_dm().then(|| match &ch.recipients[..] {
@@ -6924,8 +6795,8 @@ fn main_view(s: &State, dark: bool, layout: ResponsiveLayout) -> El {
             .voice_sessions
             .values()
             .any(|(voice_channel, _, _, _)| voice_channel.as_deref() == Some(channel_id.as_str()));
-        if active || call_available {
-            let action = if active { tr("Leave call") } else { tr("Join call") };
+        if s.worker.is_some() {
+            let action = if active { tr("Leave call") } else if call_available { tr("Join call") } else { tr("Call") };
             head = head.child(
                 el().key("private-voice")
                     .role("button")
@@ -6945,7 +6816,7 @@ fn main_view(s: &State, dark: bool, layout: ResponsiveLayout) -> El {
                             .font(style(13.0, 600.0))
                             .color(if active { p.link } else { p.muted }),
                     )
-                    .on_press(move |s: &mut State| s.join_voice_channel(None, channel_id.clone())),
+                    .on_press(move |s: &mut State| if active { s.disconnect_voice() } else { s.start_call(&channel_id) }),
             );
         }
     }
@@ -7497,6 +7368,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     } else if s.screen == Screen::Main && s.switcher.is_some() {
         overlays.push(shortcuts::palette::view(s, dark, height));
     }
+    overlays.extend(calls::ring_view(s, &p));
     overlays.extend(s.menu.as_ref().map(|menu| menu::view(menu, &p)));
     overlays.extend(s.toast.as_ref().map(|(message, _)| rest::toast_view(message, &p)));
     let root = if overlays.is_empty() {
@@ -9131,6 +9003,9 @@ pub fn spec() -> AppSpec<State> {
             ("mention-highlight", notify::scene_mention_highlight),
             ("notification-settings", notify::settings::scene_settings),
             ("voice-settings", voice::scene_voice_settings),
+            ("incoming-call", calls::scene_incoming),
+            ("stage", calls::scene_stage),
+            ("soundboard", calls::scene_soundboard),
             ("attachments", media::scene_attachments),
             ("image-viewer", media::scene_image_viewer),
             ("autocomplete", composing::scene_autocomplete),
@@ -9312,7 +9187,7 @@ mod tests {
             },
             &mut tx,
         );
-        s.apply(Event::Online(false), &mut tx);
+        s.end_call();
         assert!(s.voice_sessions.is_empty());
         assert_eq!(s.voice_guild, None);
     }

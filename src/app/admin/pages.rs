@@ -509,16 +509,17 @@ pub(super) fn soundboard(s: &State, guild: &str, p: &Pal) -> El {
     let slots = [8usize, 24, 36, 48][number(server(s, guild), "premium_tier").min(3) as usize];
     let rows = list.iter().map(|e| {
         let (id, name) = (str_of(e, "sound_id").to_owned(), str_of(e, "name").to_owned());
-        let (old, g) = (e.clone(), guild.to_owned());
+        let (old, sound, g) = (e.clone(), e.clone(), guild.to_owned());
         table_row(format!("sound-{id}"), p)
             .child(cell(56.0, text(e["emoji_name"].as_str().unwrap_or("🔊").to_owned()).font(style(20.0, 400.0)).color(p.text)))
             .child(cell(0.0, text(name.clone()).font(style(15.0, 500.0)).color(p.text)))
             .child(cell(180.0, by(s, e, p)))
+            .child(round(format!("sound-play-{id}"), tr("Play"), &icons::PLAY, p.muted, p, move |s, _| s.preview_sound(&sound)))
             .child(round(format!("sound-edit-{id}"), tr("Edit"), &icons::EDIT, p.muted, p, move |s, tx| s.edit_sound(&g, Some(&old), None, tx)))
             .child(cross(&path, &id, &name, tr("Delete sound"), p))
     });
     out.child(strong(&tf!("{free} Slots of {slots} available", free = slots.saturating_sub(list.len()), slots = slots), p))
-        .child(heads(&[(tr("Emoji"), 56.0), (tr("Name"), 0.0), (tr("Uploaded By"), 268.0)], p))
+        .child(heads(&[(tr("Emoji"), 56.0), (tr("Name"), 0.0), (tr("Uploaded By"), 312.0)], p))
         .child(divider(p.selected))
         .children(rows)
 }
