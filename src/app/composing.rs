@@ -82,6 +82,15 @@ impl State {
             && let Some(left) = self.channel.clone()
         {
             self.forget_history(&left);
+        } else if let Some(old) = &self.channel
+            && let Some(list) = self.messages.get_mut(old)
+            && list.capacity() > BACKGROUND_KEEP
+        {
+            if list.len() > BACKGROUND_KEEP {
+                list.drain(..list.len() - BACKGROUND_KEEP);
+                self.exhausted.remove(old);
+            }
+            list.shrink_to_fit();
         }
         let written = Draft {
             text: std::mem::take(&mut self.draft),

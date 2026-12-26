@@ -61,6 +61,8 @@ use std::sync::Arc;
 pub const DMS: &str = "@dms";
 pub const FRIENDS: &str = "@friends";
 const KEEP: usize = 2000;
+const HISTORY_CHANNELS: usize = 16;
+const BACKGROUND_KEEP: usize = 100;
 const MAX_ANIMATED_GIF_FRAMES: usize = 300;
 const GIF_DECODE_LIMITS: ImageLimits = ImageLimits::new()
     .with_max_side(2048)
@@ -1091,6 +1093,22 @@ impl State {
         self.cmd(Cmd::Members { guild, channel });
     }
 
+    /// Reserve a history slot even for an empty page. Prefer evicting unsolicited
+    /// gateway traffic over a channel the user actually visited.
+    fn reserve_history(&mut self, channel: &str) {
+        if self.messages.len() < HISTORY_CHANNELS || self.messages.contains_key(channel) {
+            return;
+        }
+        let victim = self.messages.keys()
+            .filter(|id| Some(*id) != self.channel.as_ref())
+            .max_by_key(|id| self.recents.iter().take(HISTORY_CHANNELS)
+                .position(|v| &v.channel == *id).unwrap_or(HISTORY_CHANNELS))
+            .cloned();
+        if let Some(id) = victim {
+            self.forget_history(&id);
+        }
+    }
+
     fn forget_history(&mut self, channel: &str) {
         self.messages.remove(channel);
         self.history_loaded.remove(channel);
@@ -1105,7 +1123,7 @@ impl State {
                 .messages
                 .get(channel)
                 .and_then(|list| list.iter().rev().find(|m| !m.is_ephemeral()))
-                .is_some_and(|last| {
+                .map_or_else(|| !self.latest_message_ids.contains_key(channel), |last| {
                     self.latest_message_ids
                         .get(channel)
                         .is_none_or(|latest| !snowflake_cmp(latest, &last.id).is_gt())
@@ -2281,7 +2299,10 @@ impl State {
         if let Some(message) = self
             .messages
             .get_mut(channel)
-            .and_then(|items| items.iter_mut().find(|item| item.id == id))
+            .and_then(|items| {
+                let at = items.binary_search_by(|item| snowflake_cmp(&item.id, id)).ok()?;
+                items.get_mut(at)
+            })
         {
             message.pinned = Some(pinned);
         }
@@ -2368,18 +2389,26 @@ impl State {
         if let Some(pinned) = m.pinned {
             self.set_pin_state(&m.channel_id, &m.id, pinned);
         }
+        self.reserve_history(&m.channel_id);
         let list = self.messages.entry(m.channel_id.clone()).or_default();
-        if let Some(old) = list.iter_mut().find(|x| x.id == m.id) {
+        let at = list.partition_point(|x| snowflake_cmp(&x.id, &m.id).is_lt());
+        if let Some(old) = list.get_mut(at).filter(|x| x.id == m.id) {
             // The send response can arrive before the gateway copy that carries link previews.
             if old.embeds.is_empty() {
                 old.embeds = m.embeds;
             }
             return false;
         }
-        let at = list.partition_point(|x| snowflake_cmp(&x.id, &m.id).is_lt());
-        list.insert(at, m);
-        if list.len() > KEEP {
-            list.drain(..list.len() - KEEP);
+        let keep = if self.channel.as_ref() == Some(&m.channel_id) { KEEP } else { BACKGROUND_KEEP };
+        if list.len() >= keep {
+            self.exhausted.remove(&m.channel_id);
+            if at == 0 {
+                return false;
+            }
+            list.remove(0);
+            list.insert(at - 1, m);
+        } else {
+            list.insert(at, m);
         }
         true
     }
@@ -2683,6 +2712,7 @@ impl State {
                     self.note_thread_message(starter, false);
                 }
                 let refetched = self.stale_history.take_if(|c| *c == channel).is_some();
+                self.reserve_history(&channel);
                 let list = self.messages.entry(channel.clone()).or_default();
                 let mut known: Vec<Message> = std::mem::take(list);
                 // Older messages stay only when the new page reaches them: a gap would not show.
@@ -2749,10 +2779,12 @@ impl State {
                 messages,
                 done,
             } => {
-                self.loading_older = false;
-                if self.channel.as_deref() == Some(channel.as_str()) {
-                    self.older_loaded(tx);
+                // A late page must not recreate an evicted or trimmed history with a gap.
+                if self.channel.as_ref() != Some(&channel) {
+                    return;
                 }
+                self.loading_older = false;
+                self.older_loaded(tx);
                 if done {
                     self.exhausted.insert(channel.clone());
                 }
@@ -2876,6 +2908,7 @@ impl State {
             } => {
                 if self.jump_request == request && self.channel.as_deref() == Some(channel.as_str())
                 {
+                    self.reserve_history(&channel);
                     self.messages.entry(channel.clone()).or_default().clear();
                     for m in messages {
                         self.insert_message(m);
@@ -2942,7 +2975,7 @@ impl State {
                 let is_new = !self
                     .messages
                     .get(&channel_id)
-                    .is_some_and(|list| list.iter().any(|existing| existing.id == message_id));
+                    .is_some_and(|list| list.binary_search_by(|existing| snowflake_cmp(&existing.id, &message_id)).is_ok());
                 let marked_unread = is_new && !self.is_hidden(&m.author.id) && self.mark_unread(&m);
                 let ephemeral = m.is_ephemeral();
                 if !ephemeral {
@@ -10902,6 +10935,47 @@ mod tests {
         s.visit_guild("100", &mut tx);
         assert_eq!(s.channel.as_deref(), Some("44"));
         assert!(asked(&mut rx), "members never came, so they are asked for again");
+    }
+
+    #[test]
+    fn history_cache_protects_open_and_recent_channels_and_reloads_evicted_ones() {
+        let (mut s, mut rx) = reading();
+        let mut tx = Tx::default();
+        s.open_channel("empty", &mut tx);
+        s.apply(Event::History { channel: "empty".into(), messages: vec![] }, &mut tx);
+        s.open_channel("20", &mut tx);
+        for i in 0..HISTORY_CHANNELS * 2 {
+            let channel = format!("other-{i}");
+            s.apply(Event::History { channel, messages: vec![] }, &mut tx);
+        }
+        assert_eq!(s.messages.len(), HISTORY_CHANNELS);
+        assert_eq!(s.messages["20"].len(), 40);
+        let evicted = (0..HISTORY_CHANNELS * 2).map(|i| format!("other-{i}"))
+            .find(|id| !s.messages.contains_key(id)).unwrap();
+        while rx.try_recv().is_ok() {}
+        s.open_channel("empty", &mut tx);
+        s.open_channel(&evicted, &mut tx);
+        let requests: Vec<_> = std::iter::from_fn(|| rx.try_recv().ok()).filter_map(|cmd| {
+            if let Cmd::OpenChannel(id) = cmd { Some(id) } else { None }
+        }).collect();
+        assert_eq!(requests, [evicted]);
+    }
+
+    #[test]
+    fn leaving_long_history_keeps_the_tail_and_allows_paging_again() {
+        let (mut s, mut rx) = reading();
+        let mut tx = Tx::default();
+        for i in 140..301 { s.insert_message(numbered(i)); }
+        s.exhausted.insert("20".into());
+        s.open_channel("22", &mut tx);
+        assert_eq!(s.messages["20"].len(), BACKGROUND_KEEP);
+        s.insert_message(numbered(301));
+        assert_eq!(s.messages["20"].last().unwrap().id, "301");
+        while rx.try_recv().is_ok() {}
+        s.open_channel("20", &mut tx);
+        assert_eq!(fetches(&mut rx).0, 0);
+        s.load_older();
+        assert!(matches!(rx.try_recv(), Ok(Cmd::LoadOlder { before, .. }) if before == "202"));
     }
 
     fn numbered(id: u32) -> Message {
