@@ -126,7 +126,7 @@ fn component(s: &State, m: &Message, c: &Value, at: &str, p: &Pal) -> Option<El>
         (c["spoiler"] == true && s.is_covered(key)).then_some(key)
     };
     Some(match c["type"].as_u64()? {
-        kind::ROW => row().w_full().wrap().gap(sc(8.0)).children(kids(&c["components"])),
+        kind::ROW => row().w_full().flex_wrap().gap(sc(8.0)).children(kids(&c["components"])),
         kind::BUTTON => button_view(s, m, c, at, p),
         kind::STRING_SELECT | kind::USER_SELECT..=kind::CHANNEL_SELECT => select_view(s, m, c, at, p),
         kind::TEXT => col().w_full().gap(sc(2.0)).children(reading::prose(s, &m.id, c["content"].as_str()?, &m.mentions, p)),
@@ -142,7 +142,7 @@ fn component(s: &State, m: &Message, c: &Value, at: &str, p: &Pal) -> Option<El>
         kind::GALLERY => {
             let items = c["items"].as_array()?;
             let width = if items.len() == 1 { 400.0 } else { 196.0 };
-            row().w_full().wrap().gap(sc(8.0)).children(items.iter().enumerate().filter_map(|(i, item)| {
+            row().w_full().flex_wrap().gap(sc(8.0)).children(items.iter().enumerate().filter_map(|(i, item)| {
                 let at = format!("{at}-{i}");
                 let key = State::cover_key(&m.id, &at);
                 if item["spoiler"] == true && s.is_covered(key) {

@@ -62,7 +62,7 @@ pub(in crate::app) fn setting(p: &Pal) -> El {
             choose();
         })
     };
-    let mut choices = row().max_w(sc(300.0)).wrap().justify_end().gap(sc(6.0)).child(pick("spell-off".into(), tr("Off").into(), None)).child(pick("spell-system".into(), tr("System").into(), Some(String::new())));
+    let mut choices = row().max_w(sc(300.0)).flex_wrap().justify_end().gap(sc(6.0)).child(pick("spell-off".into(), tr("Off").into(), None)).child(pick("spell-system".into(), tr("System").into(), Some(String::new())));
     for tag in &installed {
         choices = choices.child(pick(format!("spell-{tag}"), rune::spell::language_name(tag), Some(tag.clone())));
     }

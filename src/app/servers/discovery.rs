@@ -155,7 +155,7 @@ fn page(s: &State, p: &Pal) -> El {
             s.search_discovery(false);
         })
     };
-    let chips = row().w_full().wrap().gap(sc(6.0)).child(chip("discovery-all".into(), tr("All"), None)).children(d.categories.iter().map(|(id, name)| chip(format!("discovery-{id}"), name, Some(*id))));
+    let chips = row().w_full().flex_wrap().gap(sc(6.0)).child(chip("discovery-all".into(), tr("All"), None)).children(d.categories.iter().map(|(id, name)| chip(format!("discovery-{id}"), name, Some(*id))));
     let rows = d.found.iter().map(|g| {
         let of = |k: &str| g[k].as_str().unwrap_or_default().to_owned();
         let (id, name) = (of("id"), of("name"));

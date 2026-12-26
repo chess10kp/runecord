@@ -160,7 +160,7 @@ fn chip(key: String, label: String, on: bool, p: &Pal, press: impl Fn(&mut State
 pub(in crate::app) fn filter_bar(s: &State, forum: &Channel, p: &Pal) -> El {
     let view = s.thread_tools.forums.get(&forum.id);
     let (created, gallery) = s.forum_look(forum);
-    let mut bar = row().w_full().wrap().gap(sc(6.0)).px(sc(16.0)).pb(sc(8.0)).center_y();
+    let mut bar = row().w_full().flex_wrap().gap(sc(6.0)).px(sc(16.0)).pb(sc(8.0)).center_y();
     for t in &forum.available_tags {
         let on = view.is_some_and(|v| v.tags.contains(&t.id));
         let (f, id) = (forum.id.clone(), t.id.clone());
@@ -189,7 +189,7 @@ pub(in crate::app) fn post_extras(s: &State, forum: &Channel, p: &Pal) -> Vec<El
     let choices = s.tag_choices(forum, &|id| picked.contains(id));
     let mut out = Vec::new();
     if !choices.is_empty() {
-        out.push(row().w_full().wrap().gap(sc(6.0)).children(choices.into_iter().map(|(id, label, on)| {
+        out.push(row().w_full().flex_wrap().gap(sc(6.0)).children(choices.into_iter().map(|(id, label, on)| {
             chip(format!("post-tag-{id}"), label, on, p, move |s| {
                 if !s.thread_tools.post_tags.remove(&id) {
                     s.thread_tools.post_tags.insert(id.clone());
@@ -251,7 +251,7 @@ pub(in crate::app) fn gallery(s: &State, forum: &Channel, p: &Pal) -> El {
             });
         wanting_preview(card, &t.id)
     });
-    row().w_full().wrap().gap(sc(12.0)).padding(sc(16.0)).children(cards)
+    row().w_full().flex_wrap().gap(sc(12.0)).padding(sc(16.0)).children(cards)
 }
 
 pub(in crate::app) fn scene_gallery(s: &mut State) {

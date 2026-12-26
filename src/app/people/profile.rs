@@ -218,7 +218,7 @@ pub(in crate::app) fn details_view(s: &State, user: &User, p: &Pal) -> Vec<El> {
     }
     if !d.mutual_friends.is_empty() {
         out.push(head(tr("Mutual friends")));
-        out.push(row().w_full().wrap().gap(sc(4.0)).children(d.mutual_friends.iter().map(|u| {
+        out.push(row().w_full().flex_wrap().gap(sc(4.0)).children(d.mutual_friends.iter().map(|u| {
             let friend = u.clone();
             crate::app::dialog::button(format!("mutual-{}", u.id), u.display(), crate::app::dialog::Tone::Plain, p, move |s, _| s.show_profile(friend.clone()))
         })));
