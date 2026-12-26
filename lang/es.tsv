@@ -1259,3 +1259,52 @@ your phone	tu teléfono
 “{value}” isn't a date. Write it like 2026-12-25.	«{value}» no es una fecha. Escríbela como 2026-12-25.
 ↑ / ↓, Tab, Enter	↑ / ↓, Tab, Intro
 ↪ Forwarded	↪ Reenviado
+Unmute for me	Activar para mí
+Mute for me	Silenciar para mí
+Volume: {percent}%	Volumen: {percent}%
+Voice and audio	Voz y audio
+Could not use the microphone: {error}	No se pudo usar el micrófono: {error}
+Key, like F8 or ctrl+shift+t	Tecla, como F8 o ctrl+shift+t
+Push-to-talk key	Tecla de pulsar para hablar
+That isn't a key or a combination of keys.	Eso no es una tecla ni una combinación de teclas.
+System default	Predeterminado del sistema
+Looking for devices…	Buscando dispositivos…
+The chosen device isn't connected, so the default is used.	El dispositivo elegido no está conectado, así que se usa el predeterminado.
+Microphone level	Nivel del micrófono
+Microphone	Micrófono
+Speaker	Altavoz
+Microphone volume	Volumen del micrófono
+How loud you are for others.	Lo alto que te oyen los demás.
+Speaker volume	Volumen del altavoz
+Calls and sounds.	Llamadas y sonidos.
+Test microphone	Probar micrófono
+Only shows how loud you are; nothing is sent or recorded.	Solo muestra tu volumen; no se envía ni se graba nada.
+Test	Probar
+Send my voice	Enviar mi voz
+When the microphone is on in a call.	Cuando el micrófono está activo en una llamada.
+When I speak	Cuando hablo
+Push to talk	Pulsar para hablar
+Always	Siempre
+Sensitivity	Sensibilidad
+Sound quieter than this isn't sent.	El sonido más bajo que esto no se envía.
+The desktop refused this key: {error}	El escritorio rechazó esta tecla: {error}
+Hold it to talk, in other windows too.	Mantenla pulsada para hablar, también en otras ventanas.
+Noise suppression	Supresión de ruido
+Removes fans, traffic and typing.	Elimina ventiladores, tráfico y teclado.
+Echo cancellation	Cancelación de eco
+Keeps your speakers out of your microphone.	Evita que tu micrófono capte tus altavoces.
+Automatic gain	Ganancia automática
+Evens out how loud you are.	Iguala tu volumen.
+Message sound	Sonido de mensaje
+With each alert for a new message.	Con cada aviso de un mensaje nuevo.
+Call sound	Sonido de llamada
+While someone calls you, or you call them.	Mientras alguien te llama o tú llamas.
+Mute sound	Sonido al silenciar
+When you mute or unmute.	Cuando te silencias o dejas de estarlo.
+Deafen sound	Sonido al ensordecer
+When you deafen or undeafen.	Cuando te ensordeces o dejas de estarlo.
+Join and leave sounds	Sonidos de entrada y salida
+When someone enters or leaves your call.	Cuando alguien entra o sale de tu llamada.
+Microphone, speaker, push to talk and sounds.	Micrófono, altavoz, pulsar para hablar y sonidos.
+ · speaking	 · hablando
+Stop	Detener

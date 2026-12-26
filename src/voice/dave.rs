@@ -187,6 +187,11 @@ impl VoiceDave {
         Ok(out)
     }
 
+    /// Who sends audio with this RTP SSRC.
+    pub(crate) fn user_of(&self, ssrc: u32) -> Option<u64> {
+        self.ssrc_users.get(&ssrc).copied()
+    }
+
     /// `Ok(None)` while the call has no end-to-end group to encrypt for.
     pub(crate) fn encrypt_opus(&mut self, opus: &[u8]) -> Result<Option<Vec<u8>>, String> {
         if self.protocol_version.is_none() { return Ok(Some(opus.to_vec())); }

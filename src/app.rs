@@ -24,6 +24,7 @@ mod settings_proto;
 mod shortcuts;
 mod slash;
 mod threads;
+mod voice;
 
 use crate::auth;
 use crate::config::{Config, Mode, NotificationMode};
@@ -355,6 +356,7 @@ pub struct State {
     search: search::Search,
     reactions: reactions::Reactions,
     calls: rest::Calls,
+    voice: voice::Voice,
     mfa_confirm: mfa::Mfa,
     local: local::Local,
     local_store: local::Store,
@@ -2934,6 +2936,7 @@ impl State {
                         account: None,
                     };
                     self.post_system_notification(&notification);
+                    crate::worker::sounds::play(crate::worker::sounds::Sound::Message);
                     self.notification = Some(notification);
                 }
                 if here && !away {
@@ -3076,6 +3079,7 @@ impl State {
                 self_stream,
                 local,
             } => {
+                self.voice_sounds(&user, channel.as_deref(), local);
                 // A join on another client takes the call over. A leave counts only for the
                 // server we are connected in: switching servers reports the old one late.
                 if self.me.as_ref().is_some_and(|me| me.id == user)
@@ -3121,7 +3125,13 @@ impl State {
                 }
             }
             Event::VoiceServer { .. } => {}
-            Event::VoiceStatus(status) => self.voice_status = Some(status),
+            Event::VoiceStatus(VoiceStatus::Speaking(user, on)) => self.note_speaking(user, on),
+            Event::VoiceStatus(status) => {
+                if status != VoiceStatus::Connected {
+                    self.quiet_everyone();
+                }
+                self.voice_status = Some(status);
+            }
             Event::Download { id, progress } => self.apply_download(id, progress),
             Event::Text { url, result } => self.apply_text(&url, result),
             Event::MfaNeeded { id, request, mfa } => self.confirm_identity(id, request, &mfa, tx),
@@ -3132,6 +3142,7 @@ impl State {
             Event::Online(on) => {
                 self.online = on;
                 if !on {
+                    self.quiet_everyone();
                     self.voice_sessions.clear();
                     self.live.clear();
                     self.voice_channel = None;
@@ -4853,6 +4864,8 @@ fn sidebar_view(s: &State, p: &Pal, width: f32) -> El {
             );
             for (user, (channel, _, muted, deafened)) in &s.voice_sessions {
                 if channel.as_deref() == Some(id.as_str()) {
+                    let person = s.voice_user(user);
+                    let speaking = s.is_speaking(user);
                     let name = voice_display_name(s, user);
                     let flags = match (*muted, *deafened) {
                         (_, true) => " · deafened",
@@ -4862,16 +4875,30 @@ fn sidebar_view(s: &State, p: &Pal, width: f32) -> El {
                     list = list.child(
                         row()
                             .key(format!("voice-participant-{id}-{user}"))
-                            .label(tf!("Voice participant {name}{flags}", name = name, flags = flags))
+                            .label(tf!("Voice participant {name}{flags}", name = name, flags = if speaking { tr(" · speaking") } else { flags }))
                             .w_full()
-                            .h(sc(26.0))
-                            .px(sc(34.0))
+                            .h(sc(30.0))
+                            .pl(sc(32.0))
+                            .pr(sc(8.0))
+                            .gap(sc(8.0))
                             .center_y()
+                            .radius(sc(4.0))
+                            .hover(p.hover)
+                            .child(
+                                avatar(s, person.display(), user, 20.0, person.avatar_url(), p)
+                                    .radius(sc(10.0))
+                                    .border(2.0, if speaking { p.green } else { Color::TRANSPARENT }),
+                            )
                             .child(
                                 text(format!("{name}{flags}"))
-                                    .font(style(12.0, 400.0))
-                                    .color(p.muted),
-                            ),
+                                    .font(style(13.0, if speaking { 600.0 } else { 400.0 }))
+                                    .color(if speaking { p.text } else { p.muted })
+                                    .w(0.0)
+                                    .grow(1.0)
+                                    .min_w(0.0)
+                                    .max_lines(1),
+                            )
+                            .on_secondary_press(move |s: &mut State, at, _: &mut Tx| s.open_menu(at, s.user_menu(&person))),
                     );
                     if let Some(image) = s.stream_previews.get(user) {
                         list = list.child(
@@ -5103,7 +5130,7 @@ fn sidebar_view(s: &State, p: &Pal, width: f32) -> El {
     if let Some(controls) = voice_controls {
         let (status, tone) = match &s.voice_status {
             None | Some(VoiceStatus::Connecting) => (tr("Voice connecting…").to_owned(), p.muted),
-            Some(VoiceStatus::Connected) => (tr("Voice connected").to_owned(), p.green),
+            Some(VoiceStatus::Connected | VoiceStatus::Speaking(..)) => (tr("Voice connected").to_owned(), p.green),
             Some(VoiceStatus::Retrying(why)) => (tf!("Voice reconnecting: {why}", why = why), p.danger),
             Some(VoiceStatus::Failed(why)) => (tf!("Voice failed: {why}", why = why), p.danger),
         };
@@ -7963,6 +7990,15 @@ fn settings_view(s: &State, dark: bool) -> El {
         )
         .children(notify::tray::settings_rows(&p))
         .child(setting_row(
+            tr("Voice and audio"),
+            tr("Microphone, speaker, push to talk and sounds."),
+            &p,
+            dialog::button("settings-voice", tr("Open"), dialog::Tone::Plain, &p, |s, _| {
+                s.screen = Screen::Main;
+                s.open_voice_settings()
+            }),
+        ))
+        .child(setting_row(
             tr("My account"),
             tr("Password, two-factor login, devices, connections and privacy."),
             &p,
@@ -9094,6 +9130,7 @@ pub fn spec() -> AppSpec<State> {
             ("blocked", people::friends::scene_blocked),
             ("mention-highlight", notify::scene_mention_highlight),
             ("notification-settings", notify::settings::scene_settings),
+            ("voice-settings", voice::scene_voice_settings),
             ("attachments", media::scene_attachments),
             ("image-viewer", media::scene_image_viewer),
             ("autocomplete", composing::scene_autocomplete),

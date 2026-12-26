@@ -18,7 +18,7 @@ use tokio_tungstenite::{connect_async, tungstenite::Message};
 
 use super::{
     VoiceConnectionInfo,
-    audio::{self, VoiceAudioControl},
+    audio::{self, AudioEvent, VoiceAudioControl},
     dave::{DaveOutbound, VoiceDave},
     rtp::VoiceRtpCrypto,
 };
@@ -39,6 +39,8 @@ pub enum VoiceStatus {
     Retrying(String),
     /// Discord refused the connection; only rejoining can help.
     Failed(String),
+    /// This person (which may be us) started or stopped talking.
+    Speaking(String, bool),
 }
 
 pub(crate) type StatusSink = Arc<dyn Fn(VoiceStatus) + Send + Sync>;
@@ -120,7 +122,8 @@ struct Connection {
     /// Set once session keys arrive; resets the reconnect backoff.
     established: bool,
     audio: Option<(watch::Sender<bool>, JoinHandle<()>)>,
-    audio_errors: (mpsc::UnboundedSender<String>, mpsc::UnboundedReceiver<String>),
+    ssrc: u32,
+    audio_events: (mpsc::UnboundedSender<AudioEvent>, mpsc::UnboundedReceiver<AudioEvent>),
 }
 
 impl Connection {
@@ -138,7 +141,8 @@ impl Connection {
             open_audio: true,
             established: false,
             audio: None,
-            audio_errors: mpsc::unbounded_channel(),
+            ssrc: 0,
+            audio_events: mpsc::unbounded_channel(),
         }
     }
 
@@ -184,7 +188,14 @@ impl Connection {
         loop {
             tokio::select! {
                 _ = cancel.changed() => return Ok(Exit::Cancelled),
-                Some(error) = self.audio_errors.1.recv() => return Err(error),
+                Some(event) = self.audio_events.1.recv() => match event {
+                    AudioEvent::Failed(error) => return Err(error),
+                    AudioEvent::Heard(user, on) => (self.status)(VoiceStatus::Speaking(user.to_string(), on)),
+                    AudioEvent::Sending(on) => {
+                        (self.status)(VoiceStatus::Speaking(self.info.user_id.clone(), on));
+                        send_json(&mut writer, speaking(self.ssrc, on)).await?;
+                    }
+                },
                 _ = tokio::time::sleep_until(next_heartbeat) => {
                     if !heartbeat_acked {
                         return Err("voice heartbeat was not acknowledged".into());
@@ -263,7 +274,8 @@ impl Connection {
                             self.dave.lock().map_err(|_| "DAVE state poisoned")?.reinit(dave_version)?;
                             log(format_args!("session description accepted, dave={}", dave_version.unwrap_or(0)));
                             if self.open_audio {
-                                send_json(&mut writer, json!({"op":5,"d":{"speaking":1,"delay":0,"ssrc":ssrc}})).await?;
+                                // Tells the others whose audio this will be.
+                                send_json(&mut writer, speaking(ssrc, false)).await?;
                                 self.start_audio(socket, ssrc, crypto);
                             }
                             self.established = true;
@@ -290,11 +302,12 @@ impl Connection {
         let (cancel, cancel_rx) = watch::channel(false);
         let control = self.control.clone();
         let dave = Arc::clone(&self.dave);
-        let errors = self.audio_errors.0.clone();
+        self.ssrc = ssrc;
+        let events = self.audio_events.0.clone();
         let task = tokio::spawn(async move {
-            if let Err(error) = audio::run(socket, ssrc, crypto, dave, control, cancel_rx).await {
+            if let Err(error) = audio::run(socket, ssrc, crypto, dave, control, cancel_rx, events.clone()).await {
                 log(format_args!("audio stopped: {error}"));
-                let _ = errors.send(error);
+                let _ = events.send(AudioEvent::Failed(error));
             }
         });
         if let Some((previous_cancel, previous)) = self.audio.replace((cancel, task)) {
@@ -310,6 +323,10 @@ impl Connection {
             let _ = task.await;
         }
     }
+}
+
+fn speaking(ssrc: u32, on: bool) -> Value {
+    json!({"op":5,"d":{"speaking":u8::from(on),"delay":0,"ssrc":ssrc}})
 }
 
 /// Opens the media socket named by Ready, learns our public address and builds Select Protocol.

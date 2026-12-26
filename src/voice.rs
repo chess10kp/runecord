@@ -11,6 +11,12 @@ pub(crate) mod rtp;
 pub(crate) mod opus;
 #[path = "voice/audio.rs"]
 pub(crate) mod audio;
+#[path = "voice/dsp.rs"]
+pub mod dsp;
+#[path = "voice/settings.rs"]
+pub mod settings;
+#[path = "voice/sounds.rs"]
+pub mod sounds;
 #[path = "voice/recorder.rs"]
 pub mod recorder;
 #[path = "voice/dave.rs"]
@@ -24,6 +30,7 @@ pub(crate) mod capture;
 #[path = "voice/broadcast.rs"]
 pub(crate) mod broadcast;
 
+pub use audio::{MicrophoneTest, list_devices};
 pub use transport::VoiceStatus;
 
 #[derive(Clone, Debug, Eq, PartialEq)]

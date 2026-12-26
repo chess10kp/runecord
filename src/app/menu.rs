@@ -262,6 +262,7 @@ impl State {
         self.threads_user_items(user, items);
         self.admin_user_items(user, items);
         self.account_user_items(user, items);
+        self.voice_user_items(user, items);
     }
 
     /// Entries features add to a channel's menu.

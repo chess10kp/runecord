@@ -154,6 +154,7 @@ impl State {
         changed |= self.threads_tick(tx);
         changed |= self.admin_tick(tx);
         changed |= self.account_tick(tx);
+        changed |= self.voice_tick(tx);
         changed
     }
 

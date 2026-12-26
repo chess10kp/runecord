@@ -32,6 +32,7 @@ fn main() {
             eprintln!("notification registration skipped: {e}");
         }
         rune_notify::prepare();
+        worker::sounds::enable();
     }
     let app = rune::App::new(app::spec())
         .on_key_capture(|s: &mut app::State, ev: &rune::KeyEvent, tx: &mut rune::Tx| s.on_key(ev, tx))

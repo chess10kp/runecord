@@ -17,6 +17,8 @@ pub struct Local {
     pub show_offline: bool,
     /// Age-restricted channels confirmed once.
     pub adult: HashSet<String>,
+    /// How loud people are in calls, where not 1.0; 0.0 mutes them.
+    pub volumes: HashMap<String, f32>,
 }
 
 /// The remembered state's file: beside the visit history, one per account.
@@ -51,6 +53,7 @@ impl State {
         self.open_folders.clone_from(&local.open_folders);
         self.collapsed.clone_from(&local.collapsed);
         self.local = local.clone();
+        self.share_volumes();
         self.local_store = Store {
             path: Some(path),
             saved: local,
@@ -65,7 +68,8 @@ impl State {
             && self.local_store.saved.tone == self.local.tone
             && self.local_store.saved.pinned_dms == self.local.pinned_dms
             && self.local_store.saved.show_offline == self.local.show_offline
-            && self.local_store.saved.adult == self.local.adult;
+            && self.local_store.saved.adult == self.local.adult
+            && self.local_store.saved.volumes == self.local.volumes;
         if same {
             return;
         }

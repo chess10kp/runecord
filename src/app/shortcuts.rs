@@ -1,6 +1,7 @@
 //! Discord's native keyboard shortcuts, for everything runecord can do.
 
 use super::*;
+use crate::worker::sounds::{self, Sound};
 
 pub(super) mod palette;
 
@@ -909,6 +910,7 @@ impl State {
         let mute = !self.voice_muted;
         if self.voice_state(self.voice_guild.clone(), self.voice_channel.clone(), mute, self.voice_deafened) {
             self.voice_muted = mute;
+            sounds::play(if mute { Sound::Mute } else { Sound::Unmute });
         }
     }
 
@@ -917,6 +919,7 @@ impl State {
         let deaf = !self.voice_deafened;
         if self.voice_state(self.voice_guild.clone(), self.voice_channel.clone(), self.voice_muted, deaf) {
             self.voice_deafened = deaf;
+            sounds::play(if deaf { Sound::Deafen } else { Sound::Undeafen });
         }
     }
 

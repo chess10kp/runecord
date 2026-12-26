@@ -81,6 +81,36 @@ pub struct Colors {
     pub link: Option<String>,
 }
 
+/// When the microphone is sent.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum Talk {
+    Always,
+    /// While you speak.
+    #[default]
+    Voice,
+    /// While the push-to-talk key is held.
+    Key,
+}
+
+/// Which sounds to play.
+#[derive(Serialize, Deserialize, Clone, Debug)]
+#[serde(default, deny_unknown_fields)]
+pub struct Sounds {
+    pub message: bool,
+    pub call: bool,
+    pub mute: bool,
+    pub deafen: bool,
+    /// People joining and leaving your call.
+    pub people: bool,
+}
+
+impl Default for Sounds {
+    fn default() -> Self {
+        Self { message: true, call: true, mute: true, deafen: true, people: true }
+    }
+}
+
 #[derive(Serialize, Deserialize, Clone, Debug)]
 #[serde(default, deny_unknown_fields)]
 pub struct Config {
@@ -112,6 +142,21 @@ pub struct Config {
     pub upload_file_limit_mb: u32,
     /// Maximum combined size of composer attachments, in MiB.
     pub upload_total_limit_mb: u32,
+    /// Audio device ids; empty is the system's default.
+    pub input_device: String,
+    pub output_device: String,
+    /// 1.0 leaves the sound as it is.
+    pub input_volume: f32,
+    pub output_volume: f32,
+    pub talk: Talk,
+    /// How loud speech has to be to be sent, in dB below full scale.
+    pub voice_threshold_db: f32,
+    /// Works in other windows too, where the desktop allows it.
+    pub push_to_talk_key: String,
+    pub noise_suppression: bool,
+    pub echo_cancellation: bool,
+    pub automatic_gain: bool,
+    pub sounds: Sounds,
     pub dark: Colors,
     pub light: Colors,
 }
@@ -135,6 +180,17 @@ impl Default for Config {
             close_to_tray: false,
             upload_file_limit_mb: 8,
             upload_total_limit_mb: 25,
+            input_device: String::new(),
+            output_device: String::new(),
+            input_volume: 1.0,
+            output_volume: 1.0,
+            talk: Talk::default(),
+            voice_threshold_db: -50.0,
+            push_to_talk_key: "F8".into(),
+            noise_suppression: true,
+            echo_cancellation: true,
+            automatic_gain: true,
+            sounds: Sounds::default(),
             dark: Colors::default(),
             light: Colors::default(),
         }
@@ -152,6 +208,9 @@ impl Config {
         self.message_spacing = self.message_spacing.clamp(0.0, 48.0);
         self.upload_file_limit_mb = self.upload_file_limit_mb.clamp(1, 256);
         self.upload_total_limit_mb = self.upload_total_limit_mb.clamp(self.upload_file_limit_mb, 512);
+        self.input_volume = self.input_volume.clamp(0.0, 2.0);
+        self.output_volume = self.output_volume.clamp(0.0, 2.0);
+        self.voice_threshold_db = self.voice_threshold_db.clamp(-90.0, 0.0);
         self
     }
 }
@@ -176,6 +235,26 @@ compact = false         # true: no avatars, tighter messages
 show_members = true     # online members panel on the right
 upload_file_limit_mb = 8    # conservative per-file client cap (1–256 MiB)
 upload_total_limit_mb = 25  # combined cap (at least per-file cap, at most 512 MiB)
+
+# Voice. Devices are easiest to pick in the settings; empty is the system's default.
+input_device = ""
+output_device = ""
+input_volume = 1.0      # 0 to 2
+output_volume = 1.0
+talk = "voice"          # "voice" (while you speak), "key" (push-to-talk) or "always"
+voice_threshold_db = -50.0
+push_to_talk_key = "F8" # like "ctrl+shift+t"
+noise_suppression = true
+echo_cancellation = true
+automatic_gain = true
+
+# Turn single sounds off with false.
+[sounds]
+message = true
+call = true
+mute = true
+deafen = true
+people = true           # joining and leaving your call
 
 # Colour overrides, as "#rrggbb". Uncomment any to change it.
 [dark]
