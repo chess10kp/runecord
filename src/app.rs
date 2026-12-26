@@ -6970,7 +6970,7 @@ fn main_view(s: &State, dark: bool, layout: ResponsiveLayout) -> El {
             .center_y()
             .radius(sc(8.0))
             .fill(p.composer);
-        if s.can_attach() {
+        if s.channel.is_some() && s.can_attach() {
             bar = bar.child(
                 el().key("attach")
                     .role("button")
@@ -6989,7 +6989,9 @@ fn main_view(s: &State, dark: bool, layout: ResponsiveLayout) -> El {
             );
         }
         bar = bar.child(composer);
-        bar = bar.child(composer_tools(s, &p));
+        if s.channel.is_some() {
+            bar = bar.child(composer_tools(s, &p));
+        }
         if can_send {
             bar = bar.child(
                 el().key("send")

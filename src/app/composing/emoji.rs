@@ -158,11 +158,23 @@ impl State {
             .as_ref()
             .map(|p| p.query.text.trim().trim_matches(':').to_lowercase())
             .unwrap_or_default();
+        // The reaction grid also shares the row with the message avatar.
+        let cfg = crate::config::get();
+        let width = self.admin.width.get();
+        let layout = responsive_layout(width * cfg.scale, &cfg);
+        let mut available = width - (layout.rail_width + layout.sidebar_width) / cfg.scale - 32.0;
+        if layout.members_visible && self.guild.as_deref().is_some_and(|g| g != DMS && g != FRIENDS) {
+            available -= 240.0;
+        }
+        if self.emoji_picker.as_ref().is_some_and(|picker| picker.message.is_some()) {
+            available -= 56.0;
+        }
+        let columns = (((available - 28.0) / CELL) as usize).clamp(1, COLUMNS);
         let mut rows = Vec::new();
         let mut section = |title: String, choices: Vec<Choice>| {
             if !choices.is_empty() {
                 rows.push(Row::Heading(title));
-                rows.extend(choices.chunks(COLUMNS).map(|c| Row::Emoji(c.to_vec())));
+                rows.extend(choices.chunks(columns).map(|c| Row::Emoji(c.to_vec())));
             }
         };
         let custom = |(g, e): (&Guild, &Emoji)| Choice {
@@ -373,7 +385,7 @@ pub(in crate::app) fn picker_view(s: &State, p: &Pal) -> El {
                     .center()
                     .radius(sc(4.0))
                     .hover(p.hover)
-                    .child(text(glyph).font(style(16.0, 500.0)).color(p.text))
+                    .child(text(glyph).font(style(if s.is_narrow() && !composing { 12.0 } else { 16.0 }, 500.0)).color(p.text))
                     .on_press(move |_: &mut State, tx: &mut Tx| {
                         tx.scroll_to_y("emoji-grid", at.unwrap_or(0) as f32 * sc(CELL))
                     }),
@@ -459,8 +471,16 @@ mod tests {
         assert_eq!(t[..4], ["Frequently used", "Rune Club", "Rust Lang", "Smileys"]);
         assert_eq!(s.frequent_emoji().len(), 1, "an emoji that no longer exists is left out");
         s.emoji_picker.as_mut().unwrap().query = TextEdit::new("crab");
-        let Some(Row::Emoji(found)) = s.picker_rows().into_iter().nth(1) else { panic!() };
-        assert!(found[0].guild.is_some() && found.iter().any(|c| c.emoji.label() == "🦀"));
+        for width in [300.0, 500.0, 1200.0] {
+            s.admin.width.set(width);
+            let rows = s.picker_rows();
+            let mut found = rows.iter().filter_map(|row| match row {
+                Row::Emoji(choices) => Some(choices),
+                Row::Heading(_) => None,
+            }).flatten();
+            assert!(found.next().unwrap().guild.is_some());
+            assert!(found.any(|c| c.emoji.label() == "🦀"));
+        }
     }
 
     #[test]
