@@ -1389,3 +1389,13 @@ Show people's avatar decorations, nameplates and server tags.	Muestra los adorno
 Animated stickers	Pegatinas animadas
 Play them while they're on screen.	Se mueven mientras están a la vista.
 Server tag {word}	Etiqueta de servidor {word}
+Hidden by streamer mode	Oculto por el modo streamer
+Activity from local apps	Actividad de aplicaciones locales
+Shows on your account what games and players on this computer report.	Muestra en tu cuenta lo que comunican los juegos y reproductores de este equipo.
+Streamer mode	Modo streamer
+Hides your email, connections, invite links and what notifications say.	Oculta tu correo, tus conexiones, los enlaces de invitación y lo que dicen las notificaciones.
+While sharing	Al compartir
+Marks misspelled words. No dictionaries are installed: add one with the system's package manager, like hunspell-en_us.	Marca las faltas de ortografía. No hay diccionarios instalados: añade uno con el gestor de paquetes del sistema, como hunspell-es_es.
+Marks misspelled words, with suggestions in the menu.	Marca las faltas de ortografía, con sugerencias en el menú.
+Spellcheck	Ortografía
+Toggle streamer mode	Activar o desactivar el modo streamer

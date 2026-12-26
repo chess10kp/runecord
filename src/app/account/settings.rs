@@ -365,7 +365,9 @@ fn page(s: &State, p: &Pal) -> El {
     let get = |k: &str| d.me[k].as_str().unwrap_or_default().to_owned();
     let act = |key: &str, label: &str, press: fn(&mut State, &mut Tx)| button(key.to_owned(), label, Tone::Plain, p, press);
     let mut out = col().w_full().max_w(sc(640.0)).gap(sc(6.0));
-    let email = masked(&get("email"));
+    let hidden = s.hides_personal();
+    let private = |v: String| if hidden { tr("Hidden by streamer mode").to_owned() } else { v };
+    let email = private(masked(&get("email")));
     let checked = if d.me["verified"] == true { "" } else { tr(" (not confirmed)") };
     out = out
         .child(section(tr("Login"), p))
@@ -424,7 +426,7 @@ fn page(s: &State, p: &Pal) -> El {
                     let hash = hash.clone();
                     move |s, _| s.end_sessions(vec![hash.clone()])
                 });
-                entry(&format!("session-{hash}"), &tf!("{part} on {part2}", part = part("platform"), part2 = part("os")), &format!("{} · {ago}", part("location")), p, vec![end])
+                entry(&format!("session-{hash}"), &tf!("{part} on {part2}", part = part("platform"), part2 = part("os")), &if hidden { ago } else { format!("{} · {ago}", part("location")) }, p, vec![end])
             });
             let out = out.children(rows);
             if hashes.len() > 1 {
@@ -460,7 +462,7 @@ fn page(s: &State, p: &Pal) -> El {
                 })
             };
             let remove = button(format!("connection-remove-{}", of("id")), tr("Remove"), Tone::Plain, p, move |s, _| s.change_connection(Request::delete(path.clone())));
-            entry(&format!("connection-{}", of("id")), &service, &of("name"), p, vec![flip, remove])
+            entry(&format!("connection-{}", of("id")), &service, &private(of("name")), p, vec![flip, remove])
         })),
     };
     out.child(row().pt(sc(6.0)).child(button("connection-add", tr("Connect a service"), Tone::Plain, p, |s, tx| {

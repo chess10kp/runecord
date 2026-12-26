@@ -63,7 +63,7 @@ impl State {
             if kind == "sms" && code.is_empty() {
                 let request = Request::post("/auth/mfa/sms/send", json!({"ticket": ticket}));
                 return s.call(request, |s, result, _| match result {
-                    Ok(v) => s.dialog_error(tf!("Sent to {unwrap_or}. Enter the code.", unwrap_or = v["phone"].as_str().unwrap_or(tr("your phone")))),
+                    Ok(v) => s.dialog_error(tf!("Sent to {unwrap_or}. Enter the code.", unwrap_or = v["phone"].as_str().filter(|_| !s.hides_personal()).unwrap_or(tr("your phone")))),
                     Err(e) => s.dialog_error(e),
                 });
             }

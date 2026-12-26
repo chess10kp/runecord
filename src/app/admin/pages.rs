@@ -616,8 +616,10 @@ pub(super) fn invites(s: &State, guild: &str, p: &Pal) -> El {
         Err(note) => return out.child(note),
     };
     let now = chrono::Utc::now().timestamp();
+    let hidden = s.hides_personal();
     let list = list.into_iter().map(|i| {
         let code = str_of(i, "code").to_owned();
+        let shown = if hidden { "•••••".to_owned() } else { code.clone() };
         let uses = number(i, "uses");
         let uses = if number(i, "max_uses") > 0 { format!("{uses}/{}", number(i, "max_uses")) } else { uses.to_string() };
         let ends = i["expires_at"].as_str().and_then(crate::model::epoch_seconds).map_or("∞".to_owned(), |t| left((t - now).max(0)));
@@ -625,7 +627,7 @@ pub(super) fn invites(s: &State, guild: &str, p: &Pal) -> El {
         let (a, b, reload) = (code.clone(), code.clone(), path.clone());
         let line = table_row(format!("invite-row-{code}"), p)
             .child(cell(0.0, col().gap(sc(2.0)).child(if i["inviter"].is_object() { person(s, &i["inviter"], 24.0, p) } else { el() }).child(text(format!("#{}", str_of(&i["channel"], "name"))).font(style(12.0, 400.0)).color(p.muted))))
-            .child(cell(110.0, word(code.clone())))
+            .child(cell(110.0, word(shown)))
             .child(cell(60.0, word(uses)))
             .child(cell(110.0, word(ends)))
             .child(round(format!("invite-copy-{code}"), tr("Copy"), &icons::COPY, p.muted, p, move |_, tx| tx.copy(format!("https://discord.gg/{a}"))))
@@ -1335,6 +1337,9 @@ pub(super) fn vanity(s: &State, guild: &str, p: &Pal) -> El {
         return out.child(note);
     }
     let uses = s.admin.draft.value("uses").as_u64().unwrap_or(0);
+    if s.hides_personal() {
+        return out.child(para(tr("Hidden by streamer mode"), p));
+    }
     out.child(part("URL", "", p, row().w_full().gap(sc(8.0)).center_y().child(text("discord.gg/").font(style(16.0, 500.0)).color(p.muted)).child(input(s, "code", tr("Custom Invite Link"), p).w(0.0).grow(1.0).min_w(0.0))))
         .child(para(tf!("{uses} uses", uses = uses), p))
 }

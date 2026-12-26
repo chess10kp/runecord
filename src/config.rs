@@ -140,6 +140,16 @@ pub struct Config {
     pub decorations: bool,
     /// Play animated stickers.
     pub animate_stickers: bool,
+    /// Mark misspelled words in the message box.
+    pub spellcheck: bool,
+    /// Its language, like "en_US"; empty follows the system.
+    pub spellcheck_language: String,
+    /// Show what local games and players report on the account.
+    pub rich_presence: bool,
+    /// Hide personal details and what notifications say.
+    pub streamer_mode: bool,
+    /// Do so while sharing a screen.
+    pub streamer_auto: bool,
     /// Closing the window leaves runecord running in the tray.
     pub close_to_tray: bool,
     /// Maximum size of one composer attachment, in MiB.
@@ -191,6 +201,11 @@ impl Default for Config {
             show_members: true,
             decorations: true,
             animate_stickers: true,
+            spellcheck: true,
+            spellcheck_language: String::new(),
+            rich_presence: true,
+            streamer_mode: false,
+            streamer_auto: true,
             close_to_tray: false,
             upload_file_limit_mb: 0,
             upload_total_limit_mb: 0,
@@ -257,6 +272,11 @@ compact = false         # true: no avatars, tighter messages
 show_members = true     # online members panel on the right
 decorations = true      # avatar decorations, nameplates and server tags
 animate_stickers = true
+spellcheck = true
+spellcheck_language = ""  # like "en_US"; empty follows the system
+rich_presence = true    # show what games and players on this computer report
+streamer_mode = false   # hide email, invite links and what notifications say
+streamer_auto = true    # ...while sharing a screen
 upload_file_limit_mb = 0    # 0: as much as your account and the server allow
 upload_total_limit_mb = 0   # all files of one message; 0: Discord's limit
 

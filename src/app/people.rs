@@ -1,5 +1,6 @@
 //! Presence, status, relationships, group DMs, profiles and server identity.
 
+pub(super) mod activity;
 pub(super) mod flair;
 pub(super) mod friends;
 pub(super) mod groups;
@@ -17,6 +18,7 @@ pub struct People {
     /// By user id.
     presences: HashMap<String, status::Presence>,
     own: status::Own,
+    activities: activity::Activities,
     /// By server, then user.
     members: HashMap<String, HashMap<String, identity::Member>>,
     /// Relationships that are neither friends nor requests to us, by user.
@@ -38,6 +40,9 @@ impl State {
     }
 
     pub(super) fn people_tick(&mut self, tx: &mut Tx) -> bool {
+        if self.media_waker.is_some() && self.activities_tick(self.now, tx) {
+            self.announce();
+        }
         self.status_tick(tx)
     }
 

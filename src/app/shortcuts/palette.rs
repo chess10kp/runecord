@@ -117,6 +117,7 @@ const COMMANDS: &[Command] = &[
     command("Join with an invite", "server", "", always, State::ask_join_server),
     command("Create a server", "new", "", always, State::ask_create_server),
     command("Member list", "show hide people", "Ctrl+U", in_channel, |s, _| tweak(s, |c| c.show_members = !c.show_members)),
+    command("Toggle streamer mode", "hide email private", "", always, |s, _| tweak(s, |c| c.streamer_mode = !c.streamer_mode)),
     command("Collapse / expand categories", "sidebar", "Ctrl+Shift+A", in_server, |s, _| s.toggle_all_categories()),
     command("Toggle mute", "voice microphone", "Ctrl+Shift+M", in_voice, |s, _| s.toggle_voice_mute()),
     command("Toggle deafen", "voice", "Ctrl+Shift+D", in_voice, |s, _| s.toggle_voice_deafen()),

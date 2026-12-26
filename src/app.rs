@@ -1697,6 +1697,12 @@ impl State {
         });
     }
 
+    /// Streamer mode: whether email, invite links and what notifications say stay off the screen.
+    pub(crate) fn hides_personal(&self) -> bool {
+        let cfg = crate::config::get();
+        cfg.streamer_mode || (cfg.streamer_auto && self.self_stream)
+    }
+
     fn post_system_notification(&self, notification: &IncomingNotification) {
         if !self.system_notifications {
             return;
@@ -1717,7 +1723,10 @@ impl State {
             Some(name) => format!("{title} ({name})"),
             None => title,
         };
-        let body = format!("{}: {}", notification.author, notification.preview);
+        let (title, body) = match self.hides_personal() {
+            true => (tr("New message").to_owned(), tr("Hidden by streamer mode").to_owned()),
+            false => (title, format!("{}: {}", notification.author, notification.preview)),
+        };
         let mut note =
             rune_notify::Notification::new(format!("runecord-{}", notification.message_id), title)
                 .body(body)
@@ -3230,6 +3239,7 @@ impl State {
             Event::ConfigChanged => match crate::config::reload() {
                 Ok(()) => {
                     i18n::choose(&crate::config::get().language);
+                    composing::spelling::choose();
                     self.notification_mode = crate::config::get().notification_mode;
                     self.notice = None;
                 }
@@ -4210,7 +4220,7 @@ fn nav_item(
 }
 
 fn notification_banner(s: &State, p: &Pal) -> Option<El> {
-    let n = s.notification.as_ref()?;
+    let n = s.notification.as_ref().filter(|_| !s.hides_personal())?;
     let channel = s
         .dms
         .iter()
@@ -6982,6 +6992,8 @@ fn main_view(s: &State, dark: bool, layout: ResponsiveLayout) -> El {
             .color(p.text)
             .w_full()
             .padding(sc(12.0))
+            .spellcheck(crate::config::get().spellcheck)
+            .spellcheck_skip(composing::spelling::skipped(&s.draft.text))
             .on_edit(|s: &mut State| &mut s.draft)
             .on_input_change(|s: &mut State, tx: &mut Tx| {
                 s.sync_commands(tx);
@@ -7649,7 +7661,9 @@ fn setting_row(label: &str, hint: &str, p: &Pal, control: El) -> El {
         .center_y()
         .child(
             col()
+                .w(0.0)
                 .grow(1.0)
+                .min_w(0.0)
                 .gap(sc(2.0))
                 .child(
                     text(label.to_owned())
@@ -7659,7 +7673,9 @@ fn setting_row(label: &str, hint: &str, p: &Pal, control: El) -> El {
                 .child(
                     text(hint.to_owned())
                         .font(style(13.0, 400.0))
-                        .color(p.muted),
+                        .color(p.muted)
+                        .w_full()
+                        .wrap(),
                 ),
         )
         .child(control)
@@ -7858,6 +7874,30 @@ fn settings_view(s: &State, dark: bool) -> El {
             tr("Play them while they're on screen."),
             &p,
             toggle("animate-stickers", cfg.animate_stickers, |c| c.animate_stickers = !c.animate_stickers),
+        ))
+        .child(divider(p.edge))
+        .child(composing::spelling::setting(&p))
+        .child(divider(p.edge))
+        .child(setting_row(
+            tr("Activity from local apps"),
+            tr("Shows on your account what games and players on this computer report."),
+            &p,
+            toggle("rich-presence", cfg.rich_presence, |c| c.rich_presence = !c.rich_presence),
+        ))
+        .child(divider(p.edge))
+        .child(setting_row(
+            tr("Streamer mode"),
+            tr("Hides your email, connections, invite links and what notifications say."),
+            &p,
+            row()
+                .gap(sc(6.0))
+                .child(segment("streamer-off", tr("Off"), !cfg.streamer_mode && !cfg.streamer_auto, &p, |s| {
+                    tweak(s, |c| (c.streamer_mode, c.streamer_auto) = (false, false))
+                }))
+                .child(segment("streamer-auto", tr("While sharing"), !cfg.streamer_mode && cfg.streamer_auto, &p, |s| {
+                    tweak(s, |c| (c.streamer_mode, c.streamer_auto) = (false, true))
+                }))
+                .child(segment("streamer-on", tr("On"), cfg.streamer_mode, &p, |s| tweak(s, |c| c.streamer_mode = true))),
         ))
         .child(divider(p.edge))
         .child(setting_row(
@@ -9067,6 +9107,7 @@ pub fn spec() -> AppSpec<State> {
             // Headless scene snapshots (--scene/--snap) must never log in to a real account.
             let headless = std::env::args().any(|a| a == "--scene" || a == "--snap");
             i18n::choose(&crate::config::get().language);
+            composing::spelling::choose();
             s.persist_token = api.is_none() && gateway.is_none() && !headless;
             if !headless {
                 s.notification_mode = crate::config::get().notification_mode;
@@ -9083,6 +9124,7 @@ pub fn spec() -> AppSpec<State> {
             if !headless {
                 s.media_waker = Some(waker.clone());
                 worker::picture::on_picture(waker.clone());
+                crate::presence::on_change(waker.clone());
             }
             // A closed window isn't polled: its events are taken in through the app's handle.
             let wake: Waker = Arc::new(move || {

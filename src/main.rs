@@ -14,6 +14,7 @@ mod i18n;
 mod markdown;
 mod model;
 mod passkey;
+mod presence;
 mod proto;
 mod qr;
 mod slash;
@@ -66,4 +67,6 @@ fn main() {
         });
     }
     app.run();
+    // Leaves no dead socket behind.
+    presence::share(false);
 }

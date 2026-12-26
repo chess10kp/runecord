@@ -2,6 +2,7 @@
 
 pub(super) mod emoji;
 pub(super) mod gifs;
+pub(super) mod spelling;
 
 use super::menu::MenuItem;
 use super::*;

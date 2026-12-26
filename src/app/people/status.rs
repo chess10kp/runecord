@@ -168,7 +168,7 @@ impl State {
     }
 
     /// Tells the gateway our status; it forgets with every new session.
-    fn announce(&self) {
+    pub(super) fn announce(&self) {
         let own = &self.people.own;
         let activities: Vec<Value> = own
             .custom
@@ -178,6 +178,7 @@ impl State {
                     .then(|| json!({"name": c.emoji, "id": c.emoji_id.map(|i| i.to_string()), "animated": false}));
                 json!({"name": "Custom Status", "type": 4, "state": c.text, "emoji": emoji})
             })
+            .chain(self.shared_activities().iter().cloned())
             .collect();
         self.gateway_send(json!({"op": 3, "d": {
             "status": self.own_status(),
