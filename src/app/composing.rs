@@ -608,6 +608,29 @@ mod tests {
     }
 
     #[test]
+    fn a_cancelled_upload_leaves_its_text_and_files_in_the_box() {
+        let (mut s, mut rx) = testing::state();
+        let mut tx = Tx::default();
+        s.replying = None;
+        typed(&mut s, "with file");
+        s.attachments.push(file(1));
+        s.send_draft(&mut tx);
+        let nonce = sent(&mut rx)[0].3.clone();
+        assert!(!s.can_send());
+        s.cancel_upload();
+        assert!(matches!(rx.try_recv(), Ok(Cmd::CancelSend { nonce: n }) if n == nonce));
+        assert_eq!((s.draft.text.as_str(), s.attachments.len()), ("with file", 1));
+        assert!(s.can_send());
+        // It had already arrived: the message shows and the box is left alone.
+        let message = Message { id: "999".into(), channel_id: "20".into(), ..Default::default() };
+        s.apply(Event::Sent { nonce, message }, &mut tx);
+        assert!(s.current_messages().iter().any(|m| m.id == "999"));
+        assert_eq!(s.attachments.len(), 1);
+        s.remove_attachment(1);
+        assert!(s.attachments.is_empty());
+    }
+
+    #[test]
     fn silent_and_quiet_replies_set_their_fields() {
         let (mut s, mut rx) = testing::state();
         let mut tx = Tx::default();

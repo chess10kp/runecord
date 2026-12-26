@@ -211,6 +211,69 @@ mod tests {
     }
 
     #[test]
+    fn editing_shows_attachments_and_can_take_them_off_or_delete_the_message() {
+        let (mut rt, mut sent) = window(|_| {});
+        let mut edits = || {
+            std::iter::from_fn(|| sent.try_recv().ok())
+                .filter_map(|c| match c {
+                    Cmd::EditMessage { content, keep, .. } => Some((content, keep)),
+                    Cmd::DeleteMessage { id, .. } => Some((format!("deleted {id}"), None)),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        let mut tx = Tx::default();
+        let edit = |rt: &mut rune::Runtime<State>| {
+            rt.state.start_edit("15", &mut Tx::default());
+            settle(rt);
+        };
+        let click = |rt: &mut rune::Runtime<State>, key: &str| {
+            let [x, y, w, h] = rect(rt, key).unwrap_or_else(|| panic!("no {key}"));
+            rt.pointer_move(x + w / 2.0, y + h / 2.0);
+            settle(rt);
+            rt.pointer_down(x + w / 2.0, y + h / 2.0);
+            rt.pointer_up(x + w / 2.0, y + h / 2.0);
+            settle(rt);
+        };
+
+        // Nothing changed: nothing sent.
+        edit(&mut rt);
+        assert!(rect(&rt, "edit-file-1").is_some() && rect(&rt, "edit-file-2").is_some());
+        rt.state.commit_edit(&mut tx);
+        assert!(edits().is_empty() && rt.state.editing.is_none());
+
+        // Text may go while files stay.
+        edit(&mut rt);
+        rt.state.editing.as_mut().unwrap().edit.clear();
+        rt.state.commit_edit(&mut tx);
+        assert_eq!(edits(), [(String::new(), None)]);
+
+        // One file off; its picture leaves the box, the other stays.
+        edit(&mut rt);
+        click(&mut rt, "edit-remove-1");
+        assert!(rect(&rt, "edit-file-1").is_none() && rect(&rt, "edit-file-2").is_some());
+        let text = rt.state.messages["20"][4].content.clone();
+        rt.state.commit_edit(&mut tx);
+        assert_eq!(edits(), [(text, Some(vec!["2".to_owned()]))]);
+
+        // Leaving nothing asks to delete, and declining keeps the edit.
+        edit(&mut rt);
+        click(&mut rt, "edit-remove-1");
+        click(&mut rt, "edit-remove-2");
+        rt.state.editing.as_mut().unwrap().edit.clear();
+        rt.state.commit_edit(&mut tx);
+        assert!(rt.state.dialog.is_some() && edits().is_empty());
+        rt.state.dismiss_dialog(&mut tx);
+        assert!(rt.state.editing.is_some());
+        settle(&mut rt);
+        click(&mut rt, "edit-delete");
+        assert!(rt.state.dialog.is_some() && edits().is_empty());
+        rt.state.submit_dialog(&mut tx);
+        assert_eq!(edits(), [("deleted 15".to_owned(), None)]);
+        assert!(rt.state.editing.is_none() && rt.state.dialog.is_none());
+    }
+
+    #[test]
     fn a_hidden_toolbar_takes_no_press_from_the_message_above() {
         let (mut rt, _sent) = window(|_| {});
         let below = rect(&rt, "del-15").expect("delete button");

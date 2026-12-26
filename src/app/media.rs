@@ -80,7 +80,7 @@ impl Attachment {
         self.filename.starts_with("SPOILER_") || self.flags & 8 != 0
     }
 
-    fn shown_name(&self) -> &str {
+    pub(super) fn shown_name(&self) -> &str {
         self.filename.strip_prefix("SPOILER_").unwrap_or(&self.filename)
     }
 
@@ -661,6 +661,16 @@ pub(super) fn attachment_view(s: &State, m: &Message, a: &Attachment, p: &Pal) -
         return text_file_view(s, a, p);
     }
     card(p).child(file_line(a, p))
+}
+
+/// An attachment in the edit box: a small still of a picture or video, else its usual view.
+pub(super) fn edit_preview(s: &State, m: &Message, a: &Attachment, p: &Pal) -> El {
+    let covered = a.is_spoiler() && s.is_covered(State::cover_key(&m.id, &a.url));
+    let Some(pixels) = image_pixels(s, &a.still_url()).filter(|_| a.width.is_some() && !covered) else {
+        return attachment_view(s, m, a, p);
+    };
+    let [w, h] = a.fit(240.0, 180.0);
+    el().w(sc(w)).h(sc(h)).radius(sc(6.0)).role("img").label(a.shown_name().to_owned()).pixels_fit(&pixels, SurfaceFit::Fit)
 }
 
 /// Buttons for a chosen file's description and spoiler.

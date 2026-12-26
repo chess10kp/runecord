@@ -56,6 +56,7 @@ const HELP: &[(&str, &[(&str, &str)])] = &[
         &[
             ("Enter / Shift+Enter", "Send / new line"),
             ("↑", "Edit your last message (empty box)"),
+            ("Backspace", "Remove the last file (cursor at the start)"),
             ("Ctrl+B / I / U", "Bold / italic / underline selection"),
             ("Ctrl+Shift+S", "Strikethrough selection"),
             ("Shift+Tab", "Select messages"),
@@ -387,6 +388,7 @@ impl State {
             {
                 self.edit_last_message(tx)
             }
+            Key::Backspace if plain => self.backspace_file(),
             Key::Tab if plain && ev.mods.shift && self.draft.focused => {
                 let Some(id) = self.current_messages().last().map(|m| m.id.clone()) else {
                     return false;
@@ -418,6 +420,31 @@ impl State {
             }
             _ => false,
         }
+    }
+
+    /// Backspace with the caret before all text takes off the last file of the message being
+    /// written or edited. Holding it to clear the text stops at the files.
+    fn backspace_file(&mut self) -> bool {
+        const REPEAT: std::time::Duration = std::time::Duration::from_millis(100);
+        let now = std::time::Instant::now();
+        let held = self.last_backspace.replace(now).is_some_and(|last| now - last < REPEAT);
+        let at_start = |e: &TextEdit| !held && e.focused && e.range() == (0, 0) && !e.is_composing();
+        if let Some(e) = self.editing.as_ref().filter(|e| at_start(&e.edit)) {
+            let last = self
+                .current_messages()
+                .iter()
+                .find(|m| m.id == e.id)
+                .and_then(|m| m.attachments.iter().rev().find(|a| !e.removed.contains(&a.id)))
+                .map(|a| a.id.clone());
+            let (Some(e), Some(last)) = (&mut self.editing, last) else {
+                return false;
+            };
+            return e.removed.insert(last);
+        }
+        if self.uploading.is_none() && at_start(&self.draft) {
+            return self.attachments.pop().is_some();
+        }
+        false
     }
 
     pub(super) fn composer_available(&self) -> bool {
@@ -1336,6 +1363,53 @@ mod tests {
         s.on_key(&typed("r"), &mut tx);
         assert_eq!(s.replying.as_deref(), Some("13"));
         assert!(s.selected_message.is_none());
+    }
+
+    #[test]
+    fn backspace_before_the_text_takes_off_the_last_file() {
+        let (mut s, _rx) = state();
+        let mut tx = Tx::default();
+        let backspace = key(Key::Backspace, "");
+        let file = |id: &str| crate::model::Attachment { id: id.into(), ..Default::default() };
+        let list = s.messages.get_mut("20").unwrap();
+        let mine = list.iter_mut().find(|m| m.id == "15").unwrap();
+        mine.attachments = vec![file("1"), file("2")];
+        s.draft.focused = true;
+        s.on_key(&key(Key::Up, ""), &mut tx);
+        s.draft.focused = false;
+        let press = |s: &mut State, tx: &mut Tx| {
+            s.last_backspace = None;
+            s.on_key(&backspace, tx)
+        };
+        let removed = |s: &State| {
+            let mut ids: Vec<_> = s.editing.as_ref().unwrap().removed.iter().cloned().collect();
+            ids.sort();
+            ids
+        };
+        s.editing.as_mut().unwrap().edit.focused = true;
+        assert!(!press(&mut s, &mut tx), "editing starts after the text, which goes first");
+        assert!(removed(&s).is_empty());
+        s.editing.as_mut().unwrap().edit.clear();
+        assert!(!s.on_key(&backspace, &mut tx), "a held key stops at the files");
+        assert!(removed(&s).is_empty());
+        assert!(press(&mut s, &mut tx));
+        assert_eq!(removed(&s), ["2"]);
+        assert!(press(&mut s, &mut tx));
+        assert_eq!(removed(&s), ["1", "2"]);
+        assert!(!press(&mut s, &mut tx));
+
+        // The same before sending.
+        s.editing = None;
+        s.draft.clear();
+        s.draft.focused = true;
+        s.add_pasted_image(Arc::from(&b"x"[..]));
+        s.draft.insert("hi");
+        assert!(!press(&mut s, &mut tx));
+        s.draft.set_selection(0, 2);
+        assert!(!press(&mut s, &mut tx), "a selection is deleted, not the file");
+        s.draft.set_selection(0, 0);
+        assert!(press(&mut s, &mut tx));
+        assert!(s.attachments.is_empty() && s.draft.text == "hi");
     }
 
     #[test]

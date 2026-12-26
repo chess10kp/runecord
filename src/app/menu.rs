@@ -169,22 +169,7 @@ impl State {
         items.push(MenuItem::Separator);
         if !self.is_closed_channel() && (self.is_mine(m) || self.can_moderate()) {
             let id = m.id.clone();
-            items.push(MenuItem::danger(tr("Delete message"), move |s, tx| {
-                let id = id.clone();
-                s.open_dialog(
-                    dialog::Dialog::confirm(
-                        tr("Delete message"),
-                        tr("Are you sure you want to delete this message?"),
-                        tr("Delete"),
-                        move |s, _, _| {
-                            s.close_dialog();
-                            s.confirm_delete = Some(id.clone());
-                            s.delete_message(&id);
-                        },
-                    ),
-                    tx,
-                );
-            }));
+            items.push(MenuItem::danger(tr("Delete message"), move |s, tx| s.ask_delete_message(&id, tx)));
         }
         items.push(item(tr("Copy message ID"), |_, id, tx| tx.copy(id)));
         items

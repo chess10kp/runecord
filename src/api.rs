@@ -961,14 +961,19 @@ impl Api {
         serde_json::from_str(&text).map_err(|e| ApiError::Net(format!("decode {path}: {e}")))
     }
 
+    /// `keep` lists the attachments that stay; without it they all do.
     pub async fn edit_message(
         &self,
         channel: &str,
         id: &str,
         content: &str,
+        keep: Option<&[String]>,
     ) -> Result<Message, ApiError> {
         let url = format!("{}/channels/{channel}/messages/{id}", self.base);
-        let payload = serde_json::json!({ "content": content });
+        let mut payload = serde_json::json!({ "content": content });
+        if let Some(keep) = keep {
+            payload["attachments"] = keep.iter().map(|id| serde_json::json!({ "id": id })).collect();
+        }
         let body = self.send(|| self.http.patch(&url).json(&payload)).await?;
         serde_json::from_str(&body).map_err(|e| ApiError::Net(format!("decode edit: {e}")))
     }

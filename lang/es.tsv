@@ -163,6 +163,7 @@ Cancel event	Cancelar evento
 Cancel forum post	Cancelar publicación
 Cancel friend request	Cancelar solicitud de amistad
 Cancel reply	Cancelar respuesta
+Cancel upload	Cancelar subida
 Cancelled: Discord needs you to confirm this.	Cancelado: Discord necesita que lo confirmes.
 Category	Categoría
 Change	Cambiar
@@ -814,6 +815,7 @@ Remove from group	Quitar del grupo
 Remove group icon	Quitar icono del grupo
 Remove icon	Quitar icono
 Remove people again unless they get a role	Quitar a las personas salvo que reciban un rol
+Remove the last file (cursor at the start)	Quitar el último archivo (cursor al inicio)
 Remove this reaction for everyone	Quitar esta reacción para todos
 Remove vote	Quitar voto
 Remove {display} from your friends?	¿Quitar a {display} de tus amigos?

@@ -121,6 +121,12 @@ async fn mock_http(log: Log) -> String {
                 if method == "POST" && path == "/channels/30/threads" {
                     log.lock().unwrap().push(format!("BODY {req_body}"));
                 }
+                if method == "PATCH" && path.starts_with("/channels/20/messages/") {
+                    log.lock().unwrap().push(format!("BODY {req_body}"));
+                }
+                if req_body.contains("stall-upload") {
+                    tokio::time::sleep(Duration::from_millis(500)).await;
+                }
                 let (status, body) = match (method, path.split('?').next().unwrap()) {
                     ("GET", "/gifs/search") => (
                         200,
@@ -1844,6 +1850,7 @@ fn edit_and_delete_over_rest_and_gateway() {
             channel: "20".into(),
             id: "11".into(),
             content: "first (edited)".into(),
+            keep: Some(vec!["7".into()]),
         })
         .unwrap();
     let seen = recv_until(
@@ -1853,6 +1860,38 @@ fn edit_and_delete_over_rest_and_gateway() {
     assert!(
         matches!(seen.last(), Some(Event::MessageUpdate { content: Some(c), edited: Some(_), .. }) if c == "first (edited)")
     );
+
+    let edit = http_log.lock().unwrap().iter().filter_map(|l| l.strip_prefix("BODY ")).next_back()
+        .map(|b| serde_json::from_str::<Value>(b).unwrap());
+    assert_eq!(edit, Some(json!({"content": "first (edited)", "attachments": [{"id": "7"}]})));
+
+    // A cancelled upload reports nothing; the one after it is unaffected.
+    for (nonce, content) in [("cancelled", "stall-upload"), ("kept", "caption")] {
+        h.cmds
+            .send(Cmd::Send {
+                channel: "20".into(),
+                content: content.into(),
+                nonce: nonce.into(),
+                reply_to: None,
+                files: vec![crate::worker::UploadFile {
+                    source: crate::worker::FileSource::Memory(b"PNG-DATA".to_vec().into()),
+                    filename: "preview.png".into(),
+                    content_type: "image/png".into(),
+                }],
+                max_file_bytes: 1024,
+                max_total_bytes: 1024,
+                extra: Value::Null,
+            })
+            .unwrap();
+        if nonce == "cancelled" {
+            std::thread::sleep(Duration::from_millis(100));
+            h.cmds.send(Cmd::CancelSend { nonce: nonce.into() }).unwrap();
+            std::thread::sleep(Duration::from_millis(700));
+        }
+    }
+    let seen = recv_until(&h, |e| matches!(e, Event::Sent { nonce, .. } if nonce == "kept"));
+    assert!(!seen.iter().any(|e| matches!(e,
+        Event::Sent { nonce, .. } | Event::SendFailed { nonce, .. } if nonce == "cancelled")));
 
     h.cmds
         .send(Cmd::DeleteMessage {

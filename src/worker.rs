@@ -16,6 +16,7 @@ use crate::model::{
     Relationship, User,
 };
 use crate::slash::{self, IndexSource, InteractionUpdate, SlashCommand};
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender, channel};
@@ -194,10 +195,16 @@ pub enum Cmd {
         message: String,
         request: u64,
     },
+    /// Stop an upload that hasn't finished.
+    CancelSend {
+        nonce: String,
+    },
     EditMessage {
         channel: String,
         id: String,
         content: String,
+        /// The attachments that stay, when some are taken off.
+        keep: Option<Vec<String>>,
     },
     DeleteMessage {
         channel: String,
@@ -633,6 +640,7 @@ pub fn start(wake: Waker, api_base: String, gateway_url: String) -> Handle {
                 let mut api: Option<Api> = None;
                 let mut gw: Option<tokio::sync::mpsc::UnboundedSender<GwCmd>> = None;
                 let mut qr: Option<tokio::task::JoinHandle<()>> = None;
+                let mut uploads: HashMap<String, tokio::task::JoinHandle<()>> = HashMap::new();
                 while let Some(cmd) = cmd_rx.recv().await {
                     match cmd {
                         Cmd::Login(token) => {
@@ -730,9 +738,22 @@ pub fn start(wake: Waker, api_base: String, gateway_url: String) -> Handle {
                         Cmd::StopWatching { stream_key } => if let Some(g) = &gw { let _ = g.send(GwCmd::StreamStopWatch { stream_key }); },
                         Cmd::StartBroadcast { guild, channel } => if let Some(g) = &gw { let _ = g.send(GwCmd::StreamCreate { guild, channel, preferred_region: None }); },
                         Cmd::StopBroadcast { stream_key } => if let Some(g) = &gw { let _ = g.send(GwCmd::StreamDelete { stream_key }); },
+                        Cmd::CancelSend { nonce } => {
+                            if let Some(upload) = uploads.remove(&nonce) {
+                                upload.abort();
+                            }
+                        }
                         other => {
                             let Some(a) = api.clone() else { continue };
-                            tokio::spawn(handle(a, other, out.clone()));
+                            let upload = match &other {
+                                Cmd::Send { nonce, files, .. } if !files.is_empty() => Some(nonce.clone()),
+                                _ => None,
+                            };
+                            let task = tokio::spawn(handle(a, other, out.clone()));
+                            if let Some(nonce) = upload {
+                                uploads.retain(|_, upload| !upload.is_finished());
+                                uploads.insert(nonce, task);
+                            }
                         }
                     }
                 }
@@ -1183,6 +1204,7 @@ async fn handle(api: Api, cmd: Cmd, out: Out) {
         | Cmd::QrLogin
         | Cmd::QrStop
         | Cmd::SecurityKey { .. }
+        | Cmd::CancelSend { .. }
         | Cmd::SendSms { .. } => {}
         Cmd::FetchGuildEmojis { guild } => {
             let result = api.guild_emojis(&guild).await.map_err(|e| e.to_string());
@@ -1414,7 +1436,8 @@ async fn handle(api: Api, cmd: Cmd, out: Out) {
             channel,
             id,
             content,
-        } => match api.edit_message(&channel, &id, &content).await {
+            keep,
+        } => match api.edit_message(&channel, &id, &content, keep.as_deref()).await {
             Ok(m) => out.send(Event::MessageUpdate {
                 channel,
                 id,
@@ -1424,7 +1447,7 @@ async fn handle(api: Api, cmd: Cmd, out: Out) {
                 // Link previews arrive over the gateway; this response can predate them.
                 embeds: None,
                 flags: None,
-                attachments: None,
+                attachments: keep.is_some().then_some(m.attachments),
             }),
             Err(e) => out.send(Event::Error(format!("Edit failed: {e}"))),
         },

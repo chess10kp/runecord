@@ -85,6 +85,8 @@ pub enum LoginMode {
 pub struct Editing {
     pub id: String,
     pub edit: TextEdit,
+    /// Attachments to take off when the edit is saved.
+    pub removed: HashSet<String>,
 }
 
 /// An emoji picker anchored to one message (reacting), or to the message box (inserting).
@@ -272,6 +274,8 @@ pub struct State {
     pub guild_emoji_errors: HashMap<String, String>,
     pub guild_emoji_requested: HashSet<String>,
     pub editing: Option<Editing>,
+    /// When Backspace was last heard, to tell a held key from a press.
+    last_backspace: Option<std::time::Instant>,
     /// Category ids collapsed in the sidebar.
     pub collapsed: HashSet<String>,
     /// Clock from `poll` (seconds), used to expire typing indicators.
@@ -1740,6 +1744,13 @@ impl State {
         }
     }
 
+    /// Stops the open channel's upload; its text and files stay in the box.
+    pub fn cancel_upload(&mut self) {
+        if let Some(upload) = self.uploading.take() {
+            self.cmd(Cmd::CancelSend { nonce: upload.nonce });
+        }
+    }
+
     pub fn send_draft(&mut self, tx: &mut Tx) {
         if !self.can_send() || self.is_read_only_channel() {
             return;
@@ -1860,9 +1871,11 @@ impl State {
         }
         let mut edit = TextEdit::default();
         edit.text = m.content.clone();
+        edit.set_selection(m.content.len(), m.content.len());
         self.editing = Some(Editing {
             id: id.to_owned(),
             edit,
+            removed: HashSet::new(),
         });
         self.confirm_delete = None;
         tx.focus_when_shown("edit-input", false);
@@ -1870,23 +1883,57 @@ impl State {
 
     pub fn commit_edit(&mut self, tx: &mut Tx) {
         let Some(e) = self.editing.take() else { return };
-        let content = e.edit.text.trim().to_owned();
         let Some(channel) = self.channel.clone() else {
             return;
         };
-        let unchanged = self
-            .messages
-            .get(&channel)
-            .and_then(|l| l.iter().find(|m| m.id == e.id))
-            .is_none_or(|m| m.content == content);
-        if !content.is_empty() && !unchanged {
-            self.cmd(Cmd::EditMessage {
-                channel,
-                id: e.id,
-                content,
-            });
+        let content = e.edit.text.trim();
+        if let Some(m) = self.current_messages().iter().find(|m| m.id == e.id) {
+            let keep: Vec<String> = m
+                .attachments
+                .iter()
+                .filter(|a| !e.removed.contains(&a.id))
+                .map(|a| a.id.clone())
+                .collect();
+            let fewer = keep.len() < m.attachments.len();
+            if fewer || m.content != content {
+                if content.is_empty() && keep.is_empty() && m.sticker_items.is_empty() {
+                    // Discord refuses an empty message. The edit stays in case they decline.
+                    let id = e.id.clone();
+                    self.editing = Some(e);
+                    return self.ask_delete_message(&id, tx);
+                }
+                self.cmd(Cmd::EditMessage {
+                    channel,
+                    content: content.to_owned(),
+                    id: e.id,
+                    keep: fewer.then_some(keep),
+                });
+            }
         }
         tx.focus("composer", false);
+    }
+
+    pub(in crate::app) fn ask_delete_message(&mut self, id: &str, tx: &mut Tx) {
+        let id = id.to_owned();
+        // Enter answers the question rather than the edit behind it.
+        tx.blur();
+        self.open_dialog(
+            dialog::Dialog::confirm(
+                tr("Delete message"),
+                tr("Are you sure you want to delete this message?"),
+                tr("Delete"),
+                move |s, _, tx| {
+                    s.close_dialog();
+                    if s.editing.as_ref().is_some_and(|e| e.id == id) {
+                        s.editing = None;
+                        tx.focus("composer", false);
+                    }
+                    s.confirm_delete = Some(id.clone());
+                    s.delete_message(&id);
+                },
+            ),
+            tx,
+        );
     }
 
     /// First click arms the delete, the second sends it.
@@ -5289,15 +5336,59 @@ fn message_body(s: &State, m: &Message, p: &Pal) -> El {
             .color(p.text)
             .w_full()
             .padding(sc(10.0))
-            .radius(sc(6.0))
-            .fill(p.composer)
             .on_edit(|s: &mut State| &mut s.editing.get_or_insert_with(Editing::default).edit)
             .on_submit(|s: &mut State, tx: &mut Tx| s.commit_edit(tx));
-        return col().w_full().gap(sc(4.0)).child(input).child(
-            text(tr("Enter to save · Esc to cancel"))
-                .font(style(12.0, 400.0))
-                .color(p.muted),
-        );
+        let mut field = col().w_full().radius(sc(6.0)).fill(p.composer);
+        for a in m.attachments.iter().filter(|a| !e.removed.contains(&a.id)) {
+            let id = a.id.clone();
+            field = field.child(
+                row()
+                    .key(format!("edit-file-{id}"))
+                    .w_full()
+                    .gap(sc(8.0))
+                    .padding(sc(10.0))
+                    .child(el().shrink().child(media::edit_preview(s, m, a, p)))
+                    .child(
+                        el().key(format!("edit-remove-{id}"))
+                            .role("button")
+                            .label(tf!("Remove {name}", name = a.shown_name()))
+                            .help(tr("Remove"))
+                            .focusable(true)
+                            .size(sc(28.0), sc(28.0))
+                            .center()
+                            .radius(sc(4.0))
+                            .fill(p.hover)
+                            .hover(p.selected)
+                            .child(text("✕").font(style(13.0, 600.0)).color(p.text))
+                            .on_press(move |s: &mut State| {
+                                if let Some(e) = &mut s.editing {
+                                    e.removed.insert(id.clone());
+                                }
+                            }),
+                    ),
+            );
+        }
+        let id = m.id.clone();
+        let hints = row()
+            .gap(sc(10.0))
+            .center_y()
+            .child(
+                text(tr("Enter to save · Esc to cancel"))
+                    .font(style(12.0, 400.0))
+                    .color(p.muted),
+            )
+            .child(
+                el().key("edit-delete")
+                    .role("button")
+                    .label(tr("Delete message"))
+                    .focusable(true)
+                    .px(sc(4.0))
+                    .radius(sc(3.0))
+                    .hover(p.danger.alpha(0.2))
+                    .child(text(tr("Delete message")).font(style(12.0, 600.0)).color(p.danger))
+                    .on_press(move |s: &mut State, tx: &mut Tx| s.ask_delete_message(&id, tx)),
+            );
+        return col().w_full().gap(sc(4.0)).child(field.child(input)).child(hints);
     }
     let mut body = col().w_full().gap(sc(4.0));
     if m.is_loading() && m.content.is_empty() && m.embeds.is_empty() && m.attachments.is_empty() {
@@ -5763,6 +5854,17 @@ fn composer_attachments(s: &State, p: &Pal) -> Option<El> {
             );
         }
         list = list.child(row);
+    }
+    if s.uploading.is_some() {
+        list = list.child(
+            row()
+                .gap(sc(8.0))
+                .center_y()
+                .child(text(tr("Sending…")).font(style(12.0, 400.0)).color(p.muted))
+                .child(dialog::button("cancel-upload", tr("Cancel upload"), dialog::Tone::Plain, p, |s, _| {
+                    s.cancel_upload()
+                })),
+        );
     }
     Some(list)
 }
@@ -7893,6 +7995,7 @@ fn scene_main(s: &mut State) {
     list[2].mentions = vec![demo_user("1", "Ann")];
     list[4].attachments = vec![
         crate::model::Attachment {
+            id: "1".into(),
             filename: "shot.png".into(),
             url: "https://cdn.discordapp.com/attachments/1/2/shot.png".into(),
             content_type: Some("image/png".into()),
@@ -7901,6 +8004,7 @@ fn scene_main(s: &mut State) {
             ..Default::default()
         },
         crate::model::Attachment {
+            id: "2".into(),
             filename: "notes.txt".into(),
             url: "https://cdn.discordapp.com/attachments/1/2/notes.txt".into(),
             content_type: Some("text/plain".into()),
@@ -8475,6 +8579,20 @@ fn scene_upload(s: &mut State) {
     s.draft.text = "Two files, one message.".into();
 }
 
+fn scene_uploading(s: &mut State) {
+    scene_upload(s);
+    s.uploading = Some(UploadInProgress {
+        nonce: "1".into(),
+        draft: s.draft.text.clone(),
+        reply_to: None,
+    });
+}
+
+fn scene_edit_files(s: &mut State) {
+    scene_main(s);
+    s.start_edit("15", &mut Tx::default());
+}
+
 fn scene_upload_limit(s: &mut State) {
     scene_upload(s);
     s.draft.clear();
@@ -8740,6 +8858,8 @@ pub fn spec() -> AppSpec<State> {
             ("switcher", scene_switcher),
             ("palette", scene_palette),
             ("mute-all", scene_mute_all),
+            ("edit-files", scene_edit_files),
+            ("uploading", scene_uploading),
             ("embed", scene_embed),
             ("gif", scene_gif),
             ("friends", scene_friends),

@@ -833,6 +833,8 @@ impl SearchResponse {
 
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
 pub struct Attachment {
+    #[serde(default)]
+    pub id: String,
     pub filename: String,
     #[serde(default)]
     pub url: String,
