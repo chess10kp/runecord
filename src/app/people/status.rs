@@ -373,7 +373,7 @@ pub(in crate::app) fn face(s: &State, u: &User, size: f32, p: &Pal) -> El {
         .fill(p.side)
         .center()
         .child(el().size(sc(8.0), sc(8.0)).radius(sc(4.0)).fill(status_color(status, p)));
-    el().child(picture).child(dot)
+    el().child(flair::decorated(s, u, size, picture)).child(dot)
 }
 
 /// A name with what the person is doing under it.

@@ -136,6 +136,10 @@ pub struct Config {
     pub compact: bool,
     /// Show the online members panel on the right.
     pub show_members: bool,
+    /// Show avatar decorations, nameplates and server tags.
+    pub decorations: bool,
+    /// Play animated stickers.
+    pub animate_stickers: bool,
     /// Closing the window leaves runecord running in the tray.
     pub close_to_tray: bool,
     /// Maximum size of one composer attachment, in MiB.
@@ -185,6 +189,8 @@ impl Default for Config {
             message_spacing: 16.0,
             compact: false,
             show_members: true,
+            decorations: true,
+            animate_stickers: true,
             close_to_tray: false,
             upload_file_limit_mb: 0,
             upload_total_limit_mb: 0,
@@ -249,6 +255,8 @@ radius = 4              # corners of inputs, buttons, rows
 message_spacing = 16    # gap between groups of messages
 compact = false         # true: no avatars, tighter messages
 show_members = true     # online members panel on the right
+decorations = true      # avatar decorations, nameplates and server tags
+animate_stickers = true
 upload_file_limit_mb = 0    # 0: as much as your account and the server allow
 upload_total_limit_mb = 0   # all files of one message; 0: Discord's limit
 

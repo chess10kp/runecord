@@ -48,11 +48,21 @@ pub struct Content {
     /// Servers' own stickers.
     stickers: HashMap<String, Vec<Sticker>>,
     packs: Packs,
-    lotties: HashMap<String, Arc<rune::LottieAnimation>>,
+    lotties: HashMap<String, rune::LottieControl>,
+    /// The stickers on screen: the message each is in, and its address.
+    moving: HashMap<String, String>,
+    /// The system asks for no motion.
+    still: std::cell::Cell<bool>,
     /// Answers ticked but not yet sent, by message.
     ballots: HashMap<String, HashSet<u32>>,
     /// Polls showing results before we voted.
     peeking: HashSet<String>,
+}
+
+impl Content {
+    pub(super) fn hold_still(&self, still: bool) {
+        self.still.set(still);
+    }
 }
 
 /// What a notice says after its author's name.
@@ -305,12 +315,31 @@ impl State {
             return false;
         }
         if let Some(animation) = bytes.and_then(|b| rune::LottieAnimation::from_json_slice(b).ok()) {
-            self.content.lotties.insert(url.to_owned(), Arc::new(animation));
+            let control = rune::LottieControl::new(animation);
+            control.set_looping(true);
+            self.content.lotties.insert(url.to_owned(), control);
         }
         true
     }
 
     // Stickers
+
+    /// Moves the stickers on screen on, and asks for the next picture while there are any.
+    pub(super) fn play_stickers(&mut self, now: f64, tx: &mut Tx) {
+        const STEP: std::time::Duration = std::time::Duration::from_millis(33);
+        if self.content.still.get() || !crate::config::get().animate_stickers || self.is_behind() {
+            return;
+        }
+        let urls: HashSet<&String> = self.content.moving.values().collect();
+        let mut advancing = false;
+        for control in urls.into_iter().filter_map(|url| self.content.lotties.get(url)) {
+            let step = control.step(now, false, true);
+            advancing |= step.advancing || step.changed;
+        }
+        if advancing {
+            tx.wake_after(STEP);
+        }
+    }
 
     pub fn toggle_sticker_picker(&mut self, tx: &mut Tx) {
         if self.content.picker.take().is_some() {
@@ -689,7 +718,8 @@ pub(super) fn notice_view(m: &Message, p: &Pal) -> El {
         .child(text(m.clock()).font(style(12.0, 400.0)).color(p.muted))
 }
 
-fn sticker_view(s: &State, sticker: &Sticker, size: f32, p: &Pal) -> El {
+/// `message` is the one the sticker is in; there it moves.
+fn sticker_view(s: &State, sticker: &Sticker, message: Option<&str>, size: f32, p: &Pal) -> El {
     let url = sticker.url();
     let frame = el()
         .size(sc(size), sc(size))
@@ -697,9 +727,18 @@ fn sticker_view(s: &State, sticker: &Sticker, size: f32, p: &Pal) -> El {
         .role("img")
         .label(tf!("Sticker: {name}", name = sticker.name));
     if let Some(animation) = s.content.lotties.get(&url) {
-        return frame.child(
-            rune::lottie_static(animation.clone(), 0.0, rune::VectorFit::Contain).size(sc(size), sc(size)),
-        );
+        let Some(message) = message else {
+            return frame.child(rune::lottie_static(animation.animation(), 0.0, rune::VectorFit::Contain).size(sc(size), sc(size)));
+        };
+        let key = format!("sticker-{message}-{}", sticker.id);
+        return frame.child(rune::lottie(animation).size(sc(size), sc(size))).key(key.clone()).on_visible(move |s: &mut State, on, tx: &mut Tx| {
+            if on {
+                s.content.moving.insert(key.clone(), url.clone());
+                tx.wake_after(std::time::Duration::ZERO);
+            } else {
+                s.content.moving.remove(&key);
+            }
+        });
     }
     match image_pixels(s, &url) {
         Some(pixels) => frame.pixels_fit(&pixels, SurfaceFit::Fit),
@@ -904,7 +943,7 @@ pub(super) fn parts(s: &State, m: &Message, p: &Pal) -> Vec<El> {
     let mut parts = Vec::new();
     parts.extend(m.message_snapshots.iter().map(|f| forward_view(s, m, &f.message, p)));
     parts.extend(m.poll.as_deref().map(|poll| poll_view(s, m, poll, p)));
-    parts.extend(m.sticker_items.iter().map(|sticker| sticker_view(s, sticker, 160.0, p)));
+    parts.extend(m.sticker_items.iter().map(|sticker| sticker_view(s, sticker, Some(&m.id), 160.0, p)));
     parts
 }
 
@@ -952,7 +991,7 @@ pub(super) fn sticker_picker_view(s: &State, p: &Pal) -> Option<El> {
                     .radius(sc(6.0))
                     .hover(p.hover)
                     .group_opacity(if blocked.is_some() { 0.35 } else { 1.0 }, if blocked.is_some() { 0.35 } else { 1.0 })
-                    .child(sticker_view(s, sticker, 84.0, p))
+                    .child(sticker_view(s, sticker, None, 84.0, p))
                     .on_press(move |s: &mut State, tx: &mut Tx| s.send_sticker(&chosen, tx))
             })));
         }
@@ -1261,6 +1300,28 @@ mod tests {
         s.answer_call(b, Err("no access".into()), &mut tx);
         assert_eq!(s.content.forward.as_ref().unwrap().to, ["22"]);
         assert_eq!(s.pages.len(), 1);
+    }
+
+    #[test]
+    fn an_animated_sticker_moves_only_on_screen() {
+        let (mut s, _rx) = testing::state();
+        let mut tx = Tx::default();
+        let square = json!({"v": "5.12.2", "fr": 60, "ip": 0, "op": 60, "w": 100, "h": 100, "layers": [{"ty": 4, "ip": 0, "op": 60, "st": 0,
+            "ks": {"p": {"a": 1, "k": [{"t": 0, "s": [10, 10], "o": {"x": 0, "y": 0}, "i": {"x": 1, "y": 1}}, {"t": 60, "s": [90, 90]}]}, "a": {"a": 0, "k": [0, 0]}, "s": {"a": 0, "k": [100, 100]}, "r": {"a": 0, "k": 0}, "o": {"a": 0, "k": 100}},
+            "shapes": [{"ty": "rc", "p": {"a": 0, "k": [0, 0]}, "s": {"a": 0, "k": [20, 20]}, "r": {"a": 0, "k": 0}}, {"ty": "fl", "c": {"a": 0, "k": [1, 1, 1, 1]}, "o": {"a": 0, "k": 100}}]}]});
+        assert!(s.take_lottie("https://x/1.json", Some(square.to_string().as_bytes())));
+        let frame = |s: &State| s.content.lotties["https://x/1.json"].current_frame();
+        s.play_stickers(1.0, &mut tx);
+        s.play_stickers(1.5, &mut tx);
+        assert_eq!(frame(&s), 0.0);
+        s.content.moving.insert("m".into(), "https://x/1.json".into());
+        s.play_stickers(2.0, &mut tx);
+        s.play_stickers(2.5, &mut tx);
+        assert!(frame(&s) > 10.0, "{}", frame(&s));
+        let before = frame(&s);
+        s.content.still.set(true);
+        s.play_stickers(2.7, &mut tx);
+        assert_eq!(frame(&s), before);
     }
 
     #[test]

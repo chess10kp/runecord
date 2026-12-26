@@ -1384,3 +1384,8 @@ Super reaction	Superreacción
 {filename} is larger than the {mb} MiB allowed.	{filename} supera los {mb} MiB permitidos.
 Choose at least {least} files.	Elige al menos {least} archivos.
 Choose files	Elegir archivos
+Decorations	Adornos
+Show people's avatar decorations, nameplates and server tags.	Muestra los adornos de avatar, las placas y las etiquetas de servidor de la gente.
+Animated stickers	Pegatinas animadas
+Play them while they're on screen.	Se mueven mientras están a la vista.
+Server tag {word}	Etiqueta de servidor {word}

@@ -29,9 +29,36 @@ pub struct User {
     /// Our Nitro tier: 0 none, 1 Classic, 2 Nitro, 3 Basic. Others' isn't sent.
     #[serde(default, deserialize_with = "null_default")]
     pub premium_type: u8,
+    #[serde(default, deserialize_with = "lenient")]
+    pub avatar_decoration_data: Option<Box<Asset>>,
+    #[serde(default, deserialize_with = "lenient")]
+    pub collectibles: Option<Box<Collectibles>>,
+    /// The server whose tag they show.
+    #[serde(default, deserialize_with = "lenient")]
+    pub primary_guild: Option<Box<PrimaryGuild>>,
     /// Optional details supplied by the profile endpoint; boxed to keep ordinary users compact.
     #[serde(default)]
     pub profile: Option<Box<ProfileDetails>>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+pub struct Asset {
+    pub asset: String,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+pub struct Collectibles {
+    #[serde(default)]
+    pub nameplate: Option<Asset>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct PrimaryGuild {
+    pub identity_enabled: Option<bool>,
+    pub identity_guild_id: Option<String>,
+    pub tag: Option<String>,
+    pub badge: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]

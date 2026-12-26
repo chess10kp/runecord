@@ -1,5 +1,6 @@
 //! Presence, status, relationships, group DMs, profiles and server identity.
 
+pub(super) mod flair;
 pub(super) mod friends;
 pub(super) mod groups;
 pub(super) mod identity;

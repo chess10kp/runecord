@@ -3304,6 +3304,7 @@ impl State {
             ));
         }
         changed |= self.expire_commands(tx);
+        self.play_stickers(now, tx);
         changed |= self.feature_tick(tx);
         self.sync_commands(tx);
         // Tell Discord we're typing (at most every 8 s) while the draft is growing.
@@ -4921,7 +4922,13 @@ fn sidebar_view(s: &State, p: &Pal, width: f32) -> El {
         .gap(sc(8.0))
         .center_y()
         .fill(p.panel)
-        .child(avatar(s, &me, &me_id, 34.0, s.me.as_ref().and_then(User::avatar_url), p))
+        .child({
+            let picture = avatar(s, &me, &me_id, 34.0, s.me.as_ref().and_then(User::avatar_url), p);
+            match &s.me {
+                Some(me) => people::flair::decorated(s, me, 34.0, picture),
+                None => picture,
+            }
+        })
         .child(
             col()
                 .key("own-status")
@@ -5744,6 +5751,7 @@ fn messages_view(s: &State, p: &Pal) -> El {
                     )
                     .on_press(move |s: &mut State| s.show_profile(author.clone())),
             )
+            .children(people::flair::tag(s, &m.author, p))
             .child(
                 text(m.clock().to_owned())
                     .font(style(12.0, 400.0))
@@ -5762,14 +5770,8 @@ fn messages_view(s: &State, p: &Pal) -> El {
             if m.is_notice() {
                 r = r.child(el().w(sc(gutter)));
             } else if !cfg.compact {
-                r = r.child(avatar(
-                    s,
-                    m.author.display(),
-                    &m.author.id,
-                    cfg.avatar_size,
-                    s.avatar_url_here(&m.author),
-                    p,
-                ));
+                let picture = avatar(s, m.author.display(), &m.author.id, cfg.avatar_size, s.avatar_url_here(&m.author), p);
+                r = r.child(people::flair::decorated(s, &m.author, cfg.avatar_size, picture));
             }
             r.child(
                 col()
@@ -7184,7 +7186,7 @@ fn profile_view(s: &State, dark: bool, viewport_height: f32) -> El {
                 .pt(sc(12.0))
                 .gap(sc(14.0))
                 .center_y()
-                .child(avatar(s, user.display(), &user.id, 68.0, user.avatar_url(), &p))
+                .child(people::flair::decorated(s, user, 68.0, avatar(s, user.display(), &user.id, 68.0, user.avatar_url(), &p)))
                 .child(
                     col()
                         .grow(1.0)
@@ -7211,6 +7213,7 @@ fn profile_view(s: &State, dark: bool, viewport_height: f32) -> El {
                             .w_full()
                             .wrap(),
                         )
+                        .children(people::flair::tag(s, user, &p).map(|tag| row().child(tag)))
                         .children(user.profile.as_deref().filter(|d| !d.pronouns.is_empty()).map(|d| {
                             text(d.pronouns.clone()).font(style(13.0, 400.0)).color(p.muted)
                         })),
@@ -7354,6 +7357,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         crate::config::Mode::Light => false,
     };
     let cfg = crate::config::get();
+    s.content.hold_still(cx.system_reduced_motion());
     let [width, height] = cx
         .layout_size("app-root")
         .unwrap_or([1040.0, 700.0]);
@@ -7445,6 +7449,7 @@ fn members_view(s: &State, p: &Pal, width: f32) -> Option<El> {
                                 .center_y()
                                 .radius(sc(4.0))
                                 .hover(p.hover)
+                                .children(people::flair::nameplate(s, user))
                                 .child(people::status::face(s, user, 32.0, p))
                                 .child(people::status::name_and_doing(
                                     user.display(),
@@ -7452,6 +7457,7 @@ fn members_view(s: &State, p: &Pal, width: f32) -> Option<El> {
                                     s.role_color(guild, &user.id).unwrap_or(p.muted),
                                     p,
                                 ))
+                                .children(people::flair::tag(s, user, p))
                                 .on_press(move |s: &mut State| s.show_profile(profile.clone()))
                                 .on_secondary_press({
                                     let user = user.clone();
@@ -7838,6 +7844,20 @@ fn settings_view(s: &State, dark: bool) -> El {
             toggle("members", cfg.show_members, |c| {
                 c.show_members = !c.show_members
             }),
+        ))
+        .child(divider(p.edge))
+        .child(setting_row(
+            tr("Decorations"),
+            tr("Show people's avatar decorations, nameplates and server tags."),
+            &p,
+            toggle("decorations", cfg.decorations, |c| c.decorations = !c.decorations),
+        ))
+        .child(divider(p.edge))
+        .child(setting_row(
+            tr("Animated stickers"),
+            tr("Play them while they're on screen."),
+            &p,
+            toggle("animate-stickers", cfg.animate_stickers, |c| c.animate_stickers = !c.animate_stickers),
         ))
         .child(divider(p.edge))
         .child(setting_row(
@@ -9019,6 +9039,7 @@ pub fn spec() -> AppSpec<State> {
             ("stage", calls::scene_stage),
             ("soundboard", calls::scene_soundboard),
             ("call-video", video::scene_call),
+            ("flair", people::flair::scene_flair),
             ("share-options", video::scene_share),
             ("attachments", media::scene_attachments),
             ("image-viewer", media::scene_image_viewer),
