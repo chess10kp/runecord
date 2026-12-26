@@ -3,9 +3,6 @@
 use super::*;
 use std::rc::Rc;
 
-/// Seconds between attempts to reach an account behind.
-const RETRY: f64 = 30.0;
-
 pub(in crate::app) type Spawn = Rc<dyn Fn() -> Handle>;
 
 impl State {
@@ -17,12 +14,14 @@ impl State {
             return;
         }
         for (i, (account, token)) in auth::accounts().into_iter().enumerate() {
-            let stored = (!account.id.is_empty()).then(|| (account, token.clone()));
+            let stored = (!account.id.is_empty()).then_some(account);
             if i == 0 {
                 self.account.stored = stored;
+                self.account.connecting = Some(login::Connecting::default());
                 self.login(token);
             } else if let Some(mut other) = self.another() {
                 other.account.stored = stored;
+                other.account.connecting = Some(login::Connecting::default());
                 other.account.behind = true;
                 other.login(token);
                 self.account.others.push(other);
@@ -65,6 +64,7 @@ impl State {
         self.requested.retain(|url| loaded.contains_key(url));
         other.account.spawn = spawn;
         other.notification_mode = self.notification_mode;
+        other.window_unfocused = self.window_unfocused;
         std::mem::swap(self, &mut other);
         // A login that was abandoned isn't an account.
         if other.is_account() {
@@ -115,7 +115,7 @@ impl State {
         let of = |s: &State| match &s.me {
             Some(u) => Some(auth::Account { id: u.id.clone(), name: u.display().to_owned() }),
             // Not logged in yet, or offline: it's still an account.
-            None => s.account.stored.as_ref().map(|a| a.0.clone()),
+            None => s.account.stored.clone(),
         };
         let list: Vec<auth::Account> = of(self).into_iter().chain(self.account.others.iter().filter_map(of)).collect();
         if !list.is_empty()
@@ -128,28 +128,20 @@ impl State {
     /// We just logged in: an older login of the same account ends.
     pub(in crate::app) fn drop_duplicates(&mut self) {
         let Some(me) = self.me.as_ref().map(|m| m.id.clone()) else { return };
-        self.account.others.retain(|o| o.me.as_ref().is_none_or(|m| m.id != me));
+        self.account.others.retain(|o| {
+            let id = o.me.as_ref().map(|m| &m.id).or(o.account.stored.as_ref().map(|a| &a.id));
+            id != Some(&me)
+        });
     }
 
     /// Lets the accounts behind take in their events and shows their alerts.
-    pub(super) fn tick_others(&mut self, tx: &mut Tx) -> bool {
+    pub(super) fn tick_others(&mut self) -> bool {
         let now = self.now;
         let mut changed = false;
         let mut alert = None;
         for other in &mut self.account.others {
             // Its focus, scrolling and title changes aren't for this window.
             changed |= other.tick(now, &mut Tx::default());
-            if other.me.is_none()
-                && !other.logging_in
-                && let Some((_, token)) = other.account.stored.clone()
-            {
-                // It couldn't be reached: try again from time to time.
-                if now >= other.account.retry_at {
-                    other.account.retry_at = now + RETRY;
-                    other.login(token);
-                }
-                tx.wake_after(std::time::Duration::from_secs_f64(RETRY));
-            }
             if let Some(mut n) = other.notification.take()
                 && let Some(me) = &other.me
             {
@@ -188,9 +180,10 @@ impl State {
         (self.account.behind || self.has_other_accounts()).then(|| self.me.as_ref().map(User::display)).flatten()
     }
 
-    /// A refused login isn't tried again; one that couldn't be reached is.
+    /// A refused login isn't tried again.
     pub(in crate::app) fn login_refused(&mut self, why: &str) {
         self.account.renewing = false;
+        self.account.connecting = None;
         if why.contains("rejected") {
             self.account.stored = None;
         }
@@ -300,6 +293,31 @@ mod tests {
         s.drain(&mut tx);
         assert_ne!(s.me.as_ref().unwrap().id, "500");
         assert_eq!(names(&s), before);
+    }
+
+    #[test]
+    fn an_unreachable_discord_keeps_the_login() {
+        let mut tx = Tx::default();
+        let (mut s, _first, made) = two_accounts();
+        let ann = s.account.others[0].me.clone().unwrap();
+        s.account.others.clear();
+        s.account.stored = Some(auth::Account { id: ann.id.clone(), name: "Ann".into() });
+        s.login("t".into());
+        s.apply(Event::Unreachable("network error".into()), &mut tx);
+        assert!(s.account.connecting.is_some() && s.login_error.is_none() && s.is_account());
+        // Logging in by hand meanwhile replaces the waiting login of the same account.
+        s.add_account(&mut tx);
+        assert!(s.account.connecting.is_none() && s.has_other_accounts());
+        s.apply(Event::LoggedIn { user: ann.clone(), token: "t".into() }, &mut tx);
+        assert!(!s.has_other_accounts());
+        assert!(made.borrow()[0].is_closed(), "the waiting login ended");
+        // A reload that can't get through stays where the user is.
+        s.apply(Event::Unreachable("network error".into()), &mut tx);
+        assert!(s.screen == Screen::Main && s.account.connecting.is_none());
+        s.me = None;
+        s.apply(Event::Unreachable("network error".into()), &mut tx);
+        s.apply(Event::LoginFailed("Discord rejected that token.".into()), &mut tx);
+        assert!(s.account.connecting.is_none() && s.login_error.is_some() && s.screen == Screen::Login);
     }
 
     #[test]

@@ -10,7 +10,30 @@ pub(in crate::app) struct Qr {
     error: Option<String>,
 }
 
+/// A login waiting for Discord's answer, with what went wrong in the last attempt.
+#[derive(Default)]
+pub(in crate::app) struct Connecting {
+    error: Option<String>,
+}
+
+impl Connecting {
+    pub(in crate::app) fn words(&self) -> (&'static str, &'static str) {
+        match self.error {
+            None => (tr("Connecting to Discord…"), tr("Logging you in.")),
+            Some(_) => (tr("Can't reach Discord"), tr("You don't need to log in again. Runecord keeps trying.")),
+        }
+    }
+}
+
 impl State {
+    /// Keeps the login and says why it is taking long. A reload stays where the user is.
+    pub(in crate::app) fn login_unreachable(&mut self, why: String) {
+        if self.me.is_none() {
+            self.account.qr = None;
+            self.account.connecting = Some(Connecting { error: Some(why) });
+        }
+    }
+
     pub(in crate::app) fn start_qr(&mut self) {
         self.account.qr = Some(Qr::default());
         self.login_error = None;
@@ -53,6 +76,25 @@ impl State {
             Err(e) => self.dialog_error(e),
         }
     }
+}
+
+/// Shown instead of the login form while a login has no answer.
+pub(in crate::app) fn connecting_view(link: &Connecting, p: &Pal) -> El {
+    let mut out = col().w_full().gap(sc(14.0)).items_center();
+    if let Some(e) = &link.error {
+        out = out
+            .child(text(e.clone()).font(style(14.0, 400.0)).color(p.muted).w_full().wrap())
+            .child(button("login-retry", tr("Try now"), Tone::Primary, p, |s, _| {
+                s.account.connecting = Some(Connecting::default());
+                s.cmd(Cmd::Reload);
+            }));
+    }
+    out.child(link_button("login-other", tr("Log in to another account"), p, |s: &mut State| s.add_account(&mut Tx::default())))
+}
+
+pub(in crate::app) fn scene_offline(s: &mut State) {
+    s.screen = Screen::Login;
+    s.account.connecting = Some(Connecting { error: Some("network error: error sending request for url (https://discord.com/api/v9/users/@me)".into()) });
 }
 
 /// The code to scan and what comes after.

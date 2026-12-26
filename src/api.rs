@@ -177,6 +177,7 @@ impl Api {
         let http = reqwest::Client::builder()
             .user_agent(crate::client::user_agent())
             .default_headers(headers)
+            .connect_timeout(Duration::from_secs(10))
             .timeout(Duration::from_secs(30))
             .build()
             .expect("static reqwest config");
@@ -201,10 +202,14 @@ impl Api {
                 .await
                 .map_err(|e| ApiError::Net(e.to_string()))?;
             let status = resp.status().as_u16();
+            let path = (status >= 400 && std::env::var_os("RUNECORD_DEBUG").is_some()).then(|| resp.url().path().to_owned());
             let body = resp
                 .text()
                 .await
                 .map_err(|e| ApiError::Net(e.to_string()))?;
+            if let Some(path) = path {
+                eprintln!("{} refused HTTP {status} {path}: {}", chrono::Local::now().format("%H:%M:%S"), readable(&body));
+            }
             match status {
                 200..=299 => return Ok(body),
                 401 => return Err(refused(&body)),
@@ -364,17 +369,41 @@ impl Api {
         self.get(&format!("/guilds/{guild}/emojis")).await
     }
 
-    /// Active public threads for a forum or text channel. Archived threads are intentionally not
-    /// fetched here; browsing archived posts is a separate feature.
+    /// Active threads of a forum or text channel, latest first. `threads/active` would give them in
+    /// one go, but it is for bots: Discord locks user accounts that call it.
     pub async fn active_threads(&self, channel: &str) -> Result<Vec<Channel>, ApiError> {
-        let response: ActiveThreadResponse = self
-            .get(&format!("/channels/{channel}/threads/active"))
-            .await?;
-        Ok(response
-            .threads
-            .into_iter()
-            .filter(Channel::is_thread)
-            .collect())
+        const PAGE: usize = 25;
+        let mut threads: Vec<Channel> = Vec::new();
+        let (mut offset, mut waits) = (0, 0);
+        while offset < 4 * PAGE {
+            let path = format!(
+                "/channels/{channel}/threads/search?archived=false&sort_by=last_message_time&sort_order=desc&limit={PAGE}&offset={offset}"
+            );
+            let answer: serde_json::Value = self.get(&path).await?;
+            if answer["code"] == 110_000 {
+                waits += 1;
+                if waits == 5 {
+                    return Err(ApiError::Net("Discord is still indexing these threads. Try again in a minute.".into()));
+                }
+                let wait = answer["retry_after"].as_f64().unwrap_or(2.0).clamp(0.5, 15.0);
+                tokio::time::sleep(Duration::from_secs_f64(wait)).await;
+                continue;
+            }
+            let more = answer["has_more"] == true;
+            let page: ActiveThreadResponse =
+                serde_json::from_value(answer).map_err(|e| ApiError::Net(format!("decode {path}: {e}")))?;
+            // One bumped between two pages comes twice.
+            for thread in page.threads.into_iter().filter(Channel::is_thread) {
+                if !threads.iter().any(|t| t.id == thread.id) {
+                    threads.push(thread);
+                }
+            }
+            if !more {
+                break;
+            }
+            offset += PAGE;
+        }
+        Ok(threads)
     }
 
     /// Public archived threads under a forum or text channel. Discord caps this endpoint at 100

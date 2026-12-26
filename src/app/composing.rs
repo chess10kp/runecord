@@ -73,6 +73,15 @@ impl State {
         if self.channel == id {
             return;
         }
+        if self.ack_due.is_some() {
+            self.settle_ack();
+        }
+        // Around an older message the rest is missing; live messages would hide the gap.
+        if self.viewing_around
+            && let Some(left) = self.channel.clone()
+        {
+            self.forget_history(&left);
+        }
         let written = Draft {
             text: std::mem::take(&mut self.draft),
             attachments: std::mem::take(&mut self.attachments),

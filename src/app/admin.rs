@@ -2,7 +2,9 @@
 
 mod channels;
 pub(super) mod log;
+mod members;
 pub(super) mod moderation;
+mod pages;
 mod roles;
 pub(super) mod settings;
 
@@ -16,6 +18,32 @@ pub struct Admin {
     /// What Discord sent for each settings list, by path.
     lists: HashMap<String, Result<Value, String>>,
     tab: settings::Tab,
+    /// The server whose settings are open.
+    guild: String,
+    draft: settings::Draft,
+    /// The bar flashes until then: leaving would lose changes.
+    nag_until: f64,
+    /// The open page's search box.
+    find: TextEdit,
+    /// The role being edited, instead of the list.
+    role: Option<String>,
+    role_tab: roles::RoleTab,
+    /// The entry showing its details.
+    open_row: Option<String>,
+    /// The page inside the page, like Integrations' webhooks.
+    sub: bool,
+    /// Members: what was last searched for, the box's text at the last tick, and since when.
+    searched: (String, f64),
+    seen: String,
+    typed_at: Option<f64>,
+    /// When to ask for the members again, while Discord is indexing them.
+    again_at: Option<f64>,
+    sort: u64,
+    page: usize,
+    /// The audit log's filters, and whether older entries may follow.
+    log_user: Option<String>,
+    log_action: Option<u64>,
+    log_more: bool,
     /// Messages picked for deleting together, of one channel.
     selected: Vec<String>,
     selected_in: String,
@@ -26,8 +54,30 @@ impl State {
         false
     }
 
-    pub(super) fn admin_tick(&mut self, _tx: &mut Tx) -> bool {
-        false
+    pub(super) fn admin_tick(&mut self, tx: &mut Tx) -> bool {
+        if self.pages.is_empty() {
+            return false;
+        }
+        if self.admin.tab == settings::Tab::Members {
+            self.members_tick(tx);
+        }
+        if self.admin.nag_until == 0.0 {
+            return false;
+        }
+        if self.now < self.admin.nag_until {
+            tx.wake_after(std::time::Duration::from_secs_f64(self.admin.nag_until - self.now));
+            return false;
+        }
+        self.admin.nag_until = 0.0;
+        true
+    }
+
+    /// Closes the page on top as the user asks, unless it holds unsaved changes.
+    pub(super) fn leave_page(&mut self) {
+        if self.pages.last().is_some_and(|p| p.bare) && self.keeps_draft() {
+            return;
+        }
+        self.close_page();
     }
 
     pub(super) fn admin_message_items(&self, m: &Message, items: &mut Vec<MenuItem>) {
@@ -49,7 +99,15 @@ impl State {
     /// Fetches a settings list again; the last one stays on screen meanwhile.
     fn load_list(&mut self, path: impl Into<String>) {
         let path = path.into();
-        self.call(Request::get(path.clone()), move |s, result, _| _ = s.admin.lists.insert(path, result));
+        self.call(Request::get(path.clone()), move |s, result, _| {
+            let result = match result {
+                // A server that never had rules has no form.
+                Err(e) if path.ends_with("/member-verification") && e.starts_with("HTTP 404") => Ok(Value::Null),
+                r => r,
+            };
+            s.admin.lists.insert(path, result);
+            s.settle_draft();
+        });
     }
 
     /// Makes a change, then fetches `list` again.
@@ -89,28 +147,6 @@ fn rows<'a>(s: &'a State, path: &str, empty: &str, p: &Pal) -> Result<Vec<&'a Va
             if list.is_empty() { Err(note(empty.to_owned())) } else { Ok(list) }
         }
     }
-}
-
-/// A named row with buttons at its end.
-fn line(key: String, name: &str, hint: &str, p: &Pal, actions: Vec<El>) -> El {
-    row()
-        .key(key)
-        .w_full()
-        .min_h(sc(48.0))
-        .px(sc(12.0))
-        .py(sc(6.0))
-        .gap(sc(8.0))
-        .center_y()
-        .radius(sc(6.0))
-        .fill(p.side)
-        .child(
-            col()
-                .grow(1.0)
-                .shrink()
-                .child(text(name.to_owned()).font(style(15.0, 600.0)).color(p.text))
-                .children((!hint.is_empty()).then(|| text(hint.to_owned()).font(style(12.0, 400.0)).color(p.muted))),
-        )
-        .children(actions)
 }
 
 #[cfg(test)]

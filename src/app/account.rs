@@ -17,9 +17,10 @@ pub struct AccountState {
     behind: bool,
     /// The channel shown before the account went behind.
     was_open: Option<String>,
-    /// Its stored login, until Discord refuses it.
-    stored: Option<(auth::Account, String)>,
-    retry_at: f64,
+    /// Whose stored login it is, until Discord refuses it.
+    stored: Option<auth::Account>,
+    /// A login Discord hasn't answered yet; the worker keeps trying.
+    pub(super) connecting: Option<login::Connecting>,
     /// Logging in with a new token after changing the password or two-factor login.
     pub(super) renewing: bool,
     /// The old session ended while its token was being replaced.
@@ -35,8 +36,8 @@ impl State {
         false
     }
 
-    pub(super) fn account_tick(&mut self, tx: &mut Tx) -> bool {
-        self.tick_others(tx)
+    pub(super) fn account_tick(&mut self, _tx: &mut Tx) -> bool {
+        self.tick_others()
     }
 
     pub(super) fn account_message_items(&self, _m: &Message, _items: &mut Vec<MenuItem>) {}

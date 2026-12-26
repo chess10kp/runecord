@@ -30,6 +30,10 @@ impl State {
             let parent = if c.is_category() { Some(c.id.clone()) } else { c.parent_id.clone() };
             let g = guild.clone();
             items.push(MenuItem::new(tr("Create channel"), move |s, tx| s.ask_new_channel(&g, parent.clone(), tx)));
+            for (name, down) in [(tr("Move up"), false), (tr("Move down"), true)] {
+                let (g, id) = (guild.clone(), c.id.clone());
+                items.push(MenuItem::new(name, move |s, _| s.move_channel(&g, &id, down)));
+            }
             let (id, name) = (c.id.clone(), c.title());
             items.push(MenuItem::danger(tr("Delete channel"), move |s, tx| {
                 let id = id.clone();
@@ -225,40 +229,6 @@ impl State {
             s.submit_call(request, |s, _, _| s.toast(tr("Permissions saved")));
         }), tx);
     }
-}
-
-/// Every channel with buttons to change and order it.
-pub(super) fn channels_view(s: &State, guild: &str, p: &Pal) -> El {
-    let g = guild.to_owned();
-    let mut out = col().w_full().gap(sc(6.0)).child(row().child(button("channel-new", tr("Create channel"), Tone::Primary, p, move |s, tx| s.ask_new_channel(&g, None, tx))));
-    let all = s.channels.get(guild).map_or(&[][..], Vec::as_slice);
-    for c in sidebar_order(all, &HashSet::new()) {
-        let step = |key: &str, glyph: &str, label: &str, down: bool| {
-            let (g, id) = (guild.to_owned(), c.id.clone());
-            button(format!("{key}-{}", c.id), glyph, Tone::Plain, p, move |s, _| s.move_channel(&g, &id, down)).label(format!("{label} {}", c.title()))
-        };
-        let id = c.id.clone();
-        let more = button(format!("channel-edit-{}", c.id), tr("Change"), Tone::Plain, p, move |s, tx| {
-            let at = tx.press_point().map_or(rune::PointerPress { x: 600.0, y: 300.0 }, |p| p.window());
-            let mut items = Vec::new();
-            if let Some(c) = s.channel(&id).cloned() {
-                s.channel_admin_items(&c, &mut items);
-            }
-            s.open_menu(at, items)
-        });
-        let kind = match c.kind {
-            CATEGORY => tr("Category"),
-            2 => tr("Voice"),
-            5 => tr("Announcements"),
-            13 => tr("Stage"),
-            15 | 16 => tr("Forum"),
-            _ => tr("Text"),
-        };
-        let actions = vec![step("up", "↑", tr("Move up"), false), step("down", "↓", tr("Move down"), true), more];
-        let item = line(format!("setting-channel-{}", c.id), &c.title(), kind, p, actions);
-        out = out.child(if c.parent_id.is_some() && !c.is_category() { el().w_full().pl(sc(20.0)).child(item) } else { item });
-    }
-    out
 }
 
 #[cfg(test)]

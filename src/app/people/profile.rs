@@ -13,6 +13,11 @@ pub(in crate::app) fn created(id: &str) -> Option<String> {
     Some(i18n::date(&made(id)?, "%B %-d, %Y"))
 }
 
+/// The month and year of [`created`].
+pub(in crate::app) fn created_in(id: &str) -> Option<String> {
+    Some(i18n::date(&made(id)?, "%b %Y"))
+}
+
 /// [`created`] with the time of day.
 pub(in crate::app) fn created_at(id: &str) -> Option<String> {
     Some(i18n::date(&made(id)?, "%B %-d, %Y %H:%M"))

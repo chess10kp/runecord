@@ -234,7 +234,7 @@ async fn mock_http(log: Log) -> String {
                         {"id": "30", "type": 15, "name": "help", "position": 3,
                          "available_tags": [{"id":"tag1","name":"Question"}]}]),
                     ),
-                    ("GET", "/channels/30/threads/active") => (
+                    ("GET", "/channels/30/threads/search") => (
                         200,
                         json!({"threads": [
                         {"id":"31","type":11,"name":"Why is my shader black?","parent_id":"30","owner_id":"9",
@@ -799,6 +799,28 @@ fn worker_reads_selected_files_off_thread_and_reports_upload_result() {
 }
 
 #[test]
+fn a_login_without_a_network_gets_through_once_there_is_one() {
+    let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap();
+    let real = rt.block_on(mock_http(Default::default()));
+    let gw = rt.block_on(mock_gateway(Default::default()));
+    let to = real.split('/').nth(2).unwrap().to_owned();
+    // Nothing listens here until the first attempt has failed.
+    let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    let h = worker::start(Arc::new(|| {}), real.replacen(&to, &format!("127.0.0.1:{port}"), 1), gw);
+    h.cmds.send(Cmd::Login("good-token".into())).unwrap();
+    let seen = recv_until(&h, |e| matches!(e, Event::Unreachable(_)));
+    assert!(!seen.iter().any(|e| matches!(e, Event::LoginFailed(_))));
+    rt.spawn(async move {
+        let listener = TcpListener::bind(("127.0.0.1", port)).await.unwrap();
+        while let Ok((mut from, _)) = listener.accept().await {
+            let mut to = tokio::net::TcpStream::connect(&to).await.unwrap();
+            tokio::spawn(async move { tokio::io::copy_bidirectional(&mut from, &mut to).await });
+        }
+    });
+    recv_until(&h, |e| matches!(e, Event::LoggedIn { .. }));
+}
+
+#[test]
 fn bad_token_fails_login() {
     let (h, _, _) = setup();
     h.cmds.send(Cmd::Login("nope".into())).unwrap();
@@ -1073,7 +1095,7 @@ fn full_session_login_history_send_live_and_resume() {
     );
     assert!(
         http.iter()
-            .any(|l| l.starts_with("GET /channels/30/threads/active")),
+            .any(|l| l.starts_with("GET /channels/30/threads/search?archived=false")),
         "active forum threads fetched: {http:?}"
     );
     assert!(
@@ -1512,6 +1534,43 @@ fn load_older_fetches_the_page_before_a_message() {
         }
     }
     panic!("no Older event");
+}
+
+/// The session's READY lists servers, DMs and friends, so logging in doesn't ask for them.
+#[test]
+fn login_takes_its_lists_from_ready() {
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let log: Log = Arc::default();
+    let base = rt.block_on(mock_http(log.clone()));
+    let gw_url = rt.block_on(async move {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            let (sock, _) = listener.accept().await.unwrap();
+            let mut ws = tokio_tungstenite::accept_async(sock).await.unwrap();
+            let mut comp = Compress::new(Compression::default(), true);
+            zsend(&mut ws, &mut comp, json!({"op": 10, "d": {"heartbeat_interval": 60000}})).await;
+            let _identify = ws.next().await;
+            zsend(&mut ws, &mut comp, json!({"op": 0, "t": "READY", "s": 1, "d": {
+                "session_id": "s", "resume_gateway_url": format!("ws://127.0.0.1:{port}"),
+                "users": [{"id": "2", "username": "bob"}],
+                "guilds": [{"id": "500", "properties": {"name": "From READY"}}],
+                "private_channels": [{"id": "7", "type": 1, "recipient_ids": ["2"]}],
+                "relationships": [{"id": "2", "type": 1}]
+            }})).await;
+            while ws.next().await.is_some() {}
+        });
+        format!("ws://127.0.0.1:{port}/?v=9&encoding=json&compress=zlib-stream")
+    });
+    let h = worker::start(Arc::new(|| {}), base, gw_url);
+    h.cmds.send(Cmd::Login("good-token".into())).unwrap();
+    let seen = recv_until(&h, |e| matches!(e, Event::Online(true)));
+    assert!(seen.iter().any(|e| matches!(e, Event::Guilds(g) if g.len() == 1 && g[0].name == "From READY")));
+    assert!(seen.iter().any(|e| matches!(e, Event::Dms(c) if c.len() == 1 && c[0].recipients[0].username == "bob")));
+    assert!(seen.iter().any(|e| matches!(e, Event::Friends(f) if f.len() == 1 && f[0].friend_id() == "2")));
+    std::thread::sleep(Duration::from_millis(200));
+    let asked: Vec<String> = log.lock().unwrap().iter().filter(|l| l.starts_with("GET ")).cloned().collect();
+    assert!(asked.len() == 1 && asked[0].starts_with("GET /users/@me "), "{asked:?}");
 }
 
 /// A gateway that answers an op-14 member subscription with a SYNC list.

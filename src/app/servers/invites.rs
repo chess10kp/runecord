@@ -49,11 +49,12 @@ fn parse(v: &Value) -> Option<Invite> {
 }
 
 impl State {
-    /// Looks up invites in the open channel's messages, once each.
+    /// Looks up invites in the messages on screen, once each.
     pub(in crate::app) fn request_invites(&mut self) {
         let new: Vec<String> = self
             .current_messages()
             .iter()
+            .filter(|m| self.visible_messages.contains(&m.id))
             .flat_map(|m| codes(&m.content))
             .filter(|c| !self.servers.invites.contains_key(*c))
             .map(str::to_owned)
@@ -369,7 +370,7 @@ pub(in crate::app) fn cards(s: &State, m: &Message, p: &Pal) -> Vec<El> {
                 Some(Ok(i)) => {
                     let joined = s.guilds.iter().any(|g| g.id == i.guild.id);
                     let code = code.to_owned();
-                    card.child(avatar(&i.guild.name, &i.guild.id, 44.0, i.guild.icon_url().and_then(|u| s.images.get(&u)), p))
+                    card.child(avatar(s, &i.guild.name, &i.guild.id, 44.0, i.guild.icon_url(), p))
                         .child(
                             col()
                                 .grow(1.0)
@@ -389,14 +390,6 @@ pub(in crate::app) fn cards(s: &State, m: &Message, p: &Pal) -> Vec<El> {
             }
         })
         .collect()
-}
-
-impl State {
-    /// Icons of the invites on screen.
-    pub(in crate::app) fn invite_icons(&self) -> Vec<String> {
-        let found = self.servers.invites.values().flatten().filter_map(|r| r.as_ref().ok());
-        found.filter_map(|i| i.guild.icon_url()).collect()
-    }
 }
 
 pub(in crate::app) fn scene_invite(s: &mut State) {
@@ -440,6 +433,10 @@ mod tests {
         let (mut s, mut rx) = testing::state();
         let mut tx = Tx::default();
         s.messages.get_mut("20").unwrap()[0].content = "discord.gg/new".into();
+        s.request_invites();
+        assert!(testing::next_call(&mut rx).is_none(), "the message is off screen");
+        let id = s.messages["20"][0].id.clone();
+        s.visible_messages.insert(id);
         s.request_invites();
         s.request_invites();
         let (id, r) = testing::next_call(&mut rx).unwrap();

@@ -9,6 +9,7 @@ mod gateway;
 mod gif;
 mod guild;
 mod history;
+mod image_cache;
 mod i18n;
 mod markdown;
 mod model;
@@ -36,7 +37,8 @@ fn main() {
         .on_key_capture(|s: &mut app::State, ev: &rune::KeyEvent, tx: &mut rune::Tx| s.on_key(ev, tx))
         .on_window_pointer(|_| app::people::status::note_input())
         .keep_running()
-        .on_close(|_: &mut app::State, tx: &mut rune::Tx| {
+        .on_close(|s: &mut app::State, tx: &mut rune::Tx| {
+            s.window_focus(false);
             if !app::notify::tray::keeps_running() {
                 tx.quit();
             }
@@ -47,6 +49,9 @@ fn main() {
     if !headless {
         let handle = app.handle();
         let _ = app::notify::tray::APP.set(handle.clone());
+        if hidden {
+            handle.update(|s: &mut app::State, _| s.window_focus(false));
+        }
         rune_notify::on_click(move |click| {
             let Some(channel) = click.get("channel").map(str::to_owned) else { return };
             let guild = click.get("guild").map(str::to_owned);

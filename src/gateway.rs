@@ -3,7 +3,7 @@
 use crate::folders::{self, GuildFolder};
 use crate::guild::{self, GuildUpdate};
 use crate::model::{
-    Attachment, Channel, Embed, MemberItem, Message, ReadState, Relationship, apply_member_ops,
+    Attachment, Channel, Embed, Guild, MemberItem, Message, ReadState, Relationship, User, apply_member_ops, set_group_counts,
 };
 use crate::slash::{Choice, InteractionUpdate};
 use futures_util::{SinkExt, StreamExt};
@@ -64,6 +64,20 @@ impl Inflater {
 
 pub const DEFAULT_URL: &str = "wss://gateway.discord.gg/?v=9&encoding=json&compress=zlib-stream";
 
+/// What a new session starts with.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Ready {
+    pub private_channels: Vec<Channel>,
+    /// Whether every one-to-one DM came with its person.
+    pub dms_complete: bool,
+    pub read_states: Vec<ReadState>,
+    /// Every server's channel list, so all of them are searchable without opening each.
+    pub guild_channels: Vec<(String, Vec<Channel>)>,
+    /// `None` when READY doesn't describe all of them.
+    pub guilds: Option<Vec<Guild>>,
+    pub friends: Option<Vec<Relationship>>,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum GatewayEvent {
     Connected,
@@ -71,12 +85,7 @@ pub enum GatewayEvent {
     /// Our gateway session id: it tags the voice state that belongs to this client, and
     /// interactions are sent from it.
     Session(String),
-    Ready {
-        private_channels: Vec<Channel>,
-        read_states: Vec<ReadState>,
-        /// Every server's channel list, so all of them are searchable without opening each.
-        guild_channels: Vec<(String, Vec<Channel>)>,
-    },
+    Ready(Ready),
     GuildChannelUpsert {
         guild: String,
         channel: Channel,
@@ -221,14 +230,29 @@ fn subscribe_payload(guild: &str, channel: &str) -> Value {
 }
 
 /// READY fields vary between client/API versions; keep valid entries and ignore partial ones.
-#[allow(clippy::type_complexity)]
-fn parse_ready(data: &Value) -> (Vec<Channel>, Vec<ReadState>, Vec<(String, Vec<Channel>)>) {
+fn parse_ready(data: &Value) -> Ready {
+    let users: HashMap<&str, &Value> = data["users"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|u| Some((u["id"].as_str()?, u)))
+        .collect();
+    // READY may name people by id only, with their details once in `users`.
+    let person = |id: &str| User::deserialize(*users.get(id)?).ok();
+    let mut dms_complete = data["private_channels"].is_array();
     let private_channels = data["private_channels"]
         .as_array()
         .into_iter()
         .flatten()
-        .filter_map(|v| serde_json::from_value::<Channel>(v.clone()).ok())
-        .filter(|c| !c.id.is_empty())
+        .filter_map(|v| {
+            let mut channel = Channel::deserialize(v).ok().filter(|c| !c.id.is_empty())?;
+            if channel.recipients.is_empty() {
+                let ids = v["recipient_ids"].as_array().into_iter().flatten();
+                channel.recipients = ids.filter_map(|id| person(id.as_str()?)).collect();
+            }
+            dms_complete &= channel.kind != 1 || !channel.recipients.is_empty();
+            Some(channel)
+        })
         .collect();
     let read_states = data["read_state"]["entries"]
         .as_array()
@@ -237,6 +261,19 @@ fn parse_ready(data: &Value) -> (Vec<Channel>, Vec<ReadState>, Vec<(String, Vec<
         .filter_map(|v| serde_json::from_value::<ReadState>(v.clone()).ok())
         .filter(|r| !r.channel_id.is_empty())
         .collect();
+    // A server in an outage comes without its name.
+    let guilds = data["guilds"].as_array().and_then(|list| {
+        list.iter()
+            .map(|g| {
+                let p = if g["properties"].is_object() { &g["properties"] } else { g };
+                Some(Guild {
+                    id: g["id"].as_str()?.to_owned(),
+                    name: p["name"].as_str()?.to_owned(),
+                    icon: p["icon"].as_str().map(str::to_owned),
+                })
+            })
+            .collect()
+    });
     // Borrowing deserialization: a user's READY carries every channel of every server.
     let guild_channels = data["guilds"]
         .as_array()
@@ -254,7 +291,21 @@ fn parse_ready(data: &Value) -> (Vec<Channel>, Vec<ReadState>, Vec<(String, Vec<
             Some((id.to_owned(), channels))
         })
         .collect();
-    (private_channels, read_states, guild_channels)
+    let friends = data["relationships"].as_array().and_then(|list| {
+        list.iter()
+            .filter_map(|v| Relationship::deserialize(v).ok().map(|r| (v, r)))
+            .map(|(v, mut r)| {
+                if r.id.is_empty() {
+                    r.id = v["user_id"].as_str()?.to_owned();
+                }
+                if r.user.is_none() {
+                    r.user = Some(person(&r.id)?);
+                }
+                Some(r)
+            })
+            .collect()
+    });
+    Ready { private_channels, dms_complete, read_states, guild_channels, guilds, friends }
 }
 
 fn relationship_event(kind: &str, data: &Value) -> Option<GatewayEvent> {
@@ -856,8 +907,7 @@ async fn connect_once(
                             }
                             session.me = v["d"]["user"]["id"].as_str().map(str::to_owned);
                             let _ = events.send(GatewayEvent::Guild(GuildUpdate::Ready(guild::parse_ready(&v["d"]))));
-                            let (private_channels, read_states, guild_channels) = parse_ready(&v["d"]);
-                            let _ = events.send(GatewayEvent::Ready { private_channels, read_states, guild_channels });
+                            let _ = events.send(GatewayEvent::Ready(parse_ready(&v["d"])));
                             if let Some(event) = folders_event(&v["d"]["user_settings_proto"], false) {
                                 let _ = events.send(event);
                             }
@@ -900,6 +950,7 @@ async fn connect_once(
                                 if let Some(ops) = v["d"]["ops"].as_array() {
                                     apply_member_ops(list, ops);
                                 }
+                                set_group_counts(list, &v["d"]["groups"]);
                                 let _ = events.send(GatewayEvent::Members { guild: guild.to_owned(), items: list.clone() });
                             }
                         }
@@ -1245,23 +1296,29 @@ mod tests {
 
     #[test]
     fn ready_fixture_parses_private_channels_and_read_state_tolerantly() {
-        let ready = json!({"private_channels": [
-            {"id":"20","type":1,"last_message_id":"105","recipients":[]},
-            {"id":"partial"}, {"type":1}
-        ], "read_state": {"version":5,"entries": [
-            {"id":"20","last_message_id":"100","mention_count":0},
-            {"channel_id":"21","last_read_id":"99","mention_count":1},
-            {"id":""}, {"id":"22","ignored_partial_field":true}
-        ]}, "guilds": [
-            {"id":"100","channels":[
-                {"id":"31","type":0,"name":"later","position":2},
-                {"id":"30","type":0,"name":"first","position":1},
-                {"id":"32","type":11,"name":"thread"}, {"type":0}
-            ]},
-            {"id":"101","unavailable":true}
-        ]});
-        let (channels, reads, guilds) = parse_ready(&ready);
+        let ready = json!({"users":[{"id":"u1","username":"friend"}],
+            "private_channels": [
+                {"id":"20","type":1,"last_message_id":"105","recipient_ids":["u1"],"recipients":[]},
+                {"id":"partial"}, {"type":1}
+            ], "relationships":[{"user_id":"u1","type":1},{"id":"bad","type":"invalid"}],
+            "read_state": {"version":5,"entries": [
+                {"id":"20","last_message_id":"100","mention_count":0},
+                {"channel_id":"21","last_read_id":"99","mention_count":1},
+                {"id":""}, {"id":"22","ignored_partial_field":true}
+            ]}, "guilds": [
+                {"id":"100","properties":{"name":"Server","icon":"ic"},"channels":[
+                    {"id":"31","type":0,"name":"later","position":2},
+                    {"id":"30","type":0,"name":"first","position":1},
+                    {"id":"32","type":11,"name":"thread"}, {"type":0}
+                ]},
+                {"id":"101","unavailable":true}
+            ]});
+        let Ready { private_channels: channels, dms_complete, read_states: reads, guild_channels: guilds, guilds: servers, friends } = parse_ready(&ready);
         assert_eq!(channels.len(), 2);
+        assert_eq!(channels[0].recipients[0].username, "friend");
+        assert!(dms_complete);
+        assert_eq!(servers, None, "a server without a name has to be asked for");
+        assert_eq!(friends.unwrap()[0].friend_id(), "u1");
         assert_eq!(channels[0].last_message_id.as_deref(), Some("105"));
         assert_eq!(reads.len(), 3);
         assert_eq!(
@@ -1281,8 +1338,17 @@ mod tests {
             .map(|(g, c)| (g.as_str(), c.iter().map(|c| c.id.as_str()).collect()))
             .collect();
         assert_eq!(listed, [("100", vec!["30", "31"])]);
-        let (channels, reads, guilds) = parse_ready(&json!({}));
-        assert!(channels.is_empty() && reads.is_empty() && guilds.is_empty());
+        let named = json!({"guilds": [{"id": "100", "properties": {"name": "Server", "icon": "ic"}}, {"id": "101", "name": "Flat"}],
+            "private_channels": [{"id": "20", "type": 1, "recipient_ids": ["gone"]}],
+            "relationships": [{"id": "gone", "type": 1}]});
+        let ready = parse_ready(&named);
+        let servers = ready.guilds.unwrap();
+        assert_eq!((servers[0].name.as_str(), servers[0].icon.as_deref()), ("Server", Some("ic")));
+        assert_eq!((servers[1].name.as_str(), servers[1].icon.as_deref()), ("Flat", None));
+        assert!(!ready.dms_complete && ready.friends.is_none(), "people READY doesn't describe have to be asked for");
+        let empty = parse_ready(&json!({}));
+        assert!(empty.private_channels.is_empty() && empty.read_states.is_empty() && empty.guild_channels.is_empty());
+        assert!(!empty.dms_complete && empty.guilds.is_none() && empty.friends.is_none());
     }
 
     #[test]

@@ -75,18 +75,18 @@ impl State {
         self.thread_tools.starters.get(post)?.as_ref()
     }
 
-    /// Fetches the first messages of the open forum's posts, for previews.
+    /// Fetches the first messages of the forum posts on screen, for previews.
     pub(super) fn request_starters(&mut self) {
         let Some(forum) = self.current_channel().filter(|c| c.is_forum()) else { return };
         let id = forum.id.clone();
-        let asked = &self.thread_tools.starters_asked;
+        let tools = &self.thread_tools;
         let new: Vec<String> = self
             .threads
             .get(&id)
             .into_iter()
             .flatten()
             .map(|t| &t.id)
-            .filter(|t| !asked.contains(*t))
+            .filter(|t| tools.visible_posts.contains(*t) && !tools.starters_asked.contains(*t))
             .take(100)
             .cloned()
             .collect();
@@ -109,10 +109,9 @@ impl State {
         });
     }
 
-    /// Pictures the open forum's posts show.
+    /// Pictures the forum posts on screen show.
     pub(in crate::app) fn forum_images(&self) -> Vec<String> {
-        let Some(forum) = self.current_channel().filter(|c| c.is_forum()) else { return Vec::new() };
-        self.listed_posts(forum).iter().filter_map(|t| self.post_picture(&t.id)).collect()
+        self.thread_tools.visible_posts.iter().filter_map(|t| self.post_picture(t)).collect()
     }
 
     pub(in crate::app) fn post_picture(&self, post: &str) -> Option<String> {
@@ -205,6 +204,20 @@ pub(in crate::app) fn post_extras(s: &State, forum: &Channel, p: &Pal) -> Vec<El
     out
 }
 
+/// Has a post's preview fetched when its row comes into view; the tick asks for all at once.
+pub(in crate::app) fn wanting_preview(post: El, id: &str) -> El {
+    let id = id.to_owned();
+    post.on_visible(move |s: &mut State, on, tx: &mut Tx| {
+        if on {
+            s.thread_tools.visible_posts.insert(id.clone());
+            s.request_images();
+            tx.wake_after(std::time::Duration::ZERO);
+        } else {
+            s.thread_tools.visible_posts.remove(&id);
+        }
+    })
+}
+
 /// Posts as cards with their first picture.
 pub(in crate::app) fn gallery(s: &State, forum: &Channel, p: &Pal) -> El {
     let cards = s.listed_posts(forum).into_iter().map(|t| {
@@ -213,7 +226,7 @@ pub(in crate::app) fn gallery(s: &State, forum: &Channel, p: &Pal) -> El {
             Some(img) => el().w_full().h(sc(130.0)).radius(sc(8.0)).pixels_fit(img.pixels(), SurfaceFit::Fill),
             None => el().w_full().h(sc(130.0)).radius(sc(8.0)).fill(p.panel).center().child(text("▤").font(style(28.0, 500.0)).color(p.muted)),
         };
-        col()
+        let card = col()
             .key(format!("forum-post-{}", t.id))
             .role("button")
             .label(t.title())
@@ -235,7 +248,8 @@ pub(in crate::app) fn gallery(s: &State, forum: &Channel, p: &Pal) -> El {
             .on_secondary_press({
                 let id = t.id.clone();
                 move |s: &mut State, at, _: &mut Tx| s.open_menu(at, s.channel_menu(&id))
-            })
+            });
+        wanting_preview(card, &t.id)
     });
     row().w_full().wrap().gap(sc(12.0)).padding(sc(16.0)).children(cards)
 }
@@ -270,9 +284,12 @@ mod tests {
         s.thread_tools.post_tags.insert("a".into());
         assert!(s.tag_error().is_none());
         s.request_starters();
+        assert!(testing::next_call(&mut rx).is_none(), "nothing is on screen");
+        s.thread_tools.visible_posts.extend(["41".to_owned(), "42".to_owned()]);
+        s.request_starters();
         s.request_starters();
         let (id, r) = testing::next_call(&mut rx).unwrap();
-        assert_eq!((r.path.as_str(), r.body.unwrap()["thread_ids"].as_array().unwrap().len()), ("/channels/30/post-data", 3));
+        assert_eq!((r.path.as_str(), r.body.unwrap()["thread_ids"].as_array().unwrap().len()), ("/channels/30/post-data", 2));
         assert!(testing::next_call(&mut rx).is_none());
         let first = json!({"id": "41", "channel_id": "41", "content": "hi", "author": {"id": "9", "username": "bob"}, "timestamp": "2026-12-20T05:59:03+00:00",
             "attachments": [{"id": "1", "filename": "a.png", "url": "https://cdn.discordapp.com/a.png", "content_type": "image/png", "width": 10, "height": 10}]});

@@ -65,6 +65,10 @@ const GIF_DECODE_LIMITS: ImageLimits = ImageLimits::new()
     .with_stream_animations_over(4 * 1024 * 1024);
 /// Messages from one author this close together share a header.
 const GROUP_MINUTES: i64 = 7;
+/// Seconds live messages wait before they are acknowledged together.
+const ACK_DELAY: f64 = 1.0;
+/// Seconds a forum's post list is used again before it is fetched anew.
+const FORUM_KEEP: f64 = 300.0;
 #[derive(Default, PartialEq, Debug, Clone, Copy)]
 pub enum Screen {
     #[default]
@@ -236,8 +240,18 @@ pub struct State {
     pub mention_counts: HashMap<String, u64>,
     /// Channels whose initial history request completed (including an empty history).
     pub history_loaded: HashSet<String>,
-    /// Latest message IDs currently being acknowledged.
+    /// Latest message IDs being acknowledged, one request at a time per channel.
     pub ack_pending: HashMap<String, String>,
+    /// When the open channel's newest live message gets acknowledged, on the tick clock.
+    ack_due: Option<f64>,
+    /// Another window has the focus, or ours is closed: nothing counts as read.
+    window_unfocused: bool,
+    /// Server and channel the gateway session sends members and live events for.
+    subscribed: Option<(String, String)>,
+    /// A READY came in this session; the next one means events were missed.
+    ready_seen: bool,
+    /// The open channel, while its history is fetched again after missed events.
+    stale_history: Option<String>,
     pub members: HashMap<String, Vec<MemberItem>>,
     /// Channels whose full history is loaded.
     pub exhausted: HashSet<String>,
@@ -297,6 +311,11 @@ pub struct State {
     pub animation_controls: HashMap<String, AnimationControl>,
     /// URLs already asked for (also covers failures, so they are not retried every frame).
     pub requested: HashSet<String>,
+    /// Messages, servers and image addresses on screen. A row that left without saying so may
+    /// linger; its images were asked for already.
+    visible_messages: HashSet<String>,
+    visible_guilds: HashSet<String>,
+    visible_images: HashSet<String>,
     /// Players for embedded video and audio, by media-proxy URL. Dropping one stops it.
     players: HashMap<String, Player>,
     /// How many `players` were playing at the last tick, to redraw when one ends.
@@ -436,10 +455,19 @@ impl State {
             .recents
             .iter()
             .find(|v| v.guild == id && self.channel(&v.channel).is_some())
-            .map(|v| v.channel.clone());
+            .map(|v| v.channel.clone())
+            .or_else(|| self.first_channel(id));
         if let Some(channel) = last {
             self.open_channel(&channel, tx);
         }
+    }
+
+    /// The channel a server opens on before any was visited there.
+    fn first_channel(&self, guild: &str) -> Option<String> {
+        if guild == DMS || guild == FRIENDS {
+            return None;
+        }
+        self.navigable(guild, &HashSet::new()).into_iter().find(|c| !c.is_forum()).map(|c| c.id.clone())
     }
 
     fn request_guild_emojis(&mut self, guild: &str) {
@@ -918,10 +946,18 @@ impl State {
         self.unread.contains(id) && self.channel.as_deref() != Some(id)
     }
 
+    /// Marks the open channel read up to its newest message. One request at a time: the answer
+    /// asks again for what came meanwhile.
     fn request_ack(&mut self, channel: &str) {
+        self.send_ack(channel, false);
+    }
+
+    /// `overtake` sends a newer id while an older one is still on its way.
+    fn send_ack(&mut self, channel: &str, overtake: bool) {
         if self.channel.as_deref() != Some(channel)
             || !self.history_loaded.contains(channel)
             || self.manual_unread.as_deref() == Some(channel)
+            || self.window_unfocused
         {
             return;
         }
@@ -952,15 +988,111 @@ impl State {
         if self
             .ack_pending
             .get(channel)
-            .is_some_and(|pending| !snowflake_cmp(&message, pending).is_gt())
+            .is_some_and(|pending| !overtake || !snowflake_cmp(&message, pending).is_gt())
         {
             return;
         }
+        self.ack_due = None;
         self.ack_pending.insert(channel.to_owned(), message.clone());
         self.cmd(Cmd::Ack {
             channel: channel.to_owned(),
             message,
         });
+    }
+
+    /// Acknowledges live messages a second later, so a burst takes one request.
+    fn ack_soon(&mut self, tx: &mut Tx) {
+        if self.ack_due.is_none() && !self.window_unfocused {
+            self.ack_due = Some(self.now + ACK_DELAY);
+            tx.wake_after(std::time::Duration::from_secs_f64(ACK_DELAY));
+        }
+    }
+
+    fn ack_tick(&mut self, tx: &mut Tx) {
+        let Some(due) = self.ack_due else { return };
+        if due > self.now {
+            tx.wake_after(std::time::Duration::from_secs_f64(due - self.now));
+            return;
+        }
+        self.ack_due = None;
+        if let Some(channel) = self.channel.clone() {
+            self.request_ack(&channel);
+        }
+    }
+
+    /// Acknowledges what was seen but not reported yet, before the channel goes out of view.
+    fn settle_ack(&mut self) {
+        let Some(channel) = self.channel.clone() else { return };
+        if self.ack_due.take().is_some() || self.ack_pending.contains_key(&channel) {
+            self.send_ack(&channel, true);
+        }
+    }
+
+    pub fn window_focus(&mut self, on: bool) {
+        if !on {
+            self.settle_ack();
+        }
+        self.window_unfocused = !on;
+        if on && let Some(channel) = self.channel.clone() {
+            self.request_ack(&channel);
+        }
+    }
+
+    /// Asks for a server's member list and live events around `channel`, unless they come already.
+    fn subscribe(&mut self, guild: String, channel: String) {
+        let wanted = (guild, channel);
+        if self.subscribed.as_ref() == Some(&wanted) && self.members.contains_key(&wanted.0) {
+            return;
+        }
+        self.subscribed = Some(wanted.clone());
+        let (guild, channel) = wanted;
+        self.cmd(Cmd::Members { guild, channel });
+    }
+
+    fn forget_history(&mut self, channel: &str) {
+        self.messages.remove(channel);
+        self.history_loaded.remove(channel);
+        self.exhausted.remove(channel);
+    }
+
+    /// The loaded history reaches the newest message known. Servers this session hasn't opened
+    /// only report that id, not the messages.
+    fn history_current(&self, channel: &str) -> bool {
+        self.history_loaded.contains(channel)
+            && self
+                .messages
+                .get(channel)
+                .and_then(|list| list.iter().rev().find(|m| !m.is_ephemeral()))
+                .is_some_and(|last| {
+                    self.latest_message_ids
+                        .get(channel)
+                        .is_none_or(|latest| !snowflake_cmp(latest, &last.id).is_gt())
+                })
+    }
+
+    /// A new gateway session doesn't replay what happened since the last one, so loaded
+    /// histories may have gaps: only the open channel's stays on screen until it is fetched again.
+    fn forget_missed(&mut self) {
+        let open = self.channel.clone();
+        self.messages.retain(|c, _| Some(c) == open.as_ref());
+        self.history_loaded.retain(|c| Some(c) == open.as_ref());
+        self.exhausted.retain(|c| Some(c) == open.as_ref());
+        self.forum_loaded.clear();
+        self.forum_loading.clear();
+        let Some(open) = open else { return };
+        if self.channel(&open).is_some_and(Channel::is_forum) {
+            self.fetch_forum(&open);
+        } else if !self.viewing_around {
+            self.history_loaded.remove(&open);
+            self.stale_history = Some(open.clone());
+            self.cmd(Cmd::OpenChannel(open));
+        }
+    }
+
+    fn fetch_forum(&mut self, id: &str) {
+        self.forum_loading.insert(id.to_owned());
+        self.thread_tools.fetched_at.insert(id.to_owned(), self.now);
+        self.cmd(Cmd::OpenForum(id.to_owned()));
     }
 
     fn is_read_only_channel(&self) -> bool {
@@ -1241,6 +1373,11 @@ impl State {
 
     pub fn open_channel(&mut self, id: &str, tx: &mut Tx) {
         let channel_changed = self.channel.as_deref() != Some(id);
+        if channel_changed {
+            self.settle_ack();
+        } else if self.viewing_around {
+            self.forget_history(id);
+        }
         if self
             .notification
             .as_ref()
@@ -1262,14 +1399,18 @@ impl State {
         self.close_sticker_picker();
         self.selected_message = None;
         self.manual_unread = None;
-        self.viewing_around = false;
         self.loading_older = false;
         self.reset_scroll_state();
         self.set_channel(Some(id.to_owned()));
+        self.viewing_around = false;
         self.record_visit();
         if self.channel(id).is_some_and(Channel::is_forum) {
-            self.forum_loading.insert(id.to_owned());
-            self.cmd(Cmd::OpenForum(id.to_owned()));
+            // Threads of servers not opened yet change unseen, so a list isn't kept for long.
+            let recent = self.forum_loaded.contains(id)
+                && self.thread_tools.fetched_at.get(id).is_some_and(|at| self.now - at < FORUM_KEEP);
+            if !recent && !self.forum_loading.contains(id) {
+                self.fetch_forum(id);
+            }
             return;
         }
         if let Some(g) = self.guild.clone()
@@ -1280,13 +1421,13 @@ impl State {
                 .channel(id)
                 .filter(|c| c.is_thread())
                 .and_then(|c| c.parent_id.as_deref())
-                .unwrap_or(id);
-            self.cmd(Cmd::Members {
-                guild: g,
-                channel: member_channel.to_owned(),
-            });
+                .unwrap_or(id)
+                .to_owned();
+            self.subscribe(g, member_channel);
         }
-        self.cmd(Cmd::OpenChannel(id.to_owned()));
+        if !self.history_current(id) {
+            self.cmd(Cmd::OpenChannel(id.to_owned()));
+        }
         self.request_ack(id);
         tx.scroll_to_bottom("messages");
     }
@@ -1512,10 +1653,7 @@ impl State {
         self.exhausted.remove(channel);
         self.jump_request = self.jump_request.wrapping_add(1);
         if let Some(guild) = self.guild.clone().filter(|g| g != DMS) {
-            self.cmd(Cmd::Members {
-                guild,
-                channel: channel.to_owned(),
-            });
+            self.subscribe(guild, channel.to_owned());
         }
         self.cmd(Cmd::OpenAround {
             channel: channel.to_owned(),
@@ -2178,6 +2316,7 @@ impl State {
                 self.account.qr = None;
                 self.account.renewing = false;
                 self.account.ended = false;
+                self.account.connecting = None;
                 self.drop_duplicates();
                 self.save_accounts();
                 if first {
@@ -2201,6 +2340,7 @@ impl State {
                 self.login_error = Some(msg);
                 self.screen = Screen::Login;
             }
+            Event::Unreachable(why) => self.login_unreachable(why),
             Event::LoggedOut => self.session_ended(),
             Event::Qr(step) => self.note_qr(step),
             Event::SecurityKeySigned { ticket, result } => self.security_key_answered(ticket, result),
@@ -2350,7 +2490,11 @@ impl State {
             }
             Event::GuildChannels { guild, channels } => {
                 self.observe_channels(&channels);
-                self.channels.insert(guild, channels);
+                let waiting = self.channel.is_none() && self.guild.as_ref() == Some(&guild);
+                self.channels.insert(guild.clone(), channels);
+                if waiting {
+                    self.visit_guild(&guild, tx);
+                }
             }
             Event::Ready {
                 private_channels,
@@ -2359,6 +2503,9 @@ impl State {
             } => {
                 self.channels.extend(guild_channels);
                 self.seed_ready(private_channels, read_states);
+                if std::mem::replace(&mut self.ready_seen, true) {
+                    self.forget_missed();
+                }
             }
             Event::GuildChannelUpsert { guild, channel } => {
                 self.observe_channels(std::slice::from_ref(&channel));
@@ -2492,15 +2639,27 @@ impl State {
                 if let Some(starter) = messages.iter().find(|m| m.id == channel) {
                     self.note_thread_message(starter, false);
                 }
+                let refetched = self.stale_history.take_if(|c| *c == channel).is_some();
                 let list = self.messages.entry(channel.clone()).or_default();
-                let known: Vec<Message> = std::mem::take(list);
+                let mut known: Vec<Message> = std::mem::take(list);
+                // Older messages stay only when the new page reaches them: a gap would not show.
+                let joined = messages.first().is_some_and(|m| known.iter().any(|k| k.id == m.id));
+                if refetched && !joined {
+                    let newest = messages.last().map(|m| m.id.clone());
+                    known.retain(|m| {
+                        m.is_ephemeral() || newest.as_ref().is_some_and(|n| snowflake_cmp(&m.id, n).is_gt())
+                    });
+                    self.exhausted.remove(&channel);
+                }
                 for m in messages.into_iter().chain(known) {
                     self.insert_message(m);
                 }
                 self.history_loaded.insert(channel.clone());
                 if self.channel.as_deref() == Some(channel.as_str()) {
                     self.request_ack(&channel);
-                    tx.scroll_to_bottom("messages");
+                    if !(refetched && joined) {
+                        tx.scroll_to_bottom("messages");
+                    }
                 }
             }
             Event::Acked { channel, message } => {
@@ -2778,7 +2937,7 @@ impl State {
                     self.notification = Some(notification);
                 }
                 if here && !away {
-                    self.request_ack(&channel_id);
+                    self.ack_soon(tx);
                     // The list follows its end by itself unless scrolled up to read.
                     if mine {
                         tx.scroll_to_bottom("messages");
@@ -3078,6 +3237,7 @@ impl State {
     pub fn tick(&mut self, now: f64, tx: &mut Tx) -> bool {
         self.now = now;
         let mut changed = self.drain(tx);
+        self.ack_tick(tx);
         self.refresh_stream_previews(now, tx);
         for list in self.typing.values_mut() {
             let before = list.len();
@@ -3177,27 +3337,29 @@ impl State {
         any
     }
 
+    /// Fetches `url` once; Ctrl+R lets a failed one be asked for again.
+    fn want_image(&mut self, url: String) {
+        if self.requested.insert(url.clone()) {
+            self.cmd(Cmd::FetchImage { url });
+        }
+    }
+
     /// Asks the worker for every avatar, attachment, reaction and inline emoji image on screen.
+    /// Rows report coming into view only once, so this runs again when their contents may have
+    /// changed.
     pub fn request_images(&mut self) {
         if self.is_behind() {
             return;
         }
-        let mut urls: Vec<String> = Vec::new();
-        urls.extend(self.me.iter().filter_map(User::avatar_url));
-        urls.extend(self.guilds.iter().filter_map(Guild::icon_url));
+        let mut urls: Vec<String> = self.visible_images.iter().cloned().collect();
         urls.extend(
-            self.friends
+            self.guilds
                 .iter()
-                .filter_map(|r| r.user.as_ref().and_then(User::avatar_url)),
+                .filter(|g| self.visible_guilds.contains(&g.id))
+                .filter_map(Guild::icon_url),
         );
-        for c in &self.dms {
-            urls.extend(c.icon_url());
-            if c.recipients.len() == 1 {
-                urls.extend(c.recipients[0].avatar_url());
-            }
-        }
         if let Some(list) = self.channel.as_ref().and_then(|c| self.messages.get(c)) {
-            for m in list {
+            for m in list.iter().filter(|m| self.visible_messages.contains(&m.id)) {
                 urls.extend(self.avatar_url_here(&m.author));
                 Self::content_urls(m, &mut urls);
                 urls.extend(
@@ -3222,25 +3384,15 @@ impl State {
                 }
             }
         }
-        if let Some(items) = self.guild.as_ref().and_then(|g| self.members.get(g)) {
-            for it in items {
-                if let MemberItem::Member { user, .. } = it {
-                    urls.extend(user.avatar_url());
-                }
-            }
-        }
         if let Some(user) = &self.profile_user {
             urls.extend(user.avatar_url());
             urls.extend(user.banner_url());
         }
         urls.extend(self.picker_sticker_urls());
-        urls.extend(self.invite_icons());
         urls.extend(self.forum_images());
         self.request_invites();
         for url in urls {
-            if self.requested.insert(url.clone()) {
-                self.cmd(Cmd::FetchImage { url });
-            }
+            self.want_image(url);
         }
     }
 
@@ -3294,10 +3446,6 @@ impl State {
         if !self.open_folders.remove(&id) {
             self.open_folders.insert(id);
         }
-    }
-
-    fn avatar_image(&self, u: &User) -> Option<&Image> {
-        u.avatar_url().and_then(|url| self.images.get(&url))
     }
 }
 
@@ -3625,24 +3773,23 @@ fn body_style() -> TextStyle {
 }
 
 /// A round avatar with initials, coloured by the user's id.
-fn avatar(name: &str, id: &str, size: f32, img: Option<&Image>, p: &Pal) -> El {
+/// `url`'s picture is fetched once the avatar comes into view; until then its initials show.
+fn avatar(s: &State, name: &str, id: &str, size: f32, url: Option<String>, p: &Pal) -> El {
     let size = sc(size);
-    if let Some(img) = img {
-        return el()
-            .size(size, size)
-            .radius(size / 2.0)
-            .fill(p.hover)
-            .pixels_fit(img.pixels(), SurfaceFit::Fill);
-    }
-    el().size(size, size)
-        .center()
-        .radius(size / 2.0)
-        .fill(p.avatars[name_hash(id) % 6])
-        .child(
+    let round = el().size(size, size).radius(size / 2.0);
+    let face = match url.as_ref().and_then(|url| s.images.get(url)) {
+        Some(img) => round.fill(p.hover).pixels_fit(img.pixels(), SurfaceFit::Fill),
+        None => round.center().fill(p.avatars[name_hash(id) % 6]).child(
             text(initials(name))
                 .font(style(size * 0.4, 600.0))
                 .color(Color::WHITE),
-        )
+        ),
+    };
+    match url {
+        // Keyed by address, so a new picture reports coming into view too.
+        Some(url) => composing::emoji::wanting(face.key(format!("avatar-{url}")), url),
+        None => face,
+    }
 }
 
 fn divider(c: Color) -> El {
@@ -3726,7 +3873,10 @@ fn login_view(s: &State, dark: bool) -> El {
     let mut form = col().w_full().gap(sc(20.0));
     let (title, sub);
 
-    if let Some(qr) = &s.account.qr {
+    if let Some(link) = &s.account.connecting {
+        (title, sub) = link.words();
+        form = form.child(account::login::connecting_view(link, &p));
+    } else if let Some(qr) = &s.account.qr {
         title = tr("Log in with your phone");
         sub = tr("Scan this code with Discord's app.");
         form = form.child(account::login::qr_view(qr, &p)).child(link_button("qr-back", tr("Back to login"), &p, |s: &mut State| s.stop_qr()));
@@ -4112,17 +4262,31 @@ fn ready_icon<'a>(s: &'a State, g: &Guild) -> Option<&'a Image> {
         .filter(|img| img.is_ready() && img.error().is_none())
 }
 
+/// Has a server's icon fetched when its tile comes into view.
+fn wanting_icon(tile: El, guild: &str) -> El {
+    let guild = guild.to_owned();
+    tile.on_visible(move |s: &mut State, on, _: &mut Tx| {
+        if on {
+            s.visible_guilds.insert(guild.clone());
+            s.request_images();
+        } else {
+            s.visible_guilds.remove(&guild);
+        }
+    })
+}
+
 /// An 18 px server icon inside a closed folder.
 fn mini_icon(s: &State, g: &Guild, p: &Pal) -> El {
     let tile = el().size(sc(18.0), sc(18.0)).radius(sc(9.0)).fill(p.chat);
-    match ready_icon(s, g) {
+    let tile = match ready_icon(s, g) {
         Some(img) => tile.pixels_fit(img.pixels(), SurfaceFit::Fill),
         None => tile.center().child(
             text(g.name.chars().take(1).collect::<String>())
                 .font(style(10.0, 700.0))
                 .color(p.text),
         ),
-    }
+    };
+    wanting_icon(tile, &g.id)
 }
 
 /// A server folder: closed, a tile of its first four icons that carries their unread state;
@@ -4239,6 +4403,7 @@ fn rail_view(s: &State, p: &Pal, width: f32) -> El {
                 }
             })
         };
+        let tile = if id == DMS || id == FRIENDS { tile } else { wanting_icon(tile, id) };
         let tile = match icon {
             Some(img) => tile.fill(tile_fill).pixels_fit(img.pixels(), SurfaceFit::Fill),
             None => {
@@ -4773,7 +4938,7 @@ fn sidebar_view(s: &State, p: &Pal, width: f32) -> El {
         }
         let lead = ch.is_dm().then(|| match &ch.recipients[..] {
             [u] if ch.kind == 1 => people::status::face(s, u, 28.0, p),
-            _ => avatar(&ch.title(), &ch.id, 28.0, ch.icon_url().and_then(|u| s.images.get(&u)), p),
+            _ => avatar(s, &ch.title(), &ch.id, 28.0, ch.icon_url(), p),
         });
         let glyph = if ch.is_forum() {
             Some("▤")
@@ -4829,25 +4994,20 @@ fn sidebar_view(s: &State, p: &Pal, width: f32) -> El {
         .gap(sc(8.0))
         .center_y()
         .fill(p.panel)
-        .child(avatar(
-            &me,
-            &me_id,
-            34.0,
-            s.me.as_ref().and_then(|u| s.avatar_image(u)),
-            p,
-        ))
+        .child(avatar(s, &me, &me_id, 34.0, s.me.as_ref().and_then(User::avatar_url), p))
         .child(
             col()
                 .key("own-status")
                 .role("button")
                 .label(tr("Set your status"))
                 .focusable(true)
+                .w(0.0)
                 .grow(1.0)
-                .shrink()
+                .min_w(0.0)
                 .gap(sc(1.0))
                 .radius(sc(4.0))
                 .hover(p.hover)
-                .child(text(me).font(style(14.0, 600.0)).color(p.text))
+                .child(text(me).font(style(14.0, 600.0)).color(p.text).w_full().max_lines(1))
                 .child(
                     row()
                         .gap(sc(6.0))
@@ -4965,9 +5125,12 @@ fn sidebar_view(s: &State, p: &Pal, width: f32) -> El {
             row()
                 .w_full()
                 .h(sc(48.0))
-                .px(sc(16.0))
+                .pl(sc(16.0))
+                .pr(sc(8.0))
+                .gap(sc(2.0))
                 .center_y()
-                .child(text(heading).font(style(16.0, 700.0)).color(p.text)),
+                .child(text(heading).font(style(16.0, 700.0)).color(p.text).w(0.0).grow(1.0).min_w(0.0).max_lines(1))
+                .children(admin::settings::header_buttons(s, p)),
         )
         .child(divider(p.edge))
         .child(
@@ -5662,10 +5825,11 @@ fn messages_view(s: &State, p: &Pal) -> El {
                 r = r.child(el().w(sc(gutter)));
             } else if !cfg.compact {
                 r = r.child(avatar(
+                    s,
                     m.author.display(),
                     &m.author.id,
                     cfg.avatar_size,
-                    s.avatar_url_here(&m.author).and_then(|url| s.images.get(&url)),
+                    s.avatar_url_here(&m.author),
                     p,
                 ));
             }
@@ -5702,6 +5866,15 @@ fn messages_view(s: &State, p: &Pal) -> El {
             .children(message_toolbar::view(s, m, p))
         };
         let id = m.id.clone();
+        let visible_id = m.id.clone();
+        let line = line.on_visible(move |s: &mut State, visible, _| {
+            if visible {
+                s.visible_messages.insert(visible_id.clone());
+                s.request_images();
+            } else {
+                s.visible_messages.remove(&visible_id);
+            }
+        });
         let line = line.on_secondary_press(move |s: &mut State, at, _: &mut Tx| {
             s.open_menu(at, s.message_menu(&id))
         });
@@ -6564,10 +6737,7 @@ fn forum_view(s: &State, p: &Pal) -> El {
                             .fill(p.hover)
                             .hover(p.selected)
                             .child(text(tr("Refresh")).font(style(13.0, 600.0)).color(p.link))
-                            .on_press(move |s: &mut State| {
-                                s.forum_loading.insert(refresh.clone());
-                                s.cmd(Cmd::OpenForum(refresh.clone()));
-                            }),
+                            .on_press(move |s: &mut State| s.fetch_forum(&refresh)),
                     ),
             );
         } else if s.is_gallery(forum) {
@@ -6590,7 +6760,7 @@ fn forum_view(s: &State, p: &Pal) -> El {
                 let tags = thread_tags(forum, thread);
                 let selected = s.channel.as_deref() == Some(thread.id.as_str());
                 let unread = s.unread.contains(&thread.id);
-                list = list.child(
+                list = list.child(threads::forum::wanting_preview(
                     row()
                         .key(format!("forum-post-{}", thread.id))
                         .role("button")
@@ -6651,7 +6821,8 @@ fn forum_view(s: &State, p: &Pal) -> El {
                             let id = thread.id.clone();
                             move |s: &mut State, at, _: &mut Tx| s.open_menu(at, s.channel_menu(&id))
                         }),
-                );
+                    &thread.id,
+                ));
                 list = list.child(divider(p.edge));
             }
         }
@@ -7107,13 +7278,7 @@ fn profile_view(s: &State, dark: bool, viewport_height: f32) -> El {
                 .pt(sc(12.0))
                 .gap(sc(14.0))
                 .center_y()
-                .child(avatar(
-                    user.display(),
-                    &user.id,
-                    68.0,
-                    s.avatar_image(user),
-                    &p,
-                ))
+                .child(avatar(s, user.display(), &user.id, 68.0, user.avatar_url(), &p))
                 .child(
                     col()
                         .grow(1.0)
@@ -7297,7 +7462,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     if s.screen == Screen::Main && s.profile_user.is_some() {
         overlays.push(profile_view(s, dark, height));
     }
-    overlays.extend(s.pages.last().map(|page| dialog::page_view(s, page, &p)));
+    overlays.extend(s.pages.last().map(|page| dialog::page_view(s, page, &p, width)));
     overlays.extend(media::viewer_view(s, &p, [width, height]));
     overlays.extend(s.dialog.as_ref().map(|d| dialog::dialog_view(d, &p, height)));
     if s.screen == Screen::Main && s.shortcuts_open {
@@ -7307,10 +7472,12 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     }
     overlays.extend(s.menu.as_ref().map(|menu| menu::view(menu, &p)));
     overlays.extend(s.toast.as_ref().map(|(message, _)| rest::toast_view(message, &p)));
-    if overlays.is_empty() {
-        return base;
-    }
-    el().w_full().h_full().child(base).children(overlays)
+    let root = if overlays.is_empty() {
+        base
+    } else {
+        el().w_full().h_full().child(base).children(overlays)
+    };
+    root.on_window_focus(|s: &mut State, on, _| s.window_focus(on))
 }
 
 fn status_color(status: &str, p: &Pal) -> Color {
@@ -7325,7 +7492,8 @@ fn status_color(status: &str, p: &Pal) -> Color {
 /// The online-members panel: group headers and members, stopping at the offline group.
 fn members_view(s: &State, p: &Pal, width: f32) -> Option<El> {
     let guild = s.guild.as_deref().filter(|g| *g != DMS && *g != FRIENDS)?;
-    if !crate::config::get().show_members {
+    // Members are asked for by channel, so none come before one is open.
+    if s.channel.is_none() || !crate::config::get().show_members {
         return None;
     }
     let mut list = col().w_full().padding(sc(8.0)).gap(sc(2.0));
@@ -8851,6 +9019,7 @@ pub fn spec() -> AppSpec<State> {
             ("voice-error", scene_voice_error),
             ("unread", scene_unread),
             ("login-error", scene_login_error),
+            ("login-offline", account::login::scene_offline),
             ("login-mfa", scene_login_mfa),
             ("login-token", scene_login_token),
             ("settings", scene_settings),
@@ -8899,7 +9068,14 @@ pub fn spec() -> AppSpec<State> {
             ("account", account::settings::scene_account),
             ("server-settings", admin::settings::scene_server_settings),
             ("server-roles", admin::settings::scene_roles),
-            ("server-channels", admin::settings::scene_channels),
+            ("server-role", admin::settings::scene_role_edit),
+            ("server-permissions", admin::settings::scene_role_permissions),
+            ("server-engagement", admin::settings::scene_engagement),
+            ("server-safety", admin::settings::scene_safety),
+            ("server-access", admin::settings::scene_access),
+            ("server-template", admin::settings::scene_template),
+            ("server-soundboard", admin::settings::scene_soundboard),
+            ("server-members", admin::settings::scene_members),
             ("automod", admin::settings::scene_automod),
             ("audit-log", admin::log::scene_audit),
             ("components", components::view::scene_components),
@@ -10793,6 +10969,263 @@ mod tests {
         assert!(s.unread.contains("22"));
     }
 
+    /// #general open with messages "100" to "139" loaded, as after its history arrived.
+    fn reading() -> (State, tokio::sync::mpsc::UnboundedReceiver<Cmd>) {
+        let (mut s, mut rx) = rest::testing::state();
+        s.replying = None;
+        s.messages.clear();
+        s.channel = None;
+        s.guild = Some("100".into());
+        let mut tx = Tx::default();
+        s.open_channel("20", &mut tx);
+        s.apply(Event::Ready { private_channels: vec![], read_states: vec![], guild_channels: vec![] }, &mut tx);
+        s.apply(Event::Members { guild: "100".into(), items: vec![] }, &mut tx);
+        s.apply(Event::History { channel: "20".into(), messages: (100..140).map(numbered).collect() }, &mut tx);
+        s.apply(Event::Acked { channel: "20".into(), message: "139".into() }, &mut tx);
+        while rx.try_recv().is_ok() {}
+        (s, rx)
+    }
+
+    #[test]
+    fn a_server_never_visited_opens_its_first_channel_and_asks_for_members() {
+        let (mut s, mut rx) = rest::testing::state();
+        let mut tx = Tx::default();
+        s.recents.clear();
+        s.members.clear();
+        s.channels.remove("100");
+        s.open_guild(DMS);
+        s.visit_guild("100", &mut tx);
+        assert_eq!(s.channel, None, "its channels haven't arrived");
+        while rx.try_recv().is_ok() {}
+        let channel = |id: &str, kind, position| Channel { id: id.into(), kind, position, ..Default::default() };
+        let channels = vec![channel("41", 2, 0), channel("42", 0, 3), channel("43", 15, 1), channel("44", 0, 2)];
+        s.apply(Event::GuildChannels { guild: "100".into(), channels }, &mut tx);
+        assert_eq!(s.channel.as_deref(), Some("44"), "the first text channel, not voice or a forum");
+        let asked = |rx: &mut tokio::sync::mpsc::UnboundedReceiver<Cmd>| {
+            std::iter::from_fn(|| rx.try_recv().ok()).any(|c| matches!(c, Cmd::Members { channel, .. } if channel == "44"))
+        };
+        assert!(asked(&mut rx));
+        s.open_guild(DMS);
+        s.visit_guild("100", &mut tx);
+        assert_eq!(s.channel.as_deref(), Some("44"));
+        assert!(asked(&mut rx), "members never came, so they are asked for again");
+    }
+
+    fn numbered(id: u32) -> Message {
+        Message { id: id.to_string(), ..msg("20", "9") }
+    }
+
+    fn acks(rx: &mut tokio::sync::mpsc::UnboundedReceiver<Cmd>) -> Vec<String> {
+        std::iter::from_fn(|| rx.try_recv().ok())
+            .filter_map(|c| match c {
+                Cmd::Ack { message, .. } => Some(message),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn fetches(rx: &mut tokio::sync::mpsc::UnboundedReceiver<Cmd>) -> (usize, usize) {
+        let cmds: Vec<Cmd> = std::iter::from_fn(|| rx.try_recv().ok()).collect();
+        (
+            cmds.iter().filter(|c| matches!(c, Cmd::OpenChannel(id) if id == "20")).count(),
+            cmds.iter().filter(|c| matches!(c, Cmd::Members { .. })).count(),
+        )
+    }
+
+    #[test]
+    fn a_channel_is_fetched_again_only_when_messages_may_be_missing() {
+        let (mut s, mut rx) = reading();
+        let mut tx = Tx::default();
+        s.open_channel("20", &mut tx);
+        assert_eq!(fetches(&mut rx), (0, 0), "the open channel again");
+        s.open_channel("22", &mut tx);
+        while rx.try_recv().is_ok() {}
+        s.apply(Event::Message(numbered(140)), &mut tx);
+        s.open_channel("20", &mut tx);
+        assert_eq!(fetches(&mut rx), (0, 1), "live messages kept it current");
+
+        s.open_channel("22", &mut tx);
+        s.observe_latest("20", "150");
+        while rx.try_recv().is_ok() {}
+        s.open_channel("20", &mut tx);
+        assert_eq!(fetches(&mut rx).0, 1, "a newer message is known only by its id");
+
+        let (mut s, mut rx) = reading();
+        s.jump_to_message("20", "50", Some("100"));
+        let request = s.jump_request;
+        s.apply(Event::Around { channel: "20".into(), message: "50".into(), request, messages: vec![numbered(50)] }, &mut tx);
+        s.open_channel("22", &mut tx);
+        s.apply(Event::Message(numbered(141)), &mut tx);
+        while rx.try_recv().is_ok() {}
+        s.open_channel("20", &mut tx);
+        assert_eq!(fetches(&mut rx).0, 1, "a page around an old message is not the history");
+        assert!(s.messages["20"].iter().all(|m| m.id != "50"));
+    }
+
+    #[test]
+    fn a_new_gateway_session_refetches_the_open_channel_without_hiding_a_gap() {
+        let ready = || Event::Ready { private_channels: vec![], read_states: vec![], guild_channels: vec![] };
+        let ids = |s: &State| (s.messages["20"][0].id.clone(), s.messages["20"].len());
+        let mut tx = Tx::default();
+
+        let (mut s, mut rx) = reading();
+        // A resumed session replays what was missed.
+        s.apply(Event::Online(false), &mut tx);
+        s.apply(Event::Online(true), &mut tx);
+        assert_eq!(fetches(&mut rx).0, 0);
+        s.messages.insert("22".into(), vec![msg("22", "9")]);
+        s.history_loaded.insert("22".into());
+        s.apply(ready(), &mut tx);
+        assert_eq!(fetches(&mut rx).0, 1);
+        assert!(!s.history_loaded.contains("22") && !s.messages.contains_key("22"));
+        s.apply(Event::History { channel: "20".into(), messages: (130..180).map(numbered).collect() }, &mut tx);
+        assert_eq!(ids(&s), ("100".into(), 80), "the page reaches the loaded messages");
+
+        s.apply(ready(), &mut tx);
+        s.apply(Event::Message(numbered(260)), &mut tx);
+        s.apply(Event::History { channel: "20".into(), messages: (200..250).map(numbered).collect() }, &mut tx);
+        assert_eq!(ids(&s), ("200".into(), 51), "messages before a gap are dropped, live ones kept");
+    }
+
+    #[test]
+    fn a_burst_of_messages_is_acknowledged_once_and_again_after_the_answer() {
+        let (mut s, mut rx) = reading();
+        let mut tx = Tx::default();
+        for id in 140..150 {
+            s.apply(Event::Message(numbered(id)), &mut tx);
+        }
+        s.now += 0.5;
+        s.ack_tick(&mut tx);
+        assert!(acks(&mut rx).is_empty(), "still collecting");
+        s.now += 1.0;
+        s.ack_tick(&mut tx);
+        assert_eq!(acks(&mut rx), ["149"]);
+        for id in 150..160 {
+            s.apply(Event::Message(numbered(id)), &mut tx);
+            s.now += 2.0;
+            s.ack_tick(&mut tx);
+        }
+        assert!(acks(&mut rx).is_empty(), "one at a time");
+        s.apply(Event::Acked { channel: "20".into(), message: "149".into() }, &mut tx);
+        assert_eq!(acks(&mut rx), ["159"]);
+
+        s.apply(Event::AckFailed { channel: "20".into(), message: "159".into(), error: "no".into() }, &mut tx);
+        s.now += 5.0;
+        s.ack_tick(&mut tx);
+        assert!(acks(&mut rx).is_empty(), "a failure isn't repeated by itself");
+        s.apply(Event::Message(numbered(160)), &mut tx);
+        s.open_channel("22", &mut tx);
+        assert_eq!(acks(&mut rx), ["160"], "leaving reports what was seen");
+    }
+
+    #[test]
+    fn messages_stay_unread_while_the_window_is_in_the_background() {
+        let (mut s, mut rx) = reading();
+        let mut tx = Tx::default();
+        s.window_focus(false);
+        s.apply(Event::Message(numbered(140)), &mut tx);
+        s.apply(Event::Message(numbered(141)), &mut tx);
+        s.now += 5.0;
+        s.ack_tick(&mut tx);
+        assert!(acks(&mut rx).is_empty());
+        s.window_focus(true);
+        s.window_focus(true);
+        assert_eq!(acks(&mut rx), ["141"]);
+        s.apply(Event::Acked { channel: "20".into(), message: "141".into() }, &mut tx);
+
+        // Marked unread by hand, with a receipt still waiting: neither may read it again.
+        s.apply(Event::Message(numbered(142)), &mut tx);
+        s.manual_unread = Some("20".into());
+        s.window_focus(false);
+        s.window_focus(true);
+        s.open_channel("22", &mut tx);
+        assert!(acks(&mut rx).is_empty());
+    }
+
+    #[test]
+    fn a_forum_opened_again_soon_keeps_its_posts() {
+        let (mut s, mut rx) = rest::testing::state();
+        scene_forum(&mut s);
+        s.set_channel(Some("20".into()));
+        s.forum_loaded.clear();
+        let mut tx = Tx::default();
+        let mut open = |s: &mut State| {
+            s.open_channel("30", &mut tx);
+            std::iter::from_fn(|| rx.try_recv().ok()).filter(|c| matches!(c, Cmd::OpenForum(_))).count()
+        };
+        assert_eq!(open(&mut s), 1);
+        assert_eq!(open(&mut s), 0, "still on its way");
+        s.apply(Event::ForumThreads { forum: "30".into(), threads: vec![] }, &mut Tx::default());
+        assert_eq!(open(&mut s), 0);
+        s.now += FORUM_KEEP;
+        assert_eq!(open(&mut s), 1);
+    }
+
+    #[test]
+    fn only_pictures_on_screen_are_fetched() {
+        let (mut s, mut rx) = reading();
+        let picture = |id: &str| {
+            serde_json::from_value::<crate::model::Attachment>(serde_json::json!({
+                "id": id, "filename": "a.png", "content_type": "image/png", "width": 300, "height": 300,
+                "url": format!("https://cdn.discordapp.com/attachments/{id}/a.png"),
+                "proxy_url": format!("https://media.discordapp.net/attachments/{id}/a.png"),
+            }))
+            .unwrap()
+        };
+        for m in s.messages.get_mut("20").unwrap() {
+            m.attachments = vec![picture(&m.id)];
+        }
+        let asked = |rx: &mut tokio::sync::mpsc::UnboundedReceiver<Cmd>, part: &str| {
+            std::iter::from_fn(|| rx.try_recv().ok())
+                .filter(|c| matches!(c, Cmd::FetchImage { url } if url.contains(part)))
+                .count()
+        };
+        s.request_images();
+        assert_eq!(asked(&mut rx, "/attachments/"), 0);
+        let mut rt = rune::Runtime::new(s, view, (1040.0, 700.0), rune::Env::new(true, 1.0));
+        settle(&mut rt);
+        let shown = asked(&mut rx, "/attachments/");
+        assert!((1..10).contains(&shown), "{shown} of 40");
+        assert!(rt.state.visible_messages.contains("139") && !rt.state.visible_messages.contains("100"));
+
+        // A visible message gaining a picture doesn't come into view again.
+        let list = rt.state.messages.get_mut("20").unwrap();
+        list.last_mut().unwrap().attachments.push(picture("new"));
+        rt.state.request_images();
+        rt.state.request_images();
+        assert_eq!(asked(&mut rx, "/attachments/new/"), 1);
+    }
+
+    #[test]
+    fn a_changed_avatar_on_screen_is_fetched() {
+        let (mut s, mut rx) = reading();
+        s.me.as_mut().unwrap().avatar = Some("one".into());
+        let mut asked = |part: &str| {
+            std::iter::from_fn(|| rx.try_recv().ok())
+                .filter(|c| matches!(c, Cmd::FetchImage { url } if url.contains(part)))
+                .count()
+        };
+        let mut rt = rune::Runtime::new(s, view, (1040.0, 700.0), rune::Env::new(true, 1.0));
+        settle(&mut rt);
+        assert_eq!(asked("/one.png"), 1);
+        rt.update(|s, _| s.me.as_mut().unwrap().avatar = Some("two".into()));
+        settle(&mut rt);
+        assert_eq!(asked("/two.png"), 1);
+    }
+
+    #[test]
+    fn the_window_reports_its_focus() {
+        let (s, _rx) = reading();
+        let mut rt = rune::Runtime::new(s, view, (1040.0, 700.0), rune::Env::new(true, 1.0));
+        settle(&mut rt);
+        rt.window_focus(false);
+        settle(&mut rt);
+        assert!(rt.state.window_unfocused);
+        rt.window_focus(true);
+        settle(&mut rt);
+        assert!(!rt.state.window_unfocused);
+    }
+
     #[test]
     fn unread_headless_scene_is_ready_seeded() {
         let mut s = State::default();
@@ -11532,6 +11965,7 @@ mod tests {
             &mut tx,
         );
         s.worker = Some(Handle { cmds, events });
+        s.visible_messages.insert("1".into());
         s.request_images();
         let fetched = std::iter::from_fn(|| rx.try_recv().ok())
             .filter_map(|c| match c {

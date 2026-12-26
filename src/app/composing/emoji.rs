@@ -24,8 +24,11 @@ enum Row {
 /// Loads `url` when the element comes into view.
 pub(in crate::app) fn wanting(frame: El, url: String) -> El {
     frame.on_visible(move |s: &mut State, on, _: &mut Tx| {
-        if on && s.requested.insert(url.clone()) {
-            s.cmd(Cmd::FetchImage { url: url.clone() });
+        if on {
+            s.visible_images.insert(url.clone());
+            s.want_image(url.clone());
+        } else {
+            s.visible_images.remove(&url);
         }
     })
 }

@@ -286,6 +286,8 @@ pub enum Event {
         token: String,
     },
     LoginFailed(String),
+    /// Discord couldn't be asked about the login; the worker keeps trying.
+    Unreachable(String),
     /// Email/password were right but a second factor is needed.
     MfaRequired {
         ticket: String,
@@ -711,6 +713,7 @@ pub fn start(wake: Waker, api_base: String, gateway_url: String) -> Handle {
                         }
                         Cmd::Members { guild, channel } => {
                             if let Some(g) = &gw {
+                                gateway_debug("members asked for");
                                 let _ = g.send(GwCmd::SubscribeMembers { guild, channel });
                             }
                         }
@@ -829,10 +832,26 @@ async fn login(
     gw_cmds: tokio::sync::mpsc::UnboundedReceiver<GwCmd>,
     gw_commands: WeakUnboundedSender<GwCmd>,
 ) {
-    let user = match api.me().await {
-        Ok(u) => u,
-        Err(ApiError::Unauthorized) => return out.send(Event::LoginFailed("Discord rejected that token.".into())),
-        Err(e) => return out.send(Event::LoginFailed(e.to_string())),
+    let mut wait = std::time::Duration::from_secs(2);
+    let user = loop {
+        let answer = api.me().await;
+        // Another login or a reload took over, or the account logged out.
+        if gw_commands.upgrade().is_none() {
+            return;
+        }
+        match answer {
+            Ok(u) => break u,
+            Err(ApiError::Unauthorized) => return out.send(Event::LoginFailed("Discord rejected that token.".into())),
+            Err(e) => {
+                gateway_debug("login has no answer yet");
+                out.send(Event::Unreachable(e.to_string()));
+            }
+        }
+        tokio::time::sleep(wait).await;
+        if gw_commands.upgrade().is_none() {
+            return;
+        }
+        wait = (wait * 2).min(std::time::Duration::from_secs(30));
     };
     let user_id = user.id.clone();
     out.send(Event::LoggedIn { user, token: api.token().to_owned() });
@@ -1012,7 +1031,42 @@ async fn login(
                     gateway_debug("online");
                     fwd.send(Event::Online(true));
                 }
-                GatewayEvent::Ready { private_channels, read_states, guild_channels } => {
+                GatewayEvent::Ready(ready) => {
+                    let gateway::Ready { private_channels, dms_complete, read_states, guild_channels, guilds, friends } = ready;
+                    // What READY left out is asked for on the side; events keep flowing meanwhile.
+                    let (rest, rest_out) = (voice_api.clone(), fwd.clone());
+                    let (no_guilds, no_friends) = (guilds.is_none(), friends.is_none());
+                    if no_guilds || no_friends || !dms_complete {
+                        tokio::spawn(async move {
+                            if no_guilds {
+                                match rest.guilds().await {
+                                    Ok(g) => rest_out.send(Event::Guilds(g)),
+                                    Err(e) => report(&rest_out, e),
+                                }
+                            }
+                            if !dms_complete {
+                                match rest.dm_channels().await {
+                                    Ok(c) => rest_out.send(Event::Dms(c)),
+                                    Err(e) => report(&rest_out, e),
+                                }
+                            }
+                            if no_friends {
+                                match rest.relationships().await {
+                                    Ok(r) => rest_out.send(Event::Friends(r)),
+                                    Err(e) => rest_out.send(Event::FriendsFailed(e.to_string())),
+                                }
+                            }
+                        });
+                    }
+                    if let Some(guilds) = guilds {
+                        fwd.send(Event::Guilds(guilds));
+                    }
+                    if dms_complete {
+                        fwd.send(Event::Dms(private_channels.clone()));
+                    }
+                    if let Some(friends) = friends {
+                        fwd.send(Event::Friends(friends));
+                    }
                     fwd.send(Event::Ready { private_channels, read_states, guild_channels })
                 }
                 GatewayEvent::GuildChannelUpsert { guild, channel } => fwd.send(Event::GuildChannelUpsert { guild, channel }),
@@ -1061,7 +1115,10 @@ async fn login(
                 GatewayEvent::DmChannelDelete { id } => fwd.send(Event::DmChannelDelete { id }),
                 GatewayEvent::Typing { channel, user, name } => fwd.send(Event::Typing { channel, user, name }),
                 GatewayEvent::Reaction { channel, message, emoji, user, add } => fwd.send(Event::Reaction { channel, message, emoji, user, add }),
-                GatewayEvent::Members { guild, items } => fwd.send(Event::Members { guild, items }),
+                GatewayEvent::Members { guild, items } => {
+                    gateway_debug("members received");
+                    fwd.send(Event::Members { guild, items });
+                }
                 GatewayEvent::RelationshipAdd(r) => fwd.send(Event::RelationshipAdd(r)),
                 GatewayEvent::RelationshipUpdate(r) => fwd.send(Event::RelationshipUpdate(r)),
                 GatewayEvent::RelationshipRemove(id) => fwd.send(Event::RelationshipRemove(id)),
@@ -1081,23 +1138,8 @@ async fn login(
         if let Some((_, task)) = stream_watch { task.abort(); }
         if let Some((_, task)) = stream_broadcast { task.abort(); }
     });
-    match api.guilds().await {
-        Ok(g) => out.send(Event::Guilds(g)),
-        Err(e) => report(&out, e),
-    }
-    match api.dm_channels().await {
-        Ok(c) => {
-            let by_kind = |k: u8| c.iter().filter(|x| x.kind == k).count();
-            eprintln!("dm channels: {} total, {} one-to-one, {} group, {} without recipients", c.len(), by_kind(1), by_kind(3), c.iter().filter(|x| x.recipients.is_empty()).count());
-            out.send(Event::Dms(c))
-        }
-        Err(e) => report(&out, e),
-    }
-    match api.relationships().await {
-        Ok(r) => out.send(Event::Friends(r)),
-        Err(e) => out.send(Event::FriendsFailed(e.to_string())),
-    }
 }
+
 fn launch_stream_watch(
     key: &str,
     data: &voice::stream::StreamWatchData,
@@ -1545,7 +1587,9 @@ async fn handle(api: Api, cmd: Cmd, out: Out) {
             out.send(Event::Called { id, result });
         }
         Cmd::FetchImage { url } => {
+            static SLOTS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(8);
             let bytes = if is_cdn(&url) {
+                let _slot = SLOTS.acquire().await;
                 fetch_bytes(&url).await
             } else {
                 None
@@ -1844,6 +1888,14 @@ async fn download(url: &str, path: &std::path::Path, progress: impl Fn(u64, Opti
 }
 
 pub async fn fetch_bytes(url: &str) -> Option<Arc<[u8]>> {
+    use crate::image_cache;
+    let cached = image_cache::cacheable(url).then(image_cache::directory).flatten();
+    if let Some(dir) = cached.clone() {
+        let url = url.to_owned();
+        if let Ok(Some(bytes)) = tokio::task::spawn_blocking(move || image_cache::read(&dir, &url)).await {
+            return Some(bytes.into());
+        }
+    }
     static HTTP: std::sync::OnceLock<reqwest::Client> = std::sync::OnceLock::new();
     let http = HTTP.get_or_init(|| {
         reqwest::Client::builder()
@@ -1878,7 +1930,12 @@ pub async fn fetch_bytes(url: &str) -> Option<Arc<[u8]>> {
             return None;
         }
     }
-    Some(buf.into())
+    let bytes: Arc<[u8]> = buf.into();
+    if let Some(dir) = cached {
+        let (url, data) = (url.to_owned(), bytes.clone());
+        tokio::task::spawn_blocking(move || image_cache::write(&dir, &url, &data));
+    }
+    Some(bytes)
 }
 
 /// Connection changes with the local time, printed when `RUNECORD_DEBUG` is set.

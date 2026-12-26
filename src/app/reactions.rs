@@ -274,7 +274,7 @@ fn page(s: &State, p: &Pal) -> El {
                 .px(sc(8.0))
                 .gap(sc(10.0))
                 .center_y()
-                .child(avatar(u.display(), &u.id, 32.0, s.avatar_image(u), p))
+                .child(avatar(s, u.display(), &u.id, 32.0, u.avatar_url(), p))
                 .child(
                     el().key(format!("reactor-{}", u.id))
                         .role("button")

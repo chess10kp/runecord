@@ -287,7 +287,7 @@ pub(in crate::app) fn others_view(s: &State, p: &Pal) -> Vec<El> {
                 .h(sc(44.0))
                 .gap(sc(8.0))
                 .center_y()
-                .child(avatar(u.display(), &u.id, 30.0, s.avatar_image(u), p))
+                .child(avatar(s, u.display(), &u.id, 30.0, u.avatar_url(), p))
                 .child(text(u.display().to_owned()).font(style(15.0, 500.0)).color(p.text).grow(1.0))
                 .child(button(format!("other-{}", u.id), label, Tone::Plain, p, move |s, _| s.relation_call("DELETE", &target, None, done)))
         })

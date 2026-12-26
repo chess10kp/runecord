@@ -207,9 +207,14 @@ impl Dialog {
     }
 }
 
+/// How wide a bare page is before it gets margins.
+pub(super) const BARE_WIDTH: f32 = 1018.0;
+
 /// A page covering the main window, under dialogs and menus.
 pub struct Page {
     title: String,
+    /// It draws its own title and way out.
+    pub(super) bare: bool,
     view: Rc<dyn Fn(&State, &Pal) -> El>,
 }
 
@@ -286,11 +291,17 @@ impl State {
         title: impl Into<String>,
         view: impl Fn(&State, &Pal) -> El + 'static,
     ) {
+        self.push_page(title.into(), false, Rc::new(view));
+    }
+
+    /// A page that is the whole window, without a title bar.
+    pub fn open_bare_page(&mut self, title: impl Into<String>, view: impl Fn(&State, &Pal) -> El + 'static) {
+        self.push_page(title.into(), true, Rc::new(view));
+    }
+
+    fn push_page(&mut self, title: String, bare: bool, view: Rc<dyn Fn(&State, &Pal) -> El>) {
         self.menu = None;
-        self.pages.push(Page {
-            title: title.into(),
-            view: Rc::new(view),
-        });
+        self.pages.push(Page { title, bare, view });
     }
 
     pub fn close_page(&mut self) {
@@ -483,14 +494,22 @@ pub(super) fn dialog_view(d: &Dialog, p: &Pal, viewport_height: f32) -> El {
         .on_press(|s: &mut State, tx: &mut Tx| s.dismiss_dialog(tx))
 }
 
-pub(super) fn page_view(s: &State, page: &Page, p: &Pal) -> El {
-    col()
+pub(super) fn page_view(s: &State, page: &Page, p: &Pal, width: f32) -> El {
+    let whole = col()
         .key("page")
         .role("dialog")
         .label(page.title.clone())
         .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
         .fill(p.chat)
         .modal_trap()
+        .on_press(|_: &mut State| {});
+    if page.bare {
+        // The pages keep their widths; what is left over goes to both sides.
+        let spare = ((width - sc(BARE_WIDTH)) / 2.0).max(0.0);
+        let side = el().w(spare).h_full().fill(p.side);
+        return whole.child(row().w_full().h_full().child(side).child((page.view)(s, p).w(0.0).grow(1.0).min_w(0.0)));
+    }
+    whole
         .child(
             row()
                 .w_full()
@@ -524,7 +543,6 @@ pub(super) fn page_view(s: &State, page: &Page, p: &Pal) -> El {
                         .child((page.view)(s, p)),
                 ),
         )
-        .on_press(|_: &mut State| {})
 }
 
 #[cfg(test)]

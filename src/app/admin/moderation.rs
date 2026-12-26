@@ -4,7 +4,6 @@ use super::*;
 
 /// Discord deletes at most this many messages at once, none older than two weeks.
 const BULK_MOST: usize = 100;
-const BULK_AGE: i64 = 14 * 86_400;
 
 impl State {
     fn top_role(&self, guild: &str, roles: &[String]) -> i32 {
@@ -210,20 +209,19 @@ impl State {
 
     fn delete_selected(&mut self) {
         let channel = self.admin.selected_in.clone();
-        let mut ids = std::mem::take(&mut self.admin.selected);
-        let oldest = chrono::Utc::now().timestamp() - BULK_AGE;
-        let age = |id: &String| id.parse::<u64>().map_or(0, |n| ((n >> 22) / 1000 + 1_420_070_400) as i64);
-        // Discord refuses the whole batch over one old message; those go one at a time.
-        let old: Vec<String> = ids.extract_if(.., |id| age(id) < oldest).collect();
-        let one = |s: &mut State, id: String| s.call_or_notice(tr("Deleting"), Request::delete(format!("/channels/{channel}/messages/{id}")));
-        match ids.len() {
-            0 => {}
-            1 => one(self, ids.remove(0)),
-            _ => self.call_or_notice(tr("Deleting"), Request::post(format!("/channels/{channel}/messages/bulk-delete"), json!({"messages": ids}))),
-        }
-        for id in old {
-            one(self, id);
-        }
+        let ids = std::mem::take(&mut self.admin.selected);
+        self.delete_each(channel, ids);
+    }
+
+    /// One after the other: deleting many at once is for bots, and Discord locks user accounts
+    /// that try. Stops at the first refusal.
+    fn delete_each(&mut self, channel: String, mut ids: Vec<String>) {
+        let Some(id) = ids.pop() else { return };
+        self.call(Request::delete(format!("/channels/{channel}/messages/{id}")), move |s, result, _| match result {
+            // Someone else may have deleted it already.
+            Err(e) if !e.starts_with("HTTP 404") => s.notice = Some(tf!("{what} failed: {e}", what = tr("Deleting"), e = e)),
+            _ => s.delete_each(channel, ids),
+        });
     }
 }
 
@@ -299,14 +297,18 @@ mod tests {
     }
 
     #[test]
-    fn old_messages_are_deleted_apart_from_the_batch() {
+    fn selected_messages_go_one_by_one_until_discord_refuses() {
         let (mut s, mut rx) = calls::state();
-        let now = ((chrono::Utc::now().timestamp() - 1_420_070_400) as u64 * 1000) << 22;
+        let mut tx = Tx::default();
         s.admin.selected_in = "20".into();
-        s.admin.selected = vec![now.to_string(), (now + 1).to_string(), "5".into()];
+        s.admin.selected = vec!["1".into(), "2".into(), "3".into(), "4".into()];
         s.delete_selected();
-        let (_, r) = calls::next_call(&mut rx).unwrap();
-        assert_eq!((r.path.as_str(), r.body.unwrap()["messages"].as_array().unwrap().len()), ("/channels/20/messages/bulk-delete", 2));
-        assert_eq!(calls::next_call(&mut rx).unwrap().1.path, "/channels/20/messages/5");
+        for (id, answer) in [("4", Ok(Value::Null)), ("3", Err("HTTP 404: Unknown Message")), ("2", Err("HTTP 403: Missing Access"))] {
+            let (call, r) = calls::next_call(&mut rx).unwrap();
+            assert_eq!(r.path, format!("/channels/20/messages/{id}"));
+            assert!(calls::next_call(&mut rx).is_none(), "the next waits for this one");
+            s.answer_call(call, answer.map_err(str::to_owned), &mut tx);
+        }
+        assert!(calls::next_call(&mut rx).is_none() && s.notice.is_some());
     }
 }

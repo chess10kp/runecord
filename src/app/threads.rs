@@ -11,14 +11,16 @@ use serde_json::{Value, json};
 #[derive(Default)]
 pub struct Threads {
     joined: HashSet<String>,
-    /// People in a thread, loaded when its member list opens.
-    members: HashMap<String, Vec<User>>,
     pub(super) forums: HashMap<String, forum::View>,
     /// Tags picked for the post being written.
     pub(super) post_tags: HashSet<String>,
     /// First messages of forum posts; `None` when they were deleted.
     starters: HashMap<String, Option<Message>>,
     starters_asked: HashSet<String>,
+    /// Forum posts on screen.
+    pub(super) visible_posts: HashSet<String>,
+    /// When each forum's posts were last asked for, on the tick clock.
+    pub(super) fetched_at: HashMap<String, f64>,
     events: HashMap<String, Vec<events::Event>>,
 }
 
@@ -63,23 +65,13 @@ impl State {
                 }
             }
             "THREAD_MEMBERS_UPDATE" => {
-                let added = data["added_members"].as_array().into_iter().flatten();
-                let removed = data["removed_member_ids"].as_array().into_iter().flatten();
-                if added.clone().any(|m| m["user_id"] == me.as_str()) {
+                let mut added = data["added_members"].as_array().into_iter().flatten();
+                let mut removed = data["removed_member_ids"].as_array().into_iter().flatten();
+                if added.any(|m| m["user_id"] == me.as_str()) {
                     self.thread_tools.joined.insert(id.clone());
                 }
-                if removed.clone().any(|m| *m == me.as_str()) {
+                if removed.any(|m| *m == me.as_str()) {
                     self.thread_tools.joined.remove(&id);
-                }
-                if let Some(list) = self.thread_tools.members.get_mut(&id) {
-                    list.retain(|u| !removed.clone().any(|r| *r == u.id.as_str()));
-                    for m in added {
-                        if let Ok(user) = serde_json::from_value::<User>(m["member"]["user"].clone())
-                            && !list.iter().any(|u| u.id == user.id)
-                        {
-                            list.push(user);
-                        }
-                    }
                 }
                 let count = data["member_count"].as_u64();
                 let lists = self.threads.values_mut().chain(self.archived_threads.values_mut());
@@ -139,8 +131,6 @@ impl State {
         } else {
             items.push(MenuItem::new(tr("Join thread"), move |s, _| s.set_joined(&id, true)));
         }
-        let id = c.id.clone();
-        items.push(MenuItem::new(tr("Thread members"), move |s, _| s.open_thread_members(&id)));
         let manage = self.can(&c.id, perm::MANAGE_THREADS);
         let meta = c.thread_metadata.clone().unwrap_or_default();
         // Its author may change an open thread that a moderator hasn't locked.
@@ -277,53 +267,6 @@ impl State {
         }), tx);
     }
 
-    fn open_thread_members(&mut self, id: &str) {
-        let thread = id.to_owned();
-        self.call(Request::get(format!("/channels/{id}/thread-members?with_member=true&limit=100")), move |s, result, _| {
-            match result {
-                Ok(v) => {
-                    let people = v.as_array().into_iter().flatten();
-                    let people = people.filter_map(|m| serde_json::from_value(m["member"]["user"].clone()).ok()).collect();
-                    s.thread_tools.members.insert(thread, people);
-                }
-                Err(e) => s.notice = Some(tf!("Could not load the thread's members: {e}", e = e)),
-            }
-        });
-        let id = id.to_owned();
-        self.open_page(tr("Thread members"), move |s, p| members_page(s, &id, p));
-    }
-}
-
-fn members_page(s: &State, id: &str, p: &Pal) -> El {
-    let mut list = col().w_full().max_w(sc(560.0)).gap(sc(4.0));
-    let Some(people) = s.thread_tools.members.get(id) else {
-        return list.child(text(tr("Loading…")).font(style(14.0, 400.0)).color(p.muted));
-    };
-    let may_remove = s.can(id, perm::MANAGE_THREADS);
-    for u in people {
-        let (profile, path) = (u.clone(), format!("/channels/{id}/thread-members/{}", u.id));
-        let person = row()
-            .key(format!("thread-member-{}", u.id))
-            .role("button")
-            .label(tf!("View {display}'s profile", display = u.display()))
-            .grow(1.0)
-            .h(sc(44.0))
-            .px(sc(8.0))
-            .gap(sc(10.0))
-            .center_y()
-            .radius(sc(4.0))
-            .hover(p.hover)
-            .child(people::status::face(s, u, 32.0, p))
-            .child(text(u.display().to_owned()).font(style(15.0, 500.0)).color(p.text))
-            .on_press(move |s: &mut State| s.show_profile(profile.clone()));
-        let remove = (may_remove && !s.is_me(&u.id)).then(|| {
-            button(format!("thread-remove-{}", u.id), tr("Remove"), Tone::Plain, p, move |s, _| {
-                s.call_or_notice(tr("Could not remove them"), Request::delete(path.clone()))
-            })
-        });
-        list = list.child(row().w_full().gap(sc(8.0)).center_y().child(person).children(remove));
-    }
-    list
 }
 
 pub(super) fn scene_sidebar_threads(s: &mut State) {
@@ -382,9 +325,9 @@ mod tests {
         };
         let role = crate::model::GuildRole { id: "100".into(), permissions: perm::VIEW_CHANNEL, ..Default::default() };
         s.guild_info.insert("100".into(), GuildInfo { roles: vec![role], ..Default::default() });
-        assert_eq!(labels(&s), ["Leave thread", "Thread members"]);
+        assert_eq!(labels(&s), ["Leave thread"]);
         s.guild_info.get_mut("100").unwrap().roles[0].permissions |= perm::MANAGE_THREADS;
-        assert_eq!(labels(&s), ["Leave thread", "Thread members", "Edit thread", "Archive thread", "Lock thread", "Delete thread"]);
+        assert_eq!(labels(&s), ["Leave thread", "Edit thread", "Archive thread", "Lock thread", "Delete thread"]);
         s.membership_dispatch("THREAD_MEMBERS_UPDATE", &json!({"id": "61", "removed_member_ids": [me]}));
         assert_eq!(s.sidebar_threads("20").count(), 0);
     }

@@ -93,7 +93,11 @@ async fn main() {
                                     Some(1) => { let _ = ws.send(send(json!({"op": 11}))).await; }
                                     Some(2) | Some(6) => {
                                         seq += 1;
-                                        let d = json!({"session_id": "mock", "resume_gateway_url": "ws://127.0.0.1:8788"});
+                                        let d = json!({"session_id": "mock", "resume_gateway_url": "ws://127.0.0.1:8788",
+                                            "users": [{"id": "9", "username": "bob", "global_name": "Bob", "avatar": "bobhash"}, {"id": "8", "username": "cleo", "global_name": "Cleo"}],
+                                            "guilds": [{"id": "100", "properties": {"name": "Rune Club"}}, {"id": "101", "properties": {"name": "Rust Lang"}}],
+                                            "private_channels": [{"id": "7", "type": 1, "recipient_ids": ["9"]}],
+                                            "relationships": [{"id": "9", "type": 1}, {"id": "8", "type": 1}]});
                                         let _ = ws.send(send(json!({"op": 0, "t": "READY", "s": seq, "d": d}))).await;
                                     }
                                     Some(14) => {

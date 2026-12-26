@@ -365,7 +365,7 @@ pub(in crate::app) fn scene_presences(s: &mut State) {
 /// An avatar with the person's status on its corner.
 pub(in crate::app) fn face(s: &State, u: &User, size: f32, p: &Pal) -> El {
     let status = s.status_of(&u.id);
-    let picture = avatar(u.display(), &u.id, size, s.avatar_image(u), p);
+    let picture = avatar(s, u.display(), &u.id, size, u.avatar_url(), p);
     let dot = el()
         .pin(None, None, Some(-sc(2.0)), Some(-sc(2.0)))
         .size(sc(12.0), sc(12.0))

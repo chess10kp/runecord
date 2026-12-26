@@ -167,7 +167,7 @@ impl State {
             if self.dialog.is_some() {
                 self.dismiss_dialog(tx);
             } else {
-                self.close_page();
+                self.leave_page();
             }
             return true;
         }
@@ -1056,6 +1056,10 @@ impl State {
         self.threads.clear();
         self.forum_loaded.clear();
         self.forum_loading.clear();
+        self.ack_pending.clear();
+        self.subscribed = None;
+        self.ready_seen = false;
+        self.stale_history = None;
         self.archived_threads.clear();
         self.archived_loaded.clear();
         self.archived_loading.clear();
@@ -1275,7 +1279,7 @@ mod tests {
         press(&mut s, key(Key::Right, "ca"));
         assert_eq!(s.guild.as_deref(), Some(DMS));
         press(&mut s, key(Key::Right, "ca"));
-        assert_eq!(at(&s), ("100", "20"));
+        assert_eq!(at(&s), ("101", "40"));
 
         // Alt+Shift finds unread channels across servers; adding Ctrl, only mentions.
         s.unread = HashSet::from(["41".into(), "7".into()]);
@@ -1542,6 +1546,9 @@ mod tests {
             ..State::default()
         };
         s.apply(Event::Guilds(guilds), &mut Tx::default());
+        s.request_images();
+        assert!(sent(&mut rx).is_empty(), "nothing is on screen");
+        s.visible_guilds.extend(["100".to_owned(), "101".to_owned()]);
         s.request_images();
         assert!(matches!(sent(&mut rx).as_slice(), [Cmd::FetchImage { url }]
             if url == "https://cdn.discordapp.com/icons/100/a_1f.png?size=128"));

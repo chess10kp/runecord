@@ -1071,6 +1071,17 @@ impl MemberItem {
     }
 }
 
+/// Real group rows come without their size; it is in the update's own `groups`.
+pub fn set_group_counts(list: &mut [MemberItem], groups: &serde_json::Value) {
+    for item in list {
+        if let MemberItem::Group { id, count } = item
+            && let Some(n) = groups.as_array().into_iter().flatten().find(|g| g["id"] == id.as_str()).and_then(|g| g["count"].as_u64())
+        {
+            *count = n;
+        }
+    }
+}
+
 /// Applies GUILD_MEMBER_LIST_UPDATE ops (SYNC/INSERT/UPDATE/DELETE) to a list.
 pub fn apply_member_ops(list: &mut Vec<MemberItem>, ops: &[serde_json::Value]) {
     for op in ops {
@@ -1155,6 +1166,8 @@ mod tests {
         assert_eq!(l.len(), 3);
         assert!(matches!(&l[0], MemberItem::Group { count: 9, .. }));
         assert!(matches!(&l[1], MemberItem::Member { user, .. } if user.id == "3"));
+        set_group_counts(&mut l, &serde_json::json!([{"id": "online", "count": 4}]));
+        assert!(matches!(&l[0], MemberItem::Group { count: 4, .. }));
     }
 
     fn later_same(m: &Message, minutes: i64) -> Message {
