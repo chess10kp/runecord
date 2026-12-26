@@ -992,25 +992,6 @@ impl State {
         self.toggle_watch_key(&key);
     }
 
-    pub(super) fn set_theme(&mut self, mode: crate::config::Mode) {
-        let current = crate::config::get().theme;
-        if mode == crate::config::Mode::Amoled && current != mode {
-            self.theme_before_amoled = Some(current);
-        }
-        tweak(self, |c| c.theme = mode);
-    }
-    pub(super) fn toggle_amoled_theme(&mut self) {
-        let mode = crate::config::get().theme;
-        let restore = self.theme_before_amoled.unwrap_or(crate::config::Mode::Dark);
-        if mode != crate::config::Mode::Amoled {
-            self.theme_before_amoled = Some(mode);
-        }
-        tweak(self, |c| c.theme = if mode == crate::config::Mode::Amoled {
-            restore
-        } else { crate::config::Mode::Amoled });
-    }
-
-
     fn channel_link(&self) -> Option<String> {
         let (guild, channel) = (self.guild.as_deref()?, self.channel.as_deref()?);
         let guild = if guild == DMS { "@me" } else { guild };

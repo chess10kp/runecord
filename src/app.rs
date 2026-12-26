@@ -24,12 +24,14 @@ mod servers;
 mod settings_proto;
 mod shortcuts;
 mod slash;
+mod theme;
 mod threads;
 mod video;
 mod voice;
 
 use crate::auth;
 use crate::config::{Config, Mode, NotificationMode};
+use theme::pal;
 use crate::folders::{self, GuildFolder, RailItem};
 use crate::guild::{GuildInfo, GuildUpdate, perm};
 use crate::history::{self, Trail, Visit};
@@ -3689,111 +3691,6 @@ fn c(h: &str) -> Color {
     rune::hex(h).unwrap_or(Color::TRANSPARENT)
 }
 
-fn pal(mode: Mode, dark: bool) -> Pal {
-    let cfg = crate::config::get();
-    let shared = |mut p: Pal| {
-        let o = if matches!(mode, Mode::Dark | Mode::Amoled) || (mode == Mode::Auto && dark) {
-            &cfg.dark
-        } else {
-            &cfg.light
-        };
-        let set = |slot: &mut Color, v: &Option<String>| {
-            if let Some(col) = v.as_deref().and_then(rune::hex) {
-                *slot = col;
-            }
-        };
-        set(&mut p.rail, &o.rail);
-        set(&mut p.side, &o.sidebar);
-        set(&mut p.chat, &o.chat);
-        set(&mut p.panel, &o.panel);
-        set(&mut p.input, &o.input);
-        set(&mut p.composer, &o.composer);
-        set(&mut p.hover, &o.hover);
-        set(&mut p.selected, &o.selected);
-        set(&mut p.text, &o.text);
-        set(&mut p.body, &o.body);
-        set(&mut p.muted, &o.muted);
-        set(&mut p.edge, &o.edge);
-        set(&mut p.blurple, &o.accent);
-        set(&mut p.blurple_hover, &o.accent_hover);
-        set(&mut p.green, &o.online);
-        set(&mut p.danger, &o.danger);
-        set(&mut p.link, &o.link);
-        p
-    };
-    let avatars = [
-        c("#5865f2"),
-        c("#747f8d"),
-        c("#3ba55d"),
-        c("#faa61a"),
-        c("#ed4245"),
-        c("#eb459e"),
-    ];
-    if mode == Mode::Amoled {
-        shared(Pal {
-            rail: c("#000000"),
-            side: c("#000000"),
-            chat: c("#000000"),
-            panel: c("#08090b"),
-            input: c("#0b0c0e"),
-            composer: c("#111214"),
-            hover: c("#17181b"),
-            selected: c("#202126"),
-            text: c("#f2f3f5"),
-            body: c("#dbdee1"),
-            muted: c("#949ba4"),
-            edge: c("#1b1c1f"),
-            blurple: c("#5865f2"),
-            blurple_hover: c("#4752c4"),
-            green: c("#23a55a"),
-            danger: c("#fa777c"),
-            link: c("#00a8fc"),
-            avatars,
-        })
-    } else if dark {
-        shared(Pal {
-            rail: c("#1e1f22"),
-            side: c("#2b2d31"),
-            chat: c("#313338"),
-            panel: c("#232428"),
-            input: c("#1e1f22"),
-            composer: c("#383a40"),
-            hover: c("#35373c"),
-            selected: c("#404249"),
-            text: c("#f2f3f5"),
-            body: c("#dbdee1"),
-            muted: c("#949ba4"),
-            edge: c("#1f2023"),
-            blurple: c("#5865f2"),
-            blurple_hover: c("#4752c4"),
-            green: c("#23a55a"),
-            danger: c("#fa777c"),
-            link: c("#00a8fc"),
-            avatars,
-        })
-    } else {
-        shared(Pal {
-            rail: c("#e3e5e8"),
-            side: c("#f2f3f5"),
-            chat: c("#ffffff"),
-            panel: c("#ebedef"),
-            input: c("#e3e5e8"),
-            composer: c("#ebedef"),
-            hover: c("#e3e5e8"),
-            selected: c("#d7d9dc"),
-            text: c("#060607"),
-            body: c("#313338"),
-            muted: c("#5c5e66"),
-            edge: c("#e1e2e4"),
-            blurple: c("#5865f2"),
-            blurple_hover: c("#4752c4"),
-            green: c("#23a55a"),
-            danger: c("#d83c3e"),
-            link: c("#006ce7"),
-            avatars,
-        })
-    }
-}
 
 /// Wrapped lines the message composer shows before it scrolls.
 const COMPOSER_MAX_LINES: usize = 8;
@@ -7369,11 +7266,7 @@ fn profile_view(s: &State, dark: bool, viewport_height: f32) -> El {
 }
 
 pub fn view(s: &State, cx: &mut Cx<State>) -> El {
-    let dark = match crate::config::get().theme {
-        crate::config::Mode::Auto => cx.system_dark(),
-        crate::config::Mode::Dark | crate::config::Mode::Amoled => true,
-        crate::config::Mode::Light => false,
-    };
+    let dark = theme::is_dark(crate::config::get().theme, cx.system_dark());
     let cfg = crate::config::get();
     let [width, height] = cx
         .layout_size("app-root")
@@ -7583,78 +7476,6 @@ fn stepper(
         .child(segment(&format!("{key}-plus"), "+", false, p, plus))
 }
 
-fn mini_theme_preview(p: &Pal, width: f32) -> El {
-    row()
-        .size(sc(width), sc(38.0))
-        .radius(sc(3.0))
-        .fill(p.chat)
-        .child(el().w(sc(6.0)).h_full().fill(p.rail))
-        .child(
-            col()
-                .w(sc(20.0))
-                .h_full()
-                .padding(sc(3.0))
-                .gap(sc(3.0))
-                .fill(p.side)
-                .child(el().w(sc(10.0)).h(sc(2.0)).fill(p.muted))
-                .child(el().w(sc(12.0)).h(sc(2.0)).fill(p.body)),
-        )
-        .child(
-            col()
-                .grow(1.0)
-                .h_full()
-                .padding(sc(4.0))
-                .gap(sc(3.0))
-                .child(
-                    row()
-                        .w_full()
-                        .gap(sc(3.0))
-                        .child(el().w(sc(3.0)).h(sc(8.0)).fill(p.blurple))
-                        .child(el().w(sc(24.0)).h(sc(2.0)).fill(p.body)),
-                )
-                .child(el().w(sc(34.0)).h(sc(2.0)).fill(p.muted)),
-        )
-}
-
-fn theme_preview_tile(
-    mode: Mode,
-    label: &str,
-    selected: bool,
-    light: &Pal,
-    dark: &Pal,
-    p: &Pal,
-) -> El {
-    let preview = if mode == Mode::Auto {
-        row()
-            .gap(sc(2.0))
-            .child(mini_theme_preview(light, 62.0))
-            .child(mini_theme_preview(dark, 62.0))
-    } else {
-        let palette = if mode == Mode::Light { light } else { dark };
-        row().child(mini_theme_preview(palette, 126.0))
-    };
-    el()
-        .key(format!("theme-preview-{}", label.to_lowercase()))
-        .role("button")
-        .label(tf!("Select {label} theme", label = label))
-        .w(sc(140.0))
-        .h(sc(70.0))
-        .padding(sc(5.0))
-        .radius(sc(5.0))
-        .fill(p.panel)
-        .hover(p.hover)
-        .border(if selected { 2.0 } else { 1.0 }, if selected { p.blurple } else { p.edge })
-        .child(
-            col()
-                .w_full()
-                .gap(sc(4.0))
-                .items_center()
-                .child(text(label.to_owned()).font(style(12.0, 600.0)).color(p.text))
-                .child(preview),
-        )
-        .on_press(move |s: &mut State| s.set_theme(mode))
-}
-
 fn set_language(s: &mut State, code: &'static str) {
     tweak(s, move |c| c.language = code.to_owned());
     i18n::choose(code);
@@ -7691,35 +7512,6 @@ fn setting_row(label: &str, hint: &str, p: &Pal, control: El) -> El {
 fn settings_view(s: &State, dark: bool) -> El {
     let cfg = crate::config::get();
     let p = pal(cfg.theme, dark);
-    let light_preview = pal(Mode::Light, false);
-    let dark_preview = pal(Mode::Dark, true);
-    let amoled_preview = pal(Mode::Amoled, true);
-    let swatches = [
-        "#5865f2", "#3ba55d", "#eb459e", "#faa61a", "#ed4245", "#00a8fc",
-    ];
-    let mut accents = row().gap(sc(8.0)).center_y();
-    for (i, hex) in swatches.iter().enumerate() {
-        let hex = hex.to_string();
-        let chosen = cfg.dark.accent.as_deref().unwrap_or("#5865f2") == hex;
-        accents = accents.child(
-            el().key(format!("accent-{i}"))
-                .role("button")
-                .label(tf!("Accent {hex}", hex = hex))
-                .size(sc(28.0), sc(28.0))
-                .radius(sc(14.0))
-                .fill(c(&hex))
-                .border(if chosen { 3.0 } else { 0.0 }, p.text)
-                .on_press(move |s: &mut State| {
-                    let h = hex.clone();
-                    tweak(s, move |c| {
-                        for t in [&mut c.dark, &mut c.light] {
-                            t.accent = Some(h.clone());
-                            t.accent_hover = Some(darken(&h));
-                        }
-                    })
-                }),
-        );
-    }
     let toggle = |key: &str, on: bool, f: fn(&mut Config)| {
         segment(
             key,
@@ -7752,53 +7544,7 @@ fn settings_view(s: &State, dark: bool) -> El {
                 .color(p.muted)
                 .padding(sc(4.0)),
         )
-        .child(setting_row(
-            tr("Theme"),
-            tr("Follow the system or force one."),
-            &p,
-            col()
-                .gap(sc(6.0))
-                .child(
-                    row()
-                        .gap(sc(6.0))
-                        .child(theme_preview_tile(
-                            Mode::Auto,
-                            tr("Auto"),
-                            cfg.theme == Mode::Auto,
-                            &light_preview,
-                            &dark_preview,
-                            &p,
-                        ))
-                        .child(theme_preview_tile(
-                            Mode::Dark,
-                            tr("Dark"),
-                            cfg.theme == Mode::Dark,
-                            &light_preview,
-                            &dark_preview,
-                            &p,
-                        )),
-                )
-                .child(
-                    row()
-                        .gap(sc(6.0))
-                        .child(theme_preview_tile(
-                            Mode::Amoled,
-                            "AMOLED",
-                            cfg.theme == Mode::Amoled,
-                            &light_preview,
-                            &amoled_preview,
-                            &p,
-                        ))
-                        .child(theme_preview_tile(
-                            Mode::Light,
-                            tr("Light"),
-                            cfg.theme == Mode::Light,
-                            &light_preview,
-                            &dark_preview,
-                            &p,
-                        )),
-                ),
-        ))
+        .child(theme::settings(&p, dark))
         .child(divider(p.edge))
         .child(setting_row(tr("Language"), tr("Of runecord's own text."), &p, {
             let now = crate::config::get().language.clone();
@@ -7807,12 +7553,6 @@ fn settings_view(s: &State, dark: bool) -> El {
                 segment(&format!("language-{}", l.code), l.name, now == l.code, &p, |s| set_language(s, l.code))
             }))
         }))
-        .child(setting_row(
-            tr("Accent colour"),
-            tr("Buttons, selection and links."),
-            &p,
-            accents,
-        ))
         .child(divider(p.edge))
         .child(setting_row(
             tr("Text size"),
@@ -8674,7 +8414,7 @@ fn scene_amoled(s: &mut State) {
 fn scene_settings_themes(s: &mut State) {
     scene_settings(s);
     let mut cfg = (*crate::config::get()).clone();
-    cfg.theme = Mode::Amoled;
+    cfg.theme = Mode::TokyoNight;
     crate::config::set(cfg);
 }
 

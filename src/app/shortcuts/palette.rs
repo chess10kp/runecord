@@ -129,6 +129,7 @@ const COMMANDS: &[Command] = &[
     command("Set status to do not disturb", "presence dnd busy", "", always, |s, _| s.set_status("dnd")),
     command("Set status to invisible", "presence offline", "", always, |s, _| s.set_status("invisible")),
     command("Set a custom status", "presence", "", always, State::edit_custom_status),
+    command("Choose a theme", "colour color scheme catppuccin dracula nord gruvbox tokyo night solarized", "", always, |s, _| s.choose_theme()),
     command("Toggle AMOLED theme", "dark black", "Ctrl+Shift+O", always, |s, _| s.toggle_amoled_theme()),
     command("Settings", "preferences options", "Ctrl+,", always, |s, _| s.screen = Screen::Settings),
     command("My account", "password email", "", always, |s, _| s.open_account()),

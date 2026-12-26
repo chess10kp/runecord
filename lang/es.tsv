@@ -424,7 +424,6 @@ Folder name	Nombre de la carpeta
 Folder {name}	Carpeta {name}
 Follow	Seguir
 Follow channel	Seguir canal
-Follow the system or force one.	Seguir el sistema o forzar uno.
 For 1 hour	Durante 1 hora
 For 15 minutes	Durante 15 minutos
 For 24 hours	Durante 24 horas
@@ -1969,3 +1968,6 @@ started the stage	empezó el escenario
 ⊗ block message	⊗ bloquear mensaje
 ◷ timeout member	◷ aislar al miembro
 🔒 {boosts} Boosts	🔒 {boosts} mejoras
+Auto follows the system.	Automático sigue al sistema.
+The theme's own accent	El acento propio del tema
+Choose a theme	Elegir un tema

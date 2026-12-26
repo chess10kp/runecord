@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, OnceLock, RwLock};
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Default)]
-#[serde(rename_all = "lowercase")]
+#[serde(rename_all = "kebab-case")]
 pub enum Mode {
     /// Follow the system light/dark setting.
     #[default]
@@ -15,6 +15,18 @@ pub enum Mode {
     Amoled,
     Dark,
     Light,
+    CatppuccinMocha,
+    CatppuccinLatte,
+    Dracula,
+    Nord,
+    GruvboxDark,
+    GruvboxLight,
+    TokyoNight,
+    SolarizedDark,
+    SolarizedLight,
+    OneDark,
+    RosePine,
+    Everforest,
 }
 
 /// In-app incoming-message alert policy. Unread badges are always tracked; this only controls
@@ -181,6 +193,8 @@ pub struct Config {
     pub sounds: Sounds,
     pub dark: Colors,
     pub light: Colors,
+    /// For the named colour schemes.
+    pub scheme: Colors,
 }
 
 impl Default for Config {
@@ -227,6 +241,7 @@ impl Default for Config {
             sounds: Sounds::default(),
             dark: Colors::default(),
             light: Colors::default(),
+            scheme: Colors::default(),
         }
     }
 }
@@ -255,6 +270,9 @@ impl Config {
 pub const DEFAULT_FILE: &str = r##"# runecord configuration. Saved changes apply immediately, no restart needed.
 
 # "auto" follows the system, or force "dark", "amoled" or "light".
+# Or a colour scheme: "catppuccin-mocha", "catppuccin-latte", "dracula", "nord", "gruvbox-dark",
+# "gruvbox-light", "tokyo-night", "solarized-dark", "solarized-light", "one-dark", "rose-pine"
+# or "everforest".
 theme = "auto"
 notification_mode = "all" # "all", "priority" (DMs and mentions), or "off"
 muted = []                # channel, DM or server ids with notifications blocked (use the Mute buttons)
@@ -327,6 +345,9 @@ people = true           # joining and leaving your call
 
 [light]
 # Same keys as [dark].
+
+[scheme]
+# The same for the colour schemes.
 "##;
 
 pub fn path() -> PathBuf {
