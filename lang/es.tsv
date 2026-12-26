@@ -1452,3 +1452,520 @@ Role icon	Icono del rol
 Write an emoji, or its name like :star:.	Escribe un emoji, o su nombre como :star:.
 Shown next to the names of its members.	Se muestra junto a los nombres de sus miembros.
 Channels: {channels} · Roles: {roles}	Canales: {channels} · Roles: {roles}
+General Server Permissions	Permisos generales del servidor
+View Channels	Ver canales
+Allows members to view channels by default (excluding private channels).	Permite a los miembros ver los canales de forma predeterminada (excepto los privados).
+Manage Channels	Gestionar canales
+Allows members to create, edit, or delete channels.	Permite a los miembros crear, editar o eliminar canales.
+Manage Roles	Gestionar roles
+Allows members to create new roles and edit or delete roles lower than their highest role. Also allows members to change permissions of individual channels that they have access to.	Permite a los miembros crear roles y editar o eliminar los que estén por debajo de su rol más alto. También permite cambiar los permisos de los canales a los que tienen acceso.
+Create Expressions	Crear expresiones
+Allows members to add custom emoji, stickers, and sounds in this server.	Permite a los miembros añadir emojis, pegatinas y sonidos propios a este servidor.
+Manage Expressions	Gestionar expresiones
+Allows members to edit or remove custom emoji, stickers, and sounds in this server.	Permite a los miembros editar o quitar emojis, pegatinas y sonidos propios de este servidor.
+View Audit Log	Ver el registro de auditoría
+Allows members to view a record of who made which changes in this server.	Permite a los miembros ver quién hizo qué cambios en este servidor.
+View Server Insights	Ver las estadísticas del servidor
+Allows members to view Server Insights, which shows data on community growth, engagement, and more.	Permite a los miembros ver las estadísticas del servidor, con datos sobre crecimiento, participación y más.
+Manage Webhooks	Gestionar webhooks
+Allows members to create, edit, or delete webhooks, which can post messages from other apps or sites into this server.	Permite a los miembros crear, editar o eliminar webhooks, que publican en este servidor mensajes de otras aplicaciones o sitios.
+Manage Server	Gestionar servidor
+Allow members to change this server's name, switch regions, view all invites, add apps to this server and create and update AutoMod rules.	Permite a los miembros cambiar el nombre del servidor y la región, ver todas las invitaciones, añadir aplicaciones y crear y cambiar reglas de AutoMod.
+Membership Permissions	Permisos de miembros
+Create Invite	Crear invitación
+Allows members to invite new people to this server.	Permite a los miembros invitar a más gente a este servidor.
+Change Nickname	Cambiar apodo
+Allows members to change their own nickname, a custom name for just this server.	Permite a los miembros cambiar su propio apodo, un nombre solo para este servidor.
+Manage Nicknames	Gestionar apodos
+Allows members to change the nicknames of other members.	Permite a los miembros cambiar los apodos de otros.
+Kick, Approve, and Reject Members	Expulsar, aprobar y rechazar miembros
+Kick will remove other members from this server. Kicked members will be able to rejoin if they have another invite.	Expulsar saca a otros miembros de este servidor. Podrán volver si tienen otra invitación.
+Ban Members	Banear miembros
+Allows members to permanently ban and delete the message history of other members from this server.	Permite a los miembros banear para siempre a otros y borrar sus mensajes en este servidor.
+Timeout Members	Aislar miembros temporalmente
+When you put a user in timeout they will not be able to send messages in chat, reply within threads, react to messages, or speak in voice or Stage channels.	Mientras dura el aislamiento, un usuario no puede enviar mensajes, responder en hilos, reaccionar ni hablar en canales de voz o escenarios.
+Text Channel Permissions	Permisos de canales de texto
+Send Messages and Create Posts	Enviar mensajes y crear publicaciones
+Allow members to send messages in text channels and create posts in forum channels.	Permite a los miembros enviar mensajes en canales de texto y crear publicaciones en foros.
+Send Messages in Threads and Posts	Enviar mensajes en hilos y publicaciones
+Allow members to send messages in threads and in posts on forum channels.	Permite a los miembros enviar mensajes en hilos y en publicaciones de foros.
+Create Public Threads	Crear hilos públicos
+Allow members to create threads that everyone in a channel can view.	Permite a los miembros crear hilos que ve todo el canal.
+Create Private Threads	Crear hilos privados
+Allow members to create invite-only threads.	Permite a los miembros crear hilos solo con invitación.
+Embed Links	Insertar enlaces
+Allows links that members share to show embedded content in text channels.	Permite que los enlaces compartidos muestren su contenido en los canales de texto.
+Attach Files	Adjuntar archivos
+Allows members to upload files or media in text channels.	Permite a los miembros subir archivos o multimedia en los canales de texto.
+Add Reactions	Añadir reacciones
+Allows members to add new emoji reactions to a message. If this permission is disabled, members can still react using any existing reactions on a message.	Permite a los miembros añadir reacciones nuevas a un mensaje. Sin este permiso aún pueden sumarse a las que ya hay.
+Use External Emoji	Usar emojis externos
+Allows members to use emoji from other servers, if they're a Discord Nitro member.	Permite a los miembros con Discord Nitro usar emojis de otros servidores.
+Use External Stickers	Usar pegatinas externas
+Allows members to use stickers from other servers, if they're a Discord Nitro member.	Permite a los miembros con Discord Nitro usar pegatinas de otros servidores.
+Mention @everyone, @here, and All Roles	Mencionar @everyone, @here y todos los roles
+Allows members to use @everyone or @here. They can also @mention all roles, even if the role's "Allow anyone to mention this role" permission is disabled.	Permite a los miembros usar @everyone o @here. También pueden mencionar todos los roles, aunque el rol no permita que cualquiera lo mencione.
+Manage Messages	Gestionar mensajes
+Allows members to delete messages by other members.	Permite a los miembros eliminar mensajes de otros.
+Pin Messages	Fijar mensajes
+Allows members to pin or unpin any message.	Permite a los miembros fijar o soltar cualquier mensaje.
+Bypass Slowmode	Omitir el modo lento
+Allows members to send messages without being affected by slowmode.	Permite a los miembros enviar mensajes sin que les afecte el modo lento.
+Manage Threads and Posts	Gestionar hilos y publicaciones
+Allows members to rename, delete, close, and turn on slow mode for threads and posts. They can also view private threads.	Permite a los miembros renombrar, eliminar, cerrar y poner en modo lento hilos y publicaciones. También pueden ver los hilos privados.
+Read Message History	Leer el historial de mensajes
+Allows members to read previous messages sent in channels. If this permission is disabled, members only see messages sent when they are online.	Permite a los miembros leer los mensajes anteriores de los canales. Sin este permiso solo ven los enviados mientras están en línea.
+Send Text-to-Speech Messages	Enviar mensajes de texto a voz
+Allows members to send text-to-speech messages by starting a message with /tts. These messages can be heard by anyone focused on the channel.	Permite a los miembros enviar mensajes hablados empezando con /tts. Los oye cualquiera que tenga abierto el canal.
+Send Voice Messages	Enviar mensajes de voz
+Allows members to send voice messages.	Permite a los miembros enviar mensajes de voz.
+Create Polls	Crear encuestas
+Allows members to create polls.	Permite a los miembros crear encuestas.
+Voice Channel Permissions	Permisos de canales de voz
+Connect	Conectar
+Allows members to join voice channels and hear others.	Permite a los miembros entrar en canales de voz y oír a los demás.
+Allows members to talk in voice channels. If this permission is disabled, members are default muted until somebody with the "Mute Members" permission un-mutes them.	Permite a los miembros hablar en canales de voz. Sin este permiso están silenciados hasta que alguien con el permiso "Silenciar miembros" les devuelva la voz.
+Video	Vídeo
+Allows members to share their video, screen share, or stream a game in this server.	Permite a los miembros compartir su vídeo o su pantalla, o transmitir un juego en este servidor.
+Use Soundboard	Usar el panel de sonidos
+Allows members to send sounds from server soundboard.	Permite a los miembros enviar sonidos del panel del servidor.
+Use External Sounds	Usar sonidos externos
+Allows members to use sounds from other servers, if they're a Discord Nitro member.	Permite a los miembros con Discord Nitro usar sonidos de otros servidores.
+Use Voice Activity	Usar actividad de voz
+Allows members to speak in voice channels by simply talking. If this permission is disabled, members are required to use Push-to-talk.	Permite a los miembros hablar en canales de voz sin pulsar nada. Sin este permiso tienen que usar pulsar para hablar.
+Priority Speaker	Prioridad de palabra
+Allows members to be more easily heard in voice channels. When activated, the volume of others without this permission will be automatically lowered.	Permite que se oiga mejor a los miembros en canales de voz: al activarse baja el volumen de quienes no tienen este permiso.
+Mute Members	Silenciar miembros
+Allows members to mute other members in voice channels for everyone.	Permite a los miembros silenciar a otros para todos en canales de voz.
+Deafen Members	Ensordecer miembros
+Allows members to deafen other members in voice channels, which means they won't be able to speak or hear others.	Permite a los miembros ensordecer a otros en canales de voz: no podrán hablar ni oír a los demás.
+Move Members	Mover miembros
+Allows members to disconnect or move other members between voice channels that the member with this permission has access to.	Permite a los miembros desconectar a otros o moverlos entre los canales de voz a los que tienen acceso.
+Set Voice Channel Status	Poner el estado del canal de voz
+Allows members to create and edit voice channel status.	Permite a los miembros crear y editar el estado de los canales de voz.
+Apps Permissions	Permisos de aplicaciones
+Use Application Commands	Usar comandos de aplicaciones
+Allows members to use commands from applications, including slash commands and context menu commands.	Permite a los miembros usar comandos de aplicaciones, con barra o desde los menús.
+Use Activities	Usar actividades
+Allows members to use Activities.	Permite a los miembros usar actividades.
+Use External Apps	Usar aplicaciones externas
+Allows apps that members have added to their account to post messages. When disabled, the messages will be private.	Permite que las aplicaciones que los miembros añadieron a su cuenta publiquen mensajes. Sin este permiso, los mensajes son privados.
+Stage Channel Permissions	Permisos de escenarios
+Request to Speak	Pedir la palabra
+Allow requests to speak in Stage channels. Stage moderators manually approve or deny each request.	Permite pedir la palabra en los escenarios. Sus moderadores aceptan o rechazan cada petición.
+Events Permissions	Permisos de eventos
+Create Events	Crear eventos
+Allows members to create events.	Permite a los miembros crear eventos.
+Manage Events	Gestionar eventos
+Allows members to edit and cancel events.	Permite a los miembros editar y cancelar eventos.
+Advanced Permissions	Permisos avanzados
+Members with this permission will have every permission and will also bypass all channel specific permissions or restrictions (for example, these members would get access to all private channels). This is a dangerous permission to grant.	Quien tenga este permiso los tiene todos y se salta además los permisos y límites de cada canal (por ejemplo, entraría en todos los canales privados). Es peligroso concederlo.
+Server Profile	Perfil del servidor
+Server Tag	Etiqueta del servidor
+Engagement	Participación
+Boost Perks	Ventajas de mejora
+Expression	Expresión
+People	Personas
+Roles	Roles
+Access	Acceso
+Integrations	Integraciones
+Moderation	Moderación
+Safety Setup	Seguridad
+AutoMod	AutoMod
+Audit Log	Registro de auditoría
+Community	Comunidad
+Welcome Screen	Pantalla de bienvenida
+Widget	Widget
+Server Template	Plantilla del servidor
+Custom Invite Link	Enlace de invitación propio
+Spam	Spam
+Update Server	Cambiar servidor
+Create Channel	Crear canal
+Update Channel	Cambiar canal
+Delete Channel	Eliminar canal
+Create Channel Permissions	Crear permisos de canal
+Update Channel Permissions	Cambiar permisos de canal
+Delete Channel Permissions	Eliminar permisos de canal
+Kick Member	Expulsar miembro
+Prune Members	Purgar miembros
+Ban Member	Banear miembro
+Unban Member	Desbanear miembro
+Update Member	Cambiar miembro
+Update Member Roles	Cambiar roles de miembro
+Move Member	Mover miembro
+Disconnect Member	Desconectar miembro
+Add Bot	Añadir bot
+Create Thread	Crear hilo
+Update Thread	Cambiar hilo
+Delete Thread	Eliminar hilo
+Create Role	Crear rol
+Update Role	Cambiar rol
+Delete Role	Eliminar rol
+Delete Invite	Eliminar invitación
+Create Webhook	Crear webhook
+Update Webhook	Cambiar webhook
+Delete Webhook	Eliminar webhook
+Create Emoji	Crear emoji
+Delete Emoji	Eliminar emoji
+Delete Messages	Eliminar mensajes
+Pin Message	Fijar mensaje
+Create AutoMod Rule	Crear regla de AutoMod
+Delete AutoMod Rule	Eliminar regla de AutoMod
+Block Message with AutoMod	Mensaje bloqueado por AutoMod
+Sword	Espada
+Water drop	Gota de agua
+Skull	Calavera
+Toadstool	Seta
+Moon	Luna
+Lightning	Rayo
+Leaf	Hoja
+Heart	Corazón
+Fire	Fuego
+Compass	Brújula
+Invisible	Invisible
+ by {who}	 por {who}
+# send alert	# enviar alerta
+({capped}) runecord	({capped}) runecord
++  Add a rule	+  Añadir una regla
++ Add trait	+ Añadir rasgo
+1 day ago	hace 1 día
+1 month ago	hace 1 mes
+1 year ago	hace 1 año
+2 to 4 characters	de 2 a 4 caracteres
+30+ days ago	hace más de 30 días
+7+ days ago	hace más de 7 días
+@everyone • applies to all server members	@everyone • se aplica a todos los miembros
+A role's name has 1 to 100 characters.	El nombre de un rol tiene de 1 a 100 caracteres.
+A server template is an easy way to share your server setup and help anyone create a server instantly.	Una plantilla es una forma fácil de compartir la configuración de tu servidor y ayudar a cualquiera a crear uno al instante.
+A short tag members can show next to their name everywhere on Discord.	Una etiqueta corta que los miembros pueden mostrar junto a su nombre en todo Discord.
+A sound's name has 2 to 32 characters.	El nombre de un sonido tiene de 2 a 32 caracteres.
+Add Members	Añadir miembros
+Add a Channel	Añadir un canal
+Add a trait	Añadir un rasgo
+Add custom emoji that anyone can use in this server. Animated GIF emoji may be used by members with Discord Nitro. Emoji names must be at least 2 characters long and can only contain alphanumeric characters and underscores. Emoji must be under 256 KB in size.	Añade emojis propios que cualquiera puede usar en este servidor. Los miembros con Discord Nitro pueden usar emojis GIF animados. Los nombres tienen al menos 2 caracteres y solo letras, números y guiones bajos. Cada emoji ocupa menos de 256 KB.
+Add up to 5 traits to show off your server's interests and personality.	Añade hasta 5 rasgos que muestren los intereses y el carácter de tu servidor.
+Added {what}	Añadió {what}
+Agree to the guidelines first.	Acepta primero las normas.
+All Actions	Todas las acciones
+All Messages	Todos los mensajes
+All Users	Todos los usuarios
+All messages will be filtered for sensitive content.	Se filtrará el contenido delicado de todos los mensajes.
+Allow anyone to @mention this role	Permitir que cualquiera mencione este rol
+Animated Emoji	Emojis animados
+Anyone can join your server directly through Server Discovery	Cualquiera puede entrar en tu servidor desde Descubrir servidores
+App Directory	Directorio de aplicaciones
+Apply to Join	Solicitar entrada
+Are you building a Community?	¿Estás creando una comunidad?
+Automatically move members to this channel and mute them when they have been idle for longer than the inactive timeout.	Mueve a los miembros a este canal y los silencia cuando llevan inactivos más tiempo del límite.
+Badge	Insignia
+Ban reason: {reason}	Motivo del baneo: {reason}
+Banner	Cabecera
+Banner {hex}	Cabecera {hex}
+Bans by default are by account and IP. A user can circumvent an IP ban by using a proxy. Ban circumvention can be made very hard by enabling phone verification in Moderation.	Los baneos son por cuenta e IP. Un usuario puede esquivar el de IP con un proxy. Pedir un teléfono verificado en Moderación lo pone muy difícil.
+Be civil and respectful	Sé amable y respetuoso
+Before searching, we need to index this server. Give us a bit.	Antes de buscar hay que indexar este servidor. Danos un momento.
+Block Commonly Flagged Words	Bloquear palabras marcadas a menudo
+Block Custom Words	Bloquear palabras propias
+Block Mention Spam	Bloquear avalanchas de menciones
+Block Suspected Spam Content	Bloquear posible spam
+Block Words in Member Profile Names	Bloquear palabras en los nombres de perfil
+Block messages that contain an excessive amount of role and user mentions.	Bloquea mensajes con demasiadas menciones de roles y usuarios.
+Bot Invite	Invitación de bot
+Bots and Apps	Bots y aplicaciones
+Careful — you have unsaved changes!	Cuidado: tienes cambios sin guardar.
+Change Server Icon	Cambiar icono del servidor
+Changed {what} from {old} to {new}	Cambió {what} de {old} a {new}
+Changing this opens Discord in your browser.	Este cambio abre Discord en tu navegador.
+Channel	Canal
+Channel where Community servers display rules and/or guidelines.	Canal donde las comunidades muestran sus reglas o normas.
+Channels and channel topics	Canales y sus temas
+Choose a sound (MP3 or OGG, up to 512 KB)	Elige un sonido (MP3 u OGG, hasta 512 KB)
+Choose if server members can share image-based media detected by our sensitive content filters. This setting will apply to channels that are not age-restricted.	Elige si los miembros pueden compartir imágenes que nuestros filtros consideran delicadas. Se aplica a los canales sin restricción de edad.
+Clear permissions	Quitar permisos
+Colour {hex}	Color {hex}
+Community Overview	Resumen de la comunidad
+Community Updates Channel	Canal de novedades de la comunidad
+Convert to a Community Server to access additional administrative tools that can help you moderate, run, and grow your server.	Convierte el servidor en comunidad para tener más herramientas con que moderarlo, dirigirlo y hacerlo crecer.
+Copied	Copiado
+Copy Webhook URL	Copiar URL del webhook
+Copy role ID	Copiar ID del rol
+Could not change the role's members: {e}	No se pudieron cambiar los miembros del rol: {e}
+Could not create the role: {e}	No se pudo crear el rol: {e}
+Create Invite Link	Crear enlace de invitación
+Create one for me	Crear uno por mí
+Create your own filter to block specific language from your server.	Crea tu propio filtro para bloquear ciertas palabras en tu servidor.
+Created on {when}	Creado el {when}
+Custom color	Color propio
+Customize how your server appears in invite links and, if enabled, in Server Discovery and Announcement Channel messages	Decide cómo aparece tu servidor en los enlaces de invitación y, si procede, en Descubrir servidores y en los canales de anuncios
+Customize your server with integrations. Manage webhooks, followed channels, and apps, as well as Twitch and YouTube settings for creators.	Personaliza tu servidor con integraciones: webhooks, canales seguidos, aplicaciones y los ajustes de Twitch y YouTube para creadores.
+Customize your server with perks unlocked by Server Boosts.	Personaliza tu servidor con las ventajas que dan las mejoras.
+Default	Predeterminado
+Default Notification Settings	Ajustes de notificación predeterminados
+Default Permissions	Permisos predeterminados
+Default server settings	Ajustes predeterminados del servidor
+Delete Server	Eliminar servidor
+Delete Template	Eliminar plantilla
+Delete sound	Eliminar sonido
+Describe the channel in up to 50 characters.	Describe el canal en 50 caracteres como máximo.
+Disable Community	Desactivar la comunidad
+Discord is still indexing this server. Try again in a minute.	Discord aún está indexando este servidor. Inténtalo en un minuto.
+Discoverable	Descubrible
+Discovery	Descubrimiento
+Display	Apariencia
+Display role members separately from online members	Mostrar a los miembros del rol aparte de los demás en línea
+Do not filter	No filtrar
+Duration	Duración
+Edit Sound	Editar sonido
+Edit role — {name}	Editar rol: {name}
+Embed the HTML widget on your website to show off your awesome Discord server!	Inserta el widget HTML en tu web para presumir de tu servidor de Discord.
+Enable Community	Activar la comunidad
+Enable Invites	Activar invitaciones
+Enable Server Widget	Activar el widget del servidor
+Enable Welcome Screen	Activar la pantalla de bienvenida
+Enabling Community does not make your server publicly visible on Discord.	Activar la comunidad no hace público tu servidor en Discord.
+Enter a rule	Escribe una regla
+Est. {when}	Creado en {when}
+Example rules	Reglas de ejemplo
+Expires	Caduca
+Filter by Action	Filtrar por acción
+Filter by User	Filtrar por usuario
+Filter messages from all members	Filtrar los mensajes de todos los miembros
+Filter messages from server members without roles	Filtrar los mensajes de miembros sin roles
+Finish Setup	Terminar
+Flag messages that contain profanity and more.	Marca mensajes con palabrotas y más.
+Free Slots	Huecos libres
+GIF {i1}	GIF {i1}
+Generate Template	Generar plantilla
+Get Started	Empezar
+Get hyped for stickers! These custom stickers are available for everyone to use in your server. Nitro members can use them in any server.	¡Llegan las pegatinas! Cualquiera puede usar estas pegatinas en tu servidor. Los miembros con Nitro pueden usarlas en cualquiera.
+Give it a title of 2 to 100 characters and a description of up to 120.	Ponle un título de 2 a 100 caracteres y una descripción de hasta 120.
+Give your mods a break while keeping your server safe! Set up filters to moderate content and automate a custom response when they're found, and AutoMod will make it happen.	Da un respiro a tus moderadores: crea filtros con una respuesta automática y AutoMod se encarga del resto.
+Help keep things safe	Ayuda a que sea un lugar seguro
+Here's a list of all active invite links. You can revoke any one of these.	Lista de todos los enlaces de invitación activos. Puedes revocar cualquiera.
+High	Alto
+Highest	Máximo
+How can people join your server?	¿Cómo se puede entrar en tu servidor?
+How did your server get started? Why should people join?	¿Cómo empezó tu servidor? ¿Por qué entrar?
+How you describe your server. This may be displayed in external views of your server.	Cómo describes tu servidor. Puede mostrarse fuera de él.
+I acknowledge that by transferring ownership of this server to {name}, it officially belongs to them.	Reconozco que, al transferir este servidor a {name}, pasa a ser suyo oficialmente.
+I agree to the Community Guidelines	Acepto las normas de la comunidad
+Icon	Icono
+Image	Imagen
+Inactive Channel	Canal de inactividad
+Inactive Timeout	Tiempo de inactividad
+Integration	Integración
+Invite Channel	Canal de invitación
+Invite Code	Código de invitación
+Invite Only	Solo con invitación
+Inviter	Invitado por
+Invites are paused. Nobody can join with a link.	Las invitaciones están en pausa. Nadie puede entrar con un enlace.
+Join Method	Forma de entrada
+Joined Discord	En Discord desde
+Keep your server private, or open it up for more people to join.	Mantén tu servidor privado o ábrelo a más gente.
+Kick {count} members who haven't been seen in {days} days?	¿Expulsar a {count} miembros sin actividad en {days} días?
+Kicks members without a role who haven't been seen for a while. They can come back with a new invite.	Expulsa a los miembros sin rol que llevan un tiempo sin aparecer. Pueden volver con otra invitación.
+LVL {level}	NIV. {level}
+Last seen	Última actividad
+Level {level}	Nivel {level}
+Level {tier}	Nivel {tier}
+Load More	Cargar más
+Low	Bajo
+Make your server easily accessible with a custom link of your choosing. Keep in mind that this makes your server publicly available to anyone who uses this link.	Haz fácil entrar en tu servidor con un enlace a tu gusto. Ten en cuenta que quien lo use podrá entrar, así que el servidor será público.
+Manage Members ({count})	Gestionar miembros ({count})
+Manage settings that help keep your server active.	Ajustes que ayudan a mantener activo tu servidor.
+Manual Verification	Verificación manual
+Medium	Medio
+Member Since	Miembro desde
+Members are being pruned	Purgando miembros
+Members are notified of every message.	Se notifica cada mensaje.
+Members are notified when they are mentioned.	Se notifica solo al mencionar.
+Members lose the features only Community servers have.	Los miembros pierden las funciones que solo tienen las comunidades.
+Members must agree to rules before they can chat or interact in the server.	Los miembros deben aceptar las reglas antes de chatear o participar en el servidor.
+Members of the server must meet the following criteria before they can send messages in text channels or initiate a direct message conversation. If a member has an assigned role and server onboarding is not enabled, this does not apply.	Los miembros deben cumplir estos criterios antes de enviar mensajes en canales de texto o empezar un mensaje directo. No se aplica a quien tiene un rol si la incorporación no está activada.
+Members or bots	Miembros o bots
+Members use the color of the highest role they have on the roles list.	Los miembros usan el color de su rol más alto en la lista de roles.
+Members use the color of the highest role they have on this list.	Los miembros usan el color de su rol más alto en esta lista.
+Members will need a verified email to talk, everyone's images will be filtered for sensitive content, and new members will be notified only of mentions.	Hará falta un correo verificado para hablar, se filtrarán las imágenes delicadas de todos y a los miembros nuevos solo se les notificarán las menciones.
+Messages from server members without a role will be filtered for sensitive content.	Se filtrará el contenido delicado de los mensajes de miembros sin rol.
+Messages or any content	Mensajes u otro contenido
+Messages will not be filtered for sensitive content.	No se filtrará el contenido delicado de los mensajes.
+Moderators must have two-factor authentication enabled to ban, kick, time out, or delete messages.	Los moderadores necesitan la autenticación en dos pasos para banear, expulsar, aislar o eliminar mensajes.
+Monitor messages, Forum posts, and threads for potentially spammy content or activity.	Vigila mensajes, publicaciones e hilos en busca de posible spam.
+More Options	Más opciones
+More in Discord	Más en Discord
+Must also be a member of this server for longer than 10 minutes.	También debe llevar más de 10 minutos en este servidor.
+Must also be registered on Discord for longer than 5 minutes.	También debe llevar más de 5 minutos registrado en Discord.
+Must have a verified email on their Discord account.	Debe tener un correo verificado en su cuenta de Discord.
+Must have a verified phone on their Discord account.	Debe tener un teléfono verificado en su cuenta de Discord.
+New Webhook	Webhook nuevo
+New picture chosen. Save to use it.	Imagen nueva elegida. Guarda para usarla.
+No	No
+No Bans	Sin baneos
+No Inactive Channel	Sin canal de inactividad
+No Invite	Sin invitación
+No Logs Yet	Aún no hay registros
+No System Messages	Sin mensajes del sistema
+No age-restricted or obscene content	Nada obsceno ni para adultos
+No apps in this server yet.	Aún no hay aplicaciones en este servidor.
+No invites yet.	Aún no hay invitaciones.
+No members match these search results.	Ningún miembro coincide con la búsqueda.
+No members were found.	No se encontraron miembros.
+No reason provided	Sin motivo
+No spam or self-promotion	Nada de spam ni autopromoción
+Nobody would be pruned	No se purgaría a nadie
+Note: Members with the "Mention @everyone, @here, and All Roles" permission will always be able to ping this role.	Nota: quien tenga el permiso "Mencionar @everyone, @here y todos los roles" siempre podrá mencionar este rol.
+Once moderators begin moderating, you can moderate the moderation here.	Cuando los moderadores empiecen a moderar, aquí podrás moderar la moderación.
+Only @mentions	Solo @menciones
+Open Server Boosts	Abrir las mejoras del servidor
+Pause DMs: temporarily stop new direct messages from being sent between members in your server.	Pausar mensajes directos: impide un rato que los miembros de tu servidor empiecen mensajes directos entre sí.
+Pause Invites	Pausar invitaciones
+Pause Invites: temporarily stop new members from joining this server via invite or vanity links.	Pausar invitaciones: impide un rato que entren miembros nuevos con enlaces de invitación.
+People can join your server directly with an invite	Se entra directamente con una invitación
+People must submit an application and be approved to join	Hay que enviar una solicitud y que la acepten
+Posting to #{place}	Publica en #{place}
+Premade Widget	Widget prediseñado
+Prevent members from using inappropriate words in their display names.	Impide que los miembros usen palabras inadecuadas en sus nombres.
+Primary colour	Color principal
+Private Profile	Perfil privado
+Prompt members to reply to welcome messages with a sticker.	Sugerir que se responda con una pegatina a los mensajes de bienvenida.
+Prune	Purgar
+Recent Members	Miembros recientes
+Recommended Channels	Canales recomendados
+Related Emoji	Emoji relacionado
+Remove Icon	Quitar icono
+Remove the app	Quitar la aplicación
+Remove {name} from this server? Its webhooks go too, and its bot is kicked.	¿Quitar {name} de este servidor? Se van también sus webhooks y se expulsa a su bot.
+Removed {what}	Quitó {what}
+Require 2FA for moderator actions	Exigir dos pasos para moderar
+Reset	Restablecer
+Revoke Ban	Revocar baneo
+Role color	Color del rol
+Role is locked because it is your highest ranked role or has a higher rank than it.	El rol está bloqueado porque es tu rol más alto o está por encima de él.
+Role name	Nombre del rol
+Roles and permissions	Roles y permisos
+Roles — {count}	Roles: {count}
+Roles: {join}	Roles: {join}
+Rules	Reglas
+Rules or Guidelines Channel	Canal de reglas o normas
+Safety Notifications Channel	Canal de avisos de seguridad
+Save Changes	Guardar cambios
+Search Members	Buscar miembros
+Search Results	Resultados
+Search Roles	Buscar roles
+Search bans by User ID or username	Buscar baneos por ID o nombre de usuario
+Search by username or id	Buscar por nombre de usuario o ID
+Search permissions	Buscar permisos
+Secondary colour	Color secundario
+Security Actions	Acciones de seguridad
+Send a message when someone boosts this server.	Enviar un mensaje cuando alguien mejora este servidor.
+Send a random welcome message when someone joins this server.	Enviar un mensaje de bienvenida al azar cuando alguien entra en este servidor.
+Send helpful tips for server setup.	Enviar consejos para configurar el servidor.
+Sensitive content filters	Filtros de contenido delicado
+Server Ban List	Lista de baneos del servidor
+Server Banner Background	Fondo de la cabecera del servidor
+Server Boost Status	Estado de las mejoras del servidor
+Server Description	Descripción del servidor
+Server Discovery	Descubrir servidores
+Server ID	ID del servidor
+Server Insights	Estadísticas del servidor
+Server Invite Background	Fondo de las invitaciones
+Server Members	Miembros del servidor
+Server Primary Language	Idioma principal del servidor
+Server Rules	Reglas del servidor
+Server Widget	Widget del servidor
+Servers that are Discoverable will have this language set as their primary language.	Los servidores descubribles usarán este idioma como principal.
+Set Up	Configurar
+Set up a welcome screen for new members. Tell them what your server is about and which channels to visit first.	Prepara una pantalla de bienvenida para los miembros nuevos: de qué va tu servidor y qué canales visitar primero.
+Set up your Community Server	Prepara tu comunidad
+Show Boost progress bar	Mostrar la barra de progreso de las mejoras
+Showing {shown} members of {total}	Mostrando {shown} miembros de {total}
+Someone	Alguien
+Sort	Ordenar
+Sound Name	Nombre del sonido
+Sound Volume (0 to 100)	Volumen del sonido (0 a 100)
+Sounds	Sonidos
+Sounds must be under 512 KB.	Los sonidos deben ocupar menos de 512 KB.
+Spoiler	Spoiler
+Sticker: {name}	Pegatina: {name}
+Student Hub	Centro de estudiantes
+Sync Template	Sincronizar plantilla
+System Messages Channel	Canal de mensajes del sistema
+Tag	Etiqueta
+Template Description	Descripción de la plantilla
+Template Link	Enlace de la plantilla
+Template Title	Título de la plantilla
+Templates will copy:	Las plantillas copian:
+Templates will not copy:	Las plantillas no copian:
+The channel where Discord sends safety updates and alerts for this server.	Canal donde Discord envía avisos y novedades de seguridad de este servidor.
+The template's link stops working.	El enlace de la plantilla deja de funcionar.
+The volume is a number from 0 to 100.	El volumen es un número de 0 a 100.
+These pages open in your browser.	Estas páginas se abren en tu navegador.
+This image will display at the top of your channels list. The recommended minimum size is 960x540.	Esta imagen aparece encima de la lista de canales. Tamaño mínimo recomendado: 960x540.
+This image will display when users receive an invite to your server. The recommended size is 1920x1080.	Esta imagen aparece al recibir una invitación a tu servidor. Tamaño recomendado: 1920x1080.
+This is the channel we send system event messages to.	Canal al que enviamos los mensajes de eventos del sistema.
+This is the channel where Discord sends announcements relevant for Community server admins and moderators.	Canal donde Discord envía anuncios para administradores y moderadores de comunidades.
+This progress bar will display in your channel list.	Esta barra de progreso aparece en tu lista de canales.
+This setting can only be changed by a server owner with 2FA enabled on their account.	Solo puede cambiarlo un propietario con la autenticación en dos pasos activada.
+This will determine whether members who have not explicitly set their notification settings receive a notification for every message sent in this server or not.	Decide si los miembros que no han elegido sus notificaciones reciben una por cada mensaje de este servidor.
+This will remove specific features for Community servers, like Server Discovery and Server Insights.	Quita las funciones de las comunidades, como el descubrimiento y las estadísticas.
+This will transfer ownership of {server} to {name}. This cannot be undone!	Esto transfiere {server} a {name}. No se puede deshacer.
+Tick the box first.	Marca primero la casilla.
+Today	Hoy
+Trait	Rasgo
+Traits	Rasgos
+Transfer Ownership	Transferir la propiedad
+Unlock a Server Tag by using 3 Server Boosts.	Consigue una etiqueta de servidor con 3 mejoras.
+Unlocks at Level {level}	Se consigue en el nivel {level}
+Unrestricted	Sin restricciones
+Up to 5 channels everyone can see.	Hasta 5 canales que todos puedan ver.
+Upload	Subir
+Upload Background	Subir fondo
+Upload Emoji	Subir emoji
+Upload Sound	Subir sonido
+Upload Sticker	Subir pegatina
+Upload a Sound	Subir un sonido
+Upload custom sound reactions that anyone in this server can use. Nitro members will be able to access these sounds in any server on Discord.	Sube sonidos propios que cualquiera puede usar en este servidor. Los miembros con Nitro pueden usarlos en cualquier servidor de Discord.
+Uploaded By	Subido por
+Use roles to group your server members and assign permissions.	Usa roles para agrupar a los miembros y darles permisos.
+Uses	Usos
+Verification Level	Nivel de verificación
+We recommend an image of at least 512x512.	Recomendamos una imagen de al menos 512x512.
+Webhooks	Webhooks
+Webhooks are a simple way to post messages from other apps and websites into Discord using internet magic.	Los webhooks son una forma sencilla de publicar en Discord mensajes de otras aplicaciones y webs.
+What do people do in this channel?	¿Qué se hace en este canal?
+When enabled, only server members can view profile content. Non-members won't be able to see this content unless they have an invite.	Si se activa, solo los miembros ven el perfil. Los demás no podrán verlo sin una invitación.
+When someone uses your server template link, they create a new server pre-filled with the same channels, roles, permissions and settings as yours.	Quien use el enlace de tu plantilla crea un servidor con los mismos canales, roles, permisos y ajustes que el tuyo.
+With reason {r}	Con motivo {r}
+Write the trait.	Escribe el rasgo.
+You have unsynced changes. Update the channels, roles, and permissions in your template by syncing.	Tienes cambios sin sincronizar. Sincroniza para llevar canales, roles y permisos a tu plantilla.
+Your server icon, Boosts or other perks	El icono, las mejoras u otras ventajas
+Your widget will generate an instant invite link if a channel is selected.	Tu widget genera un enlace de invitación si eliges un canal.
+added the sound	añadió el sonido
+changed the onboarding	cambió la incorporación
+changed the server profile	cambió el perfil del servidor
+changed the server rules	cambió las reglas del servidor
+changed the sound	cambió el sonido
+changed the stage	cambió el escenario
+changed the voice status of	cambió el estado de voz de
+changed the welcome page	cambió la página de bienvenida
+deleted the sound	eliminó el sonido
+ended the stage	terminó el escenario
+nothing	nada
+rocks are really old	las rocas son muy viejas
+started the stage	empezó el escenario
+{count} Boosts	{count} mejoras
+{days} days ago	hace {days} días
+{free} Slots of {slots} available	{free} de {slots} huecos disponibles
+{free} of {slots} slots available	{free} de {slots} huecos disponibles
+{h} hours	{h} horas
+{months} months ago	hace {months} meses
+{name} — {free} slots available	{name}: {free} huecos disponibles
+{n} Members	{n} miembros
+{n} Online	{n} en línea
+{n} webhooks	{n} webhooks
+{uses} uses	{uses} usos
+{years} years ago	hace {years} años
+⊗ block interactions	⊗ bloquear interacciones
+⊗ block message	⊗ bloquear mensaje
+◷ timeout member	◷ aislar al miembro
+🔒 {boosts} Boosts	🔒 {boosts} mejoras
