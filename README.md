@@ -9,3 +9,6 @@ Building needs the libudev headers (`libudev-dev` on Debian and Ubuntu), for sec
 
 The interface follows the system language or the one chosen in Settings. To add a language, copy
 `lang/es.tsv` (English, a tab, the translation) and list it in `src/i18n.rs`.
+
+To release, run `scripts/release.sh VERSION [NOTES.md]`. It tests, builds, tags, publishes on GitHub
+and updates the AUR packages in `packaging/aur`. If it stops partway, run it again.
