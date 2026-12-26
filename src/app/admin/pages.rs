@@ -157,7 +157,8 @@ pub(super) fn profile(s: &State, guild: &str, p: &Pal) -> El {
         traits = traits.child(chip("trait-add".into(), tr("+ Add trait").into()).on_press(|s: &mut State, tx: &mut Tx| s.ask_trait(tx)));
     }
     let private = d.value("visibility") == 2;
-    let form = head(sheet().w(0.0).grow(1.0).min_w(0.0))
+    let beside = room(s) >= 560.0;
+    let form = head(if beside { sheet().w(0.0).grow(1.0).min_w(0.0) } else { sheet() })
         .child(part(tr("Name"), "", p, input(s, "name", tr("Name"), p)))
         .child(rule(p))
         .child(part(tr("Icon"), tr("We recommend an image of at least 512x512."), p, icon))
@@ -176,7 +177,8 @@ pub(super) fn profile(s: &State, guild: &str, p: &Pal) -> El {
             p,
             move |s, _| s.admin.draft.put("visibility", if private { 1 } else { 2 }.into()),
         ));
-    row().w_full().gap(sc(24.0)).child(form).child(col().child(preview(s, guild, p)))
+    let whole = if beside { row() } else { col() };
+    whole.w_full().gap(sc(24.0)).child(form).child(col().child(preview(s, guild, p)))
 }
 
 /// The ring around a chosen swatch.
@@ -249,6 +251,7 @@ pub(super) fn tag(s: &State, guild: &str, p: &Pal) -> El {
     out.child(part(tr("Tag"), tr("2 to 4 characters"), p, input(s, "tag", tr("Tag"), p)))
         .child(part(tr("Badge"), "", p, choose(s, "badge", tr("Badge"), badges, p)))
         .child(halves(
+            s,
             part(tr("Primary colour"), "", p, input(s, "badge_color_primary", tr("Primary colour"), p)),
             part(tr("Secondary colour"), "", p, input(s, "badge_color_secondary", tr("Secondary colour"), p)),
         ))
@@ -329,6 +332,7 @@ pub(super) fn engagement(s: &State, guild: &str, p: &Pal) -> El {
         ))
         .child(rule(p))
         .child(halves(
+            s,
             part(tr("Inactive Channel"), "", p, choose(s, "afk_channel_id", tr("Inactive Channel"), channel_choices(s, guild, tr("No Inactive Channel"), |ch| ch.kind == 2), p)),
             part(
                 tr("Inactive Timeout"),
@@ -692,19 +696,17 @@ pub(super) fn access(s: &State, guild: &str, p: &Pal) -> El {
         (&icons::UNREAD, tr("Apply to Join"), tr("People must submit an application and be approved to join")),
         (&icons::GLOBE, tr("Discoverable"), tr("Anyone can join your server directly through Server Discovery")),
     ];
+    let beside = room(s) >= 480.0;
     let ways = ways.into_iter().enumerate().map(|(i, (glyph, name, hint))| {
         let on = i == now;
         let color = if on { p.text } else { p.muted };
         let url = format!("https://discord.com/channels/{guild}");
-        let way = col()
+        let way = if beside { col().w(0.0).grow(1.0).min_w(0.0).min_h(sc(140.0)) } else { col().w_full() };
+        let way = way
             .key(format!("access-{i}"))
             .role("radio")
             .label(name)
             .a11y_selected(on)
-            .w(0.0)
-            .grow(1.0)
-            .min_w(0.0)
-            .min_h(sc(140.0))
             .padding(sc(16.0))
             .gap(sc(8.0))
             .items_center()
@@ -724,7 +726,7 @@ pub(super) fn access(s: &State, guild: &str, p: &Pal) -> El {
                 .gap(sc(8.0))
                 .child(strong(tr("How can people join your server?"), p))
                 .child(para(tr("Keep your server private, or open it up for more people to join."), p))
-                .child(row().w_full().padding(sc(8.0)).radius(sc(10.0)).fill(p.input).children(ways))
+                .child(if beside { row() } else { col() }.w_full().padding(sc(8.0)).radius(sc(10.0)).fill(p.input).children(ways))
                 .child(para(tr("Changing this opens Discord in your browser."), p)),
         )
         .child(rule(p));
@@ -981,7 +983,7 @@ pub(super) fn automod(s: &State, guild: &str, p: &Pal) -> El {
     }
     let list: Vec<&Value> = s.admin.lists[&path].as_ref().ok().and_then(Value::as_array).into_iter().flatten().collect();
     let chips = |kinds: Vec<u64>| {
-        row().gap(sc(6.0)).children(kinds.into_iter().map(|k| {
+        row().w_full().flex_wrap().gap(sc(6.0)).children(kinds.into_iter().map(|k| {
             let words = match k {
                 1 => tr("⊗ block message"),
                 2 => tr("# send alert"),
@@ -1001,10 +1003,11 @@ pub(super) fn automod(s: &State, guild: &str, p: &Pal) -> El {
                 .child(el().size(sc(32.0), sc(32.0)).center().radius(sc(16.0)).fill(p.panel).child(text(glyph.to_owned()).font(style(15.0, 700.0)).color(p.text)))
                 .child(
                     col()
+                        .w(0.0)
                         .grow(1.0)
-                        .shrink()
+                        .min_w(0.0)
                         .gap(sc(6.0))
-                        .child(strong(name, p))
+                        .child(strong(name, p).w_full().wrap())
                         .children((!hint.is_empty()).then(|| para(hint, p)))
                         .child(chips(kinds)),
                 )
@@ -1247,8 +1250,9 @@ pub(super) fn widget(s: &State, guild: &str, p: &Pal) -> El {
 
 pub(super) fn template(s: &State, guild: &str, p: &Pal) -> El {
     let path = format!("/guilds/{guild}/templates");
+    let beside = room(s) >= 520.0;
     let column = |name: &str, mark: &str, color: Color, list: [&str; 3]| {
-        col().w(0.0).grow(1.0).min_w(0.0).gap(sc(12.0)).child(text(name.to_uppercase()).font(style(12.0, 700.0)).color(p.text)).children(list.into_iter().map(|l| {
+        if beside { col().w(0.0).grow(1.0).min_w(0.0) } else { col().w_full() }.gap(sc(12.0)).child(text(name.to_uppercase()).font(style(12.0, 700.0)).color(p.text)).children(list.into_iter().map(|l| {
             row()
                 .gap(sc(12.0))
                 .center_y()
@@ -1262,7 +1266,7 @@ pub(super) fn template(s: &State, guild: &str, p: &Pal) -> El {
         .child(para(tr("When someone uses your server template link, they create a new server pre-filled with the same channels, roles, permissions and settings as yours."), p))
         .child(
             card(p).child(
-                row()
+                if beside { row() } else { col() }
                     .w_full()
                     .padding(sc(16.0))
                     .gap(sc(16.0))

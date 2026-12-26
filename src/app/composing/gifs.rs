@@ -369,8 +369,9 @@ pub(in crate::app) fn picker_view(s: &State, p: &Pal) -> Option<El> {
             .child(
                 row()
                     .w_full()
+                    .flex_wrap()
                     .gap(sc(6.0))
-                    .child(input)
+                    .child(input.min_w(sc(140.0)))
                     .child(tab(Tab::Browse, tr("Browse")))
                     .child(tab(Tab::Favorites, tr("Favorites"))),
             )

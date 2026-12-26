@@ -182,6 +182,7 @@ pub(super) fn log_view(s: &State, guild: &str, p: &Pal) -> El {
     let actions = std::iter::once((String::new(), tr("All Actions").to_owned())).chain(ACTIONS.iter().map(|a| (a.0.to_string(), tr(a.1).to_owned())));
     let what = ACTIONS.iter().find(|a| Some(a.0) == s.admin.log_action).map_or(tr("All Actions"), |a| tr(a.1));
     let out = sheet().child(title(tr("Audit Log"), p)).child(halves(
+        s,
         part(tr("Filter by User"), "", p, select("log-user", tr("Filter by User"), &who, people, p, |s, v| {
             s.admin.log_user = Some(v.to_owned()).filter(|v| !v.is_empty());
             s.load_log(false);

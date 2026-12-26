@@ -1973,3 +1973,4 @@ The theme's own accent	El acento propio del tema
 Choose a theme	Elegir un tema
 config.toml: ignored settings this version doesn't know or can't read: {names}	config.toml: se ignoran ajustes que esta versión no conoce o no puede leer: {names}
 Not saved until you fix the file. {e}	No se guarda hasta que arregles el archivo. {e}
+‹ All settings	‹ Todos los ajustes

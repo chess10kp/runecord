@@ -534,7 +534,8 @@ pub(in crate::app) fn view(s: &State, dark: bool, viewport_height: f32) -> El {
         .padding(sc(14.0))
         .on_edit(|s: &mut State| &mut s.switcher.get_or_insert_with(Switcher::default).query);
     let panel = col()
-        .w(sc(600.0))
+        .w_full()
+        .max_w(sc(600.0))
         .radius(sc(8.0))
         .fill(p.side)
         .border(1.0, p.hover)
@@ -554,6 +555,7 @@ pub(in crate::app) fn view(s: &State, dark: bool, viewport_height: f32) -> El {
         .fill(Color::BLACK.alpha(0.55))
         .items_center()
         .pt(sc(80.0))
+        .px(sc(16.0))
         .child(panel)
         .on_press(|s: &mut State| s.switcher = None)
 }

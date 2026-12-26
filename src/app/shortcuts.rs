@@ -1089,17 +1089,18 @@ pub(super) fn help_view(dark: bool, viewport_height: f32) -> El {
             list = list.child(
                 row()
                     .w_full()
-                    .h(sc(22.0))
+                    .min_h(sc(22.0))
                     .gap(sc(12.0))
                     .center_y()
-                    .child(text(tr(action)).font(style(14.0, 400.0)).color(p.text).grow(1.0))
+                    .child(text(tr(action)).font(style(14.0, 400.0)).color(p.text).w(0.0).grow(1.0).min_w(0.0).wrap())
                     .child(text(combo).font(style(12.0, 600.0)).color(p.muted)),
             );
         }
     }
     let panel = col()
         .key("shortcuts-list")
-        .w(sc(520.0))
+        .w_full()
+        .max_w(sc(520.0))
         .max_h((viewport_height - sc(80.0)).max(sc(200.0)))
         .radius(sc(8.0))
         .fill(p.side)
@@ -1112,6 +1113,7 @@ pub(super) fn help_view(dark: bool, viewport_height: f32) -> El {
         .fill(Color::BLACK.alpha(0.55))
         .items_center()
         .pt(sc(40.0))
+        .px(sc(16.0))
         .child(panel)
         .on_press(|s: &mut State| s.shortcuts_open = false)
 }

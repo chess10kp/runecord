@@ -494,7 +494,7 @@ pub(super) fn hints_view(s: &State, p: &Pal) -> Option<El> {
                 .hover(p.hover)
                 .children(picture)
                 .child(text(label).font(style(14.0, 600.0)).color(p.text).grow(1.0))
-                .child(text(h.detail.clone()).font(style(13.0, 400.0)).color(p.muted))
+                .child(text(h.detail.clone()).font(style(13.0, 400.0)).color(p.muted).shrink().min_w(0.0).max_lines(1))
                 .on_press(move |s: &mut State, tx: &mut Tx| s.take_hint(&h, tx)),
         );
     }

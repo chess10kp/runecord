@@ -33,6 +33,8 @@ pub struct Admin {
     role_tab: roles::RoleTab,
     /// The entry showing its details.
     open_row: Option<String>,
+    /// The list of pages shows instead of the open one, in a narrow window.
+    nav_open: bool,
     /// The page inside the page, like Integrations' webhooks.
     sub: bool,
     /// Members: what was last searched for, the box's text at the last tick, and since when.

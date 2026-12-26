@@ -549,7 +549,7 @@ fn suggestions_view(s: &State, p: &Pal) -> Option<El> {
 
 /// The filter suggestions, and the result count, sorting and pages.
 pub(super) fn toolbar_view(s: &State, p: &Pal) -> El {
-    let mut bar = row().w_full().px(sc(16.0)).pb(sc(8.0)).gap(sc(6.0)).center_y();
+    let mut bar = row().w_full().flex_wrap().px(sc(16.0)).pb(sc(8.0)).gap(sc(6.0)).center_y();
     for (sort, label) in [
         (Sort::Newest, tr("Newest")),
         (Sort::Oldest, tr("Oldest")),

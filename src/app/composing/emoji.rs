@@ -264,7 +264,7 @@ pub(in crate::app) fn picker_view(s: &State, p: &Pal) -> El {
     let input = text_input(&picker.query, body_style())
         .key("emoji-picker-search")
         .label(tr("Search emoji"))
-        .placeholder(tr("Search emoji"), p.muted)
+        .placeholder(if s.is_narrow() { tr("Search") } else { tr("Search emoji") }, p.muted)
         .color(p.text)
         .grow(1.0)
         .h(sc(34.0))

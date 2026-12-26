@@ -4683,7 +4683,8 @@ fn sidebar_view(s: &State, p: &Pal, width: f32) -> El {
                                     s.toggle_group_dm_member(&group_user)
                                 }),
                         )
-                        .child(
+                        // Also in the row's menu.
+                        .children((!s.is_narrow()).then(|| {
                             el().key(format!("friend-profile-{}", profile.id))
                                 .role("button")
                                 .label(tf!("View {name}'s profile", name = name))
@@ -4693,8 +4694,8 @@ fn sidebar_view(s: &State, p: &Pal, width: f32) -> El {
                                 .radius(sc(4.0))
                                 .hover(p.hover)
                                 .child(text(tr("Profile")).font(style(12.0, 600.0)).color(p.link))
-                                .on_press(move |s: &mut State| s.show_profile(profile.clone())),
-                        ),
+                                .on_press(move |s: &mut State| s.show_profile(profile.clone()))
+                        })),
                 );
             }
         }
@@ -4854,6 +4855,7 @@ fn sidebar_view(s: &State, p: &Pal, width: f32) -> El {
                 .child(text(me).font(style(14.0, 600.0)).color(p.text).w_full().max_lines(1))
                 .child(
                     row()
+                        .w_full()
                         .gap(sc(6.0))
                         .center_y()
                         .child(el().size(sc(8.0), sc(8.0)).radius(sc(4.0)).fill(if s.online {
@@ -4864,7 +4866,11 @@ fn sidebar_view(s: &State, p: &Pal, width: f32) -> El {
                         .child(
                             text(if s.online { s.own_line() } else { tr("Connecting…").into() })
                                 .font(style(12.0, 400.0))
-                                .color(p.muted),
+                                .color(p.muted)
+                                .w(0.0)
+                                .grow(1.0)
+                                .min_w(0.0)
+                                .max_lines(1),
                         ),
                 )
                 .on_press(|s: &mut State, tx: &mut Tx| {
@@ -4872,7 +4878,9 @@ fn sidebar_view(s: &State, p: &Pal, width: f32) -> El {
                     s.open_menu(at, s.own_menu())
                 }),
         )
-        .child(
+        .child(if s.is_narrow() {
+            icons::icon_button("settings", tr("Settings"), &icons::SETTINGS, false, p, |s, _| s.screen = Screen::Settings)
+        } else {
             el().key("settings")
                 .role("button")
                 .label(tr("Settings"))
@@ -4882,8 +4890,8 @@ fn sidebar_view(s: &State, p: &Pal, width: f32) -> El {
                 .radius(sc(4.0))
                 .hover(p.hover)
                 .child(text(tr("Settings")).font(style(13.0, 500.0)).color(p.muted))
-                .on_press(|s: &mut State| s.screen = Screen::Settings),
-        );
+                .on_press(|s: &mut State| s.screen = Screen::Settings)
+        });
     let voice_controls = if s.voice_channel.is_some() && s.worker.is_some()
     {
         Some(
@@ -5364,7 +5372,7 @@ fn message_body(s: &State, m: &Message, p: &Pal) -> El {
                     .w_full()
                     .gap(sc(8.0))
                     .padding(sc(10.0))
-                    .child(el().shrink().child(media::edit_preview(s, m, a, p)))
+                    .child(col().w(0.0).grow(1.0).min_w(0.0).child(media::edit_preview(s, m, a, p)))
                     .child(
                         el().key(format!("edit-remove-{id}"))
                             .role("button")
@@ -5387,6 +5395,8 @@ fn message_body(s: &State, m: &Message, p: &Pal) -> El {
         }
         let id = m.id.clone();
         let hints = row()
+            .w_full()
+            .flex_wrap()
             .gap(sc(10.0))
             .center_y()
             .child(
@@ -5579,7 +5589,8 @@ fn reply_preview(s: &State, m: &Message, p: &Pal) -> Option<El> {
                     .font(style(13.0, 600.0))
                     .color(s.color_here(&r.author.id).unwrap_or(p.muted)),
             )
-            .child(text(snippet).font(style(13.0, 400.0)).color(p.muted)),
+            .child(text(snippet).font(style(13.0, 400.0)).color(p.muted).w(0.0).grow(1.0).min_w(0.0).max_lines(1))
+            .w_full(),
     )
 }
 
@@ -5826,11 +5837,18 @@ fn composer_attachments(s: &State, p: &Pal) -> Option<El> {
     let mut list = col().w_full().gap(sc(4.0));
     for file in &s.attachments {
         let id = file.id;
-        let mut detail = col().grow(1.0).shrink().gap(sc(2.0)).child(
+        let mut detail = col().w(0.0).grow(1.0).min_w(0.0).gap(sc(2.0)).child(
             text(format!("{} · {}", file.name, attachment_size(file.size)))
                 .font(style(13.0, 500.0))
-                .color(p.text),
+                .color(p.text)
+                .w_full()
+                .max_lines(1),
         );
+        // Under the name where both don't fit on a line.
+        let mut options = s.uploading.is_none().then(|| media::pending_buttons(s, id, p));
+        if s.is_narrow() {
+            detail = detail.children(options.take());
+        }
         if let Some(error) = s.attachment_error(file).filter(|e| e != "Checking file…") {
             detail = detail.child(
                 text(error)
@@ -5864,7 +5882,7 @@ fn composer_attachments(s: &State, p: &Pal) -> Option<El> {
             .child(icon)
             .child(detail);
         if s.uploading.is_none() {
-            row = row.child(media::pending_buttons(s, id, p)).child(
+            row = row.children(options).child(
                 el().key(format!("remove-upload-{}", file.id))
                     .role("button")
                     .label(tf!("Remove {name}", name = file.name))
@@ -5901,10 +5919,19 @@ struct ResponsiveLayout {
     members_visible: bool,
 }
 
+/// Windows below this width, before scale, get the tightest layout.
+const NARROW: f32 = 680.0;
+
+impl State {
+    fn is_narrow(&self) -> bool {
+        self.admin.width.get() < NARROW
+    }
+}
+
 fn responsive_layout(width: f32, cfg: &Config) -> ResponsiveLayout {
     let scale = cfg.scale;
     let narrow = width < 900.0 * scale;
-    let compact = width < 680.0 * scale;
+    let compact = width < NARROW * scale;
     ResponsiveLayout {
         rail_width: (if compact { 64.0 } else { cfg.rail_width }) * scale,
         sidebar_width: (if compact {
@@ -6047,6 +6074,7 @@ fn search_panel(s: &State, p: &Pal) -> El {
                     .child(
                         row()
                             .w_full()
+                            .flex_wrap()
                             .gap(sc(8.0))
                             .center_y()
                             .child(
@@ -6181,6 +6209,7 @@ fn pins_panel(s: &State, p: &Pal) -> El {
                 .child(
                     row()
                         .w_full()
+                        .flex_wrap()
                         .gap(sc(8.0))
                         .center_y()
                         .child(
@@ -6666,11 +6695,12 @@ fn main_view(s: &State, dark: bool, layout: ResponsiveLayout) -> El {
         .filter(|c| c.is_thread())
         .and_then(|c| c.parent_id.as_deref())
         .and_then(|id| s.channel(id));
+    let narrow = s.is_narrow();
     let mut head = row()
         .w_full()
         .h(sc(48.0))
         .px(sc(16.0))
-        .gap(sc(8.0))
+        .gap(sc(if narrow { 4.0 } else { 8.0 }))
         .center_y();
     if let Some(parent) = thread_parent {
         let parent_id = parent.id.clone();
@@ -6684,9 +6714,11 @@ fn main_view(s: &State, dark: bool, layout: ResponsiveLayout) -> El {
                 .radius(sc(4.0))
                 .hover(p.hover)
                 .child(
-                    text(format!("‹ {}", parent.title()))
+                    text(if narrow { "‹".to_owned() } else { format!("‹ {}", parent.title()) })
                         .font(style(13.0, 600.0))
-                        .color(p.link),
+                        .color(p.link)
+                        .max_lines(1)
+                        .max_w(sc(240.0)),
                 )
                 .on_press(move |s: &mut State, tx: &mut Tx| s.open_channel(&parent_id, tx)),
         );
@@ -6701,13 +6733,20 @@ fn main_view(s: &State, dark: bool, layout: ResponsiveLayout) -> El {
         .child(
             text(title.clone().unwrap_or_else(|| "runecord".into()))
                 .font(style(16.0, 700.0))
-                .color(p.text),
+                .color(p.text)
+                .max_lines(1)
+                .shrink()
+                .min_w(0.0),
         )
+        // The topic only where the name leaves room.
         .child(
-            text(topic_line(cur))
+            text(if narrow { String::new() } else { topic_line(cur) })
                 .font(style(13.0, 400.0))
                 .color(p.muted)
-                .grow(1.0),
+                .w(0.0)
+                .grow(1.0)
+                .min_w(0.0)
+                .max_lines(1),
         );
     if is_dm && let Some(channel) = cur {
         let channel_id = channel.id.clone();
@@ -6838,6 +6877,8 @@ fn main_view(s: &State, dark: bool, layout: ResponsiveLayout) -> El {
     let can_send = s.can_send() && !read_only;
     let placeholder = match (&title, is_dm) {
         _ if s.slow_left() > 0 => tf!("Slowmode: wait {slow_left}", slow_left = servers::access::span(s.slow_left())),
+        // The channel's name would wrap.
+        (Some(_), _) if narrow => tr("Message").into(),
         (Some(t), true) => tf!("Message @{t}", t = t),
         (Some(t), false) => tf!("Message #{t}", t = t),
         _ => tr("Select a channel to chat").into(),
@@ -6845,7 +6886,8 @@ fn main_view(s: &State, dark: bool, layout: ResponsiveLayout) -> El {
     let bar = if is_forum {
         row()
             .w_full()
-            .h(sc(40.0))
+            .min_h(sc(40.0))
+            .py(sc(8.0))
             .px(sc(12.0))
             .center_y()
             .radius(sc(8.0))
@@ -6853,12 +6895,15 @@ fn main_view(s: &State, dark: bool, layout: ResponsiveLayout) -> El {
             .child(
                 text(tr("Choose a post to read its conversation."))
                     .font(style(13.0, 500.0))
-                    .color(p.muted),
+                    .color(p.muted)
+                    .w_full()
+                    .wrap(),
             )
     } else if read_only {
         row()
             .w_full()
-            .h(sc(40.0))
+            .min_h(sc(40.0))
+            .py(sc(8.0))
             .px(sc(12.0))
             .center_y()
             .radius(sc(8.0))
@@ -6880,7 +6925,10 @@ fn main_view(s: &State, dark: bool, layout: ResponsiveLayout) -> El {
                 })
                 .font(style(13.0, 500.0))
                 .color(p.muted)
-                .grow(1.0),
+                .w(0.0)
+                .grow(1.0)
+                .min_w(0.0)
+                .wrap(),
             )
             .children(s.rules_wanted().map(|g| {
                 let g = g.to_owned();
@@ -7497,7 +7545,9 @@ fn setting_row(label: &str, hint: &str, p: &Pal, control: El) -> El {
                 .child(
                     text(label.to_owned())
                         .font(style(16.0, 600.0))
-                        .color(p.text),
+                        .color(p.text)
+                        .w_full()
+                        .wrap(),
                 )
                 .child(
                     text(hint.to_owned())
@@ -7719,7 +7769,7 @@ fn settings_view(s: &State, dark: bool) -> El {
                 .w_full()
                 .wrap(),
         );
-    let mut page = col().w(sc(620.0)).gap(sc(16.0)).padding(sc(32.0));
+    let mut page = col().w_full().gap(sc(16.0)).padding(sc(if s.is_narrow() { 16.0 } else { 32.0 }));
     if let Some(banner) = notification_banner(s, &p) {
         page = page.child(banner);
     }
@@ -7753,7 +7803,7 @@ fn settings_view(s: &State, dark: bool) -> El {
         .h_full()
         .fill(p.chat)
         .justify_center()
-        .child(col().h_full().scroll(ScrollSpec::default()).child(page))
+        .child(col().w_full().max_w(sc(620.0)).h_full().scroll(ScrollSpec::default()).child(page))
 }
 
 fn demo_user(id: &str, n: &str) -> User {
@@ -9386,14 +9436,38 @@ mod tests {
     }
 
     #[test]
-    fn a_narrow_window_keeps_server_icons_whole() {
-        let mut s = State::default();
-        scene_main(&mut s);
-        let mut rt = rune::Runtime::new(s, view, (560.0, 700.0), rune::Env::new(true, 1.0));
-        settle(&mut rt);
-        let rect = |key: &str| rt.elements().into_iter().find(|e| e.key.as_deref() == Some(key)).unwrap_or_else(|| panic!("no {key}")).rect;
+    fn a_narrow_window_keeps_everything_inside() {
+        const WIDTH: f32 = 500.0;
+        let open = |scene: fn(&mut State)| {
+            let mut s = State::default();
+            scene(&mut s);
+            let mut rt = rune::Runtime::new(s, view, (WIDTH, 700.0), rune::Env::new(true, 1.0));
+            settle(&mut rt);
+            rt
+        };
+        let inside = |rt: &rune::Runtime<State>, keys: &[&str]| {
+            for key in keys {
+                let [x, _, w, _] = rt.elements().into_iter().find(|e| e.key.as_deref() == Some(*key)).unwrap_or_else(|| panic!("no {key}")).rect;
+                assert!(w > 0.0 && x >= 0.0 && x + w <= WIDTH, "{key}: {x} + {w}");
+            }
+        };
+        let rt = open(scene_main);
+        inside(&rt, &["search-open", "pins-open", "archived-open", "channel-more", "settings"]);
+        let rect = |key: &str| rt.elements().into_iter().find(|e| e.key.as_deref() == Some(key)).unwrap().rect;
         let (rail, tile) = (rect("rail"), rect("guild-@dms"));
         assert!(tile[0] + tile[2] <= rail[0] + rail[2], "{tile:?} in {rail:?}");
+        inside(&open(scene_settings), &["settings-done", "theme-preview-auto", "accent-0"]);
+        inside(&open(scene_switcher), &["switcher-input", "sw-0"]);
+
+        // The server settings show their pages and the open one in turn.
+        let mut rt = open(admin::settings::scene_roles);
+        inside(&rt, &["page-close", "role-new"]);
+        rt.click("settings-pages");
+        settle(&mut rt);
+        inside(&rt, &["server-tab-Members", "page-close"]);
+        rt.click("server-tab-Members");
+        settle(&mut rt);
+        inside(&rt, &["settings-pages", "settings-find"]);
     }
 
     /// Runs enough frames for queued input and follow-up layout to apply.

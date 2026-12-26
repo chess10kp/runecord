@@ -147,9 +147,10 @@ pub(super) fn members_view(s: &State, guild: &str, p: &Pal) -> El {
     let shown = SORTS.iter().find(|o| o.0 == sort).map_or("", |o| tr(o.1));
     let head = row()
         .w_full()
+        .flex_wrap()
         .gap(sc(8.0))
         .center_y()
-        .child(strong(if found { tr("Search Results") } else { tr("Recent Members") }, p).grow(1.0).shrink())
+        .child(strong(if found { tr("Search Results") } else { tr("Recent Members") }, p).grow(1.0))
         .child(el().w(sc(250.0)).child(find_box(s, tr("Search by username or id"), p)))
         .children((s.powers(guild) & perm::KICK_MEMBERS != 0).then(|| link("members-prune", tr("Prune"), p.danger, |s, tx| s.ask_prune(tx)).radius(sc(4.0)).border(1.0, p.danger)));
     let out = sheet()
@@ -160,7 +161,7 @@ pub(super) fn members_view(s: &State, guild: &str, p: &Pal) -> El {
             s.search_members();
         }));
     // Names need the room more than how somebody joined.
-    let (made_too, how_too) = (room(s) >= 560.0, room(s) >= 640.0);
+    let (joined_too, made_too, how_too) = (room(s) >= 440.0, room(s) >= 560.0, room(s) >= 640.0);
     let key = list_key(guild);
     if let Some(note) = waiting(s, &key, p) {
         return out.child(note);
@@ -215,7 +216,7 @@ pub(super) fn members_view(s: &State, guild: &str, p: &Pal) -> El {
                         .child(text(name).font(style(14.0, 600.0)).color(color).w_full().max_lines(1))
                         .child(text(if quiet { tr("Timed out").to_owned() } else { user.username.clone() }).font(style(12.0, 400.0)).color(if quiet { p.danger } else { p.muted }).w_full().max_lines(1)),
                 )))
-            .child(cell(104.0, word(joined, p.body)))
+            .children(joined_too.then(|| cell(104.0, word(joined, p.body))))
             .children(made_too.then(|| cell(104.0, word(made, p.body))))
             .children(how_too.then(|| cell(104.0, word(how(m), p.muted))))
             .child(cell(130.0, row().gap(sc(4.0)).center_y().children(role).children(more)))
@@ -227,7 +228,8 @@ pub(super) fn members_view(s: &State, guild: &str, p: &Pal) -> El {
     });
     let total = v["total_result_count"].as_u64().unwrap_or(list.len() as u64);
     let step = |key: &str, name: &str, to: usize, ok: bool| link(key, name, if ok { p.text } else { p.muted }, move |s, _| s.admin.page = to).disabled(!ok);
-    let mut names = vec![(tr("Name"), 0.0), (tr("Member Since"), 104.0)];
+    let mut names = vec![(tr("Name"), 0.0)];
+    names.extend(joined_too.then(|| (tr("Member Since"), 104.0)));
     names.extend(made_too.then(|| (tr("Joined Discord"), 104.0)));
     names.extend(how_too.then(|| (tr("Join Method"), 104.0)));
     names.push((tr("Roles"), 174.0));

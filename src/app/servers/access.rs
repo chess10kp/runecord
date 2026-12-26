@@ -177,7 +177,7 @@ pub(in crate::app) fn age_view(c: &Channel, p: &Pal) -> El {
         .center()
         .gap(sc(12.0))
         .child(text(tr("Age-restricted channel")).font(style(22.0, 700.0)).color(p.text))
-        .child(text(tr("It may contain adult content. Are you old enough to see it?")).font(style(15.0, 400.0)).color(p.muted))
+        .child(text(tr("It may contain adult content. Are you old enough to see it?")).font(style(15.0, 400.0)).color(p.muted).align(rune::Align::Center).max_w_full().wrap())
         .child(
             row()
                 .gap(sc(8.0))

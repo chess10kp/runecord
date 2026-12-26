@@ -901,7 +901,7 @@ fn poll_view(s: &State, m: &Message, poll: &Poll, p: &Pal) -> El {
         .and_then(crate::model::epoch_seconds)
         .filter(|_| !closed)
         .map(|t| format!(" · {}", time_left(t - now_seconds())));
-    let mut foot = row().w_full().gap(sc(8.0)).center_y().child(
+    let mut foot = row().w_full().flex_wrap().gap(sc(8.0)).center_y().child(
         text(format!(
             "{total} {}{}",
             if total == 1 { "vote" } else { "votes" },

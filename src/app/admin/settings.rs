@@ -198,6 +198,12 @@ impl State {
         self.open_bare_page(tr("Server settings"), move |s, p| frame(s, &g, p));
     }
 
+    fn show_settings_pages(&mut self) {
+        if !self.keeps_draft() {
+            self.admin.nav_open = true;
+        }
+    }
+
     pub(super) fn open_tab(&mut self, tab: Tab) {
         if self.keeps_draft() {
             return;
@@ -210,6 +216,7 @@ impl State {
         a.role = None;
         a.open_row = None;
         a.sub = false;
+        a.nav_open = false;
         a.page = 0;
         for path in sources(tab, &guild, self.powers(&guild)) {
             self.load_list(path);
@@ -677,24 +684,35 @@ fn frame(s: &State, guild: &str, p: &Pal) -> El {
         Tab::Template => pages::template(s, guild, p),
         Tab::Vanity => pages::vanity(s, guild, p),
     };
+    let cross = el()
+        .key("page-close")
+        .role("button")
+        .label(tr("Close"))
+        .focusable(true)
+        .size(sc(36.0), sc(36.0))
+        .center()
+        .radius(sc(18.0))
+        .border(sc(2.0), p.muted)
+        .hover(p.hover)
+        .child(text("✕").font(style(14.0, 700.0)).color(p.muted))
+        .on_press(|s: &mut State| s.leave_page());
+    if narrow(s) {
+        let shown = if a.nav_open { nav.w_full().pt(0.0) } else { col().w_full().px(sc(16.0)).pb(sc(100.0)).child(body) };
+        let pages = if a.nav_open { el() } else { link("settings-pages", tr("‹ All settings"), p.link, |s, _| s.show_settings_pages()) };
+        return col()
+            .w_full()
+            .h_full()
+            .fill(if a.nav_open { p.side } else { p.chat })
+            .child(row().w_full().px(sc(16.0)).py(sc(12.0)).center_y().child(pages).child(el().grow(1.0)).child(cross))
+            .child(col().key(if a.nav_open { "settings-nav" } else { "settings-body" }).w_full().h(0.0).grow(1.0).min_h(0.0).scroll(ScrollSpec::default()).child(shown))
+            .children(savable(s).then(|| bar(s, p)));
+    }
     let close = col()
         .items_center()
         .gap(sc(8.0))
         .pt(sc(60.0))
         .pr(sc(20.0))
-        .child(
-            el().key("page-close")
-                .role("button")
-                .label(tr("Close"))
-                .focusable(true)
-                .size(sc(36.0), sc(36.0))
-                .center()
-                .radius(sc(18.0))
-                .border(sc(2.0), p.muted)
-                .hover(p.hover)
-                .child(text("✕").font(style(14.0, 700.0)).color(p.muted))
-                .on_press(|s: &mut State| s.leave_page()),
-        )
+        .child(cross)
         .child(text("ESC").font(style(13.0, 600.0)).color(p.muted));
     let main = row()
         .w(0.0)
@@ -722,8 +740,16 @@ fn frame(s: &State, guild: &str, p: &Pal) -> El {
         .child(main)
 }
 
+/// Whether the list of pages takes turns with the open one instead of standing beside it.
+fn narrow(s: &State) -> bool {
+    s.admin.width.get() < 760.0
+}
+
 /// How wide the open page is, inside its margins.
 pub(super) fn room(s: &State) -> f32 {
+    if narrow(s) {
+        return s.admin.width.get() - 32.0;
+    }
     (s.admin.width.get() - 218.0 - 56.0).min(740.0) - 80.0
 }
 
@@ -749,7 +775,7 @@ fn bar(s: &State, p: &Pal) -> El {
     let color = if d.error.is_some() && !nag { p.danger } else { Color::WHITE };
     row()
         .key("unsaved-bar")
-        .pin(Some(sc(20.0)), None, Some(sc(20.0)), Some(sc(20.0)))
+        .pin(Some(sc(if narrow(s) { 8.0 } else { 20.0 })), None, Some(sc(if narrow(s) { 8.0 } else { 20.0 })), Some(sc(20.0)))
         .min_h(sc(52.0))
         .pl(sc(16.0))
         .pr(sc(10.0))
@@ -757,7 +783,7 @@ fn bar(s: &State, p: &Pal) -> El {
         .center_y()
         .radius(sc(5.0))
         .fill(if nag { c("#da373c") } else { c("#111214") })
-        .child(text(words).font(style(16.0, 500.0)).color(color).grow(1.0).shrink().wrap())
+        .child(text(words).font(style(16.0, 500.0)).color(color).w(0.0).grow(1.0).min_w(0.0).wrap())
         .child(link("draft-reset", tr("Reset"), Color::WHITE, |s, _| s.reset_draft()))
         .child(solid("draft-save", if d.saving { tr("Saving…") } else { tr("Save Changes") }, c("#248046"), c("#1a6334"), |s, _| s.save_draft()))
 }
@@ -791,7 +817,10 @@ pub(super) fn part(label: &str, hint: &str, p: &Pal, control: El) -> El {
 }
 
 /// Two parts side by side.
-pub(super) fn halves(a: El, b: El) -> El {
+pub(super) fn halves(s: &State, a: El, b: El) -> El {
+    if room(s) < 480.0 {
+        return col().w_full().gap(sc(16.0)).child(a).child(b);
+    }
     let half = |e: El| col().w(0.0).grow(1.0).min_w(0.0).child(e);
     row().w_full().gap(sc(16.0)).child(half(a)).child(half(b))
 }

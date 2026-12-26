@@ -235,6 +235,7 @@ pub(in crate::app) fn tabs_view(s: &State, p: &Pal) -> El {
         .child(
             row()
                 .w_full()
+                .flex_wrap()
                 .gap(sc(2.0))
                 .child(tab(Tab::Online, tr("Online"), 0))
                 .child(tab(Tab::All, tr("All"), 0))

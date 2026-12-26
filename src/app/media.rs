@@ -532,7 +532,7 @@ fn save_button(a: &Attachment, p: &Pal) -> El {
 /// "report.pdf · 1.2 MB" with a Save button.
 fn file_line(a: &Attachment, p: &Pal) -> El {
     let name = a.shown_name().to_owned();
-    let mut title = text(name.clone()).font(style(14.0, 500.0)).color(p.link);
+    let mut title = text(name.clone()).font(style(14.0, 500.0)).color(p.link).w_full().max_lines(1);
     if a.url.starts_with("https://") {
         title = title
             .link(Link::new(0..name.len(), a.url.clone()).href(a.url.clone()))
@@ -540,12 +540,14 @@ fn file_line(a: &Attachment, p: &Pal) -> El {
     }
     row()
         .w_full()
+        // The button goes below rather than hide the name.
+        .flex_wrap()
         .gap(sc(8.0))
         .center_y()
         .child(
             col()
+                .w(sc(120.0))
                 .grow(1.0)
-                .shrink()
                 .child(title)
                 .child(
                     text(attachment_size(Some(a.size).filter(|s| *s > 0)))
@@ -581,9 +583,10 @@ fn text_file_view(s: &State, a: &Attachment, p: &Pal) -> El {
     let mut view = card(p).max_w(sc(720.0)).child(
         row()
             .w_full()
+            .flex_wrap()
             .gap(sc(8.0))
             .center_y()
-            .child(el().grow(1.0).shrink().child(file_line(a, p)))
+            .child(el().w(sc(200.0)).max_w_full().grow(1.0).child(file_line(a, p)))
             .child(toggle),
     );
     if let Some((_, file)) = state.filter(|_| open) {
@@ -608,7 +611,11 @@ pub(super) fn attachment_view(s: &State, m: &Message, a: &Attachment, p: &Pal) -
     let covered = a.is_spoiler() && s.is_covered(key);
     if a.is_image() || a.has_type("video/") && a.width.is_some() {
         let [w, h] = a.fit(400.0, 300.0);
-        let frame = el().w(sc(w)).h(sc(h)).radius(sc(8.0)).fill(p.hover);
+        // As large as fits, in the picture's own shape.
+        let sized = |e: El| e.aspect_fit(w / h).max_w(sc(w)).max_h(sc(h));
+        let alt = a.description.as_deref().filter(|d| !d.is_empty());
+        let frame = el().radius(sc(8.0)).fill(p.hover);
+        let frame = if alt.is_some() && a.is_image() && !covered { frame.w_full().h_full() } else { sized(frame) };
         if covered {
             // Blurring would still show the colours, so nothing of it is drawn.
             return frame.fill(p.rail).center().child(reading::cover(key, p));
@@ -618,17 +625,16 @@ pub(super) fn attachment_view(s: &State, m: &Message, a: &Attachment, p: &Pal) -
             Some(pixels) => frame.pixels_fit(&pixels, SurfaceFit::Fit),
             None => frame,
         };
-        let alt = a.description.as_deref().filter(|d| !d.is_empty());
         let frame = if a.is_image() {
             viewable(frame, &m.id, a.thumb_url(), alt.unwrap_or(a.shown_name()))
         } else {
             return col()
                 .gap(sc(4.0))
                 .child(video_player(s, &a.url, frame, Some(&a.url), p))
-                .child(el().w(sc(w.max(220.0))).child(file_line(a, p)));
+                .child(el().w_full().max_w(sc(w.max(220.0))).child(file_line(a, p)));
         };
         return match alt {
-            Some(alt) => el().w(sc(w)).h(sc(h)).child(frame).child(
+            Some(alt) => sized(el()).child(frame).child(
                 el().pin(Some(sc(6.0)), None, None, Some(sc(6.0)))
                     .px(sc(6.0))
                     .radius(sc(4.0))
@@ -670,7 +676,7 @@ pub(super) fn edit_preview(s: &State, m: &Message, a: &Attachment, p: &Pal) -> E
         return attachment_view(s, m, a, p);
     };
     let [w, h] = a.fit(240.0, 180.0);
-    el().w(sc(w)).h(sc(h)).radius(sc(6.0)).role("img").label(a.shown_name().to_owned()).pixels_fit(&pixels, SurfaceFit::Fit)
+    el().aspect_fit(w / h).max_w(sc(w)).max_h(sc(h)).radius(sc(6.0)).role("img").label(a.shown_name().to_owned()).pixels_fit(&pixels, SurfaceFit::Fit)
 }
 
 /// Buttons for a chosen file's description and spoiler.
