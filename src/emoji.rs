@@ -1,6 +1,6 @@
 //! Every Unicode emoji with its names, from `emoji.tsv`: glyph, group, whether it takes skin
 //! tones, short names, label and search words, in Discord's order. Generated from Emojibase
-//! data 16.0.3 (MIT, see THIRD_PARTY_NOTICES.txt).
+//! data 16.0.3 with Unicode 17 additions (see THIRD_PARTY_NOTICES.txt).
 
 use std::borrow::Cow;
 use std::collections::HashMap;
@@ -69,6 +69,14 @@ pub fn by_name(name: &str) -> Option<&'static Info> {
 }
 
 impl Info {
+    /// Multi-person sequences that cannot be formed with a single modifier.
+    pub(crate) fn extra_tones(&self) -> impl Iterator<Item = &'static str> {
+        static EXTRA: OnceLock<HashMap<&str, &str>> = OnceLock::new();
+        let variants = EXTRA.get_or_init(|| include_str!("emoji-tones.tsv").lines()
+            .map(|line| line.split_once('\t').unwrap()).collect());
+        variants.get(self.glyph).copied().unwrap_or_default().split_whitespace()
+    }
+
     /// The glyph in skin tone 1 to 5, or the default for 0.
     pub fn toned(&self, tone: usize) -> Cow<'static, str> {
         let Some(modifier) = tone.checked_sub(1).and_then(|t| TONES.get(t)).filter(|_| self.tones) else {

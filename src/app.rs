@@ -103,6 +103,7 @@ pub struct Editing {
 pub struct EmojiPicker {
     pub message: Option<String>,
     pub query: TextEdit,
+    all_tones: bool,
     /// Picking a super reaction.
     burst: bool,
 }

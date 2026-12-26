@@ -42,12 +42,17 @@ fn unicode(glyph: &str) -> Emoji {
 }
 
 impl State {
-    fn unicode_choice(&self, info: &Info) -> Choice {
-        Choice {
-            emoji: unicode(&info.toned(self.local.tone)),
-            name: info.names[0].to_owned(),
-            guild: None,
-        }
+    fn unicode_choices(&self, info: &'static Info) -> impl Iterator<Item = Choice> + use<> {
+        let all = self.emoji_picker.as_ref().is_some_and(|p| p.all_tones);
+        let tone = self.local.tone;
+        let range = if all && info.tones { 0..=TONES.len() } else { tone..=tone };
+        range.map(move |t| info.toned(t))
+            .chain(all.then(|| info.extra_tones()).into_iter().flatten().map(std::borrow::Cow::Borrowed))
+            .map(move |glyph| Choice {
+                name: if glyph == info.glyph { info.names[0].to_owned() } else { format!("{} {glyph}", info.names[0]) },
+                emoji: Emoji { id: None, name: Some(glyph.into_owned()), animated: false },
+                guild: None,
+            })
     }
 
     /// Why an emoji can't be used in the open channel, if it can't.
@@ -191,7 +196,17 @@ impl State {
                     name.contains(&query).then(|| (u8::from(!name.starts_with(&query)), c))
                 })
                 .collect();
-            found.extend(emoji::all().iter().filter_map(|i| Some((i.rank(&query)?, self.unicode_choice(i)))));
+            let has_tone = TONES.iter().any(|tone| query.contains(tone));
+            for info in emoji::all() {
+                if let Some(rank) = info.rank(&query) {
+                    found.extend(self.unicode_choices(info).map(|choice| (rank, choice)));
+                } else if query == info.glyph || (has_tone && (info.extra_tones().any(|g| g == query)
+                    || (info.tones && query.starts_with(info.glyph.chars().next().unwrap())
+                        && (1..=TONES.len()).any(|t| info.toned(t) == query))))
+                {
+                    found.push((0, Choice { emoji: unicode(&query), name: info.names[0].into(), guild: None }));
+                }
+            }
             found.sort_by_key(|f| f.0);
             section(tr("Results").into(), found.into_iter().map(|f| f.1).collect());
             return rows;
@@ -206,7 +221,7 @@ impl State {
         }
         for (i, (title, _)) in GROUPS.iter().enumerate() {
             let group = emoji::all().iter().filter(|e| e.group == i);
-            section((*title).into(), group.map(|e| self.unicode_choice(e)).collect());
+            section((*title).into(), group.flat_map(|e| self.unicode_choices(e)).collect());
         }
         rows
     }
@@ -337,6 +352,18 @@ pub(in crate::app) fn picker_view(s: &State, p: &Pal) -> El {
         .fill(p.panel)
         .border(1.0, p.edge)
         .child(row().w_full().gap(sc(6.0)).center_y().child(input).children(super_button).child(tone_button).child(close));
+    panel = panel.child(
+        row().key("emoji-all-tones").role("checkbox").label(tr("All skin tones"))
+            .checked(picker.all_tones).center_y().gap(sc(6.0)).w_full().h(sc(24.0)).hover(p.hover)
+            .child(text(if picker.all_tones { "☑" } else { "☐" }).color(p.link))
+            .child(text(tr("All skin tones")).font(style(12.0, 500.0)).color(p.text))
+            .on_press(|s: &mut State, tx: &mut Tx| {
+                if let Some(picker) = &mut s.emoji_picker {
+                    picker.all_tones = !picker.all_tones;
+                    tx.scroll_to_y("emoji-grid", 0.0);
+                }
+            }),
+    );
     if let Some((guild, error)) = s
         .guild
         .as_ref()
@@ -511,6 +538,23 @@ mod tests {
         s.use_emoji(&far, &mut tx);
         assert_eq!(s.draft.text, "<:crab:9>");
         assert_eq!(s.local.emoji["<:crab:9>"], 1);
+    }
+
+    #[test]
+    fn all_tones_includes_every_unicode_17_sequence() {
+        let (mut s, _rx) = testing::state();
+        s.local.tone = 3;
+        s.emoji_picker = Some(EmojiPicker { all_tones: true, ..Default::default() });
+        let glyphs: std::collections::HashSet<_> = s.picker_rows().into_iter()
+            .filter_map(|row| match row { Row::Emoji(c) => Some(c), _ => None })
+            .flatten().filter(|c| c.guild.is_none()).map(|c| c.emoji.label()).collect();
+        assert_eq!(glyphs.len(), 3944);
+        for glyph in ["🫱🏻‍🫲🏿", "🧑🏽‍🩰", "👍", "👍🏾"] {
+            assert!(glyphs.contains(glyph));
+            s.emoji_picker.as_mut().unwrap().query = TextEdit::new(glyph);
+            let Some(Row::Emoji(matches)) = s.picker_rows().into_iter().nth(1) else { panic!() };
+            assert_eq!(matches[0].emoji.label(), glyph);
+        }
     }
 
     #[test]
