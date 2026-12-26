@@ -30,7 +30,7 @@ pub struct Reactions {
 }
 
 impl State {
-    fn message_reactions(&self, message: &str) -> &[Reaction] {
+    pub(super) fn message_reactions(&self, message: &str) -> &[Reaction] {
         self.current_messages()
             .iter()
             .find(|m| m.id == message)
@@ -179,6 +179,13 @@ impl State {
     fn reaction_menu(&self, message: &str, emoji: &str) -> Vec<MenuItem> {
         let (m, e) = (message.to_owned(), emoji.to_owned());
         let mut items = vec![MenuItem::new(tr("See who reacted"), move |s, _| s.open_reactions(&m, &e))];
+        if let Some(r) = self.message_reactions(message).iter().find(|r| r.emoji.api_key() == emoji)
+            && (r.me_burst || self.has_nitro())
+        {
+            let label = if r.me_burst { tr("Remove my super reaction") } else { tr("Add a super reaction") };
+            let (m, e) = (message.to_owned(), r.emoji.clone());
+            items.push(MenuItem::new(label, move |s, _| s.react(&m, &e, true)));
+        }
         if self.can_clear_reactions() {
             let (m, e) = (message.to_owned(), emoji.to_owned());
             items.push(MenuItem::danger(tr("Remove this reaction for everyone"), move |s, _| {
@@ -210,6 +217,14 @@ impl State {
         };
         tf!("{who} reacted with {label}", who = who, label = label)
     }
+}
+
+/// The color of a reaction's super reactions.
+pub(super) fn burst_color(r: &Reaction) -> Option<Color> {
+    if r.count_details.burst == 0 {
+        return None;
+    }
+    rune::hex(r.burst_colors.first()?)
 }
 
 /// Adds the who-reacted tooltip and menu to a reaction under a message.

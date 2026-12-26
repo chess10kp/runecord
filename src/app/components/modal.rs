@@ -40,6 +40,9 @@ fn inputs(components: &Value) -> Vec<(Option<String>, Input)> {
 }
 
 fn required(c: &Value) -> bool {
+    if c["type"] == kind::FILE_UPLOAD {
+        return c["required"] == true || c["min_values"].as_u64() > Some(0);
+    }
     c["required"] != false
 }
 
@@ -61,6 +64,7 @@ impl State {
             kind::USER_SELECT..=kind::CHANNEL_SELECT => {
                 Field::checks(key, label, self.component_entities(c).into_iter().map(|(v, l)| (v, l, false)).collect())
             }
+            kind::FILE_UPLOAD => Field::files(key, label, c["max_values"].as_u64().unwrap_or(10) as usize),
             _ => Field::note(tf!("{label}: this kind of answer can't be given here yet.", label = label)),
         }
     }
@@ -82,8 +86,29 @@ impl State {
         let (id, custom, app, channel) = (text(&data["id"]), text(&data["custom_id"]), text(&data["application"]["id"]), text(&data["channel_id"]));
         let dialog = Dialog::new(text(&data["title"]), tr("Submit"), fields, move |s, v, _| {
             let mut answers = Vec::new();
+            let mut files: Vec<UploadFile> = Vec::new();
+            let caps = s.upload_limits();
             for (key, input) in &asked {
                 let c = &input.component;
+                if c["type"] == kind::FILE_UPLOAD {
+                    let mut ids = Vec::new();
+                    for path in v.many(key) {
+                        let path = std::path::PathBuf::from(path);
+                        let filename = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                        if std::fs::metadata(&path).is_ok_and(|m| m.len() > caps.file_bytes()) {
+                            return s.dialog_error(tf!("{filename} is larger than the {mb} MiB allowed.", filename = filename, mb = caps.file_mb));
+                        }
+                        ids.push(files.len().to_string());
+                        let content_type = crate::worker::content_type_for(&path).to_owned();
+                        files.push(UploadFile { source: FileSource::Path(path), filename, content_type });
+                    }
+                    let least = c["min_values"].as_u64().unwrap_or(0).max(required(c).into()) as usize;
+                    if ids.len() < least {
+                        return s.dialog_error(tf!("Choose at least {least} files.", least = least));
+                    }
+                    answers.push(json!({"type": kind::LABEL, "component": {"type": c["type"], "custom_id": c["custom_id"], "values": ids}}));
+                    continue;
+                }
                 let answer = match read_answer(key, c, v) {
                     Ok(a) => a,
                     Err(e) => return s.dialog_error(e),
@@ -93,8 +118,12 @@ impl State {
                     _ => json!({"type": kind::LABEL, "component": answer}),
                 });
             }
-            let data = json!({"id": id, "custom_id": custom, "components": answers});
-            if s.interact(MODAL_SUBMIT, &app, &channel, json!({"data": data})).is_some() {
+            let mut data = json!({"id": id, "custom_id": custom, "components": answers});
+            if !files.is_empty() {
+                let listed = files.iter().enumerate();
+                data["attachments"] = listed.map(|(i, f)| json!({"id": i.to_string(), "filename": f.filename})).collect();
+            }
+            if s.interact(MODAL_SUBMIT, &app, &channel, json!({"data": data}), files).is_some() {
                 s.close_dialog();
             }
         });
@@ -150,7 +179,8 @@ fn sample() -> Value {
         {"type": 10, "content": "Tell us what you'd like."},
         {"type": 1, "components": [{"type": 4, "custom_id": "name", "label": "Name", "style": 1}]},
         {"type": 18, "label": "Size", "component": {"type": 3, "custom_id": "size", "options": [{"label": "Small", "value": "s"}, {"label": "Large", "value": "l", "default": true}]}},
-        {"type": 18, "label": "Notes", "component": {"type": 4, "custom_id": "notes", "style": 2, "required": false}}]})
+        {"type": 18, "label": "Notes", "component": {"type": 4, "custom_id": "notes", "style": 2, "required": false}},
+        {"type": 18, "label": "Pictures", "component": {"type": 19, "custom_id": "pics", "max_values": 2}}]})
 }
 
 pub(in crate::app) fn scene_modal(s: &mut State) {
@@ -181,7 +211,20 @@ mod tests {
         assert_eq!(body["data"]["components"], json!([
             {"type": 1, "components": [{"type": 4, "custom_id": "name", "value": "Ann"}]},
             {"type": 18, "component": {"type": 3, "custom_id": "size", "values": ["l"]}},
-            {"type": 18, "component": {"type": 4, "custom_id": "notes", "value": ""}}]));
-        assert!(s.dialog.is_none());
+            {"type": 18, "component": {"type": 4, "custom_id": "notes", "value": ""}},
+            {"type": 18, "component": {"type": 19, "custom_id": "pics", "values": []}}]));
+        assert!(s.dialog.is_none() && r.files.is_empty());
+
+        filled["components"][4]["component"]["min_values"] = json!(1);
+        s.show_modal(&filled, &mut tx);
+        s.submit_dialog(&mut tx);
+        assert!(testing::next_call(&mut rx).is_none(), "a file is needed");
+        s.choose_files(4, ["/tmp/a.png", "/tmp/b.txt", "/tmp/c.txt"].map(Into::into).to_vec());
+        s.submit_dialog(&mut tx);
+        let (_, r) = testing::next_call(&mut rx).unwrap();
+        let data = &r.body.as_ref().unwrap()["data"];
+        assert_eq!(data["components"][3]["component"]["values"], json!(["0", "1"]), "at most two");
+        assert_eq!(data["attachments"], json!([{"id": "0", "filename": "a.png"}, {"id": "1", "filename": "b.txt"}]));
+        assert_eq!((r.files.len(), r.files[0].content_type.as_str()), (2, "image/png"));
     }
 }

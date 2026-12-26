@@ -50,6 +50,8 @@ pub enum FieldKind {
     Choice(Vec<(String, String)>, usize),
     /// Any of `(value, label, checked)`.
     Checks(Vec<(String, String, bool)>),
+    /// Files, at most so many.
+    Files(Vec<std::path::PathBuf>, usize),
     /// A line of explanation; it has no value.
     Note,
 }
@@ -106,6 +108,10 @@ impl Field {
         options: Vec<(String, String, bool)>,
     ) -> Self {
         Self::new(key, label, FieldKind::Checks(options))
+    }
+
+    pub fn files(key: &'static str, label: impl Into<String>, most: usize) -> Self {
+        Self::new(key, label, FieldKind::Files(Vec::new(), most))
     }
 
     pub fn note(label: impl Into<String>) -> Self {
@@ -197,6 +203,9 @@ impl Dialog {
                         }
                         FieldKind::Checks(options) => {
                             options.iter().filter(|o| o.2).map(|o| o.0.clone()).collect()
+                        }
+                        FieldKind::Files(paths, _) => {
+                            paths.iter().map(|p| p.to_string_lossy().into_owned()).collect()
                         }
                         FieldKind::Note => Vec::new(),
                     };
@@ -312,6 +321,16 @@ impl State {
         Some(&mut self.dialog.as_mut()?.fields.get_mut(i)?.kind)
     }
 
+    pub(super) fn choose_files(&mut self, i: usize, paths: Vec<std::path::PathBuf>) {
+        if let Some(FieldKind::Files(chosen, most)) = self.dialog_field(i) {
+            for path in paths {
+                if chosen.len() < *most && !chosen.contains(&path) {
+                    chosen.push(path);
+                }
+            }
+        }
+    }
+
     fn dialog_edit(&mut self, i: usize) -> &mut TextEdit {
         // The fallback only takes keys typed in the frame the dialog closed.
         let State { dialog, scratch, .. } = self;
@@ -410,6 +429,35 @@ fn field_view(i: usize, f: &Field, p: &Pal) -> El {
                     },
                 )
             })),
+        FieldKind::Files(paths, most) => {
+            let full = paths.len() >= *most;
+            let listed = paths.iter().enumerate().map(|(n, path)| {
+                let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
+                row()
+                    .w_full()
+                    .gap(sc(8.0))
+                    .center_y()
+                    .child(text(name.clone()).font(style(14.0, 500.0)).color(p.text).w(0.0).grow(1.0).min_w(0.0).max_lines(1))
+                    .child(button(format!("{key}-remove-{n}"), tr("Remove"), Tone::Plain, p, move |s, _| {
+                        if let Some(FieldKind::Files(paths, _)) = s.dialog_field(i)
+                            && n < paths.len()
+                        {
+                            paths.remove(n);
+                        }
+                    }).label(tf!("Remove {name}", name = name)))
+            });
+            let pick = button(format!("{key}-pick"), tr("Choose files"), Tone::Plain, p, move |s, tx| {
+                let Some(dialog) = s.dialog.as_ref().map(|d| d.id) else { return };
+                let options = FileDialogOptions { title: tr("Choose files").into(), ..Default::default() };
+                tx.open_files(options, move |s: &mut State, result, _| match result {
+                    // Another form may have taken its place meanwhile.
+                    Ok(Some(paths)) if s.dialog.as_ref().is_some_and(|d| d.id == dialog) => s.choose_files(i, paths),
+                    Ok(_) => {}
+                    Err(e) => s.dialog_error(tf!("File picker failed: {e}", e = e)),
+                });
+            });
+            col().w_full().gap(sc(6.0)).children(listed).child(row().child(pick.disabled(full)))
+        }
         FieldKind::Checks(options) => col()
             .w_full()
             .max_h(sc(260.0))

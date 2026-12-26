@@ -450,9 +450,24 @@ pub fn percent_encode(s: &str) -> String {
 pub struct Reaction {
     pub emoji: Emoji,
     #[serde(default)]
+    /// Normal and super reactions together.
     pub count: u32,
     #[serde(default)]
     pub me: bool,
+    #[serde(default)]
+    pub me_burst: bool,
+    #[serde(default)]
+    pub count_details: ReactionCounts,
+    /// `#rrggbb`, for the super reactions.
+    #[serde(default)]
+    pub burst_colors: Vec<String>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+pub struct ReactionCounts {
+    /// Super reactions.
+    #[serde(default)]
+    pub burst: u32,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]

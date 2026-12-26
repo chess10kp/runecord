@@ -88,6 +88,11 @@ impl std::fmt::Display for ApiError {
     }
 }
 
+/// Larger uploads go to the file storage first: Discord takes no message request this big.
+const MAX_REQUEST: u64 = 100 << 20;
+/// For uploads, which the usual limit would cut short on a slow line.
+const UPLOAD_TIMEOUT: Duration = Duration::from_secs(60 * 60);
+
 /// One file already read and size-checked by the worker.
 pub struct UploadPart {
     pub filename: String,
@@ -406,28 +411,6 @@ impl Api {
         Ok(threads)
     }
 
-    /// Public archived threads under a forum or text channel. Discord caps this endpoint at 100
-    /// entries; archived posts remain readable but cannot accept replies.
-    pub async fn archived_threads(&self, channel: &str) -> Result<Vec<Channel>, ApiError> {
-        let response: ActiveThreadResponse = self
-            .get(&format!(
-                "/channels/{channel}/threads/archived/public?limit=100"
-            ))
-            .await?;
-        Ok(response
-            .threads
-            .into_iter()
-            .filter(Channel::is_thread)
-            .map(|mut thread| {
-                thread
-                    .thread_metadata
-                    .get_or_insert_with(Default::default)
-                    .archived = true;
-                thread
-            })
-            .collect())
-    }
-
     /// Creates a text-only post in a forum. This request is deliberately not retried after a
     /// 429: the non-idempotent create may already have succeeded, so retrying could duplicate it.
     pub async fn create_forum_post(
@@ -450,7 +433,7 @@ impl Api {
             let listed = files.iter().enumerate();
             let listed: Vec<_> = listed.map(|(id, f)| serde_json::json!({ "id": id, "filename": f.filename })).collect();
             payload["message"]["attachments"] = listed.into();
-            self.post_multipart(&url, &payload, files, limits).await?
+            self.post_files(forum, &url, payload, files, limits).await?
         };
         let mut thread: Channel = serde_json::from_str(&body)
             .map_err(|e| ApiError::Net(format!("decode created forum post: {e}")))?;
@@ -799,7 +782,7 @@ impl Api {
                 .collect(),
         );
         merge(&mut payload, extra);
-        let body = self.post_multipart(&url, &payload, files, limits).await?;
+        let body = self.post_files(channel, &url, payload, files, limits).await?;
         serde_json::from_str(&body).map_err(|e| ApiError::Net(format!("decode upload: {e}")))
     }
 
@@ -884,6 +867,7 @@ impl Api {
             .http
             .post(url)
             .header("Authorization", &self.token)
+            .timeout(UPLOAD_TIMEOUT)
             .multipart(form)
             .send()
             .await
@@ -900,6 +884,63 @@ impl Api {
         }
     }
 
+    /// Posts a message with files: in one request, or through the file storage when they're
+    /// more than one request carries.
+    async fn post_files(
+        &self,
+        channel: &str,
+        url: &str,
+        mut payload: serde_json::Value,
+        files: Vec<UploadPart>,
+        limits: UploadLimits,
+    ) -> Result<String, ApiError> {
+        let sizes = || files.iter().map(|f| f.bytes.len() as u64);
+        let fits = sizes().all(|n| n <= limits.per_file_bytes) && sizes().sum::<u64>() <= limits.total_bytes;
+        if !fits || sizes().sum::<u64>() <= MAX_REQUEST {
+            return self.post_multipart(url, &payload, files, limits).await;
+        }
+        let stored = self.store_files(channel, files).await?;
+        let list = if payload["message"].is_object() { &mut payload["message"]["attachments"] } else { &mut payload["attachments"] };
+        for (file, name) in list.as_array_mut().into_iter().flatten().zip(stored) {
+            file["uploaded_filename"] = name.into();
+        }
+        self.send(|| self.http.post(url).json(&payload)).await
+    }
+
+    /// Uploads files to Discord's storage, and says what they are called there.
+    async fn store_files(&self, channel: &str, files: Vec<UploadPart>) -> Result<Vec<String>, ApiError> {
+        let listed: Vec<_> = files
+            .iter()
+            .enumerate()
+            .map(|(i, f)| serde_json::json!({"id": i.to_string(), "filename": f.filename, "file_size": f.bytes.len()}))
+            .collect();
+        let slots: serde_json::Value = self
+            .post(&format!("/channels/{channel}/attachments"), &serde_json::json!({"files": listed}))
+            .await?;
+        let mut names = Vec::with_capacity(files.len());
+        for (i, file) in files.into_iter().enumerate() {
+            let slot = &slots["attachments"][i];
+            let (Some(url), Some(name)) = (slot["upload_url"].as_str(), slot["upload_filename"].as_str()) else {
+                return Err(ApiError::Net(format!("Discord gave no place to upload {}", file.filename)));
+            };
+            // The storage host authorizes by the URL itself; the account token stays out of it.
+            let stored = self
+                .http
+                .put(url)
+                .timeout(UPLOAD_TIMEOUT)
+                .header("content-type", file.content_type)
+                .body(file.bytes)
+                .send()
+                .await
+                .map_err(|e| ApiError::Net(e.without_url().to_string()))?;
+            if !stored.status().is_success() {
+                return Err(ApiError::Http(stored.status().as_u16(), format!("{} was not stored", file.filename)));
+            }
+            names.push(name.to_owned());
+        }
+        Ok(names)
+    }
+
     /// Uploads a recording and posts it. Discord takes voice messages only through its
     /// two-step upload: a slot for the file first, then the message naming it.
     pub async fn send_voice_message(
@@ -911,28 +952,9 @@ impl Api {
     ) -> Result<Message, ApiError> {
         use base64::Engine;
         const NAME: &str = "voice-message.ogg";
-        let slot: serde_json::Value = self
-            .post(
-                &format!("/channels/{channel}/attachments"),
-                &serde_json::json!({"files": [{"id": "0", "filename": NAME, "file_size": message.ogg.len()}]}),
-            )
-            .await?;
-        let slot = &slot["attachments"][0];
-        let (Some(url), Some(uploaded)) = (slot["upload_url"].as_str(), slot["upload_filename"].as_str()) else {
-            return Err(ApiError::Net("Discord gave no place to upload the recording".into()));
-        };
-        // The storage host authorizes by the URL itself; the account token stays out of it.
-        let stored = self
-            .http
-            .put(url)
-            .header("content-type", "audio/ogg")
-            .body(message.ogg)
-            .send()
-            .await
-            .map_err(|e| ApiError::Net(e.without_url().to_string()))?;
-        if !stored.status().is_success() {
-            return Err(ApiError::Http(stored.status().as_u16(), "the recording was not stored".into()));
-        }
+        let (seconds, waveform) = (message.seconds, message.waveform);
+        let file = UploadPart { filename: NAME.into(), content_type: "audio/ogg".into(), bytes: message.ogg };
+        let uploaded = self.store_files(channel, vec![file]).await?.remove(0);
         let mut payload = serde_json::json!({
             "content": "",
             "nonce": nonce,
@@ -941,8 +963,8 @@ impl Api {
                 "id": "0",
                 "filename": NAME,
                 "uploaded_filename": uploaded,
-                "duration_secs": message.seconds,
-                "waveform": base64::engine::general_purpose::STANDARD.encode(message.waveform),
+                "duration_secs": seconds,
+                "waveform": base64::engine::general_purpose::STANDARD.encode(waveform),
             }],
         });
         if let Some(id) = reply_to {
@@ -1019,11 +1041,14 @@ impl Api {
         message: &str,
         emoji_key: &str,
         add: bool,
+        burst: bool,
     ) -> Result<(), ApiError> {
-        let url = format!(
-            "{}/channels/{channel}/messages/{message}/reactions/{emoji_key}/@me",
-            self.base
-        );
+        let mine = match (add, burst) {
+            (_, false) => "@me",
+            (true, true) => "@me?type=1",
+            (false, true) => "1/@me",
+        };
+        let url = format!("{}/channels/{channel}/messages/{message}/reactions/{emoji_key}/{mine}", self.base);
         self.send(|| {
             if add {
                 self.http.put(&url).header("content-length", "0")

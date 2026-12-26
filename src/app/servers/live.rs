@@ -159,7 +159,7 @@ mod tests {
 
         let m = &mut s.messages.get_mut("20").unwrap()[0];
         let id = m.id.clone();
-        let reaction = |name: &str| Reaction { emoji: Emoji { name: Some(name.into()), ..Default::default() }, count: 2, me: false };
+        let reaction = |name: &str| Reaction { emoji: Emoji { name: Some(name.into()), ..Default::default() }, count: 2, ..Default::default() };
         m.reactions = vec![reaction("a"), reaction("b"), reaction("c")];
         send(&mut s, "MESSAGE_REACTION_REMOVE_EMOJI", json!({"channel_id": "20", "message_id": id, "emoji": {"id": null, "name": "b"}}));
         assert_eq!(s.messages["20"][0].reactions.len(), 2);

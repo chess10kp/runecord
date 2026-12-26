@@ -1072,9 +1072,7 @@ impl State {
         self.ready_seen = false;
         self.stale_history = None;
         self.archived_threads.clear();
-        self.archived_loaded.clear();
-        self.archived_loading.clear();
-        self.archived_errors.clear();
+        self.archives.clear();
         self.members.clear();
         self.guild_emojis.clear();
         self.guild_emoji_errors.clear();

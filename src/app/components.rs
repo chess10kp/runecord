@@ -28,6 +28,7 @@ pub(super) mod kind {
     pub const SEPARATOR: u64 = 14;
     pub const CONTAINER: u64 = 17;
     pub const LABEL: u64 = 18;
+    pub const FILE_UPLOAD: u64 = 19;
     pub const RADIO: u64 = 21;
     pub const CHECKBOXES: u64 = 22;
     pub const CHECKBOX: u64 = 23;
@@ -123,7 +124,7 @@ impl State {
     }
 
     /// Sends an interaction from `channel` and returns its nonce; a refusal shows a notice.
-    fn interact(&mut self, kind: u8, application: &str, channel: &str, extra: Value) -> Option<String> {
+    fn interact(&mut self, kind: u8, application: &str, channel: &str, extra: Value, files: Vec<UploadFile>) -> Option<String> {
         let Some(session) = self.slash.session.clone() else {
             self.toast(tr("Still connecting to Discord"));
             return None;
@@ -143,7 +144,9 @@ impl State {
             body[k] = v.clone();
         }
         let ours = nonce.clone();
-        self.call(Request::post("/interactions", body), move |s, result, _| {
+        let mut request = Request::post("/interactions", body);
+        request.files = files;
+        self.call(request, move |s, result, _| {
             if let Err(e) = result {
                 s.components.waiting.remove(&ours);
                 s.notice = Some(tf!("The app couldn't be reached: {e}", e = e));
@@ -167,7 +170,7 @@ impl State {
             data["values"] = json!(values);
         }
         let extra = json!({"message_id": message, "message_flags": flags, "data": data});
-        if let Some(nonce) = self.interact(COMPONENT, &application, &channel, extra) {
+        if let Some(nonce) = self.interact(COMPONENT, &application, &channel, extra, Vec::new()) {
             let until = self.now + ANSWER_TIMEOUT;
             self.components.waiting.insert(nonce, (message.to_owned(), custom, until));
             tx.wake_after(std::time::Duration::from_secs_f64(ANSWER_TIMEOUT));

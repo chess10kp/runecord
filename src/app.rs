@@ -101,6 +101,38 @@ pub struct Editing {
 pub struct EmojiPicker {
     pub message: Option<String>,
     pub query: TextEdit,
+    /// Picking a super reaction.
+    burst: bool,
+}
+
+/// The most one message carries, whatever the account.
+const MOST_UPLOAD_MB: u32 = 500;
+
+enum UploadCap {
+    Account,
+    Server,
+    Config,
+}
+
+struct UploadCaps {
+    file_mb: u32,
+    total_mb: u32,
+    /// Who sets the limit of one file.
+    by: UploadCap,
+}
+
+impl UploadCaps {
+    fn file_bytes(&self) -> u64 {
+        u64::from(self.file_mb) << 20
+    }
+
+    fn total_bytes(&self) -> u64 {
+        u64::from(self.total_mb) << 20
+    }
+
+    fn bytes(&self) -> crate::api::UploadLimits {
+        crate::api::UploadLimits { per_file_bytes: self.file_bytes(), total_bytes: self.total_bytes() }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -194,9 +226,7 @@ pub struct State {
     pub archived_threads: HashMap<String, Vec<Channel>>,
     pub forum_loaded: HashSet<String>,
     pub forum_loading: HashSet<String>,
-    pub archived_loaded: HashSet<String>,
-    pub archived_loading: HashSet<String>,
-    pub archived_errors: HashMap<String, String>,
+    archives: HashMap<String, threads::archive::Archive>,
     pub creating_post: bool,
     pub post_title: TextEdit,
     pub post_body: TextEdit,
@@ -548,6 +578,7 @@ impl State {
             return;
         };
         match picker.message.clone() {
+            Some(message) if picker.burst => self.react(&message, emoji, true),
             Some(message) => self.toggle_reaction(&message, emoji),
             None => self.draft.insert(&emoji_markup(emoji)),
         }
@@ -1555,13 +1586,7 @@ impl State {
             return;
         };
         self.panel = Some(ChannelPanel::ArchivedThreads);
-        if !self.archived_loaded.contains(&channel) && self.archived_loading.insert(channel.clone())
-        {
-            self.archived_errors.remove(&channel);
-            self.cmd(Cmd::ArchivedThreads {
-                channel: channel.clone(),
-            });
-        }
+        self.load_archive(&channel);
         tx.focus_when_shown("archived-close", false);
     }
 
@@ -1628,6 +1653,7 @@ impl State {
             content,
             tags: self.thread_tools.post_tags.iter().cloned().collect(),
             files: self.upload_files(),
+            limits: self.upload_limits().bytes(),
         });
     }
 
@@ -1705,16 +1731,29 @@ impl State {
         let _ = rune_notify::post(&note);
     }
 
-    fn upload_limits() -> (u64, u64, u32, u32) {
+    /// The most one file and all files of a message may have here, in MiB, and who sets it.
+    fn upload_limits(&self) -> UploadCaps {
         let cfg = crate::config::get();
-        let file_mb = cfg.upload_file_limit_mb;
-        let total_mb = cfg.upload_total_limit_mb;
-        (
-            u64::from(file_mb) * 1024 * 1024,
-            u64::from(total_mb) * 1024 * 1024,
-            file_mb,
-            total_mb,
-        )
+        // Discord's own numbers: its docs, "Upload Limits".
+        let account = match self.me.as_ref().map_or(0, |me| me.premium_type) {
+            2 => 500,
+            1 | 3 => 50,
+            _ => 10,
+        };
+        let server = self.channel.as_deref().and_then(|c| self.channel_guild(c)).and_then(|g| self.guild_info.get(g)).map_or(0, |g| match g.premium_tier {
+            0 | 1 => 0,
+            2 => 50,
+            _ => 100,
+        });
+        let (mut file_mb, mut by) = if server > account { (server, UploadCap::Server) } else { (account, UploadCap::Account) };
+        if (1..file_mb).contains(&cfg.upload_file_limit_mb) {
+            (file_mb, by) = (cfg.upload_file_limit_mb, UploadCap::Config);
+        }
+        let total_mb = match cfg.upload_total_limit_mb {
+            0 => MOST_UPLOAD_MB,
+            mb => mb.min(MOST_UPLOAD_MB),
+        };
+        UploadCaps { file_mb, total_mb, by }
     }
 
     fn attachment_total_size(&self) -> Option<u64> {
@@ -1724,21 +1763,25 @@ impl State {
     }
 
     pub fn attachment_error(&self, file: &PendingAttachment) -> Option<String> {
+        let caps = self.upload_limits();
+        if file.size.is_some_and(|size| size > caps.file_bytes()) {
+            return Some(match caps.by {
+                UploadCap::Account => tf!("Larger than the {mb} MiB your account can send.", mb = caps.file_mb),
+                UploadCap::Server => tf!("Larger than the {mb} MiB this server allows.", mb = caps.file_mb),
+                UploadCap::Config => tf!("Larger than the {mb} MiB set in config.toml.", mb = caps.file_mb),
+            });
+        }
         if let Some(error) = &file.error {
             return Some(error.clone());
         }
         if file.loading || file.size.is_none() {
             return Some(tr("Checking file…").into());
         }
-        let (max_file, max_total, file_mb, total_mb) = Self::upload_limits();
-        if file.size.is_some_and(|size| size > max_file) {
-            return Some(tf!("File is larger than the {file_mb} MiB per-file client limit.", file_mb = file_mb));
-        }
         if self
             .attachment_total_size()
-            .is_some_and(|total| total > max_total)
+            .is_some_and(|total| total > caps.total_bytes())
         {
-            return Some(tf!("Combined attachments exceed the {total_mb} MiB client limit.", total_mb = total_mb));
+            return Some(tf!("Combined attachments exceed the {total_mb} MiB limit.", total_mb = caps.total_mb));
         }
         None
     }
@@ -1807,7 +1850,7 @@ impl State {
         if self.uploading.is_some() {
             return;
         }
-        let (max_file_bytes, _, _, _) = Self::upload_limits();
+        let max_file_bytes = self.upload_limits().file_bytes();
         let mut requests = Vec::new();
         for path in paths {
             if self
@@ -1928,7 +1971,8 @@ impl State {
         };
         self.next_nonce += 1;
         let nonce = format!("{}", 1_000_000_000_000_000_000u64 + self.next_nonce);
-        let (max_file_bytes, max_total_bytes, _, _) = Self::upload_limits();
+        let caps = self.upload_limits();
+        let (max_file_bytes, max_total_bytes) = (caps.file_bytes(), caps.total_bytes());
         let reply_to = self.replying.clone();
         let (content, mut extra) = self.message_options(&content);
         if let Some(described) = self.upload_descriptions().filter(|_| !files.is_empty()) {
@@ -2111,6 +2155,7 @@ impl State {
         emoji: Emoji,
         user: &str,
         add: bool,
+        burst: Option<Vec<String>>,
     ) {
         let mine = self.me.as_ref().is_some_and(|u| u.id == user);
         let Some(m) = self
@@ -2121,31 +2166,46 @@ impl State {
             return;
         };
         let same = |e: &Emoji| e.id == emoji.id && e.name == emoji.name;
-        match (m.reactions.iter().position(|r| same(&r.emoji)), add) {
-            (Some(i), true) => {
-                m.reactions[i].count += 1;
-                m.reactions[i].me |= mine;
-            }
-            (None, true) => m.reactions.push(Reaction {
-                emoji,
-                count: 1,
-                me: mine,
-            }),
-            (Some(i), false) => {
-                m.reactions[i].count = m.reactions[i].count.saturating_sub(1);
-                if mine {
-                    m.reactions[i].me = false;
+        let at = m.reactions.iter().position(|r| same(&r.emoji));
+        if add {
+            let i = at.unwrap_or_else(|| {
+                m.reactions.push(Reaction { emoji, ..Default::default() });
+                m.reactions.len() - 1
+            });
+            let r = &mut m.reactions[i];
+            r.count += 1;
+            if let Some(colors) = burst {
+                r.count_details.burst += 1;
+                r.me_burst |= mine;
+                if !colors.is_empty() {
+                    r.burst_colors = colors;
                 }
-                if m.reactions[i].count == 0 {
-                    m.reactions.remove(i);
-                }
+            } else {
+                r.me |= mine;
             }
-            (None, false) => {}
+        } else if let Some(i) = at {
+            let r = &mut m.reactions[i];
+            r.count = r.count.saturating_sub(1);
+            if burst.is_some() {
+                r.count_details.burst = r.count_details.burst.saturating_sub(1);
+                r.me_burst &= !mine;
+            } else {
+                r.me &= !mine;
+            }
+            if r.count == 0 {
+                m.reactions.remove(i);
+            }
         }
     }
 
     /// Adds our reaction, or removes it when we already reacted. The gateway echo updates the list.
     pub fn toggle_reaction(&mut self, message: &str, emoji: &Emoji) {
+        // Ours may be a super reaction: pressing it takes that one back.
+        let only_super = self.message_reactions(message).iter().any(|r| r.me_burst && !r.me && r.emoji.id == emoji.id && r.emoji.name == emoji.name);
+        self.react(message, emoji, only_super);
+    }
+
+    pub(crate) fn react(&mut self, message: &str, emoji: &Emoji, burst: bool) {
         if self.is_closed_channel() {
             return;
         }
@@ -2159,13 +2219,14 @@ impl State {
             .is_some_and(|m| {
                 m.reactions
                     .iter()
-                    .any(|r| r.me && r.emoji.id == emoji.id && r.emoji.name == emoji.name)
+                    .any(|r| if burst { r.me_burst } else { r.me } && r.emoji.id == emoji.id && r.emoji.name == emoji.name)
             });
         self.cmd(Cmd::React {
             channel,
             message: message.to_owned(),
             emoji_key: emoji.api_key(),
             add: !had,
+            burst,
         });
     }
 
@@ -2569,45 +2630,6 @@ impl State {
             Event::ForumThreadsFailed { forum, error } => {
                 self.forum_loading.remove(&forum);
                 self.notice = Some(tf!("Could not load forum posts: {error}", error = error));
-            }
-            Event::ArchivedThreads {
-                channel,
-                mut threads,
-            } => {
-                let existing: Vec<Channel> = self
-                    .threads
-                    .get(&channel)
-                    .into_iter()
-                    .flatten()
-                    .chain(self.archived_threads.get(&channel).into_iter().flatten())
-                    .cloned()
-                    .collect();
-                for thread in &mut threads {
-                    thread
-                        .thread_metadata
-                        .get_or_insert_with(Default::default)
-                        .archived = true;
-                    if thread.starter_author.is_none() {
-                        thread.starter_author = existing
-                            .iter()
-                            .find(|old| old.id == thread.id)
-                            .and_then(|old| old.starter_author.clone());
-                    }
-                }
-                let archived_ids: HashSet<String> =
-                    threads.iter().map(|thread| thread.id.clone()).collect();
-                if let Some(active) = self.threads.get_mut(&channel) {
-                    active.retain(|thread| !archived_ids.contains(&thread.id));
-                }
-                self.archived_threads
-                    .insert(channel.clone(), Self::ordered_threads(threads));
-                self.archived_loaded.insert(channel.clone());
-                self.archived_loading.remove(&channel);
-                self.archived_errors.remove(&channel);
-            }
-            Event::ArchivedThreadsFailed { channel, error } => {
-                self.archived_loading.remove(&channel);
-                self.archived_errors.insert(channel, error);
             }
             Event::ForumPostCreated { forum, mut thread } => {
                 if thread.parent_id.is_none() {
@@ -3048,7 +3070,8 @@ impl State {
                 emoji,
                 user,
                 add,
-            } => self.apply_reaction(&channel, &message, emoji, &user, add),
+                burst,
+            } => self.apply_reaction(&channel, &message, emoji, &user, add, burst),
             Event::Typing {
                 channel,
                 user,
@@ -5516,10 +5539,11 @@ fn message_body(s: &State, m: &Message, p: &Pal) -> El {
                 .gap(sc(6.0))
                 .center_y()
                 .radius(sc(6.0))
-                .fill(if r.me { p.blurple.alpha(0.25) } else { p.hover })
-                .border(1.0, if r.me { p.blurple } else { Color::TRANSPARENT })
+                .fill(if r.me || r.me_burst { p.blurple.alpha(0.25) } else { p.hover })
+                .border(1.0, reactions::burst_color(r).unwrap_or(if r.me || r.me_burst { p.blurple } else { Color::TRANSPARENT }))
                 .hover(p.selected)
                 .child(glyph)
+                .children((r.count_details.burst > 0).then(|| text("✦").font(style(12.0, 700.0)).color(reactions::burst_color(r).unwrap_or(p.link))))
                 .child(
                     text(r.count.to_string())
                         .font(style(13.0, 600.0))
@@ -6324,51 +6348,10 @@ fn archived_threads_panel(s: &State, p: &Pal) -> El {
         .gap(sc(6.0))
         .padding(sc(16.0))
         .scroll(ScrollSpec::default());
-    if s.archived_loading.contains(&channel) {
-        body = body.child(
-            text(tr("Loading archived threads…"))
-                .font(style(14.0, 500.0))
-                .color(p.muted)
-                .padding(sc(8.0)),
-        );
-    } else if let Some(error) = s.archived_errors.get(&channel) {
-        let retry = channel.clone();
-        body = body
-            .child(
-                text(error.clone())
-                    .font(style(14.0, 500.0))
-                    .color(p.danger)
-                    .w_full()
-                    .wrap()
-                    .padding(sc(8.0)),
-            )
-            .child(
-                el().key("archived-retry")
-                    .role("button")
-                    .label(tr("Retry archived thread loading"))
-                    .h(sc(30.0))
-                    .px(sc(12.0))
-                    .center()
-                    .radius(sc(4.0))
-                    .fill(p.hover)
-                    .child(text(tr("Retry")).font(style(13.0, 600.0)).color(p.link))
-                    .on_press(move |s: &mut State| {
-                        s.archived_errors.remove(&retry);
-                        s.archived_loading.insert(retry.clone());
-                        s.cmd(Cmd::ArchivedThreads {
-                            channel: retry.clone(),
-                        });
-                    }),
-            );
-    } else if s.archived_loaded.contains(&channel)
-        && s.archived_threads.get(&channel).is_none_or(Vec::is_empty)
-    {
-        body = body.child(
-            text(tr("No public archived threads in this channel."))
-                .font(style(14.0, 400.0))
-                .color(p.muted)
-                .padding(sc(8.0)),
-        );
+    let archive = s.archives.get(&channel);
+    let note = |words: &str, color| text(words.to_owned()).font(style(14.0, 500.0)).color(color).w_full().wrap().padding(sc(8.0));
+    if archive.is_some_and(|a| a.waiting == 0 && a.error.is_none()) && s.archived_threads.get(&channel).is_none_or(Vec::is_empty) {
+        body = body.child(note(tr("No archived threads in this channel."), p.muted));
     }
     for thread in s.archived_threads.get(&channel).into_iter().flatten() {
         let id = thread.id.clone();
@@ -6408,6 +6391,15 @@ fn archived_threads_panel(s: &State, p: &Pal) -> El {
                 )
                 .on_press(move |s: &mut State, tx: &mut Tx| s.open_channel(&id, tx)),
         );
+    }
+    if let Some(archive) = archive {
+        body = body.children(archive.error.as_ref().map(|error| note(error, p.danger)));
+        if archive.waiting > 0 {
+            body = body.child(note(tr("Loading archived threads…"), p.muted));
+        } else if archive.more() {
+            let label = if archive.error.is_some() { tr("Try again") } else { tr("Load more") };
+            body = body.child(row().child(dialog::button("archived-more", label, dialog::Tone::Plain, p, move |s: &mut State, _| s.load_more_archive(&channel))));
+        }
     }
     col()
         .w_full()
@@ -8145,11 +8137,14 @@ fn scene_main(s: &mut State) {
             emoji: up,
             count: 3,
             me: true,
+            count_details: crate::model::ReactionCounts { burst: 1 },
+            burst_colors: vec!["#ffcc4d".into()],
+            ..Default::default()
         },
         Reaction {
             emoji: wave.clone(),
             count: 1,
-            me: false,
+            ..Default::default()
         },
     ];
     let parent = list[0].clone();
@@ -8556,7 +8551,7 @@ fn scene_archived_threads(s: &mut State) {
         ..Default::default()
     };
     s.archived_threads.insert("30".into(), vec![thread]);
-    s.archived_loaded.insert("30".into());
+    s.archives.insert("30".into(), Default::default());
     s.panel = Some(ChannelPanel::ArchivedThreads);
 }
 
@@ -9501,7 +9496,7 @@ mod tests {
         let mut archived = State::default();
         scene_archived_threads(&mut archived);
         assert_eq!(archived.panel, Some(ChannelPanel::ArchivedThreads));
-        assert!(archived.archived_loaded.contains("30"));
+        assert!(archived.archives.contains_key("30"));
         assert_eq!(
             archived.archived_threads["30"][0].title(),
             "How should I cache textures?"
@@ -10294,13 +10289,36 @@ mod tests {
     }
 
     #[test]
+    fn the_upload_limit_follows_the_account_and_the_boosts_of_the_server() {
+        let (mut s, _rx) = rest::testing::state();
+        s.channel = Some("20".into());
+        s.channels.insert("100".into(), vec![Channel { id: "20".into(), ..Default::default() }]);
+        let file = PendingAttachment {
+            id: 1,
+            source: FileSource::Path("/tmp/a.bin".into()),
+            name: "a.bin".into(),
+            size: Some(120 << 20),
+            content_type: String::new(),
+            loading: false,
+            error: None,
+            preview: None,
+        };
+        let says = |s: &State, words: &str| s.attachment_error(&file).is_some_and(|e| e.contains(words));
+        assert!(says(&s, "10 MiB your account"));
+        s.guild_info.entry("100".into()).or_default().premium_tier = 3;
+        assert!(says(&s, "100 MiB this server"));
+        s.me.as_mut().unwrap().premium_type = 2;
+        assert_eq!(s.attachment_error(&file), None);
+    }
+
+    #[test]
     fn removing_a_file_clears_combined_size_error() {
         let files = (1..=4)
             .map(|id| PendingAttachment {
                 id,
                 source: FileSource::Path(format!("/tmp/file-{id}.bin").into()),
                 name: format!("file-{id}.bin"),
-                size: Some(7 * 1024 * 1024),
+                size: Some(140 * 1024 * 1024),
                 content_type: "application/octet-stream".into(),
                 loading: false,
                 error: None,
@@ -10309,6 +10327,7 @@ mod tests {
             .collect();
         let mut s = State {
             channel: Some("20".into()),
+            me: Some(User { premium_type: 2, ..demo_user("1", "Ann") }),
             attachments: files,
             ..State::default()
         };
@@ -10341,7 +10360,7 @@ mod tests {
             panic!("file inspection command")
         };
         assert_eq!(files[0].path, PathBuf::from("/tmp/selected.png"));
-        assert_eq!(max_file_bytes, 8 * 1024 * 1024);
+        assert_eq!(max_file_bytes, 10 * 1024 * 1024);
         assert!(!s.can_send());
         let id = files[0].id;
         s.apply(
@@ -10381,6 +10400,7 @@ mod tests {
             emoji: up.clone(),
             user: user.into(),
             add,
+            burst: None,
         };
         s.apply(ev("9", true), &mut tx);
         s.apply(ev("1", true), &mut tx);
@@ -10436,7 +10456,7 @@ mod tests {
         };
         s.select_picker_emoji(&wave, &mut tx);
         assert!(
-            matches!(rx.try_recv(), Ok(Cmd::React { channel, message, emoji_key, add: true }) if channel == "20" && message == "2" && emoji_key == "wave:5")
+            matches!(rx.try_recv(), Ok(Cmd::React { channel, message, emoji_key, add: true, burst: false }) if channel == "20" && message == "2" && emoji_key == "wave:5")
         );
         assert!(s.emoji_picker.is_none());
 
@@ -10485,11 +10505,32 @@ mod tests {
                 emoji: up.clone(),
                 user: "1".into(),
                 add: true,
+                burst: None,
             },
             &mut tx,
         );
         s.toggle_reaction("1", &up);
-        assert!(matches!(rx.try_recv(), Ok(Cmd::React { add: false, .. })));
+        assert!(matches!(rx.try_recv(), Ok(Cmd::React { add: false, burst: false, .. })));
+
+        // A super reaction counts apart, and pressing it takes that one back.
+        let ours = |add: bool, burst: Option<Vec<String>>| Event::Reaction {
+            channel: "20".into(),
+            message: "1".into(),
+            emoji: up.clone(),
+            user: "1".into(),
+            add,
+            burst,
+        };
+        s.apply(ours(false, None), &mut tx);
+        s.react("1", &up, true);
+        assert!(matches!(rx.try_recv(), Ok(Cmd::React { add: true, burst: true, .. })));
+        s.apply(ours(true, Some(vec!["#ff0000".into()])), &mut tx);
+        let r = s.current_messages()[0].reactions[0].clone();
+        assert_eq!((r.count, r.count_details.burst, r.me, r.me_burst), (1, 1, false, true));
+        s.toggle_reaction("1", &up);
+        assert!(matches!(rx.try_recv(), Ok(Cmd::React { add: false, burst: true, .. })));
+        s.apply(ours(false, Some(Vec::new())), &mut tx);
+        assert!(s.current_messages()[0].reactions.is_empty());
     }
 
     #[test]
@@ -11688,23 +11729,10 @@ mod tests {
         let mut tx = Tx::default();
         s.open_archived_threads(&mut tx);
         assert_eq!(s.panel, Some(ChannelPanel::ArchivedThreads));
-        assert!(matches!(rx.try_recv(), Ok(Cmd::ArchivedThreads { channel }) if channel == "30"));
-        let archived = Channel {
-            id: "33".into(),
-            kind: 11,
-            name: Some("Old shader question".into()),
-            parent_id: Some("30".into()),
-            owner_id: Some("9".into()),
-            ..Default::default()
-        };
-        s.apply(
-            Event::ArchivedThreads {
-                channel: "30".into(),
-                threads: vec![archived],
-            },
-            &mut tx,
-        );
-        assert!(s.archived_loaded.contains("30"));
+        let (call, request) = rest::testing::next_call(&mut rx).unwrap();
+        assert_eq!(request.path, "/channels/30/threads/archived/public?limit=50");
+        let old = serde_json::json!({"id": "33", "type": 11, "name": "Old shader question", "parent_id": "30", "owner_id": "9"});
+        s.answer_call(call, Ok(serde_json::json!({"threads": [old], "has_more": false})), &mut tx);
         assert!(
             s.archived_threads["30"][0]
                 .thread_metadata
@@ -11737,19 +11765,6 @@ mod tests {
             name: Some("general".into()),
             ..Default::default()
         });
-        s.open_archived_threads(&mut tx);
-        assert!(matches!(rx.try_recv(), Ok(Cmd::ArchivedThreads { channel }) if channel == "20"));
-        s.apply(
-            Event::ArchivedThreadsFailed {
-                channel: "20".into(),
-                error: "forbidden".into(),
-            },
-            &mut tx,
-        );
-        assert_eq!(
-            s.archived_errors.get("20").map(String::as_str),
-            Some("forbidden")
-        );
     }
 
     #[test]

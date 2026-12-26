@@ -27,7 +27,7 @@ impl State {
         let Some(channel) = self.channel.clone() else { return };
         let mut data = command.data(Vec::new(), &[]);
         data["target_id"] = target.into();
-        if self.interact(crate::slash::RUN, &command.application_id, &channel, json!({"data": data})).is_some() {
+        if self.interact(crate::slash::RUN, &command.application_id, &channel, json!({"data": data}), Vec::new()).is_some() {
             self.toast(tf!("Running {path}", path = command.path));
         }
     }

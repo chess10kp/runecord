@@ -212,7 +212,6 @@ Closing the window keeps runecord running for notifications.	Al cerrar la ventan
 Code	Código
 Code, password, or your security key's PIN if it has one	Código, contraseña o el PIN de tu llave de seguridad si tiene
 Collapse / expand categories	Contraer / expandir categorías
-Combined attachments exceed the {total_mb} MiB client limit.	Los adjuntos superan juntos el límite de {total_mb} MiB.
 Command palette	Paleta de comandos
 Command palette (> commands, ! mentions, @ DMs, # channels, * servers)	Paleta de comandos (> comandos, ! menciones, @ MD, # canales, * servidores)
 Commands	Comandos
@@ -417,7 +416,6 @@ Everyone can send you friend requests	Cualquiera puede enviarte solicitudes de a
 False	Falso
 Favorites	Favoritos
 File	Archivo
-File is larger than the {file_mb} MiB per-file client limit.	El archivo supera el límite de {file_mb} MiB por archivo.
 File picker failed: {e}	Falló el selector de archivos: {e}
 Fill in every required answer.	Rellena todas las respuestas obligatorias.
 Finish in your browser, then open this page again	Termina en tu navegador y vuelve a abrir esta página
@@ -648,7 +646,6 @@ No one called “{value}” found. Pick a name from the list.	No se encontró a 
 No other friends to add	No hay más amigos que añadir
 No pending requests.	No hay solicitudes pendientes.
 No pinned messages in this channel.	No hay mensajes fijados en este canal.
-No public archived threads in this channel.	No hay hilos públicos archivados en este canal.
 No reactions left.	No quedan reacciones.
 No stickers found.	No se encontraron stickers.
 No upcoming events.	No hay eventos próximos.
@@ -802,7 +799,6 @@ Request cancelled	Solicitud cancelada
 Request: {name}	Solicitud: {name}
 Results	Resultados
 Retry	Reintentar
-Retry archived thread loading	Reintentar la carga de hilos archivados
 Retry custom emoji load	Reintentar la carga de emojis personalizados
 Retry loading friends	Reintentar la carga de amigos
 Revoke	Revocar
@@ -1377,3 +1373,14 @@ No camera is connected.	No hay ninguna cámara conectada.
 Camera preview	Vista previa de la cámara
 Stop preview	Detener vista previa
 Show the call	Mostrar la llamada
+No archived threads in this channel.	No hay hilos archivados en este canal.
+Combined attachments exceed the {total_mb} MiB limit.	Los adjuntos superan juntos el límite de {total_mb} MiB.
+Larger than the {mb} MiB your account can send.	Supera los {mb} MiB que tu cuenta puede enviar.
+Larger than the {mb} MiB this server allows.	Supera los {mb} MiB que permite este servidor.
+Larger than the {mb} MiB set in config.toml.	Supera los {mb} MiB fijados en config.toml.
+Remove my super reaction	Quitar mi superreacción
+Add a super reaction	Añadir una superreacción
+Super reaction	Superreacción
+{filename} is larger than the {mb} MiB allowed.	{filename} supera los {mb} MiB permitidos.
+Choose at least {least} files.	Elige al menos {least} archivos.
+Choose files	Elegir archivos

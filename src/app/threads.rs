@@ -1,5 +1,6 @@
 //! Threads, forum posts and scheduled events.
 
+pub(super) mod archive;
 pub(super) mod events;
 pub(super) mod forum;
 

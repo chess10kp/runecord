@@ -243,14 +243,6 @@ async fn mock_http(log: Log) -> String {
                         {"id":"99","type":0,"name":"not a thread"}
                     ],"members":[],"has_more":false}),
                     ),
-                    ("GET", "/channels/30/threads/archived/public") => (
-                        200,
-                        json!({"threads": [
-                            {"id":"33","type":11,"name":"Old shader question","parent_id":"30","owner_id":"8",
-                             "thread_metadata":{"archived":true,"locked":false}},
-                            {"id":"98","type":0,"name":"not a thread"}
-                        ],"members":[],"has_more":false}),
-                    ),
                     ("POST", "/channels/30/threads") => (
                         200,
                         json!({"id":"40","type":11,"name":"New shader question","parent_id":"30","owner_id":"1",
@@ -897,25 +889,13 @@ fn full_session_login_history_send_live_and_resume() {
     );
 
     h.cmds
-        .send(Cmd::ArchivedThreads {
-            channel: "30".into(),
-        })
-        .unwrap();
-    let seen = recv_until(&h, |e| matches!(e, Event::ArchivedThreads { .. }));
-    assert!(matches!(
-        seen.last(),
-        Some(Event::ArchivedThreads { channel, threads })
-            if channel == "30" && threads.len() == 1 && threads[0].id == "33"
-                && threads[0].thread_metadata.as_ref().is_some_and(|m| m.archived)
-    ));
-
-    h.cmds
         .send(Cmd::CreateForumPost {
             forum: "30".into(),
             title: "New shader question".into(),
             content: "Why does this shader fail?".into(),
             tags: vec!["7".into()],
             files: Vec::new(),
+            limits: crate::api::UploadLimits { per_file_bytes: 1024, total_bytes: 1024 },
         })
         .unwrap();
     let seen = recv_until(&h, |e| matches!(e, Event::ForumPostCreated { .. }));
@@ -1097,11 +1077,6 @@ fn full_session_login_history_send_live_and_resume() {
         http.iter()
             .any(|l| l.starts_with("GET /channels/30/threads/search?archived=false")),
         "active forum threads fetched: {http:?}"
-    );
-    assert!(
-        http.iter()
-            .any(|l| l.starts_with("GET /channels/30/threads/archived/public?limit=100")),
-        "public archived threads fetched: {http:?}"
     );
     assert!(
         http.iter()
@@ -2085,6 +2060,7 @@ fn reactions_use_the_encoded_emoji_path() {
             message: "11".into(),
             emoji_key: unicode.api_key(),
             add: true,
+            burst: false,
         })
         .unwrap();
     h.cmds
@@ -2093,6 +2069,7 @@ fn reactions_use_the_encoded_emoji_path() {
             message: "11".into(),
             emoji_key: custom.api_key(),
             add: false,
+            burst: false,
         })
         .unwrap();
     let deadline = std::time::Instant::now() + Duration::from_secs(5);

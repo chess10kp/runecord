@@ -132,6 +132,8 @@ pub enum GatewayEvent {
         emoji: crate::model::Emoji,
         user: String,
         add: bool,
+        /// A super reaction's colors.
+        burst: Option<Vec<String>>,
     },
     Typing {
         channel: String,
@@ -1042,6 +1044,8 @@ async fn connect_once(
                                     emoji,
                                     user: user.to_owned(),
                                     add: kind.ends_with("ADD"),
+                                    burst: (d["burst"] == true || d["type"] == 1)
+                                        .then(|| d["burst_colors"].as_array().into_iter().flatten().filter_map(|c| c.as_str().map(str::to_owned)).collect()),
                                 });
                             }
                         }

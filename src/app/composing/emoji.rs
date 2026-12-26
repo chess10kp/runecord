@@ -286,6 +286,25 @@ pub(in crate::app) fn picker_view(s: &State, p: &Pal) -> El {
         .hover(p.hover)
         .child(text(hand).font(style(20.0, 500.0)).color(p.text))
         .on_press(|s: &mut State| s.local.tone = (s.local.tone + 1) % (TONES.len() + 1));
+    let burst = picker.burst;
+    let super_button = (!composing && s.has_nitro()).then(|| {
+        el().key("emoji-super")
+            .role("checkbox")
+            .label(tr("Super reaction"))
+            .help(tr("Super reaction"))
+            .checked(burst)
+            .size(sc(34.0), sc(34.0))
+            .center()
+            .radius(sc(5.0))
+            .fill(if burst { p.blurple } else { Color::TRANSPARENT })
+            .hover(if burst { p.blurple_hover } else { p.hover })
+            .child(text("✦").font(style(18.0, 700.0)).color(if burst { Color::WHITE } else { p.muted }))
+            .on_press(|s: &mut State| {
+                if let Some(picker) = &mut s.emoji_picker {
+                    picker.burst = !picker.burst;
+                }
+            })
+    });
     let close = el()
         .key("emoji-picker-close")
         .role("button")
@@ -305,7 +324,7 @@ pub(in crate::app) fn picker_view(s: &State, p: &Pal) -> El {
         .radius(sc(8.0))
         .fill(p.panel)
         .border(1.0, p.edge)
-        .child(row().w_full().gap(sc(6.0)).center_y().child(input).child(tone_button).child(close));
+        .child(row().w_full().gap(sc(6.0)).center_y().child(input).children(super_button).child(tone_button).child(close));
     if let Some((guild, error)) = s
         .guild
         .as_ref()

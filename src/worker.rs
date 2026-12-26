@@ -104,15 +104,13 @@ pub enum Cmd {
         guild: String,
     },
     OpenForum(String),
-    ArchivedThreads {
-        channel: String,
-    },
     CreateForumPost {
         forum: String,
         title: String,
         content: String,
         tags: Vec<String>,
         files: Vec<UploadFile>,
+        limits: UploadLimits,
     },
     OpenChannel(String),
     /// Mark the newest visible message as read after channel history loaded.
@@ -220,6 +218,8 @@ pub enum Cmd {
         message: String,
         emoji_key: String,
         add: bool,
+        /// A super reaction.
+        burst: bool,
     },
     /// List the slash commands installed for a server, a conversation or this account.
     CommandIndex(IndexSource),
@@ -366,14 +366,6 @@ pub enum Event {
         forum: String,
         error: String,
     },
-    ArchivedThreads {
-        channel: String,
-        threads: Vec<Channel>,
-    },
-    ArchivedThreadsFailed {
-        channel: String,
-        error: String,
-    },
     ForumPostCreated {
         forum: String,
         thread: Channel,
@@ -510,6 +502,8 @@ pub enum Event {
         emoji: crate::model::Emoji,
         user: String,
         add: bool,
+        /// A super reaction's colors.
+        burst: Option<Vec<String>>,
     },
     ThreadCreate(Channel),
     ThreadUpdate(Channel),
@@ -773,14 +767,6 @@ pub fn start(wake: Waker, api_base: String, gateway_url: String) -> Handle {
     Handle {
         cmds: cmd_tx,
         events: ev_rx,
-    }
-}
-
-fn post_limits() -> UploadLimits {
-    let c = crate::config::get();
-    UploadLimits {
-        per_file_bytes: u64::from(c.upload_file_limit_mb) << 20,
-        total_bytes: u64::from(c.upload_total_limit_mb) << 20,
     }
 }
 
@@ -1138,7 +1124,7 @@ async fn login(
                 GatewayEvent::DmChannelCreate(channel) => fwd.send(Event::DmChannelUpsert(channel)),
                 GatewayEvent::DmChannelDelete { id } => fwd.send(Event::DmChannelDelete { id }),
                 GatewayEvent::Typing { channel, user, name } => fwd.send(Event::Typing { channel, user, name }),
-                GatewayEvent::Reaction { channel, message, emoji, user, add } => fwd.send(Event::Reaction { channel, message, emoji, user, add }),
+                GatewayEvent::Reaction { channel, message, emoji, user, add, burst } => fwd.send(Event::Reaction { channel, message, emoji, user, add, burst }),
                 GatewayEvent::Members { guild, items } => {
                     gateway_debug("members received");
                     fwd.send(Event::Members { guild, items });
@@ -1252,8 +1238,8 @@ fn activate_stream_data(
 
 /// Bounds memory for files sent with `Cmd::Call`; Discord enforces its own lower limits.
 const CALL_LIMITS: UploadLimits = UploadLimits {
-    per_file_bytes: 100 << 20,
-    total_bytes: 200 << 20,
+    per_file_bytes: 500 << 20,
+    total_bytes: 500 << 20,
 };
 
 async fn handle(api: Api, cmd: Cmd, out: Out) {
@@ -1334,21 +1320,14 @@ async fn handle(api: Api, cmd: Cmd, out: Out) {
                 error: e.to_string(),
             }),
         },
-        Cmd::ArchivedThreads { channel } => match api.archived_threads(&channel).await {
-            Ok(threads) => out.send(Event::ArchivedThreads { channel, threads }),
-            Err(e) => out.send(Event::ArchivedThreadsFailed {
-                channel,
-                error: e.to_string(),
-            }),
-        },
         Cmd::CreateForumPost {
             forum,
             title,
             content,
             tags,
             files,
+            limits,
         } => {
-            let limits = post_limits();
             let parts = match files.is_empty() {
                 true => Ok(Vec::new()),
                 false => read_upload_files(files, limits.per_file_bytes, limits.total_bytes).await,
@@ -1567,8 +1546,9 @@ async fn handle(api: Api, cmd: Cmd, out: Out) {
             message,
             emoji_key,
             add,
+            burst,
         } => {
-            if let Err(e) = api.set_reaction(&channel, &message, &emoji_key, add).await {
+            if let Err(e) = api.set_reaction(&channel, &message, &emoji_key, add, burst).await {
                 out.send(Event::Error(format!("Reaction failed: {e}")))
             }
         }
@@ -1701,7 +1681,7 @@ async fn handle(api: Api, cmd: Cmd, out: Out) {
     }
 }
 
-fn content_type_for(path: &std::path::Path) -> &'static str {
+pub(crate) fn content_type_for(path: &std::path::Path) -> &'static str {
     match path
         .extension()
         .and_then(|e| e.to_str())
@@ -1755,7 +1735,7 @@ fn inspect_file(file: FileRequest, max_file_bytes: u64) -> InspectedFile {
     }
     if metadata.len() > max_file_bytes {
         info.error = Some(format!(
-            "File is larger than the {} MiB per-file client limit.",
+            "File is larger than the {} MiB limit.",
             max_file_bytes.div_ceil(1024 * 1024)
         ));
         return info;
@@ -1770,7 +1750,7 @@ fn inspect_file(file: FileRequest, max_file_bytes: u64) -> InspectedFile {
             Ok(bytes) if bytes.len() as u64 <= max_file_bytes => info.preview = Some(bytes.into()),
             Ok(_) => {
                 info.error = Some(format!(
-                    "File is larger than the {} MiB per-file client limit.",
+                    "File is larger than the {} MiB limit.",
                     max_file_bytes.div_ceil(1024 * 1024)
                 ))
             }

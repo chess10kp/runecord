@@ -186,8 +186,8 @@ impl Default for Config {
             compact: false,
             show_members: true,
             close_to_tray: false,
-            upload_file_limit_mb: 8,
-            upload_total_limit_mb: 25,
+            upload_file_limit_mb: 0,
+            upload_total_limit_mb: 0,
             input_device: String::new(),
             output_device: String::new(),
             camera_device: "/dev/video0".into(),
@@ -219,8 +219,10 @@ impl Config {
         self.sidebar_width = self.sidebar_width.clamp(120.0, 480.0);
         self.radius = self.radius.clamp(0.0, 24.0);
         self.message_spacing = self.message_spacing.clamp(0.0, 48.0);
-        self.upload_file_limit_mb = self.upload_file_limit_mb.clamp(1, 256);
-        self.upload_total_limit_mb = self.upload_total_limit_mb.clamp(self.upload_file_limit_mb, 512);
+        // Older versions wrote these into everyone's file; nobody chose them.
+        if (self.upload_file_limit_mb, self.upload_total_limit_mb) == (8, 25) {
+            (self.upload_file_limit_mb, self.upload_total_limit_mb) = (0, 0);
+        }
         self.input_volume = self.input_volume.clamp(0.0, 2.0);
         self.output_volume = self.output_volume.clamp(0.0, 2.0);
         self.soundboard_volume = self.soundboard_volume.clamp(0.0, 1.0);
@@ -247,8 +249,8 @@ radius = 4              # corners of inputs, buttons, rows
 message_spacing = 16    # gap between groups of messages
 compact = false         # true: no avatars, tighter messages
 show_members = true     # online members panel on the right
-upload_file_limit_mb = 8    # conservative per-file client cap (1–256 MiB)
-upload_total_limit_mb = 25  # combined cap (at least per-file cap, at most 512 MiB)
+upload_file_limit_mb = 0    # 0: as much as your account and the server allow
+upload_total_limit_mb = 0   # all files of one message; 0: Discord's limit
 
 # Voice. Devices are easiest to pick in the settings; empty is the system's default.
 input_device = ""
@@ -400,7 +402,9 @@ mod tests {
         assert_eq!(c.theme, Mode::Auto);
         assert_eq!(c.notification_mode, NotificationMode::All);
         assert_eq!(c.font_size, 16.0);
-        assert_eq!((c.upload_file_limit_mb, c.upload_total_limit_mb), (8, 25));
+        assert_eq!((c.upload_file_limit_mb, c.upload_total_limit_mb), (0, 0));
+        let old = parse("upload_file_limit_mb = 8\nupload_total_limit_mb = 25").unwrap();
+        assert_eq!((old.upload_file_limit_mb, old.upload_total_limit_mb), (0, 0));
         assert!(c.dark.rail.is_none());
     }
 
@@ -409,7 +413,7 @@ mod tests {
         let c = parse("scale = 9.0\ncompact = true\nnotification_mode = \"priority\"\nupload_file_limit_mb = 300\nupload_total_limit_mb = 0\n[dark]\naccent = \"#ff0000\"").unwrap();
         assert_eq!(c.scale, 3.0);
         assert!(c.compact);
-        assert_eq!((c.upload_file_limit_mb, c.upload_total_limit_mb), (256, 256));
+        assert_eq!((c.upload_file_limit_mb, c.upload_total_limit_mb), (300, 0));
         assert_eq!(c.notification_mode, NotificationMode::Priority);
         assert_eq!(c.dark.accent.as_deref(), Some("#ff0000"));
         assert!(parse("scal = 1").unwrap_err().contains("scal"));

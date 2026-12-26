@@ -396,7 +396,7 @@ impl State {
             && self.can(channel, perm::SPEAK | perm::USE_SOUNDBOARD) && (own || (self.can(channel, perm::USE_EXTERNAL_SOUNDS) && self.has_nitro()))
     }
 
-    fn has_nitro(&self) -> bool {
+    pub(super) fn has_nitro(&self) -> bool {
         self.me.as_ref().is_some_and(|me| me.premium_type == 2)
     }
 

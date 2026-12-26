@@ -1052,7 +1052,8 @@ impl State {
         if let Some(guild) = self.command_guild() {
             payload["guild_id"] = guild.into();
         }
-        let (max_file_bytes, max_total_bytes, _, _) = Self::upload_limits();
+        let caps = self.upload_limits();
+        let (max_file_bytes, max_total_bytes) = (caps.file_bytes(), caps.total_bytes());
         self.cmd(Cmd::Interaction {
             payload,
             files,
