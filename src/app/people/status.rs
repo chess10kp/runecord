@@ -382,8 +382,9 @@ pub(in crate::app) fn name_and_doing(name: &str, doing: Option<&str>, color: Col
     col()
         .grow(1.0)
         .shrink()
-        .child(text(name.to_owned()).font(style(15.0, 500.0)).color(color))
-        .children(doing.map(|d| text(d.to_owned()).font(style(12.0, 400.0)).color(p.muted)))
+        .min_w(0.0)
+        .child(text(name.to_owned()).font(style(15.0, 500.0)).color(color).w_full().max_lines(1))
+        .children(doing.map(|d| text(d.to_owned()).font(style(12.0, 400.0)).color(p.muted).w_full().max_lines(1)))
 }
 
 pub(in crate::app) fn scene_status(s: &mut State) {

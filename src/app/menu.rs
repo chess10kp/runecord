@@ -340,6 +340,8 @@ pub(super) fn view(menu: &Menu, p: &Pal) -> El {
         .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
         .on_press(|s: &mut State| s.menu = None)
         .on_secondary_press(|s: &mut State, _, _: &mut Tx| s.menu = None)
+        // Pages and dialogs make everything else inert.
+        .modal_exempt(true)
         .child(
             col()
                 .radius(sc(8.0))

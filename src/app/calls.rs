@@ -513,7 +513,7 @@ pub(super) fn ring_view(s: &State, p: &Pal) -> Option<El> {
         .child(text(title).font(style(18.0, 700.0)).color(p.text).max_lines(1))
         .child(text(tr("Incoming call")).font(style(14.0, 400.0)).color(p.muted))
         .child(row().gap(sc(10.0)).child(answer("call-decline", tr("Decline"), Tone::Danger, false)).child(answer("call-accept", tr("Accept"), Tone::Primary, true)));
-    Some(col().pin(Some(0.0), Some(sc(56.0)), Some(0.0), None).items_center().child(card))
+    Some(col().pin(Some(0.0), Some(sc(56.0)), Some(0.0), None).items_center().modal_exempt(true).child(card))
 }
 
 fn small_link(key: String, label: &str, p: &Pal, press: impl Fn(&mut State, &mut Tx) + 'static) -> El {

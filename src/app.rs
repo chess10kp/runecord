@@ -4379,6 +4379,7 @@ fn rail_view(s: &State, p: &Pal, width: f32) -> El {
         )
     };
     let mut rail = col()
+        .key("rail")
         .w(width)
         .h_full()
         .py(sc(12.0))
@@ -5908,7 +5909,7 @@ fn responsive_layout(width: f32, cfg: &Config) -> ResponsiveLayout {
     let narrow = width < 900.0 * scale;
     let compact = width < 680.0 * scale;
     ResponsiveLayout {
-        rail_width: (if compact { 52.0 } else { cfg.rail_width }) * scale,
+        rail_width: (if compact { 64.0 } else { cfg.rail_width }) * scale,
         sidebar_width: (if compact {
             160.0
         } else if narrow {
@@ -6803,7 +6804,10 @@ fn main_view(s: &State, dark: bool, layout: ResponsiveLayout) -> El {
                 .child(
                     text(tr("Choose a server and channel, or open a direct message."))
                         .font(style(16.0, 400.0))
-                        .color(p.muted),
+                        .color(p.muted)
+                        .align(rune::Align::Center)
+                        .max_w_full()
+                        .wrap(),
                 ),
         ),
         None if s.age_gate().is_some() => main.children(s.age_gate().map(|c| servers::access::age_view(c, &p))),
@@ -9351,7 +9355,7 @@ mod tests {
         assert_eq!(
             responsive_layout(640.0, &cfg),
             ResponsiveLayout {
-                rail_width: 52.0,
+                rail_width: 64.0,
                 sidebar_width: 160.0,
                 members_available: false,
                 members_visible: false,
@@ -9363,6 +9367,35 @@ mod tests {
         };
         let wide_without_members = responsive_layout(1040.0, &no_members);
         assert!(wide_without_members.members_available && !wide_without_members.members_visible);
+    }
+
+    /// Pages make everything outside them inert.
+    #[test]
+    fn menus_and_calls_over_a_page_take_clicks() {
+        let mut s = State::default();
+        calls::scene_incoming(&mut s);
+        s.open_page("Page", |_, _| el());
+        s.open_menu(rune::PointerPress { x: 40.0, y: 300.0 }, vec![menu::MenuItem::new("Run", |s, _| s.toast("ran"))]);
+        let mut rt = rune::Runtime::new(s, view, (1040.0, 700.0), rune::Env::new(true, 1.0));
+        settle(&mut rt);
+        rt.click("menu-0");
+        settle(&mut rt);
+        assert_eq!(rt.state.toast.as_ref().map(|t| t.0.as_str()), Some("ran"));
+        assert!(rt.state.menu.is_none());
+        rt.click("call-decline");
+        settle(&mut rt);
+        assert!(rt.elements().iter().all(|e| e.key.as_deref() != Some("incoming-call")));
+    }
+
+    #[test]
+    fn a_narrow_window_keeps_server_icons_whole() {
+        let mut s = State::default();
+        scene_main(&mut s);
+        let mut rt = rune::Runtime::new(s, view, (560.0, 700.0), rune::Env::new(true, 1.0));
+        settle(&mut rt);
+        let rect = |key: &str| rt.elements().into_iter().find(|e| e.key.as_deref() == Some(key)).unwrap_or_else(|| panic!("no {key}")).rect;
+        let (rail, tile) = (rect("rail"), rect("guild-@dms"));
+        assert!(tile[0] + tile[2] <= rail[0] + rail[2], "{tile:?} in {rail:?}");
     }
 
     /// Runs enough frames for queued input and follow-up layout to apply.
