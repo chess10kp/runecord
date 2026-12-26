@@ -60,9 +60,7 @@ impl State {
     /// Looks up invites in the messages on screen, once each.
     pub(in crate::app) fn request_invites(&mut self) {
         let new: Vec<String> = self
-            .current_messages()
-            .iter()
-            .filter(|m| self.visible_messages.contains(&m.id))
+            .visible_history()
             .flat_map(|m| codes(&m.content))
             .filter(|c| !self.servers.invites.contains_key(*c))
             .map(str::to_owned)

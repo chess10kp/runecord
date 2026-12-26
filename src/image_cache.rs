@@ -68,7 +68,10 @@ fn trim(dir: &Path, max: u64) {
         })
         .collect();
     let mut total: u64 = files.iter().map(|f| f.1).sum();
-    files.sort();
+    if total <= max {
+        return;
+    }
+    files.sort_unstable();
     for (_, size, path) in files {
         if total <= max {
             break;

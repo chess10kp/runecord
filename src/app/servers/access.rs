@@ -92,10 +92,13 @@ impl State {
         if self.servers.slow.is_empty() {
             return false;
         }
+        let visible = !self.is_behind() && self.channel.as_ref().is_some_and(|c| self.servers.slow.contains_key(c));
         let now = now();
         self.servers.slow.retain(|_, t| *t > now);
-        tx.wake_after(std::time::Duration::from_secs(1));
-        true
+        if visible && self.channel.as_ref().is_some_and(|c| self.servers.slow.contains_key(c)) {
+            tx.wake_after(std::time::Duration::from_secs(1));
+        }
+        visible
     }
 
     /// The age-restricted channel that must be confirmed first.
@@ -253,6 +256,19 @@ mod tests {
         let until = chrono::Utc::now() + chrono::Duration::hours(2);
         s.guild_info.get_mut("100").unwrap().timeout_until = Some(until.to_rfc3339());
         assert!(s.closed_reason().unwrap().contains("timed out for another"));
+    }
+
+    #[test]
+    fn only_the_visible_slowmode_countdown_redraws() {
+        let (mut s, _rx) = testing::state();
+        let mut tx = Tx::default();
+        s.note_slowmode_error("22", 60.0);
+        assert!(!s.slow_tick(&mut tx));
+        s.set_channel(Some("22".into()));
+        assert!(s.slow_tick(&mut tx));
+        s.note_slowmode_error("22", 0.0);
+        assert!(s.slow_tick(&mut tx));
+        assert!(!s.slow_tick(&mut tx));
     }
 
     #[test]

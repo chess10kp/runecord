@@ -61,6 +61,9 @@ use std::sync::Arc;
 pub const DMS: &str = "@dms";
 pub const FRIENDS: &str = "@friends";
 const KEEP: usize = 2000;
+// Leave room for bursts of downloads between sweeps. Visible artwork always wins.
+const IMAGE_HIGH_WATER: usize = 256;
+const IMAGE_TARGET: usize = 192;
 const HISTORY_CHANNELS: usize = 16;
 const BACKGROUND_KEEP: usize = 100;
 const MAX_ANIMATED_GIF_FRAMES: usize = 300;
@@ -343,6 +346,8 @@ pub struct State {
     pub cache: Option<ImageCache>,
     /// Decoded avatars and media previews by URL.
     pub images: HashMap<String, Image>,
+    /// Only downloaded images, never unsaved local artwork.
+    image_order: std::collections::VecDeque<String>,
     /// First-frame-only image handles used if a GIF animation fails to decode.
     pub image_fallbacks: HashMap<String, Image>,
     /// Playback controls are per image view; Rune wakes the view at each frame boundary.
@@ -3224,6 +3229,9 @@ impl State {
                     return;
                 }
                 if let (Some(bytes), Some(cache)) = (bytes, &self.cache) {
+                    if !self.images.contains_key(&url) {
+                        self.image_order.push_back(url.clone());
+                    }
                     let size = match url.strip_prefix("https://cdn.discordapp.com/") {
                         Some(path)
                             if path.starts_with("avatars/") || path.starts_with("icons/") =>
@@ -3314,11 +3322,18 @@ impl State {
         let mut changed = self.drain(tx);
         self.ack_tick(tx);
         self.refresh_stream_previews(now, tx);
-        for list in self.typing.values_mut() {
+        let open = self.channel.as_ref();
+        self.typing.retain(|channel, list| {
             let before = list.len();
             list.retain(|t| t.2 > now);
-            changed |= list.len() != before;
-        }
+            if Some(channel) == open {
+                changed |= list.len() != before;
+                if let Some(until) = list.iter().map(|t| t.2).reduce(f64::min) {
+                    tx.wake_after(std::time::Duration::from_secs_f64(until - now));
+                }
+            }
+            !list.is_empty()
+        });
         if self
             .notification
             .as_ref()
@@ -3338,9 +3353,6 @@ impl State {
         let playing = self.players.values().filter(|p| p.is_playing()).count();
         changed |= playing != self.playing;
         self.playing = playing;
-        if self.typing.values().any(|l| !l.is_empty()) {
-            tx.wake_after(std::time::Duration::from_secs(1));
-        }
         if let Some(n) = &self.notification {
             tx.wake_after(std::time::Duration::from_secs_f64(
                 (n.expires_at - now).max(0.05),
@@ -3352,14 +3364,14 @@ impl State {
         self.sync_commands(tx);
         // Tell Discord we're typing (at most every 8 s) while the draft is growing.
         let len = self.draft.text.len();
-        if !self.is_read_only_channel()
-            && let Some(channel) = self.channel.clone()
-            && len > self.typing_sent_len.min(len)
+        if len > self.typing_sent_len
+            && let Some(channel) = self.channel.as_ref()
             && now - self.typing_sent_at >= 8.0
             && !self.draft.text.starts_with('/')
+            && !self.is_read_only_channel()
         {
             self.typing_sent_at = now;
-            self.cmd(Cmd::Typing { channel });
+            self.cmd(Cmd::Typing { channel: channel.clone() });
         }
         self.typing_sent_len = len;
         changed
@@ -3392,11 +3404,17 @@ impl State {
             }
         }
         let mut any = false;
+        let mut rescan = false;
         for ev in events {
             match ev {
                 // Presence and the like arrive constantly; only what shows redraws the window.
-                Event::Dispatch { kind, data } => any |= self.apply_dispatch(&kind, &data, tx),
+                Event::Dispatch { kind, data } => {
+                    let changed = self.apply_dispatch(&kind, &data, tx);
+                    rescan |= changed;
+                    any |= changed;
+                }
                 ev => {
+                    rescan |= !matches!(ev, Event::Image { .. });
                     let ending = (ev == Event::LoggedOut).then(|| self.me.as_ref().map(|m| m.id.clone()));
                     self.apply(ev, tx);
                     any = true;
@@ -3407,15 +3425,44 @@ impl State {
                 }
             }
         }
-        if any {
+        if rescan || (any && self.image_order.len() > IMAGE_HIGH_WATER) {
             self.request_images();
         }
         any
     }
 
+    fn visible_history(&self) -> impl Iterator<Item = &Message> {
+        let list = self.current_messages();
+        self.visible_messages.iter().filter_map(move |id| {
+            list.binary_search_by(|m| snowflake_cmp(&m.id, id)).ok().map(|at| &list[at])
+        })
+    }
+
+    fn trim_images(&mut self, urls: &[String]) {
+        if self.image_order.len() <= IMAGE_HIGH_WATER {
+            return;
+        }
+        let visible: HashSet<_> = urls.iter().map(String::as_str).collect();
+        for _ in 0..self.image_order.len() {
+            if self.image_order.len() <= IMAGE_TARGET {
+                break;
+            }
+            let url = self.image_order.pop_front().unwrap();
+            if visible.contains(url.as_str()) {
+                self.image_order.push_back(url);
+                continue;
+            }
+            self.images.remove(&url);
+            self.image_fallbacks.remove(&url);
+            self.animation_controls.remove(&url);
+            self.requested.remove(&url);
+        }
+    }
+
     /// Fetches `url` once; Ctrl+R lets a failed one be asked for again.
     fn want_image(&mut self, url: String) {
-        if self.requested.insert(url.clone()) {
+        if !self.requested.contains(&url) {
+            self.requested.insert(url.clone());
             self.cmd(Cmd::FetchImage { url });
         }
     }
@@ -3434,8 +3481,7 @@ impl State {
                 .filter(|g| self.visible_guilds.contains(&g.id))
                 .filter_map(Guild::icon_url),
         );
-        if let Some(list) = self.channel.as_ref().and_then(|c| self.messages.get(c)) {
-            for m in list.iter().filter(|m| self.visible_messages.contains(&m.id)) {
+        for m in self.visible_history() {
                 urls.extend(self.avatar_url_here(&m.author));
                 Self::content_urls(m, &mut urls);
                 urls.extend(
@@ -3458,7 +3504,6 @@ impl State {
                         e.thumb_preview_url()
                     });
                 }
-            }
         }
         if let Some(user) = &self.profile_user {
             urls.extend(user.avatar_url());
@@ -3467,6 +3512,7 @@ impl State {
         urls.extend(self.picker_sticker_urls());
         urls.extend(self.forum_images());
         self.request_invites();
+        self.trim_images(&urls);
         for url in urls {
             self.want_image(url);
         }
@@ -10976,6 +11022,27 @@ mod tests {
         assert_eq!(fetches(&mut rx).0, 0);
         s.load_older();
         assert!(matches!(rx.try_recv(), Ok(Cmd::LoadOlder { before, .. }) if before == "202"));
+    }
+
+    #[test]
+    fn eviction_keeps_visible_images_and_allows_gifs_to_reload() {
+        let (mut s, mut rx) = reading();
+        s.cache = Some(ImageCache::new(Arc::new(|| {})));
+        let gif = "https://media.discordapp.net/attachments/1/2/loop.gif";
+        let mut tx = Tx::default();
+        s.requested.insert(gif.into());
+        s.apply(Event::Image { url: gif.into(), bytes: Some(demo_gif(2).into()) }, &mut tx);
+        let pixels: Arc<[u8]> = demo_png(1, 1, [0, 0, 0]).into();
+        for i in 0..IMAGE_HIGH_WATER {
+            s.apply(Event::Image { url: format!("preview-{i}"), bytes: Some(pixels.clone()) }, &mut tx);
+        }
+        s.trim_images(&["preview-0".into()]);
+        assert!(s.images.contains_key("preview-0"));
+        assert!(!s.images.contains_key(gif));
+        assert!(!s.image_fallbacks.contains_key(gif));
+        assert!(!s.animation_controls.contains_key(gif));
+        s.want_image(gif.into());
+        assert!(matches!(rx.try_recv(), Ok(Cmd::FetchImage { url }) if url == gif));
     }
 
     fn numbered(id: u32) -> Message {
