@@ -3410,6 +3410,11 @@ impl State {
                 // Presence and the like arrive constantly; only what shows redraws the window.
                 Event::Dispatch { kind, data } => {
                     let changed = self.apply_dispatch(&kind, &data, tx);
+                    #[cfg(target_env = "gnu")]
+                    if matches!(kind.as_str(), "READY" | "READY_SUPPLEMENTAL") {
+                        drop(data);
+                        worker::TRIM_PENDING.store(true, std::sync::atomic::Ordering::Relaxed);
+                    }
                     rescan |= changed;
                     any |= changed;
                 }

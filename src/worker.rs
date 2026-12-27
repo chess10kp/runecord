@@ -610,6 +610,12 @@ pub struct Handle {
     pub events: Receiver<Event>,
 }
 
+// The initial gateway snapshot leaves large free ranges in glibc's thread
+// arenas. Reclaim them off the UI thread on the next config watcher wakeup.
+#[cfg(target_env = "gnu")]
+pub(crate) static TRIM_PENDING: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
 /// Spawns the worker. `api_base` and `gateway_url` are injectable for tests.
 pub fn start(wake: Waker, api_base: String, gateway_url: String) -> Handle {
     let (cmd_tx, mut cmd_rx) = unbounded_channel::<Cmd>();
@@ -631,6 +637,11 @@ pub fn start(wake: Waker, api_base: String, gateway_url: String) -> Handle {
                     let mut seen = crate::config::mtime();
                     loop {
                         tokio::time::sleep(std::time::Duration::from_millis(700)).await;
+                        #[cfg(target_env = "gnu")]
+                        if TRIM_PENDING.swap(false, std::sync::atomic::Ordering::Relaxed) {
+                            // SAFETY: malloc_trim is thread-safe and takes no pointers.
+                            unsafe { libc::malloc_trim(0) };
+                        }
                         let now = crate::config::mtime();
                         if now != seen {
                             seen = now;
