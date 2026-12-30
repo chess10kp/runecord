@@ -20,10 +20,10 @@ pub struct Notify {
 impl State {
     /// How many unread mentions a channel has; every message counts in a DM.
     pub(super) fn badge(&self, channel: &str) -> u64 {
-        if self.channel.as_deref() == Some(channel) && self.manual_unread.as_deref() != Some(channel) {
+        if self.channel.as_deref() == Some(channel) && !self.unread.is_manual(channel) {
             return 0;
         }
-        self.mention_counts.get(channel).copied().unwrap_or(0)
+        self.unread.mention_count(channel)
     }
 
     pub(super) fn channel_badge(&self, c: &Channel) -> u64 {
@@ -33,7 +33,7 @@ impl State {
 
     pub(super) fn guild_badge(&self, guild: &str) -> u64 {
         let list = self.channels.get(guild).into_iter().flatten();
-        list.filter(|c| self.mention_counts.contains_key(&c.id) || self.threads.contains_key(&c.id))
+        list.filter(|c| self.unread.has_count(&c.id) || self.threads.contains_key(&c.id))
             .filter(|c| self.visible(c))
             .map(|c| self.channel_badge(c))
             .sum()
@@ -47,11 +47,9 @@ impl State {
         self.dms_badge() + self.guilds.iter().map(|g| self.guild_badge(&g.id)).sum::<u64>()
     }
 
-    /// A message became unread: counts it if it's for us.
-    pub(super) fn count_mention(&mut self, m: &Message) {
-        if self.mentions_me(m) || self.is_dm_message(m) && !self.is_muted(&m.channel_id) {
-            *self.mention_counts.entry(m.channel_id.clone()).or_default() += 1;
-        }
+    /// Whether a message that became unread adds to its channel's mention count.
+    pub(super) fn counts_mention(&self, m: &Message) -> bool {
+        self.mentions_me(m) || self.is_dm_message(m) && !self.is_muted(&m.channel_id)
     }
 
     /// Another of our sessions (or this one) read a channel, or marked it unread.
@@ -59,34 +57,15 @@ impl State {
         let (Some(channel), Some(message)) = (data["channel_id"].as_str(), data["message_id"].as_str()) else {
             return false;
         };
-        let manual = data["manual"] == true;
-        let newest = self
-            .latest_message_ids
-            .get(channel)
-            .is_none_or(|latest| !snowflake_cmp(latest, message).is_gt());
-        if manual {
-            self.read_markers.insert(channel.to_owned(), message.to_owned());
-            let count = data["mention_count"].as_u64().unwrap_or(0);
-            self.mention_counts.insert(channel.to_owned(), count);
-            // Reading it here again would undo what was asked for there.
-            if self.channel.as_deref() == Some(channel) {
-                self.manual_unread = Some(channel.to_owned());
-                self.unread_from = Some(message.to_owned());
-            }
-        } else {
-            let ours = self.read_markers.entry(channel.to_owned()).or_default();
-            if !ours.is_empty() && snowflake_cmp(message, ours).is_lt() {
-                return false;
-            }
-            *ours = message.to_owned();
-            if newest {
-                self.mention_counts.insert(channel.to_owned(), 0);
-                if self.manual_unread.as_deref() == Some(channel) {
-                    self.manual_unread = None;
-                }
-            }
+        let manual = (data["manual"] == true).then(|| data["mention_count"].as_u64().unwrap_or(0));
+        // Reading it here again would undo what was asked for there.
+        let open = self.channel.as_deref() == Some(channel);
+        if !self.unread.sync(channel, message, manual, open) {
+            return false;
         }
-        self.reconcile_unread(channel);
+        if manual.is_some() && open {
+            self.unread_from = Some(message.to_owned());
+        }
         true
     }
 
@@ -95,8 +74,7 @@ impl State {
         let mut any = false;
         for c in channels.as_array().into_iter().flatten() {
             if let (Some(id), Some(latest)) = (c["id"].as_str(), c["last_message_id"].as_str()) {
-                self.observe_latest(id, latest);
-                self.reconcile_unread(id);
+                self.unread.observe(id, latest);
                 any = true;
             }
         }
@@ -168,26 +146,29 @@ pub(super) fn badge_view(n: u64) -> Option<El> {
 pub(super) fn scene_badges(s: &mut State) {
     scene_main(s);
     s.replying = None;
-    s.mention_counts = [("22".to_owned(), 3), ("23".to_owned(), 120)].into();
-    s.unread.extend(["22".to_owned(), "23".to_owned()]);
-    s.mention_unread.extend(["22".to_owned(), "23".to_owned()]);
+    for (channel, count) in [("22", 3), ("23", 120)] {
+        s.unread.set_count(channel, count);
+        s.unread.set_unread(channel);
+        s.unread.set_mentioned(channel);
+    }
     s.dms = vec![Channel {
         id: "7".into(),
         kind: 1,
         recipients: vec![demo_user("9", "Bob")],
         ..Default::default()
     }];
-    s.mention_counts.insert("7".into(), 2);
+    s.unread.set_count("7", 2);
 }
 
 pub(super) fn scene_mention_highlight(s: &mut State) {
     scene_main(s);
     s.replying = None;
     let me = s.me.clone().expect("account");
-    let list = s.messages.get_mut("20").expect("scene channel");
+    let mut list = s.messages.take("20");
     list.truncate(2);
     list[1].content = format!("<@{}> can you look at this?", me.id);
     list[1].mentions = vec![me];
+    s.messages.replace("20", list);
 }
 
 #[cfg(test)]
@@ -213,7 +194,7 @@ mod tests {
     fn reading_elsewhere_clears_and_marking_unread_there_brings_back() {
         let (mut s, _rx) = testing::state();
         let mut tx = Tx::default();
-        s.unread.clear();
+        s.unread.clear_unread();
         let hi = mention(&s);
         live(&mut s, "22", "5000", hi.clone());
         live(&mut s, "22", "5001", hi);
@@ -223,7 +204,7 @@ mod tests {
         assert!(!s.channel_unread("22"));
         // A slower session's older ack changes nothing.
         s.notify_dispatch("MESSAGE_ACK", &json!({"channel_id": "22", "message_id": "4000"}), &mut tx);
-        assert_eq!(s.read_markers["22"], "5001");
+        assert_eq!(s.unread.read_marker("22"), Some("5001"));
         let manual = json!({"channel_id": "22", "message_id": "5000", "manual": true, "mention_count": 1});
         s.notify_dispatch("MESSAGE_ACK", &manual, &mut tx);
         assert!(s.channel_unread("22"));
@@ -249,7 +230,7 @@ mod tests {
     #[test]
     fn passive_updates_mark_channels_unread() {
         let (mut s, _rx) = testing::state();
-        s.read_markers.insert("23".into(), "10".into());
+        s.unread.set_read("23", "10");
         let update = json!({"guild_id": "100", "channels": [{"id": "23", "last_message_id": "11"}]});
         assert!(s.notify_dispatch("PASSIVE_UPDATE_V1", &update, &mut Tx::default()));
         assert!(s.channel_unread("23"));

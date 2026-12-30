@@ -139,6 +139,9 @@ impl State {
         changed |= self.admin_dispatch(kind, data, tx);
         changed |= self.account_dispatch(kind, data, tx);
         changed |= self.calls_dispatch(kind, data, tx);
+        if changed && let Some(sw) = &mut self.switcher {
+            sw.invalidate();
+        }
         changed
     }
 

@@ -43,12 +43,7 @@ impl State {
 
     /// The server a listed channel or thread belongs to.
     pub fn channel_guild(&self, channel: &str) -> Option<&str> {
-        let listed = |id: &str| {
-            self.channels
-                .iter()
-                .find(|(_, list)| list.iter().any(|c| c.id == id))
-                .map(|(guild, _)| guild.as_str())
-        };
+        let listed = |id: &str| self.channels.locate(id).map(|(guild, _)| guild);
         listed(channel).or_else(|| listed(self.channel(channel)?.parent_id.as_deref()?))
     }
 
@@ -118,8 +113,8 @@ mod tests {
             }),
             ..State::default()
         };
-        s.channels.insert(
-            "g".into(),
+        s.channels.replace(
+            "g",
             vec![Channel {
                 id: "c".into(),
                 permission_overwrites: vec![Overwrite {

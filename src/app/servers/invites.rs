@@ -97,7 +97,7 @@ impl State {
     pub(super) fn await_guild(&mut self, guild: &Value, tx: &mut Tx) {
         self.close_dialog();
         let Some(id) = guild["id"].as_str() else { return };
-        if self.channels.contains_key(id) {
+        if self.channels.get(id).is_some() {
             self.visit_guild(id, tx);
             self.start_onboarding(id, false);
         } else {
@@ -430,10 +430,11 @@ pub(in crate::app) fn cards(s: &State, m: &Message, p: &Pal) -> Vec<El> {
 pub(in crate::app) fn scene_invite(s: &mut State) {
     scene_main(s);
     s.replying = None;
-    let list = s.messages.get_mut("20").expect("scene channel");
+    let mut list = s.messages.take("20");
     list.truncate(3);
     list[1].content = "Come over: https://discord.gg/shaders".into();
     list[2].content = "This one is old: discord.gg/expired".into();
+    s.messages.replace("20", list);
     let guild = Guild { id: "777".into(), name: "Shader Garden".into(), icon: None };
     let invite = Invite { code: "shaders".into(), guild, members: 1280, online: 214 };
     s.servers.invites.insert("shaders".into(), Some(Ok(invite)));
@@ -482,7 +483,7 @@ mod tests {
     fn joining_waits_for_the_server_then_asks_its_questions_and_rules() {
         let (mut s, mut rx) = testing::state();
         let mut tx = Tx::default();
-        s.messages.get_mut("20").unwrap()[0].content = "discord.gg/new".into();
+        s.messages.edit("20", |l| l[0].content = "discord.gg/new".into());
         s.request_invites();
         assert!(testing::next_call(&mut rx).is_none(), "the message is off screen");
         let id = s.messages["20"][0].id.clone();

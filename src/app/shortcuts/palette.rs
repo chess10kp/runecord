@@ -10,9 +10,14 @@ pub struct Switcher {
     on: Option<Target>,
     /// The query `on` was chosen for; an edit starts over at the first entry.
     seen: String,
+    results: std::cell::RefCell<Option<(String, Rc<[Entry]>)>>,
 }
 
 impl Switcher {
+    pub(in crate::app) fn invalidate(&mut self) {
+        self.results.get_mut().take();
+    }
+
     fn selection(&self, entries: &[Entry]) -> usize {
         let on = self.on.as_ref().filter(|_| self.seen == self.query.text);
         on.and_then(|on| entries.iter().position(|e| e.target == *on)).unwrap_or(0)
@@ -141,11 +146,22 @@ impl State {
     /// What the palette lists. Before anything is typed: unread mentions, recent places, then
     /// every command. Typing searches them all, the best matching section first. A leading `>`,
     /// `!`, `@`, `#` or `*` narrows to commands, recent mentions, DMs, channels or servers.
-    pub fn switcher_entries(&self) -> Vec<Entry> {
+    pub fn switcher_entries(&self) -> Rc<[Entry]> {
         let Some(sw) = &self.switcher else {
-            return vec![];
+            return Rc::default();
         };
         let raw = sw.query.text.trim();
+        if let Some((query, entries)) = &*sw.results.borrow()
+            && query == raw
+        {
+            return entries.clone();
+        }
+        let entries = self.rank_entries(raw);
+        sw.results.replace(Some((raw.to_owned(), entries.clone())));
+        entries
+    }
+
+    fn rank_entries(&self, raw: &str) -> Rc<[Entry]> {
         let (scope, rest) = match raw.chars().next() {
             Some(c @ ('>' | '!' | '@' | '#' | '*')) => (Some(c), &raw[1..]),
             _ => (None, raw),
@@ -210,8 +226,8 @@ impl State {
     /// Mentions, newest first: unread ones, or every recent one with `all`.
     fn mention_entries(&self, all: bool) -> Vec<Entry> {
         let unread = |m: &Message| {
-            self.mention_unread.contains(&m.channel_id)
-                && self.read_markers.get(&m.channel_id).is_none_or(|read| snowflake_cmp(&m.id, read).is_gt())
+            self.unread.is_mentioned(&m.channel_id)
+                && self.unread.read_marker(&m.channel_id).is_none_or(|read| snowflake_cmp(&m.id, read).is_gt())
         };
         let place = |guild: &str, channel: &str| {
             let name = self.channel(channel).map(|c| c.title_ref().into_owned()).unwrap_or_default();
@@ -237,17 +253,17 @@ impl State {
             }));
         }
         // Unread mentions whose message isn't known, such as those older than what was fetched.
-        for id in self.mention_unread.iter().filter(|id| !seen.contains(id.as_str())) {
+        for id in self.unread.mentioned().filter(|id| !seen.contains(id)) {
             let (Some(channel), Some(guild)) = (self.channel(id), self.home_of(id)) else {
                 continue;
             };
-            let newest = self.latest_message_ids.get(id).map_or("", String::as_str);
+            let newest = self.unread.latest(id).unwrap_or("");
             listed.push((newest, Entry {
                 label: channel.title_ref().into_owned(),
                 hint: place(&guild, id),
                 glyph: "@",
                 section: Section::Mentions,
-                target: Target::Channel { guild, id: id.clone() },
+                target: Target::Channel { guild, id: id.to_owned() },
             }));
         }
         listed.sort_by(|a, b| snowflake_cmp(b.0, a.0));
@@ -259,8 +275,7 @@ impl State {
         if self.dms.iter().any(|c| c.id == id) {
             return Some(DMS.to_owned());
         }
-        let within = |id: &str| self.channels.iter().find(|(_, cs)| cs.iter().any(|c| c.id == id)).map(|(g, _)| g.clone());
-        within(id).or_else(|| within(self.channel(id)?.parent_id.as_deref()?))
+        self.channel_guild(id).map(str::to_owned)
     }
 
     /// DMs, servers, and the channels and threads of every server; recently visited ones first.
@@ -370,7 +385,7 @@ impl State {
             return;
         }
         self.switcher = Some(Switcher::default());
-        let first = self.switcher_entries().into_iter().next().map(|e| e.target);
+        let first = self.switcher_entries().first().map(|e| e.target.clone());
         if let Some(sw) = &mut self.switcher {
             sw.select(first);
         }
@@ -389,6 +404,9 @@ impl State {
             Err(e) => self.mentions_error = Some(tf!("Could not load mentions: {e}", e = e)),
         }
         // A highlighted unread channel is now listed as its newest unread mention.
+        if let Some(sw) = &mut self.switcher {
+            sw.invalidate();
+        }
         let entries = self.switcher_entries();
         if let Some(sw) = &mut self.switcher
             && let Some(Target::Channel { id, .. }) = &sw.on
@@ -418,9 +436,8 @@ impl State {
                 self.jump_to_message(&channel, &id, Some(&guild));
             }
             Target::Channel { guild, id } => {
-                let voice = self.channels.get(&guild)
-                    .and_then(|channels| channels.iter().find(|c| c.id == id))
-                    .is_some_and(Channel::is_voice);
+                let voice = self.channels.locate(&id)
+                    .is_some_and(|(owner, c)| owner == guild && c.is_voice());
                 if voice {
                     self.visit_guild(&guild, tx);
                     // Picking the call you are already in must not hang up, as a sidebar click would.
@@ -444,6 +461,9 @@ impl State {
             tx.focus("composer", false);
             return true;
         }
+        if !matches!(ev.key, Key::Escape | Key::Down | Key::Up | Key::Enter) {
+            return false;
+        }
         let entries = self.switcher_entries();
         let sel = self.switcher.as_ref().map_or(0, |s| s.selection(&entries));
         match &ev.key {
@@ -459,8 +479,8 @@ impl State {
                     tx.scroll_into_view(format!("sw-{next}"));
                 }
             }
-            Key::Enter => match entries.into_iter().nth(sel) {
-                Some(e) => self.pick(e.target, tx),
+            Key::Enter => match entries.get(sel) {
+                Some(e) => self.pick(e.target.clone(), tx),
                 None => self.switcher = None,
             },
             _ => return false,
@@ -483,7 +503,7 @@ pub(in crate::app) fn view(s: &State, dark: bool, viewport_height: f32) -> El {
         list = list.child(note(tr("No matches").to_owned()));
     }
     let mut section = None;
-    for (i, e) in entries.into_iter().enumerate() {
+    for (i, e) in entries.iter().enumerate() {
         if section != Some(e.section) {
             section = Some(e.section);
             let title = match e.section {
@@ -496,7 +516,7 @@ pub(in crate::app) fn view(s: &State, dark: bool, viewport_height: f32) -> El {
                 row().w_full().px(sc(10.0)).pt(sc(6.0)).child(text(title).font(style(12.0, 700.0)).color(p.muted)),
             );
         }
-        let target = e.target;
+        let target = e.target.clone();
         list = list.child(
             row()
                 .key(format!("sw-{i}"))
@@ -512,14 +532,14 @@ pub(in crate::app) fn view(s: &State, dark: bool, viewport_height: f32) -> El {
                 .hover(p.hover)
                 .child(text(e.glyph).font(style(16.0, 500.0)).color(p.muted).w(sc(18.0)))
                 .child(
-                    text(e.label)
+                    text(e.label.clone())
                         .font(style(15.0, 600.0))
                         .color(p.text)
                         .max_lines(1)
                         .min_w(0.0)
                         .grow(1.0),
                 )
-                .child(text(e.hint).font(style(12.0, 500.0)).color(p.muted).max_lines(1).max_w(sc(220.0)))
+                .child(text(e.hint.clone()).font(style(12.0, 500.0)).color(p.muted).max_lines(1).max_w(sc(220.0)))
                 .on_press(move |s: &mut State, tx: &mut Tx| s.pick(target.clone(), tx)),
         );
     }
@@ -567,7 +587,7 @@ mod tests {
 
     fn typed(s: &mut State, q: &str) -> Vec<(Section, String)> {
         s.switcher.as_mut().expect("palette open").query.text = q.into();
-        s.switcher_entries().into_iter().map(|e| (e.section, e.label)).collect()
+        s.switcher_entries().iter().map(|e| (e.section, e.label.clone())).collect()
     }
 
     fn answer(s: &mut State, cmds: Vec<Cmd>, result: Result<serde_json::Value, String>, tx: &mut Tx) {
@@ -588,12 +608,13 @@ mod tests {
         let (mut s, mut rx) = state();
         let mut tx = Tx::default();
         s.open_channel("20", &mut tx);
-        s.mention_unread = HashSet::from(["22".into()]);
-        s.read_markers.insert("22".into(), "500".into());
+        s.unread.clear_mentioned();
+        s.unread.set_mentioned("22");
+        s.unread.set_read("22", "500");
         sent(&mut rx);
 
         s.on_key(&ctrl('k'), &mut tx);
-        let first = |s: &State| s.switcher_entries().remove(0).target;
+        let first = |s: &State| s.switcher_entries()[0].target.clone();
         assert_eq!(first(&s), Target::Channel { guild: "100".into(), id: "22".into() }, "before Discord answers");
         let list = json!([mention("600", "22", "100", "newer"), mention("400", "22", "100", "already read")]);
         answer(&mut s, sent(&mut rx), Ok(list), &mut tx);
@@ -623,7 +644,7 @@ mod tests {
             entries[i].target.clone()
         };
         let before = on(&s);
-        s.mention_unread.insert("41".into());
+        s.unread.set_mentioned("41");
         answer(&mut s, sent(&mut rx), Ok(json!([mention("600", "41", "101", "hi")])), &mut tx);
         assert_eq!(s.switcher_entries()[0].section, Section::Mentions);
         assert_eq!(on(&s), before);

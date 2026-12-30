@@ -13,6 +13,13 @@ const PAGE: usize = 50;
 /// Seconds the pointer rests on a channel before its messages are fetched.
 const HOVER: f64 = 0.08;
 
+struct UnreadWindow {
+    revision: u64,
+    marker: String,
+    me: Option<String>,
+    divider: Option<(usize, usize)>,
+}
+
 #[derive(Default)]
 pub struct Reading {
     revealed: HashSet<u64>,
@@ -28,6 +35,8 @@ pub struct Reading {
     /// The message just jumped to, tinted until then.
     flash: Option<(String, f64)>,
     refreshed_at: f64,
+    relative_times: Option<(u64, bool)>,
+    unread_window: std::cell::RefCell<Option<UnreadWindow>>,
     /// Channels whose newest messages are on their way.
     pub(super) fetching: HashSet<String>,
     /// Why the open channel's messages didn't load.
@@ -222,7 +231,7 @@ impl State {
                     if c.is_thread() {
                         s.upsert_thread(c);
                     } else if let Some(guild) = guild.as_deref() {
-                        s.upsert_guild_channel(guild, c);
+                        s.channels.upsert(guild, c);
                     }
                     if s.channel(&id).is_some() {
                         s.go_to(guild.as_deref(), &id, message.as_deref(), tx);
@@ -417,8 +426,7 @@ impl State {
             }
         }
         // "3 minutes ago" stays right.
-        let relative = |m: &Message| m.content.contains("<t:") && m.content.contains(":R>");
-        if self.current_messages().iter().any(relative) {
+        if self.has_relative_times() {
             if self.now - self.reading.refreshed_at >= 15.0 {
                 self.reading.refreshed_at = self.now;
                 changed = true;
@@ -428,16 +436,45 @@ impl State {
         changed
     }
 
+    fn has_relative_times(&mut self) -> bool {
+        let Some(channel) = self.channel.as_deref() else { return false };
+        let revision = self.messages.revision(channel);
+        if let Some((cached, present)) = self.reading.relative_times
+            && cached == revision
+        {
+            return present;
+        }
+        let present = self.current_messages().iter().any(|m| {
+            m.content.contains("<t:") && m.content.contains(":R>")
+        });
+        self.reading.relative_times = Some((revision, present));
+        present
+    }
+
     /// The first unread message of the open channel, when it's loaded, and how many follow.
     pub(super) fn unread_divider(&self) -> Option<(&str, usize)> {
         let marker = self.unread_from.as_deref()?;
         let list = self.current_messages();
-        let new = |m: &&Message| {
-            !m.is_ephemeral() && !self.is_mine(m) && snowflake_cmp(&m.id, marker).is_gt()
+        let revision = self.messages.revision(self.channel.as_deref()?);
+        let me = self.me.as_ref().map(|u| u.id.as_str());
+        let mut cached = self.reading.unread_window.borrow_mut();
+        let window = match cached.as_ref() {
+            Some(w) if w.revision == revision && w.marker == marker && w.me.as_deref() == me => w,
+            _ => {
+                let mut unread = list.iter().enumerate().filter(|(_, m)| {
+                    !m.is_ephemeral() && !self.is_mine(m) && snowflake_cmp(&m.id, marker).is_gt()
+                });
+                let divider = unread.next().map(|(at, _)| (at, 1 + unread.count()));
+                cached.insert(UnreadWindow {
+                    revision,
+                    marker: marker.to_owned(),
+                    me: me.map(str::to_owned),
+                    divider,
+                })
+            }
         };
-        let first = list.iter().find(new)?;
-        let count = list.iter().filter(new).count();
-        Some((first.id.as_str(), count))
+        let (at, count) = window.divider?;
+        Some((&list[at].id, count))
     }
 
     pub(super) fn reading_message_items(&self, _m: &Message, _items: &mut Vec<MenuItem>) {}
@@ -677,9 +714,10 @@ pub(super) fn cover(key: u64, p: &Pal) -> El {
 pub(super) fn scene_markdown(s: &mut State) {
     scene_main(s);
     s.replying = None;
-    let list = s.messages.get_mut("20").expect("scene channel");
+    let mut list = s.messages.take("20");
     list.truncate(1);
     list[0].content = "# Release day\n## What changed\n- Faster **startup**\n- New pickers\n  - emoji\n  - stickers\n1. Read the notes\n2. Try it\n-# Sent from a test build\nThe answer is ||forty-two||, and it shipped <t:1766700000:F>.\n>>> Quoted from here\n### on, with `code`\nand the rest.".into();
+    s.messages.replace("20", list);
 }
 
 pub(super) fn scene_mentions(s: &mut State) {
@@ -692,17 +730,19 @@ pub(super) fn scene_mentions(s: &mut State) {
         permissions: crate::guild::perm::ALL,
         ..Default::default()
     });
-    let list = s.messages.get_mut("20").expect("scene channel");
+    let mut list = s.messages.take("20");
     list.truncate(2);
     list[1].content = "Hi <@9>, <@&500> meet in <#22>. Context: https://discord.com/channels/100/20/5 (and <#404> is gone).".into();
+    s.messages.replace("20", list);
 }
 
 pub(super) fn scene_new_divider(s: &mut State) {
     scene_main(s);
     s.replying = None;
-    let list = s.messages.get_mut("20").expect("scene channel");
+    let mut list = s.messages.take("20");
     list.truncate(3);
     s.unread_from = Some(list[0].id.clone());
+    s.messages.replace("20", list);
 }
 
 #[cfg(test)]
@@ -790,7 +830,7 @@ mod tests {
     fn older_messages_load_near_the_top_and_the_view_stays_put() {
         let (mut s, mut rx) = testing::state();
         s.replying = None;
-        s.messages.insert("20".into(), numbered(1000..1050));
+        s.messages.replace("20".into(), numbered(1000..1050));
         s.history_loaded.insert("20".into());
         let mut rt = rune::Runtime::new(s, view, (1040.0, 700.0), rune::Env::new(true, 1.0));
         let mut now = 0.0;
@@ -845,7 +885,7 @@ mod tests {
     fn newer_messages_continue_to_the_present_without_gaps() {
         let (mut s, mut rx) = testing::state();
         let mut tx = Tx::default();
-        s.messages.insert("20".into(), numbered(100..110));
+        s.messages.replace("20".into(), numbered(100..110));
         s.viewing_around = true;
         s.reading.near_bottom = true;
         s.now = 10.0;
@@ -869,11 +909,27 @@ mod tests {
         let me = s.me.clone().unwrap();
         let mut list = numbered(100..105);
         list[1].author = me;
-        s.messages.insert("20".into(), list);
+        s.messages.replace("20".into(), list);
         s.unread_from = Some("100".into());
         assert_eq!(s.unread_divider(), Some(("102", 3)));
         s.mark_channel_read(&mut tx);
         assert_eq!(s.unread_divider(), None);
+    }
+
+    #[test]
+    fn reading_follows_marker_changes_and_replaced_history() {
+        let (mut s, _rx) = testing::state();
+        let mut list = numbered(100..104);
+        list[1].content = "<t:123:R>".into();
+        s.messages.replace("20".into(), list);
+        s.unread_from = Some("100".into());
+        assert_eq!(s.unread_divider(), Some(("101", 3)));
+        assert!(s.has_relative_times());
+        s.unread_from = Some("102".into());
+        assert_eq!(s.unread_divider(), Some(("103", 1)));
+        s.messages.replace("20".into(), numbered(105..107));
+        assert_eq!(s.unread_divider(), Some(("105", 2)));
+        assert!(!s.has_relative_times());
     }
 
     #[test]
@@ -892,7 +948,7 @@ mod tests {
         assert_eq!(fetched(&mut rx), 1);
         s.open_channel("22", &mut tx);
         assert_eq!(fetched(&mut rx), 0);
-        s.latest_message_ids.remove("22");
+        s.unread.forget_latest("22");
         s.apply(Event::History { channel: "22".into(), messages: vec![] }, &mut tx);
         s.hover_channel("22", true, &mut tx);
         s.reading_tick(&mut tx);
@@ -903,7 +959,7 @@ mod tests {
     fn an_empty_channel_says_whether_it_is_loading_failed_or_empty() {
         let (mut s, mut rx) = testing::state();
         s.forget_history("22");
-        s.latest_message_ids.remove("22");
+        s.unread.forget_latest("22");
         s.open_channel("22", &mut Tx::default());
         let mut rt = rune::Runtime::new(s, view, (1040.0, 700.0), rune::Env::new(true, 1.0));
         let says = |rt: &mut rune::Runtime<State>, words: &str| {
@@ -925,7 +981,7 @@ mod tests {
     #[test]
     fn a_long_history_builds_only_what_is_near_the_screen_and_opens_at_its_end() {
         let (mut s, _rx) = testing::state();
-        s.messages.insert("20".into(), numbered(1000..3000));
+        s.messages.replace("20".into(), numbered(1000..3000));
         let mut rt = rune::Runtime::new(s, view, (1040.0, 700.0), rune::Env::new(true, 1.0));
         rt.frame(1.0 / 60.0);
         assert!(rt.state.visible_messages.contains("2999"), "the first frame shows the newest");
@@ -943,7 +999,7 @@ mod tests {
     #[test]
     fn a_full_history_asks_for_no_more() {
         let (mut s, mut rx) = testing::state();
-        s.messages.insert("20".into(), numbered(1..KEEP as u64 + 1));
+        s.messages.replace("20".into(), numbered(1..KEEP as u64 + 1));
         s.history_loaded.insert("20".into());
         s.reading.near_top = true;
         s.now = 10.0;

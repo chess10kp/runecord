@@ -460,7 +460,7 @@ impl State {
         self.channel
             .as_ref()
             .and_then(|c| self.messages.get(c))
-            .map_or(&[], Vec::as_slice)
+            .unwrap_or_default()
     }
 
     fn select_message(&mut self, id: String, tx: &mut Tx) {
@@ -555,11 +555,8 @@ impl State {
             .iter()
             .filter(|m| !self.is_mine(m) && (dm || self.mentions_me(m)))
             .count() as u64;
-        self.read_markers.insert(channel.clone(), before.clone());
-        self.mention_counts.insert(channel.clone(), mentions);
-        self.manual_unread = Some(channel.clone());
+        self.unread.mark_unread_by_hand(&channel, &before, mentions);
         self.unread_from = Some(before.clone());
-        self.reconcile_unread(&channel);
         self.cmd(Cmd::MarkUnread {
             channel,
             message: before,
@@ -609,7 +606,7 @@ impl State {
         if guild == DMS {
             self.dms.iter().collect()
         } else {
-            let chans = self.channels.get(guild).map_or(&[][..], Vec::as_slice);
+            let chans = self.channels.get(guild).unwrap_or_default();
             sidebar_order(chans, collapsed)
                 .into_iter()
                 .filter(|c| c.is_textual() && self.visible(c))
@@ -745,21 +742,9 @@ impl State {
     fn unread_reads(&mut self, ids: impl IntoIterator<Item = String>) -> Vec<(String, String)> {
         let mut reads = Vec::new();
         for id in ids {
-            if !self.unread.contains(&id) && !self.mention_unread.contains(&id) {
-                continue;
+            if let Some(message) = self.unread.begin_read(&id) {
+                reads.push((id, message));
             }
-            let Some(message) = self.latest_message_ids.get(&id) else {
-                continue;
-            };
-            if self
-                .ack_pending
-                .get(&id)
-                .is_some_and(|pending| !snowflake_cmp(message, pending).is_gt())
-            {
-                continue;
-            }
-            self.ack_pending.insert(id.clone(), message.clone());
-            reads.push((id, message.clone()));
         }
         reads
     }
@@ -769,7 +754,7 @@ impl State {
         let Some(channel) = self.channel.clone() else {
             return false;
         };
-        self.manual_unread = None;
+        self.unread.clear_manual();
         self.unread_from = None;
         self.jump_to_present(tx);
         for (channel, message) in self.unread_reads([channel]) {
@@ -784,7 +769,7 @@ impl State {
             return false;
         };
         let ids = self.guild_channel_ids(&guild);
-        self.manual_unread = None;
+        self.unread.clear_manual();
         self.mark_read(ids);
         true
     }
@@ -1047,7 +1032,7 @@ impl State {
         self.threads.clear();
         self.forum_loaded.clear();
         self.forum_loading.clear();
-        self.ack_pending.clear();
+        self.unread.abandon_acks();
         self.subscribed = None;
         self.ready_seen = false;
         self.stale_history = None;
@@ -1166,8 +1151,8 @@ mod tests {
             recipients: vec![demo_user("9", "Bob")],
             ..Default::default()
         }];
-        s.channels.insert(
-            "101".into(),
+        s.channels.replace(
+            "101",
             vec![channel("40", "help", 0), channel("41", "general", 1)],
         );
         (s, rx)
@@ -1201,8 +1186,8 @@ mod tests {
         let find = |s: &mut State, q: &str| {
             s.switcher.as_mut().expect("switcher open").query.text = q.into();
             s.switcher_entries()
-                .into_iter()
-                .map(|e| (e.label, e.hint))
+                .iter()
+                .map(|e| (e.label.clone(), e.hint.clone()))
                 .collect::<Vec<_>>()
         };
         let pair = |label: &str, hint: &str| (label.to_owned(), hint.to_owned());
@@ -1273,13 +1258,17 @@ mod tests {
         assert_eq!(at(&s), ("101", "40"));
 
         // Alt+Shift finds unread channels across servers; adding Ctrl, only mentions.
-        s.unread = HashSet::from(["41".into(), "7".into()]);
-        s.mention_unread = HashSet::from(["7".into()]);
+        s.unread.clear_unread();
+        s.unread.clear_mentioned();
+        s.unread.set_unread("41");
+        s.unread.set_unread("7");
+        s.unread.set_mentioned("7");
         press(&mut s, key(Key::Down, "as"));
         assert_eq!(at(&s), ("101", "41"));
         press(&mut s, key(Key::Down, "as"));
         assert_eq!(at(&s), (DMS, "7"));
-        s.mention_unread = HashSet::from(["22".into()]);
+        s.unread.clear_mentioned();
+        s.unread.set_mentioned("22");
         press(&mut s, key(Key::Up, "cas"));
         assert_eq!(at(&s), ("100", "22"));
     }
@@ -1289,8 +1278,8 @@ mod tests {
         let (mut s, mut rx) = state();
         let mut tx = Tx::default();
         for (channel, latest) in [("20", "15"), ("22", "25"), ("23", "27")] {
-            s.latest_message_ids.insert(channel.into(), latest.into());
-            s.unread.insert(channel.into());
+            s.unread.set_latest(channel, latest);
+            s.unread.set_unread(channel);
         }
         s.replying = Some("12".into());
         let esc = key(Key::Escape, "");
@@ -1341,7 +1330,7 @@ mod tests {
 
         // Alt+Enter: unread from here, and a late ack of the newest message doesn't re-read it.
         sent(&mut rx);
-        s.latest_message_ids.insert("20".into(), "15".into());
+        s.unread.set_latest("20", "15");
         s.on_key(&key(Key::Enter, "a"), &mut tx);
         assert!(matches!(sent(&mut rx).as_slice(),
             [Cmd::MarkUnread { channel, message, mentions: 1 }] if channel == "20" && message == "12"));
@@ -1352,8 +1341,8 @@ mod tests {
             },
             &mut tx,
         );
-        assert_eq!(s.read_markers.get("20").map(String::as_str), Some("12"));
-        assert!(s.unread.contains("20") && s.mention_unread.contains("20"));
+        assert_eq!(s.unread.read_marker("20"), Some("12"));
+        assert!(s.unread.is_unread("20") && s.unread.is_mentioned("20"));
 
         s.on_key(&typed("r"), &mut tx);
         assert_eq!(s.replying.as_deref(), Some("13"));
@@ -1366,9 +1355,7 @@ mod tests {
         let mut tx = Tx::default();
         let backspace = key(Key::Backspace, "");
         let file = |id: &str| crate::model::Attachment { id: id.into(), ..Default::default() };
-        let list = s.messages.get_mut("20").unwrap();
-        let mine = list.iter_mut().find(|m| m.id == "15").unwrap();
-        mine.attachments = vec![file("1"), file("2")];
+        s.messages.update("20", "15", |mine| mine.attachments = vec![file("1"), file("2")]).unwrap();
         s.draft.focused = true;
         s.on_key(&key(Key::Up, ""), &mut tx);
         s.draft.focused = false;
@@ -1498,7 +1485,7 @@ mod tests {
         let cmds = sent(&mut rx);
         assert!(matches!(cmds.first(), Some(Cmd::Reload)));
         assert!(cmds.iter().any(|c| matches!(c, Cmd::OpenChannel(id) if id == "20")));
-        assert!(!s.messages.contains_key("20"));
+        assert!(!s.messages.contains("20"));
 
         s.on_key(&key(Key::Command('t'), "cs"), &mut tx);
         assert_eq!(s.guild.as_deref(), Some(FRIENDS));
@@ -1509,8 +1496,8 @@ mod tests {
         let (mut s, mut rx) = state();
         let mut tx = Tx::default();
         s.channel = None;
-        s.unread.insert("20".into());
-        s.read_markers.insert("20".into(), "5".into());
+        s.unread.set_unread("20");
+        s.unread.set_read("20", "5");
         s.open_channel("20", &mut tx);
         s.apply(Event::History { channel: "20".into(), messages: vec![] }, &mut tx);
         sent(&mut rx);
@@ -1522,7 +1509,7 @@ mod tests {
         assert!(sent(&mut rx)
             .iter()
             .any(|c| matches!(c, Cmd::OpenChannel(id) if id == "20")));
-        assert!(!s.messages.contains_key("20"), "the old window is dropped");
+        assert!(!s.messages.contains("20"), "the old window is dropped");
     }
 
     #[test]
@@ -1550,6 +1537,9 @@ mod tests {
     fn live_channel_changes_reach_the_switcher_and_close_deleted_channels() {
         let (mut s, _rx) = state();
         let mut tx = Tx::default();
+        s.on_key(&ctrl('k'), &mut tx);
+        s.switcher.as_mut().unwrap().query.text = "#announce".into();
+        assert!(s.switcher_entries().is_empty());
         s.apply(
             Event::GuildChannelUpsert {
                 guild: "101".into(),
@@ -1557,8 +1547,6 @@ mod tests {
             },
             &mut tx,
         );
-        s.on_key(&ctrl('k'), &mut tx);
-        s.switcher.as_mut().unwrap().query.text = "#announce".into();
         s.on_key(&key(Key::Enter, ""), &mut tx);
         assert_eq!(at(&s), ("101", "42"));
         s.apply(

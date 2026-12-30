@@ -238,45 +238,34 @@ impl State {
                     return false;
                 };
                 let mine = self.me.as_ref().is_some_and(|me| me.id == user);
-                let Some(poll) = self.find_message(channel, message).and_then(|m| m.poll.as_mut()) else {
-                    return false;
-                };
-                poll.apply_vote(answer as u32, mine, kind.ends_with("ADD"));
-                true
+                self.messages
+                    .update(channel, message, |m| m.poll.as_mut().map(|poll| poll.apply_vote(answer as u32, mine, kind.ends_with("ADD"))).is_some())
+                    .unwrap_or(false)
             }
             "MESSAGE_UPDATE" => {
                 let (Some(channel), Some(message)) = (data["channel_id"].as_str(), data["id"].as_str()) else {
                     return false;
                 };
-                let Some(m) = self.find_message(channel, message) else {
-                    return false;
-                };
-                if !data["poll"].is_null() {
-                    m.poll = lenient(data["poll"].clone()).unwrap_or_default();
-                }
-                if !data["call"].is_null() {
-                    m.call = lenient(data["call"].clone()).unwrap_or_default();
-                }
-                if data["sticker_items"].is_array() {
-                    m.sticker_items = list(&data["sticker_items"]);
-                }
-                if data["message_snapshots"].is_array() {
-                    m.message_snapshots = lenient(data["message_snapshots"].clone()).unwrap_or_default();
-                }
-                if data["mentions"].is_array() {
-                    m.mentions = lenient(data["mentions"].clone()).unwrap_or_default();
-                }
-                true
+                self.messages.update(channel, message, |m| {
+                    if !data["poll"].is_null() {
+                        m.poll = lenient(data["poll"].clone()).unwrap_or_default();
+                    }
+                    if !data["call"].is_null() {
+                        m.call = lenient(data["call"].clone()).unwrap_or_default();
+                    }
+                    if data["sticker_items"].is_array() {
+                        m.sticker_items = list(&data["sticker_items"]);
+                    }
+                    if data["message_snapshots"].is_array() {
+                        m.message_snapshots = lenient(data["message_snapshots"].clone()).unwrap_or_default();
+                    }
+                    if data["mentions"].is_array() {
+                        m.mentions = lenient(data["mentions"].clone()).unwrap_or_default();
+                    }
+                }).is_some()
             }
             _ => false,
         }
-    }
-
-    pub(super) fn find_message(&mut self, channel: &str, message: &str) -> Option<&mut Message> {
-        self.messages
-            .get_mut(channel)?
-            .iter_mut()
-            .find(|m| m.id == message)
     }
 
     pub(super) fn content_tick(&mut self, _tx: &mut Tx) -> bool {
@@ -1090,7 +1079,7 @@ fn forward_page(s: &State, p: &Pal) -> El {
 
 pub(super) fn scene_system_messages(s: &mut State) {
     scene_main(s);
-    let list = s.messages.get_mut("20").expect("scene channel");
+    let mut list = s.messages.take("20");
     let base = list[0].clone();
     list.clear();
     for (i, (kind, content)) in [
@@ -1123,6 +1112,7 @@ pub(super) fn scene_system_messages(s: &mut State) {
             ..base.clone()
         });
     }
+    s.messages.replace("20", list);
 }
 
 fn demo_poll() -> Poll {
@@ -1141,7 +1131,7 @@ fn demo_poll() -> Poll {
 
 pub(super) fn scene_poll(s: &mut State) {
     scene_main(s);
-    let list = s.messages.get_mut("20").expect("scene channel");
+    let mut list = s.messages.take("20");
     list.truncate(2);
     for m in list.iter_mut() {
         m.content.clear();
@@ -1150,12 +1140,13 @@ pub(super) fn scene_poll(s: &mut State) {
     }
     list[1].poll.as_mut().expect("poll").results.answer_counts[0].me_voted = false;
     let id = list[1].id.clone();
+    s.messages.replace("20", list);
     s.tick_answer(&id, 2, true);
 }
 
 pub(super) fn scene_forward(s: &mut State) {
     scene_main(s);
-    let list = s.messages.get_mut("20").expect("scene channel");
+    let mut list = s.messages.take("20");
     let source = list[1].clone();
     list.truncate(3);
     let last = list.last_mut().expect("message");
@@ -1173,6 +1164,7 @@ pub(super) fn scene_forward(s: &mut State) {
             ..Default::default()
         },
     }];
+    s.messages.replace("20", list);
 }
 
 pub(super) fn scene_forward_to(s: &mut State) {
@@ -1192,11 +1184,11 @@ pub(super) fn scene_stickers(s: &mut State) {
         format_type: 1,
         ..Default::default()
     };
-    if let Some(m) = s.messages.get_mut("20").and_then(|l| l.last_mut()) {
+    s.messages.edit("20", |list| if let Some(m) = list.last_mut() {
         m.attachments.clear();
         m.content.clear();
         m.sticker_items = vec![sticker("1", "Wave")];
-    }
+    });
     s.content.stickers.insert(
         "100".into(),
         ["Wave", "Party", "Nope", "Coffee", "Ship it"].iter().map(|n| sticker(n, n)).collect(),
@@ -1256,11 +1248,11 @@ mod tests {
         let me = s.me.clone().unwrap().id;
         let mut m = message(json!({}));
         m.poll = Some(Box::new(demo_poll()));
-        s.messages.get_mut("20").unwrap().push(m);
+        s.messages.edit("20", |l| l.push(m));
         let vote = |user: &str, answer: u32| json!({"channel_id": "20", "message_id": "900", "user_id": user, "answer_id": answer});
         s.content_dispatch("MESSAGE_POLL_VOTE_ADD", &vote("9", 3), &mut tx);
         s.content_dispatch("MESSAGE_POLL_VOTE_REMOVE", &vote(&me, 1), &mut tx);
-        let poll = s.find_message("20", "900").unwrap().poll.clone().unwrap();
+        let poll = s.messages.message("20", "900").unwrap().poll.clone().unwrap();
         assert_eq!((poll.votes(3), poll.votes(1)), ((1, false), (4, false)));
         assert!(!poll.voted());
     }

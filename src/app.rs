@@ -7,6 +7,7 @@ mod components;
 mod composing;
 mod content;
 mod dialog;
+mod directory;
 mod guild;
 mod icons;
 mod media;
@@ -26,6 +27,10 @@ mod shortcuts;
 mod slash;
 mod theme;
 mod threads;
+#[path = "app/history.rs"]
+pub mod timeline_history;
+mod timeline_rows;
+mod unread;
 mod video;
 mod voice;
 
@@ -67,8 +72,7 @@ const KEEP: usize = 10_000;
 // just left keep theirs; a burst of downloads between sweeps fits above the target.
 const IMAGE_HIGH_WATER: usize = 512;
 const IMAGE_TARGET: usize = 384;
-const HISTORY_CHANNELS: usize = 16;
-const BACKGROUND_KEEP: usize = 100;
+use timeline_history::{BACKGROUND_KEEP, HISTORY_CHANNELS, History};
 const MAX_ANIMATED_GIF_FRAMES: usize = 300;
 const GIF_DECODE_LIMITS: ImageLimits = ImageLimits::new()
     .with_max_side(2048)
@@ -230,7 +234,7 @@ pub struct State {
     pub profile_request: u64,
     pub profile_loading: bool,
     pub profile_error: Option<String>,
-    pub channels: HashMap<String, Vec<Channel>>,
+    channels: directory::Directory,
     /// Active posts keyed by their parent forum channel ID.
     pub threads: HashMap<String, Vec<Channel>>,
     /// Public archived threads keyed by their parent forum/text channel ID.
@@ -258,7 +262,8 @@ pub struct State {
     pub pins_error: Option<String>,
     pub pins_request: u64,
     pub jump_request: u64,
-    pub messages: HashMap<String, Vec<Message>>,
+    timeline_rows: timeline_rows::Rows,
+    pub messages: History,
     pub draft: TextEdit,
     /// Slash commands typed into `draft`.
     pub slash: slash::Slash,
@@ -266,26 +271,16 @@ pub struct State {
     pub attachments: Vec<PendingAttachment>,
     pub next_attachment_id: u64,
     uploading: Option<UploadInProgress>,
-    /// Channels that got a live message while not open.
-    pub unread: HashSet<String>,
-    /// Unread channels where at least one pending message mentions this account.
-    pub mention_unread: HashSet<String>,
+    /// Read markers, unread and mention flags, counts and acks on their way.
+    unread: unread::Unread,
     /// Latest eligible in-app alert, cleared after a few seconds or when opened.
     pub notification: Option<IncomingNotification>,
     /// Mirrors the persisted local preference, and makes reducer behavior deterministic in tests.
     pub notification_mode: NotificationMode,
     /// OS notifications are disabled in reducer tests and headless scenes.
     pub system_notifications: bool,
-    /// Last acknowledged message IDs from READY and successful ack requests.
-    pub read_markers: HashMap<String, String>,
-    /// Newest message IDs known from READY, channel metadata and messages.
-    pub latest_message_ids: HashMap<String, String>,
-    /// READY mention counts, cleared only after acknowledging the newest message.
-    pub mention_counts: HashMap<String, u64>,
     /// Channels whose initial history request completed (including an empty history).
     pub history_loaded: HashSet<String>,
-    /// Latest message IDs being acknowledged, one request at a time per channel.
-    pub ack_pending: HashMap<String, String>,
     /// When the open channel's newest live message gets acknowledged, on the tick clock.
     ack_due: Option<f64>,
     /// Another window has the focus, or ours is closed: nothing counts as read.
@@ -380,8 +375,6 @@ pub struct State {
     trail: Trail,
     /// Message the keyboard acts on (E, R, P…), entered with Shift+Tab from the message box.
     selected_message: Option<String>,
-    /// Channel marked unread by hand; not acked again until reopened.
-    manual_unread: Option<String>,
     /// Read marker of the open channel when it was opened unread: Shift+PageUp's target.
     unread_from: Option<String>,
     /// The message list shows a window around an older message rather than the newest.
@@ -490,7 +483,7 @@ impl State {
         self.set_channel(None);
         self.players.clear();
         self.selected_message = None;
-        if id != DMS && id != FRIENDS && !self.channels.contains_key(id) {
+        if id != DMS && id != FRIENDS && self.channels.get(id).is_none() {
             self.cmd(Cmd::OpenGuild(id.to_owned()));
         }
         if id != DMS {
@@ -549,8 +542,8 @@ impl State {
 
     /// Removes an ephemeral reply, which exists only here.
     pub fn dismiss_message(&mut self, id: &str) {
-        if let Some(list) = self.channel.as_ref().and_then(|c| self.messages.get_mut(c)) {
-            list.retain(|m| m.id != id);
+        if let Some(c) = &self.channel {
+            self.messages.retain(c, |m| m.id != id);
         }
     }
 
@@ -744,33 +737,20 @@ impl State {
         if m.is_ephemeral() {
             return false;
         }
-        self.observe_latest(&m.channel_id, &m.id);
+        self.unread.note_latest(&m.channel_id, &m.id);
         let mine = self.me.as_ref().is_some_and(|u| u.id == m.author.id);
         let open =
             self.screen == Screen::Main && self.channel.as_deref() == Some(m.channel_id.as_str());
         if mine || open {
             return false;
         }
-        if self
-            .read_markers
-            .get(&m.channel_id)
-            .is_some_and(|read| !snowflake_cmp(&m.id, read).is_gt())
-        {
-            self.reconcile_unread(&m.channel_id);
-            return false;
-        }
-        self.unread.insert(m.channel_id.clone());
-        self.count_mention(m);
-        if self.mentions_me(m) {
-            self.mention_unread.insert(m.channel_id.clone());
-        }
-        true
+        let counted = self.counts_mention(m);
+        let mentions = self.mentions_me(m);
+        self.unread.note_message(&m.channel_id, &m.id, counted, mentions)
     }
 
     fn remove_message(&mut self, channel: &str, id: &str) {
-        if let Some(l) = self.messages.get_mut(channel) {
-            l.retain(|m| m.id != id);
-        }
+        self.messages.retain(channel, |m| m.id != id);
         if self.editing.as_ref().is_some_and(|e| e.id == id) {
             self.editing = None;
         }
@@ -794,56 +774,17 @@ impl State {
         if self.dms.iter().any(|c| c.id == m.channel_id) {
             return true;
         }
-        if self
-            .channels
-            .values()
-            .flatten()
-            .any(|c| c.id == m.channel_id)
-        {
+        if self.channels.locate(&m.channel_id).is_some() {
             return false;
         }
         m.guild_id.is_none()
-    }
-
-    fn observe_latest(&mut self, channel: &str, message: &str) {
-        let latest = self
-            .latest_message_ids
-            .entry(channel.to_owned())
-            .or_default();
-        if latest.is_empty() || snowflake_cmp(message, latest).is_gt() {
-            *latest = message.to_owned();
-        }
-    }
-
-    fn reconcile_unread(&mut self, channel: &str) {
-        let newer = self
-            .latest_message_ids
-            .get(channel)
-            .zip(self.read_markers.get(channel))
-            .is_some_and(|(latest, read)| snowflake_cmp(latest, read).is_gt());
-        let mentioned = self
-            .mention_counts
-            .get(channel)
-            .is_some_and(|count| *count > 0);
-        if mentioned || !newer {
-            if mentioned {
-                self.mention_unread.insert(channel.to_owned());
-            } else {
-                self.mention_unread.remove(channel);
-            }
-        }
-        if newer || mentioned {
-            self.unread.insert(channel.to_owned());
-        } else {
-            self.unread.remove(channel);
-        }
     }
 
     fn seed_ready(&mut self, private_channels: Vec<Channel>, read_states: Vec<ReadState>) {
         let mut affected = HashSet::new();
         for channel in private_channels {
             if let Some(latest) = channel.last_message_id {
-                self.observe_latest(&channel.id, &latest);
+                self.unread.note_latest(&channel.id, &latest);
             }
             affected.insert(channel.id);
         }
@@ -851,24 +792,12 @@ impl State {
             if read.channel_id.is_empty() {
                 continue;
             }
-            if let Some(marker) = read.marker() {
-                let current = self
-                    .read_markers
-                    .entry(read.channel_id.clone())
-                    .or_default();
-                if current.is_empty() || snowflake_cmp(marker, current).is_gt() {
-                    *current = marker.to_owned();
-                }
-            }
-            if let Some(count) = read.mention_count {
-                self.mention_counts.insert(read.channel_id.clone(), count);
-            }
+            self.unread.seed(&read.channel_id, read.marker(), read.mention_count);
             affected.insert(read.channel_id);
         }
         let guild_latest: Vec<(String, String)> = self
             .channels
-            .values()
-            .flatten()
+            .all()
             .filter_map(|channel| {
                 channel
                     .last_message_id
@@ -877,19 +806,18 @@ impl State {
             })
             .collect();
         for (channel, latest) in guild_latest {
-            self.observe_latest(&channel, &latest);
+            self.unread.note_latest(&channel, &latest);
             affected.insert(channel);
         }
         for id in affected {
-            self.reconcile_unread(&id);
+            self.unread.reconcile(&id);
         }
     }
 
     fn observe_channels(&mut self, channels: &[Channel]) {
         for channel in channels {
             if let Some(latest) = channel.last_message_id.as_deref() {
-                self.observe_latest(&channel.id, latest);
-                self.reconcile_unread(&channel.id);
+                self.unread.observe(&channel.id, latest);
             }
         }
     }
@@ -936,27 +864,9 @@ impl State {
             .and_then(|c| c.last_message_id.as_deref())
         {
             let latest = latest.to_owned();
-            self.observe_latest(&id, &latest);
-            self.reconcile_unread(&id);
+            self.unread.observe(&id, &latest);
         }
         self.order_dms();
-    }
-
-    /// Applies a live server channel change to a server whose channels are loaded.
-    fn upsert_guild_channel(&mut self, guild: &str, mut channel: Channel) {
-        let Some(list) = self.channels.get_mut(guild) else {
-            return;
-        };
-        match list.iter_mut().find(|c| c.id == channel.id) {
-            Some(old) => {
-                if channel.last_message_id.is_none() {
-                    channel.last_message_id = old.last_message_id.take();
-                }
-                *old = channel;
-            }
-            None => list.push(channel),
-        }
-        list.sort_by_key(|c| c.position);
     }
 
     fn remove_dm_channel(&mut self, id: &str) {
@@ -966,11 +876,7 @@ impl State {
 
     /// Drops the state of a deleted channel, closing it if it is open.
     fn forget_channel(&mut self, id: &str) {
-        self.unread.remove(id);
-        self.mention_unread.remove(id);
-        self.read_markers.remove(id);
-        self.latest_message_ids.remove(id);
-        self.mention_counts.remove(id);
+        self.unread.forget(id);
         self.typing.remove(id);
         if self.channel.as_deref() == Some(id) {
             self.set_channel(None);
@@ -997,7 +903,7 @@ impl State {
     }
 
     fn channel_unread(&self, id: &str) -> bool {
-        self.unread.contains(id) && self.channel.as_deref() != Some(id)
+        self.unread.is_unread(id) && self.channel.as_deref() != Some(id)
     }
 
     /// Marks the open channel read up to its newest message. One request at a time: the answer
@@ -1010,7 +916,7 @@ impl State {
     fn send_ack(&mut self, channel: &str, overtake: bool) {
         if self.channel.as_deref() != Some(channel)
             || !self.history_loaded.contains(channel)
-            || self.manual_unread.as_deref() == Some(channel)
+            || self.unread.is_manual(channel)
             || self.window_unfocused
         {
             return;
@@ -1024,30 +930,10 @@ impl State {
         else {
             return;
         };
-        let mentioned = self
-            .mention_counts
-            .get(channel)
-            .is_some_and(|count| *count > 0);
-        if self
-            .read_markers
-            .get(channel)
-            .is_some_and(|read| match snowflake_cmp(&message, read) {
-                std::cmp::Ordering::Less => true,
-                std::cmp::Ordering::Equal => !mentioned,
-                std::cmp::Ordering::Greater => false,
-            })
-        {
-            return;
-        }
-        if self
-            .ack_pending
-            .get(channel)
-            .is_some_and(|pending| !overtake || !snowflake_cmp(&message, pending).is_gt())
-        {
+        if self.unread.read_up_to(channel, &message) || !self.unread.begin_ack(channel, &message, overtake) {
             return;
         }
         self.ack_due = None;
-        self.ack_pending.insert(channel.to_owned(), message.clone());
         self.cmd(Cmd::Ack {
             channel: channel.to_owned(),
             message,
@@ -1077,7 +963,7 @@ impl State {
     /// Acknowledges what was seen but not reported yet, before the channel goes out of view.
     fn settle_ack(&mut self) {
         let Some(channel) = self.channel.clone() else { return };
-        if self.ack_due.take().is_some() || self.ack_pending.contains_key(&channel) {
+        if self.ack_due.take().is_some() || self.unread.ack_pending(&channel) {
             self.send_ack(&channel, true);
         }
     }
@@ -1106,15 +992,10 @@ impl State {
     /// Reserve a history slot even for an empty page. Prefer evicting unsolicited
     /// gateway traffic over a channel the user actually visited.
     fn reserve_history(&mut self, channel: &str) {
-        if self.messages.len() < HISTORY_CHANNELS || self.messages.contains_key(channel) {
-            return;
-        }
-        let victim = self.messages.keys()
-            .filter(|id| Some(*id) != self.channel.as_ref())
-            .max_by_key(|id| self.recents.iter().take(HISTORY_CHANNELS)
-                .position(|v| &v.channel == *id).unwrap_or(HISTORY_CHANNELS))
-            .cloned();
-        if let Some(id) = victim {
+        let open = self.channel.as_deref();
+        let rank = |id: &str| self.recents.iter().take(HISTORY_CHANNELS)
+            .position(|v| v.channel == id).unwrap_or(HISTORY_CHANNELS);
+        if let Some(id) = self.messages.reserve(channel, open, rank) {
             self.forget_history(&id);
         }
     }
@@ -1133,9 +1014,9 @@ impl State {
                 .messages
                 .get(channel)
                 .and_then(|list| list.iter().rev().find(|m| !m.is_ephemeral()))
-                .map_or_else(|| !self.latest_message_ids.contains_key(channel), |last| {
-                    self.latest_message_ids
-                        .get(channel)
+                .map_or_else(|| self.unread.latest(channel).is_none(), |last| {
+                    self.unread
+                        .latest(channel)
                         .is_none_or(|latest| !snowflake_cmp(latest, &last.id).is_gt())
                 })
     }
@@ -1144,7 +1025,7 @@ impl State {
     /// histories may have gaps: only the open channel's stays on screen until it is fetched again.
     fn forget_missed(&mut self) {
         let open = self.channel.clone();
-        self.messages.retain(|c, _| Some(c) == open.as_ref());
+        self.messages.retain_channels(|c| Some(c) == open.as_deref());
         self.history_loaded.retain(|c| Some(c) == open.as_ref());
         self.exhausted.retain(|c| Some(c) == open.as_ref());
         self.forum_loaded.clear();
@@ -1184,42 +1065,42 @@ impl State {
     }
 
     fn channel(&self, id: &str) -> Option<&Channel> {
+        if let Some((_, channel)) = self.channels.locate(id) {
+            return Some(channel);
+        }
         self.dms
             .iter()
-            .chain(self.channels.values().flatten())
             .chain(self.threads.values().flatten())
             .chain(self.archived_threads.values().flatten())
             .find(|c| c.id == id)
     }
 
     fn forum_has_unread(&self, forum: &str) -> bool {
-        self.unread.contains(forum)
+        self.unread.is_unread(forum)
             || self
                 .threads
                 .get(forum)
-                .is_some_and(|ts| ts.iter().any(|t| self.unread.contains(&t.id)))
+                .is_some_and(|ts| ts.iter().any(|t| self.unread.is_unread(&t.id)))
     }
 
     /// Unread, counting a forum's posts.
     fn has_unread(&self, c: &Channel) -> bool {
-        if self.is_muted_channel(c) || !self.visible(c) {
-            return false;
-        }
-        if c.is_forum() {
+        let unread = if c.is_forum() {
             self.forum_has_unread(&c.id)
         } else {
             self.channel_unread(&c.id)
-        }
+        };
+        unread && !self.is_muted_channel(c) && self.visible(c)
     }
 
     /// Has an unread mention, counting a forum's posts.
     fn has_mention(&self, c: &Channel) -> bool {
-        self.mention_unread.contains(&c.id)
+        self.unread.is_mentioned(&c.id)
             || (c.is_forum()
                 && self
                     .threads
                     .get(&c.id)
-                    .is_some_and(|ts| ts.iter().any(|t| self.mention_unread.contains(&t.id))))
+                    .is_some_and(|ts| ts.iter().any(|t| self.unread.is_mentioned(&t.id))))
     }
 
     fn ordered_threads(mut threads: Vec<Channel>) -> Vec<Channel> {
@@ -1316,7 +1197,7 @@ impl State {
             self.players.clear();
             self.editing = None;
         }
-        self.unread.remove(id);
+        self.unread.drop_unread(id);
     }
 
     fn note_thread_message(&mut self, message: &Message, increment: bool) {
@@ -1460,9 +1341,7 @@ impl State {
         self.close_panel();
         if channel_changed {
             self.pins_request = self.pins_request.wrapping_add(1);
-            self.unread_from = (self.unread.contains(id) || self.mention_unread.contains(id))
-                .then(|| self.read_markers.get(id).cloned())
-                .flatten();
+            self.unread_from = self.unread.unread_from(id);
             self.players.clear();
         }
         self.jump_request = self.jump_request.wrapping_add(1);
@@ -1470,7 +1349,7 @@ impl State {
         self.close_gif_picker();
         self.close_sticker_picker();
         self.selected_message = None;
-        self.manual_unread = None;
+        self.unread.clear_manual();
         self.loading_older = false;
         self.reset_scroll_state();
         self.set_channel(Some(id.to_owned()));
@@ -1529,10 +1408,8 @@ impl State {
     pub fn open_notification(&mut self, id: &str, guild_id: Option<&str>, tx: &mut Tx) {
         let guild = if self.dms.iter().any(|c| c.id == id) {
             Some(DMS.to_owned())
-        } else if let Some(guild) = self.channels.iter().find_map(|(guild, channels)| {
-            channels.iter().any(|c| c.id == id).then(|| guild.clone())
-        }) {
-            Some(guild)
+        } else if let Some((guild, _)) = self.channels.locate(id) {
+            Some(guild.to_owned())
         } else {
             guild_id.map(str::to_owned)
         };
@@ -1705,7 +1582,7 @@ impl State {
                 self.guild = Some(guild.to_owned());
                 self.set_channel(None);
             }
-            if !self.channels.contains_key(guild) {
+            if self.channels.get(guild).is_none() {
                 self.cmd(Cmd::OpenGuild(guild.to_owned()));
             }
         }
@@ -2200,44 +2077,39 @@ impl State {
         burst: Option<Vec<String>>,
     ) {
         let mine = self.me.as_ref().is_some_and(|u| u.id == user);
-        let Some(m) = self
-            .messages
-            .get_mut(channel)
-            .and_then(|l| l.iter_mut().find(|m| m.id == message))
-        else {
-            return;
-        };
-        let same = |e: &Emoji| e.id == emoji.id && e.name == emoji.name;
-        let at = m.reactions.iter().position(|r| same(&r.emoji));
-        if add {
-            let i = at.unwrap_or_else(|| {
-                m.reactions.push(Reaction { emoji, ..Default::default() });
-                m.reactions.len() - 1
-            });
-            let r = &mut m.reactions[i];
-            r.count += 1;
-            if let Some(colors) = burst {
-                r.count_details.burst += 1;
-                r.me_burst |= mine;
-                if !colors.is_empty() {
-                    r.burst_colors = colors;
+        self.messages.update(channel, message, |m| {
+            let same = |e: &Emoji| e.id == emoji.id && e.name == emoji.name;
+            let at = m.reactions.iter().position(|r| same(&r.emoji));
+            if add {
+                let i = at.unwrap_or_else(|| {
+                    m.reactions.push(Reaction { emoji, ..Default::default() });
+                    m.reactions.len() - 1
+                });
+                let r = &mut m.reactions[i];
+                r.count += 1;
+                if let Some(colors) = burst {
+                    r.count_details.burst += 1;
+                    r.me_burst |= mine;
+                    if !colors.is_empty() {
+                        r.burst_colors = colors;
+                    }
+                } else {
+                    r.me |= mine;
                 }
-            } else {
-                r.me |= mine;
+            } else if let Some(i) = at {
+                let r = &mut m.reactions[i];
+                r.count = r.count.saturating_sub(1);
+                if burst.is_some() {
+                    r.count_details.burst = r.count_details.burst.saturating_sub(1);
+                    r.me_burst &= !mine;
+                } else {
+                    r.me &= !mine;
+                }
+                if r.count == 0 {
+                    m.reactions.remove(i);
+                }
             }
-        } else if let Some(i) = at {
-            let r = &mut m.reactions[i];
-            r.count = r.count.saturating_sub(1);
-            if burst.is_some() {
-                r.count_details.burst = r.count_details.burst.saturating_sub(1);
-                r.me_burst &= !mine;
-            } else {
-                r.me &= !mine;
-            }
-            if r.count == 0 {
-                m.reactions.remove(i);
-            }
-        }
+        });
     }
 
     /// Adds our reaction, or removes it when we already reacted. The gateway echo updates the list.
@@ -2256,8 +2128,7 @@ impl State {
         };
         let had = self
             .messages
-            .get(&channel)
-            .and_then(|l| l.iter().find(|m| m.id == message))
+            .message(&channel, message)
             .is_some_and(|m| {
                 m.reactions
                     .iter()
@@ -2281,11 +2152,7 @@ impl State {
         pinned: Option<bool>,
         embeds: Option<Vec<Embed>>,
     ) {
-        if let Some(m) = self
-            .messages
-            .get_mut(channel)
-            .and_then(|l| l.iter_mut().find(|m| m.id == id))
-        {
+        self.messages.update(channel, id, |m| {
             if let Some(c) = content {
                 m.content = c;
             }
@@ -2295,7 +2162,7 @@ impl State {
             if let Some(embeds) = embeds {
                 m.embeds = embeds;
             }
-        }
+        });
         if let Some(pinned) = pinned {
             self.set_pin_state(channel, id, pinned);
         }
@@ -2308,16 +2175,7 @@ impl State {
         } else {
             self.pinned_messages.remove(&key);
         }
-        if let Some(message) = self
-            .messages
-            .get_mut(channel)
-            .and_then(|items| {
-                let at = items.binary_search_by(|item| snowflake_cmp(&item.id, id)).ok()?;
-                items.get_mut(at)
-            })
-        {
-            message.pinned = Some(pinned);
-        }
+        self.messages.update(channel, id, |message| message.pinned = Some(pinned));
         if self.panel == Some(ChannelPanel::Pins)
             && self.channel.as_deref() == Some(channel)
         {
@@ -2325,8 +2183,7 @@ impl State {
                 if !self.pins.iter().any(|item| item.id == id)
                     && let Some(message) = self
                         .messages
-                        .get(channel)
-                        .and_then(|items| items.iter().find(|item| item.id == id))
+                        .message(channel, id)
                         .cloned()
                 {
                     self.pins.push(message);
@@ -2396,37 +2253,28 @@ impl State {
     fn insert_message(&mut self, m: Message) -> bool {
         // Ephemeral replies exist only here: they never move read state.
         if !m.is_ephemeral() {
-            self.observe_latest(&m.channel_id, &m.id);
+            self.unread.note_latest(&m.channel_id, &m.id);
         }
         if let Some(pinned) = m.pinned {
             self.set_pin_state(&m.channel_id, &m.id, pinned);
         }
         self.reserve_history(&m.channel_id);
-        let list = self.messages.entry(m.channel_id.clone()).or_default();
-        let at = list.partition_point(|x| snowflake_cmp(&x.id, &m.id).is_lt());
-        if let Some(old) = list.get_mut(at).filter(|x| x.id == m.id) {
-            // The send response can arrive before the gateway copy that carries link previews.
-            if old.embeds.is_empty() {
-                old.embeds = m.embeds;
-            }
-            return false;
-        }
         let keep = if self.channel.as_ref() == Some(&m.channel_id) { KEEP } else { BACKGROUND_KEEP };
-        if list.len() >= keep {
-            self.exhausted.remove(&m.channel_id);
-            if at == 0 {
-                return false;
-            }
-            list.remove(0);
-            list.insert(at - 1, m);
-        } else {
-            list.insert(at, m);
+        let channel = m.channel_id.clone();
+        let done = self.messages.insert(m, keep);
+        if done.trimmed {
+            self.exhausted.remove(&channel);
         }
-        true
+        done.added
     }
 
     /// Reduces one worker event into state. Returns true when the screen needs a redraw.
     pub fn apply(&mut self, ev: Event, tx: &mut Tx) {
+        if let Some(sw) = &mut self.switcher
+            && !matches!(ev, Event::Image { .. } | Event::Dispatch { .. })
+        {
+            sw.invalidate();
+        }
         match ev {
             Event::LoggedIn { user, token } => {
                 if self.persist_token
@@ -2614,7 +2462,7 @@ impl State {
             Event::GuildChannels { guild, channels } => {
                 self.observe_channels(&channels);
                 let waiting = self.channel.is_none() && self.guild.as_ref() == Some(&guild);
-                self.channels.insert(guild.clone(), channels);
+                self.channels.replace(&guild, channels);
                 if waiting {
                     self.visit_guild(&guild, tx);
                 }
@@ -2624,7 +2472,9 @@ impl State {
                 read_states,
                 guild_channels,
             } => {
-                self.channels.extend(guild_channels);
+                for (guild, channels) in guild_channels {
+                    self.channels.replace(&guild, channels);
+                }
                 self.seed_ready(private_channels, read_states);
                 if std::mem::replace(&mut self.ready_seen, true) {
                     self.forget_missed();
@@ -2632,11 +2482,10 @@ impl State {
             }
             Event::GuildChannelUpsert { guild, channel } => {
                 self.observe_channels(std::slice::from_ref(&channel));
-                self.upsert_guild_channel(&guild, channel);
+                self.channels.upsert(&guild, channel);
             }
             Event::GuildChannelDelete { guild, id } => {
-                if let Some(list) = self.channels.get_mut(&guild) {
-                    list.retain(|c| c.id != id);
+                if self.channels.delete(&guild, &id) {
                     self.forget_channel(&id);
                 }
             }
@@ -2738,8 +2587,7 @@ impl State {
                 }
                 let refetched = self.stale_history.take_if(|c| *c == channel).is_some();
                 self.reserve_history(&channel);
-                let list = self.messages.entry(channel.clone()).or_default();
-                let mut known: Vec<Message> = std::mem::take(list);
+                let mut known: Vec<Message> = self.messages.take(&channel);
                 // Older messages stay only when the new page reaches them: a gap would not show.
                 let joined = messages.first().is_some_and(|m| known.iter().any(|k| k.id == m.id));
                 if refetched && !joined {
@@ -2761,28 +2609,7 @@ impl State {
                 }
             }
             Event::Acked { channel, message } => {
-                if self
-                    .ack_pending
-                    .get(&channel)
-                    .is_some_and(|pending| !snowflake_cmp(pending, &message).is_gt())
-                {
-                    self.ack_pending.remove(&channel);
-                }
-                // An ack sent before "mark unread" must not undo it.
-                if self.manual_unread.as_deref() != Some(channel.as_str()) {
-                    let marker = self.read_markers.entry(channel.clone()).or_default();
-                    if marker.is_empty() || snowflake_cmp(&message, marker).is_gt() {
-                        *marker = message.clone();
-                    }
-                    if self
-                        .latest_message_ids
-                        .get(&channel)
-                        .is_none_or(|latest| !snowflake_cmp(latest, &message).is_gt())
-                    {
-                        self.mention_counts.insert(channel.clone(), 0);
-                    }
-                }
-                self.reconcile_unread(&channel);
+                self.unread.finish_ack(&channel, &message);
                 self.request_ack(&channel);
             }
             Event::AckFailed {
@@ -2790,13 +2617,7 @@ impl State {
                 message,
                 error,
             } => {
-                if self
-                    .ack_pending
-                    .get(&channel)
-                    .is_some_and(|pending| pending == &message)
-                {
-                    self.ack_pending.remove(&channel);
-                }
+                self.unread.fail_ack(&channel, &message);
                 self.notice = Some(tf!("Could not mark channel as read: {error}", error = error));
             }
             Event::Older {
@@ -2865,11 +2686,9 @@ impl State {
                     }
                     let pinned_ids: HashSet<_> =
                         messages.iter().map(|message| message.id.as_str()).collect();
-                    if let Some(cached) = self.messages.get_mut(&channel) {
-                        for message in cached {
-                            message.pinned = Some(pinned_ids.contains(message.id.as_str()));
-                        }
-                    }
+                    self.messages.update_each(&channel, |message| {
+                        message.pinned = Some(pinned_ids.contains(message.id.as_str()));
+                    });
                     self.pins_loading = false;
                     self.pins_loaded = true;
                     self.pins_error = None;
@@ -2934,7 +2753,7 @@ impl State {
                 if self.jump_request == request && self.channel.as_deref() == Some(channel.as_str())
                 {
                     self.reserve_history(&channel);
-                    self.messages.entry(channel.clone()).or_default().clear();
+                    self.messages.take(&channel);
                     for m in messages {
                         self.insert_message(m);
                     }
@@ -2986,21 +2805,14 @@ impl State {
                 let message_id = m.id.clone();
                 let author = m.author.display().to_owned();
                 let channel_name = self
-                    .dms
-                    .iter()
-                    .chain(self.channels.values().flatten())
-                    .chain(self.threads.values().flatten())
-                    .find(|c| c.id == channel_id)
+                    .channel(&channel_id)
                     .map(Channel::title)
                     .unwrap_or_else(|| channel_id.clone());
                 let is_mention = self.mentions_me(&m);
                 let is_dm = self.is_dm_message(&m);
                 let preview = notification_preview(&m);
                 let here = self.channel.as_deref() == Some(m.channel_id.as_str());
-                let is_new = !self
-                    .messages
-                    .get(&channel_id)
-                    .is_some_and(|list| list.binary_search_by(|existing| snowflake_cmp(&existing.id, &message_id)).is_ok());
+                let is_new = !self.messages.holds(&channel_id, &message_id);
                 let marked_unread = is_new && !self.is_hidden(&m.author.id) && self.mark_unread(&m);
                 let ephemeral = m.is_ephemeral();
                 if !ephemeral {
@@ -3011,7 +2823,7 @@ impl State {
                 // hide the gap. It loads on the way back to the present.
                 let away = here && self.viewing_around && !ephemeral;
                 if away {
-                    self.observe_latest(&channel_id, &message_id);
+                    self.unread.note_latest(&channel_id, &message_id);
                 }
                 let inserted = !away && self.insert_message(m);
                 if is_dm && !ephemeral {
@@ -3107,18 +2919,14 @@ impl State {
                 attachments,
             } => {
                 self.apply_update(&channel, &id, content, edited, pinned, embeds);
-                if let Some(m) = self
-                    .messages
-                    .get_mut(&channel)
-                    .and_then(|l| l.iter_mut().find(|m| m.id == id))
-                {
+                self.messages.update(&channel, &id, |m| {
                     if let Some(flags) = flags {
                         m.flags = flags;
                     }
                     if let Some(attachments) = attachments {
                         m.attachments = attachments;
                     }
-                }
+                });
             }
             Event::CallsRestart => self.calls_restart(),
             Event::Session(id) => self.slash.session = Some(id),
@@ -4250,11 +4058,7 @@ fn nav_item(
 
 fn notification_banner(s: &State, p: &Pal) -> Option<El> {
     let n = s.notification.as_ref().filter(|_| !s.hides_personal())?;
-    let channel = s
-        .dms
-        .iter()
-        .chain(s.channels.values().flatten())
-        .find(|c| c.id == n.channel_id);
+    let channel = s.channel(&n.channel_id);
     let title = channel
         .map(Channel::title)
         .unwrap_or_else(|| n.channel_name.clone());
@@ -4499,7 +4303,7 @@ fn rail_view(s: &State, p: &Pal, width: f32) -> El {
         rail_row(tile, selected, unread, badge, p)
     };
     let server = |g: &Guild| {
-        let chans = s.channels.get(&g.id).map_or(&[][..], Vec::as_slice);
+        let chans = s.channels.get(&g.id).unwrap_or_default();
         btn(
             &g.id,
             &g.name,
@@ -4601,7 +4405,7 @@ fn sidebar_view(s: &State, p: &Pal, width: f32) -> El {
                 .find(|g| g.id == id)
                 .map(|g| g.name.clone())
                 .unwrap_or_default(),
-            s.channels.get(id).map(Vec::as_slice).unwrap_or(&[]),
+            s.channels.get(id).unwrap_or_default(),
         ),
     };
     let mut list = col().w_full().gap(sc(2.0)).padding(sc(8.0));
@@ -5790,71 +5594,14 @@ fn date_separator(label: &str, p: &Pal) -> El {
         .child(el().grow(1.0).h(sc(1.0)).fill(p.edge))
 }
 
-/// One row of the message list.
-enum Line {
-    Older,
-    /// A run of `count` blocked people's messages, starting at message `at`.
-    Hidden { at: usize, count: usize },
-    /// The day message `at` starts.
-    Date { at: usize, label: String },
-    Divider,
-    /// The space above message `at`, which starts a group.
-    Gap { at: usize },
-    Message { at: usize, first: bool },
-    Newer,
-}
-
-fn message_lines(s: &State, all: &[Message]) -> Vec<Line> {
-    let mut lines = Vec::with_capacity(all.len() * 2 + 2);
-    lines.push(Line::Older);
-    let divider = s.unread_divider().map(|(id, _)| id);
-    let mut prev: Option<&Message> = None;
-    // The first message of the run of blocked people's messages being passed over.
-    let mut hidden: Option<&str> = None;
-    for (at, m) in all.iter().enumerate() {
-        if s.is_hidden(&m.author.id) {
-            let start = hidden.is_none();
-            let first = *hidden.get_or_insert(m.id.as_str());
-            if !s.run_shown(first) {
-                if start {
-                    let count = all[at..].iter().take_while(|m| s.is_hidden(&m.author.id)).count();
-                    lines.push(Line::Hidden { at, count });
-                }
-                continue;
-            }
-        } else {
-            hidden = None;
-        }
-        let unread = divider == Some(m.id.as_str());
-        let new_day = prev.is_none_or(|pm| pm.local_day() != m.local_day());
-        if new_day {
-            let label = m.date_label();
-            if !label.is_empty() {
-                lines.push(Line::Date { at, label });
-            }
-        }
-        if unread {
-            lines.push(Line::Divider);
-        }
-        let first = new_day || unread || m.starts_group_after(prev, GROUP_MINUTES);
-        prev = Some(m);
-        if first {
-            lines.push(Line::Gap { at });
-        }
-        lines.push(Line::Message { at, first });
-    }
-    if s.viewing_around {
-        lines.push(Line::Newer);
-    }
-    lines
-}
+use timeline_rows::Line;
 
 fn line_key(line: &Line, all: &[Message]) -> String {
     let id = |at: &usize| all.get(*at).map_or("", |m| m.id.as_str());
     match line {
         Line::Older => "older".into(),
         Line::Hidden { at, .. } => format!("hidden-{}", id(at)),
-        Line::Date { at, .. } => format!("date-{}", id(at)),
+        Line::Date { at } => format!("date-{}", id(at)),
         Line::Divider => "divider".into(),
         Line::Gap { at } => format!("gap-{}", id(at)),
         Line::Message { at, .. } => format!("msg-{}", id(at)),
@@ -5940,10 +5687,18 @@ fn name_row(s: &State, m: &Message, p: &Pal) -> El {
 
 fn messages_view(s: &State, p: &Pal) -> El {
     let all = s.current_messages();
-    if all.is_empty() {
+    let Some(channel) = s.channel.as_deref().filter(|_| !all.is_empty()) else {
         return reading::empty_view(s, p);
-    }
-    let lines: Rc<[Line]> = message_lines(s, all).into();
+    };
+    let lines = s.timeline_rows.get(timeline_rows::Inputs {
+        channel,
+        revision: s.messages.revision(channel),
+        messages: all,
+        divider: s.unread_divider().map(|(id, _)| id),
+        around: s.viewing_around,
+        hidden: |user: &str| s.is_hidden(user),
+        shown: |first: &str| s.run_shown(first),
+    });
     let (keys, shown, colors) = (lines.clone(), lines.clone(), p.clone());
     let rows = col()
         .key("rows")
@@ -5964,7 +5719,7 @@ fn messages_view(s: &State, p: &Pal) -> El {
                         Some(m) => people::friends::hidden_run(&m.id, *count, p),
                         None => el(),
                     },
-                    Line::Date { label, .. } => date_separator(label, p),
+                    Line::Date { at } => all.get(*at).map_or_else(el, |m| date_separator(&m.date_label(), p)),
                     Line::Divider => reading::divider_view(p),
                     Line::Gap { .. } => el().h(sc(crate::config::get().message_spacing)),
                     Line::Message { at, first } => all.get(*at).map_or_else(el, |m| message_row(s, m, *first, p)),
@@ -6176,10 +5931,7 @@ fn responsive_layout(width: f32, cfg: &Config) -> ResponsiveLayout {
 }
 
 fn channel_label(s: &State, id: &str) -> String {
-    s.dms
-        .iter()
-        .chain(s.channels.values().flatten())
-        .find(|c| c.id == id)
+    s.channel(id)
         .map(|c| {
             if c.is_dm() {
                 format!("@{}", c.title())
@@ -6836,7 +6588,7 @@ fn forum_view(s: &State, p: &Pal) -> El {
                 }
                 let tags = thread_tags(forum, thread);
                 let selected = s.channel.as_deref() == Some(thread.id.as_str());
-                let unread = s.unread.contains(&thread.id);
+                let unread = s.unread.is_unread(&thread.id);
                 list = list.child(threads::forum::wanting_preview(
                     row()
                         .key(format!("forum-post-{}", thread.id))
@@ -8143,8 +7895,8 @@ fn scene_main(s: &mut State) {
     tell.position = 2;
     tell.last_message_id = Some("27".into());
     s.channels
-        .insert("100".into(), vec![cat, general, random, tell, cat2, voice]);
-    s.unread.insert("22".into());
+        .replace("100", vec![cat, general, random, tell, cat2, voice]);
+    s.unread.set_unread("22");
     s.members.insert(
         "100".into(),
         vec![
@@ -8172,7 +7924,7 @@ fn scene_main(s: &mut State) {
     );
     s.guild = Some("100".into());
     s.channel = Some("20".into());
-    s.messages.insert("20".into(), vec![
+    s.messages.replace("20".into(), vec![
         msg("11", "9", "Bob", "05:57", "Has anyone tried the new GPU renderer?"),
         msg("12", "9", "Bob", "05:58", "It draws the whole window in one pass."),
         msg("13", "8", "Cleo", "05:59", "Yes, it is smooth. A much longer message follows so that wrapping is visible in the message column of the window."),
@@ -8183,7 +7935,7 @@ fn scene_main(s: &mut State) {
     let cache = ImageCache::new(std::sync::Arc::new(|| {}));
     let mut bob = demo_user("9", "Bob");
     bob.avatar = Some("bobhash".into());
-    let list = s.messages.get_mut("20").expect("scene messages");
+    let mut list = s.messages.take("20");
     list[0].author = bob.clone();
     list[1].author = bob.clone();
     list[2].content = "**Yes**, it is *smooth*, __underlined__ and ~~slow~~. Try `cargo run` or see https://example.com/docs. Hi <@1>!".into();
@@ -8259,6 +8011,7 @@ fn scene_main(s: &mut State) {
     ];
     let parent = list[0].clone();
     list[1].referenced_message = Some(Box::new(parent));
+    s.messages.replace("20", list);
     s.replying = Some("12".into());
     s.images
         .insert(thumb, cache.load(demo_png(480, 280, [40, 60, 200])));
@@ -8340,9 +8093,10 @@ fn scene_login_mfa(s: &mut State) {
 fn scene_embed(s: &mut State) {
     scene_main(s);
     s.replying = None;
-    let list = s.messages.get_mut("20").expect("scene messages");
-    list.drain(3..);
-    list.drain(..2);
+    s.messages.edit("20", |list| {
+        list.drain(3..);
+        list.drain(..2);
+    }).expect("scene messages");
 }
 
 fn demo_gif(frames: usize) -> Vec<u8> {
@@ -8375,7 +8129,7 @@ fn scene_gif(s: &mut State) {
     s.image_fallbacks.insert(url.into(), fallback);
     s.animation_controls
         .insert(url.into(), AnimationControl::new());
-    let list = s.messages.get_mut("20").expect("scene messages");
+    let mut list = s.messages.take("20");
     list[4].attachments.push(crate::model::Attachment {
         filename: "loop.gif".into(),
         url: url.into(),
@@ -8392,6 +8146,7 @@ fn scene_gif(s: &mut State) {
             height: Some(180),
         });
     }
+    s.messages.replace("20", list);
 }
 
 fn scene_emoji(s: &mut State) {
@@ -8408,7 +8163,7 @@ fn scene_emoji(s: &mut State) {
     };
     target.content =
         "Inline image <:wave:500>, text fallback <a:party:501>, and ordinary :wave:.".into();
-    s.messages.insert("20".into(), vec![target]);
+    s.messages.replace("20".into(), vec![target]);
     s.guild_emojis
         .insert("100".into(), vec![wave.clone(), party]);
     let cache = s.cache.as_ref().expect("scene image cache");
@@ -8445,35 +8200,37 @@ fn scene_emoji_error(s: &mut State) {
 fn scene_emoji_target(s: &mut State) -> Message {
     scene_main(s);
     s.replying = None;
-    let mut messages = s.messages.remove("20").expect("scene messages");
+    let mut messages = s.messages.take("20");
     let mut target = messages.remove(2);
     target.embeds.clear();
     target.attachments.clear();
     target.reactions.clear();
-    s.messages.insert("20".into(), vec![target.clone()]);
+    s.messages.replace("20", vec![target.clone()]);
     target
 }
 
 /// Adds (or removes) the given server ids in `muted`, leaving every other entry alone. Returns how many changed.
 fn scene_code(s: &mut State) {
     scene_main(s);
-    let list = s.messages.get_mut("20").expect("scene messages");
-    list.retain(|m| m.id == "14");
-    let code = list.first_mut().expect("code scene message");
-    let long = "x".repeat(120);
-    code.content = format!(
-        "Syntax samples:\n```rust\nfn main() {{ let answer: i32 = 42; println!(\"answer={{answer}}\"); }}\nlet payload = \"{long}\";\n```\n```python\ndef greet(name): return f\"hello, {{name}}\"\n```\n```unknown\nplain fallback: no lexer is selected\n```\nA long unbroken token: {long}"
-    );
+    s.messages.edit("20", |list| {
+        list.retain(|m| m.id == "14");
+        let code = list.first_mut().expect("code scene message");
+        let long = "x".repeat(120);
+        code.content = format!(
+            "Syntax samples:\n```rust\nfn main() {{ let answer: i32 = 42; println!(\"answer={{answer}}\"); }}\nlet payload = \"{long}\";\n```\n```python\ndef greet(name): return f\"hello, {{name}}\"\n```\n```unknown\nplain fallback: no lexer is selected\n```\nA long unbroken token: {long}"
+        );
+    }).expect("scene messages");
     s.replying = None;
 }
 
 fn scene_quote(s: &mut State) {
     scene_code(s);
-    let list = s.messages.get_mut("20").expect("scene messages");
-    list.first_mut().expect("quote scene message").content =
-        "Before the quote\n> first **bold** line\n> second [link](https://example.com)\n1 > 0 stays ordinary\n\
-         > ```\n> quoted > code\n> ```"
-            .into();
+    s.messages.edit("20", |list| {
+        list.first_mut().expect("quote scene message").content =
+            "Before the quote\n> first **bold** line\n> second [link](https://example.com)\n1 > 0 stays ordinary\n\
+             > ```\n> quoted > code\n> ```"
+                .into();
+    }).expect("scene messages");
 }
 
 fn scene_narrow(s: &mut State) {
@@ -8492,13 +8249,7 @@ fn scene_normal(s: &mut State) {
 fn scene_hover_actions(s: &mut State) {
     scene_main(s);
     s.replying = None;
-    if let Some(message) = s
-        .messages
-        .get_mut("20")
-        .and_then(|list| list.iter_mut().find(|m| m.id == "15"))
-    {
-        message.attachments.clear();
-    }
+    s.messages.update("20", "15", |message| message.attachments.clear());
     rune::scene_hover("msg-15");
 }
 
@@ -8536,7 +8287,7 @@ fn scene_search_dm(s: &mut State) {
     s.guild = Some(DMS.into());
     s.dms = vec![channel];
     s.channel = Some("7".into());
-    s.messages.insert(
+    s.messages.replace(
         "7".into(),
         vec![Message {
             id: "71".into(),
@@ -8549,7 +8300,7 @@ fn scene_search_dm(s: &mut State) {
     );
     s.panel = Some(ChannelPanel::Search);
     s.search_query.text = "private conversation".into();
-    s.search_results = Some(s.messages["7"].clone());
+    s.search_results = Some(s.messages["7"].to_vec());
 }
 
 fn scene_pins_populated(s: &mut State) {
@@ -8581,10 +8332,7 @@ fn scene_forum(s: &mut State) {
         }],
         ..Default::default()
     };
-    s.channels
-        .get_mut("100")
-        .expect("scene guild channels")
-        .push(forum);
+    s.channels.upsert("100", forum);
     let thread = |id: &str, name: &str, owner: &str, last: &str, count: u32| Channel {
         id: id.into(),
         kind: 11,
@@ -8610,7 +8358,7 @@ fn scene_forum(s: &mut State) {
         ],
     );
     s.forum_loaded.insert("30".into());
-    s.unread.insert("32".into());
+    s.unread.set_unread("32");
     s.channel = Some("30".into());
     s.replying = None;
 }
@@ -8634,7 +8382,7 @@ fn scene_thread(s: &mut State) {
         timestamp: "2026-12-20T06:01:03.000000+00:00".into(),
         ..Default::default()
     };
-    s.messages.insert("31".into(), vec![starter, reply]);
+    s.messages.replace("31".into(), vec![starter, reply]);
 }
 
 fn scene_forum_empty(s: &mut State) {
@@ -8692,7 +8440,7 @@ fn scene_palette(s: &mut State) {
     let mut m = s.messages["20"][0].clone();
     (m.id, m.channel_id, m.guild_id) = ("900".into(), "22".into(), Some("100".into()));
     m.content = "Ann, can you take a look?".into();
-    s.mention_unread.insert("22".into());
+    s.unread.set_mentioned("22");
     s.mentions = vec![m];
 }
 
@@ -8731,8 +8479,9 @@ fn scene_notifications(s: &mut State) {
     }];
     s.guild = Some(DMS.into());
     s.channel = None;
-    s.unread.extend(["7".into(), "22".into()]);
-    s.mention_unread.insert("22".into());
+    s.unread.set_unread("7");
+    s.unread.set_unread("22");
+    s.unread.set_mentioned("22");
     s.notification_mode = NotificationMode::Priority;
     s.notification = Some(IncomingNotification {
         channel_id: "22".into(),
@@ -8815,7 +8564,7 @@ fn scene_login_token(s: &mut State) {
 /// READY-seeded unread state: one unread guild channel and one unread DM, plus read channels.
 fn scene_unread(s: &mut State) {
     scene_main(s);
-    s.unread.clear();
+    s.unread.clear_unread();
     s.dms = vec![Channel {
         id: "7".into(),
         kind: 1,
@@ -9047,9 +8796,8 @@ fn scene_bench(s: &mut State) {
         "> a quote\nand a reply under it with <@1>",
         "```rust\nfn main() { println!(\"hi\"); }\n```",
     ];
-    let list = s.messages.get_mut("20").expect("scene messages");
-    let template = list[0].clone();
-    *list = (0..2000u32)
+    let template = s.messages["20"][0].clone();
+    let list = (0..2000u32)
         .map(|i| Message {
             id: (1_000_000 + i).to_string(),
             content: body[i as usize % body.len()].into(),
@@ -9057,6 +8805,7 @@ fn scene_bench(s: &mut State) {
             ..template.clone()
         })
         .collect();
+    s.messages.replace("20", list);
     let mut members = vec![MemberItem::Group { id: "online".into(), count: 300 }];
     members.extend((0..300).map(|i| MemberItem::Member {
         user: demo_user(&(2000 + i).to_string(), &format!("Member {i}")),
@@ -9080,12 +8829,13 @@ fn scene_bench_dms(s: &mut State) {
         })
         .collect();
     let open = s.dms[0].id.clone();
-    let mut list = s.messages.remove("20").expect("bench messages");
+    let mut list = s.messages.take("20");
+    s.messages.remove("20");
     list.truncate(200);
     for m in &mut list {
         m.channel_id = open.clone();
     }
-    s.messages.insert(open.clone(), list);
+    s.messages.replace(&open, list);
     s.guild = Some(DMS.into());
     s.channel = Some(open);
 }
@@ -9587,7 +9337,7 @@ mod tests {
             worker: Some(Handle { cmds, events }),
             channel: Some("20".into()),
             pins_request: 8,
-            messages: HashMap::from([("20".into(), vec![message])]),
+            messages: [("20", vec![message])].into_iter().collect(),
             ..State::default()
         };
         let mut tx = Tx::default();
@@ -9939,8 +9689,8 @@ mod tests {
         scene_switcher(&mut s);
         let labels = |s: &State| {
             s.switcher_entries()
-                .into_iter()
-                .map(|e| e.label)
+                .iter()
+                .map(|e| e.label.clone())
                 .collect::<Vec<_>>()
         };
         let all = labels(&s);
@@ -9964,16 +9714,16 @@ mod tests {
         scene_mute_all(&mut s);
         let visible = s
             .switcher_entries()
-            .into_iter()
-            .map(|e| e.label)
+            .iter()
+            .map(|e| e.label.clone())
             .collect::<Vec<_>>();
         assert_eq!(visible, ["Mute all servers", "Unmute all servers"]);
 
         s.switcher.as_mut().unwrap().query.text = "unmute all servers".into();
         let visible = s
             .switcher_entries()
-            .into_iter()
-            .map(|e| e.label)
+            .iter()
+            .map(|e| e.label.clone())
             .collect::<Vec<_>>();
         assert_eq!(visible, ["Unmute all servers"]);
     }
@@ -10519,7 +10269,7 @@ mod tests {
     fn the_upload_limit_follows_the_account_and_the_boosts_of_the_server() {
         let (mut s, _rx) = rest::testing::state();
         s.channel = Some("20".into());
-        s.channels.insert("100".into(), vec![Channel { id: "20".into(), ..Default::default() }]);
+        s.channels.replace("100", vec![Channel { id: "20".into(), ..Default::default() }]);
         let file = PendingAttachment {
             id: 1,
             source: FileSource::Path("/tmp/a.bin".into()),
@@ -10658,7 +10408,7 @@ mod tests {
             worker: Some(Handle { cmds, events }),
             channel: Some("20".into()),
             guild: Some("100".into()),
-            messages: HashMap::from([("20".into(), vec![first, target])]),
+            messages: [("20", vec![first, target])].into_iter().collect(),
             guild_emojis: HashMap::from([(
                 "100".into(),
                 vec![Emoji {
@@ -10836,9 +10586,9 @@ mod tests {
         };
         s.mark_unread(&msg("20", "9"));
         s.mark_unread(&msg("22", "1"));
-        assert!(s.unread.is_empty());
+        assert!(s.unread.none_unread());
         s.mark_unread(&msg("22", "9"));
-        assert!(s.unread.contains("22"));
+        assert!(s.unread.is_unread("22"));
     }
 
     #[test]
@@ -10863,8 +10613,8 @@ mod tests {
         ordinary.id = "2".into();
         ordinary.guild_id = Some("100".into());
         s.apply(Event::Message(ordinary), &mut tx);
-        assert!(s.unread.contains("22"));
-        assert!(!s.mention_unread.contains("22"));
+        assert!(s.unread.is_unread("22"));
+        assert!(!s.unread.is_mentioned("22"));
         assert!(
             s.notification.is_none(),
             "priority mode filters ordinary guild messages"
@@ -10876,7 +10626,7 @@ mod tests {
         mention.content = "Ann, can you take a look?".into();
         mention.mentions = vec![demo_user("1", "Ann")];
         s.apply(Event::Message(mention.clone()), &mut tx);
-        assert!(s.mention_unread.contains("22"));
+        assert!(s.unread.is_mentioned("22"));
         let first_alert = s.notification.clone().expect("mention alert");
         assert!(first_alert.is_mention && !first_alert.is_dm);
         assert_eq!(first_alert.author, "X");
@@ -10898,7 +10648,7 @@ mod tests {
         s.history_loaded.insert("22".into());
         s.open_channel("22", &mut tx);
         assert!(
-            s.unread.contains("22") && s.mention_unread.contains("22"),
+            s.unread.is_unread("22") && s.unread.is_mentioned("22"),
             "opening waits for read acknowledgement"
         );
         assert!(s.notification.is_none());
@@ -10909,13 +10659,13 @@ mod tests {
             },
             &mut tx,
         );
-        assert!(!s.unread.contains("22") && !s.mention_unread.contains("22"));
+        assert!(!s.unread.is_unread("22") && !s.unread.is_mentioned("22"));
 
         let mut dm = msg("7", "9");
         dm.id = "4".into();
         dm.guild_id = None;
         s.apply(Event::Message(dm), &mut tx);
-        assert!(s.unread.contains("7"));
+        assert!(s.unread.is_unread("7"));
         let dm_alert = s.notification.as_ref().expect("priority DM alert");
         assert!(dm_alert.is_dm && !dm_alert.is_mention);
     }
@@ -10932,7 +10682,7 @@ mod tests {
         let mut tx = Tx::default();
         s.apply(Event::Message(msg("20", "9")), &mut tx);
         s.apply(Event::Message(msg("22", "1")), &mut tx);
-        assert!(s.unread.is_empty());
+        assert!(s.unread.none_unread());
         assert!(s.notification.is_none());
 
         let mut other = msg("22", "9");
@@ -10962,24 +10712,24 @@ mod tests {
                     name: Some("random".into()),
                     ..Default::default()
                 }],
-            )]),
+            )]).into(),
             dms: vec![Channel {
                 id: "7".into(),
                 kind: 1,
                 recipients: vec![demo_user("9", "Bob")],
                 ..Default::default()
             }],
-            unread: HashSet::from(["22".into()]),
-            mention_unread: HashSet::from(["22".into()]),
             ..State::default()
         };
+        s.unread.set_unread("22");
+        s.unread.set_mentioned("22");
         let mut tx = Tx::default();
         s.open_notification("22", Some("100"), &mut tx);
         assert_eq!(s.screen, Screen::Main);
         assert_eq!(s.guild.as_deref(), Some("100"));
         assert_eq!(s.channel.as_deref(), Some("22"));
         assert!(
-            s.unread.contains("22") && s.mention_unread.contains("22"),
+            s.unread.is_unread("22") && s.unread.is_mentioned("22"),
             "read state waits for history and ack"
         );
 
@@ -11013,7 +10763,7 @@ mod tests {
                     channel("22", "25"),
                     channel("23", "27"),
                 ],
-            )]),
+            )]).into(),
             ..State::default()
         };
         let mut tx = Tx::default();
@@ -11060,7 +10810,7 @@ mod tests {
         assert!(!s.channel_unread("23"));
         assert!(s.dms_unread());
         assert!(s.channel_unread("24"));
-        assert_eq!(s.read_markers.get("22").map(String::as_str), Some("24"));
+        assert_eq!(s.unread.read_marker("22"), Some("24"));
     }
 
     #[test]
@@ -11070,11 +10820,12 @@ mod tests {
         let mut s = State {
             worker: Some(Handle { cmds, events }),
             guild: Some(DMS.into()),
-            read_markers: HashMap::from([("20".into(), "1".into())]),
-            mention_counts: HashMap::from([("20".into(), 1)]),
-            unread: HashSet::from(["20".into(), "22".into()]),
             ..State::default()
         };
+        s.unread.set_read("20", "1");
+        s.unread.set_count("20", 1);
+        s.unread.set_unread("20");
+        s.unread.set_unread("22");
         let mut tx = Tx::default();
         s.open_channel("20", &mut tx);
         assert!(matches!(rx.try_recv(), Ok(Cmd::OpenChannel(id)) if id == "20"));
@@ -11082,7 +10833,7 @@ mod tests {
             rx.try_recv().is_err(),
             "channel selection alone must not ack"
         );
-        assert!(s.unread.contains("20"), "unread remains until ack succeeds");
+        assert!(s.unread.is_unread("20"), "unread remains until ack succeeds");
         s.apply(
             Event::History {
                 channel: "20".into(),
@@ -11100,13 +10851,13 @@ mod tests {
             },
             &mut tx,
         );
-        assert!(!s.unread.contains("20"));
+        assert!(!s.unread.is_unread("20"));
         assert!(
-            s.unread.contains("22"),
+            s.unread.is_unread("22"),
             "ack must not clear another channel"
         );
-        assert_eq!(s.read_markers.get("20").map(String::as_str), Some("1"));
-        assert_eq!(s.mention_counts.get("20"), Some(&0));
+        assert_eq!(s.unread.read_marker("20"), Some("1"));
+        assert!(s.unread.has_count("20") && s.unread.mention_count("20") == 0);
     }
 
     #[test]
@@ -11117,9 +10868,9 @@ mod tests {
             worker: Some(Handle { cmds, events }),
             me: Some(demo_user("1", "Ann")),
             channel: Some("20".into()),
-            read_markers: HashMap::from([("22".into(), "10".into())]),
             ..State::default()
         };
+        s.unread.set_read("22", "10");
         let mut tx = Tx::default();
         s.apply(
             Event::Message(Message {
@@ -11130,7 +10881,7 @@ mod tests {
             }),
             &mut tx,
         );
-        assert!(!s.unread.contains("22"));
+        assert!(!s.unread.is_unread("22"));
         s.apply(
             Event::Message(Message {
                 id: "11".into(),
@@ -11140,7 +10891,7 @@ mod tests {
             }),
             &mut tx,
         );
-        assert!(s.unread.contains("22"));
+        assert!(s.unread.is_unread("22"));
         s.open_channel("22", &mut tx);
         let _ = rx.try_recv();
         s.apply(
@@ -11166,7 +10917,7 @@ mod tests {
             },
             &mut tx,
         );
-        assert!(s.unread.contains("22"));
+        assert!(s.unread.is_unread("22"));
     }
 
     /// #general open with messages "100" to "139" loaded, as after its history arrived.
@@ -11225,7 +10976,7 @@ mod tests {
         assert_eq!(s.messages.len(), HISTORY_CHANNELS);
         assert_eq!(s.messages["20"].len(), 40);
         let evicted = (0..HISTORY_CHANNELS * 2).map(|i| format!("other-{i}"))
-            .find(|id| !s.messages.contains_key(id)).unwrap();
+            .find(|id| !s.messages.contains(id)).unwrap();
         while rx.try_recv().is_ok() {}
         s.open_channel("empty", &mut tx);
         s.open_channel(&evicted, &mut tx);
@@ -11388,7 +11139,7 @@ mod tests {
         assert_eq!(fetches(&mut rx), (0, 1), "live messages kept it current");
 
         s.open_channel("22", &mut tx);
-        s.observe_latest("20", "150");
+        s.unread.note_latest("20", "150");
         while rx.try_recv().is_ok() {}
         s.open_channel("20", &mut tx);
         assert_eq!(fetches(&mut rx).0, 1, "a newer message is known only by its id");
@@ -11416,11 +11167,11 @@ mod tests {
         s.apply(Event::Online(false), &mut tx);
         s.apply(Event::Online(true), &mut tx);
         assert_eq!(fetches(&mut rx).0, 0);
-        s.messages.insert("22".into(), vec![msg("22", "9")]);
+        s.messages.replace("22".into(), vec![msg("22", "9")]);
         s.history_loaded.insert("22".into());
         s.apply(ready(), &mut tx);
         assert_eq!(fetches(&mut rx).0, 1);
-        assert!(!s.history_loaded.contains("22") && !s.messages.contains_key("22"));
+        assert!(!s.history_loaded.contains("22") && !s.messages.contains("22"));
         s.apply(Event::History { channel: "20".into(), messages: (130..180).map(numbered).collect() }, &mut tx);
         assert_eq!(ids(&s), ("100".into(), 80), "the page reaches the loaded messages");
 
@@ -11478,7 +11229,7 @@ mod tests {
 
         // Marked unread by hand, with a receipt still waiting: neither may read it again.
         s.apply(Event::Message(numbered(142)), &mut tx);
-        s.manual_unread = Some("20".into());
+        s.unread.set_manual("20");
         s.window_focus(false);
         s.window_focus(true);
         s.open_channel("22", &mut tx);
@@ -11515,9 +11266,7 @@ mod tests {
             }))
             .unwrap()
         };
-        for m in s.messages.get_mut("20").unwrap() {
-            m.attachments = vec![picture(&m.id)];
-        }
+        s.messages.update_each("20", |m| m.attachments = vec![picture(&m.id)]);
         let asked = |rx: &mut tokio::sync::mpsc::UnboundedReceiver<Cmd>, part: &str| {
             std::iter::from_fn(|| rx.try_recv().ok())
                 .filter(|c| matches!(c, Cmd::FetchImage { url } if url.contains(part)))
@@ -11532,8 +11281,7 @@ mod tests {
         assert!(rt.state.visible_messages.contains("139") && !rt.state.visible_messages.contains("100"));
 
         // A visible message gaining a picture doesn't come into view again.
-        let list = rt.state.messages.get_mut("20").unwrap();
-        list.last_mut().unwrap().attachments.push(picture("new"));
+        rt.state.messages.edit("20", |list| list.last_mut().unwrap().attachments.push(picture("new")));
         rt.state.request_images();
         rt.state.request_images();
         assert_eq!(asked(&mut rx, "/attachments/new/"), 1);
@@ -11825,7 +11573,7 @@ mod tests {
                     kind: 0,
                     ..Default::default()
                 }],
-            )]),
+            )]).into(),
             ..State::default()
         };
         s.jump_to_message("22", "13", Some("100"));
@@ -11875,7 +11623,7 @@ mod tests {
             },
             &mut tx,
         );
-        assert!(!s.messages.contains_key("22"));
+        assert!(!s.messages.contains("22"));
         s.jump_to_message("22", "13", Some("100"));
         let current = s.jump_request;
         s.apply(
@@ -11923,7 +11671,7 @@ mod tests {
         let mut s = State {
             worker: Some(Handle { cmds, events }),
             guild: Some("100".into()),
-            channels: HashMap::from([("100".into(), vec![forum])]),
+            channels: HashMap::from([("100".into(), vec![forum])]).into(),
             ..State::default()
         };
         let mut tx = Tx::default();
@@ -11944,10 +11692,10 @@ mod tests {
         assert_eq!(s.threads["30"][0].id, "31");
 
         s.apply(Event::Message(msg("31", "9")), &mut tx);
-        assert!(s.unread.contains("31") && s.forum_has_unread("30"));
+        assert!(s.unread.is_unread("31") && s.forum_has_unread("30"));
         s.open_channel("31", &mut tx);
         assert!(
-            s.unread.contains("31"),
+            s.unread.is_unread("31"),
             "opening alone must not clear pending unread state"
         );
         assert!(
@@ -11968,7 +11716,7 @@ mod tests {
             &mut tx,
         );
         assert!(
-            s.unread.contains("31"),
+            s.unread.is_unread("31"),
             "unread remains until the read acknowledgement succeeds"
         );
         assert!(
@@ -11993,7 +11741,7 @@ mod tests {
             },
             &mut tx,
         );
-        assert!(!s.unread.contains("31"));
+        assert!(!s.unread.is_unread("31"));
 
         s.apply(
             Event::ThreadDelete {
@@ -12086,7 +11834,7 @@ mod tests {
                     name: Some("help".into()),
                     ..Default::default()
                 }],
-            )]),
+            )]).into(),
             members: HashMap::from([(
                 "100".into(),
                 vec![MemberItem::Member {
@@ -12129,7 +11877,7 @@ mod tests {
         assert!(rx.try_recv().is_err());
 
         s.channel = Some("20".into());
-        s.channels.get_mut("100").unwrap().push(Channel {
+        s.channels.upsert("100", Channel {
             id: "20".into(),
             kind: 0,
             name: Some("general".into()),
@@ -12153,7 +11901,7 @@ mod tests {
                     name: Some("help".into()),
                     ..Default::default()
                 }],
-            )]),
+            )]).into(),
             me: Some(demo_user("1", "Ann")),
             ..State::default()
         };
@@ -12222,7 +11970,7 @@ mod tests {
         };
         s.upsert_thread(active.clone());
         s.channel = Some("41".into());
-        s.messages.insert(
+        s.messages.replace(
             "41".into(),
             vec![Message {
                 id: "42".into(),
@@ -12263,7 +12011,7 @@ mod tests {
         let mut s = State::default();
         scene_main(&mut s);
         s.replying = None;
-        s.messages.insert("20".into(), Vec::new());
+        s.messages.replace("20".into(), Vec::new());
         let mut tx = Tx::default();
         let mut m = msg("20", "9");
         m.content = url.into();

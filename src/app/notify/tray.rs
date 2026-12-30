@@ -113,7 +113,7 @@ impl super::super::State {
             return;
         }
         let unread = self.dms_unread()
-            || self.channels.values().flatten().any(|c| self.has_unread(c));
+            || self.channels.all().any(|c| self.has_unread(c));
         let state = if self.total_badge() + self.others_badge() > 0 { 2 } else { u8::from(unread) };
         let look = (state, self.notification_mode == NotificationMode::Off);
         if self.notify.tray.drawn == Some(look) {

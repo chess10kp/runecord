@@ -163,7 +163,7 @@ impl State {
             .iter()
             .filter(|(c, _)| match guild {
                 Some(g) => self.channel_guild(c) == Some(g),
-                None => self.channel.as_ref() == Some(c),
+                None => self.channel.as_deref() == Some(*c),
             })
             .flat_map(|(_, l)| l.iter().map(|m| &m.author));
         self.me

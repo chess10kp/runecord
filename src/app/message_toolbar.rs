@@ -197,7 +197,7 @@ mod tests {
         let copied = rt.take_copy_request().expect("copied");
         assert_eq!(copied.content().text(), "https://discord.com/channels/100/20/15");
         press(&mut rt, "15", "unread-15");
-        assert_eq!(rt.state.read_markers["20"], "14");
+        assert_eq!(rt.state.unread.read_marker("20"), Some("14"));
 
         // The part of a button above its own message still belongs to that message.
         press_from(&mut rt, "15", button[0] + button[2] / 2.0, button[1] + 3.0);
@@ -297,7 +297,7 @@ mod tests {
                     ..template.clone()
                 })
                 .collect();
-            s.messages.insert("20".into(), long);
+            s.messages.replace("20".into(), long);
         });
         let list = rect(&rt, "messages-20").expect("list");
         // The row the top edge of the list runs through, with room left to point at.
@@ -324,15 +324,13 @@ mod tests {
     #[test]
     fn read_only_channels_keep_copy_link_and_unread() {
         let (rt, _sent) = window(|s| {
-            for channel in s.channels.values_mut().flatten() {
-                if channel.id == "20" {
-                    channel.kind = 11;
-                    channel.thread_metadata = Some(crate::model::ThreadMetadata {
-                        archived: true,
-                        ..Default::default()
-                    });
-                }
-            }
+            let mut channel = s.channel("20").unwrap().clone();
+            channel.kind = 11;
+            channel.thread_metadata = Some(crate::model::ThreadMetadata {
+                archived: true,
+                ..Default::default()
+            });
+            s.channels.upsert("100", channel);
         });
         for key in ["copy-15", "link-15", "unread-15"] {
             assert!(rect(&rt, key).is_some(), "{key}");

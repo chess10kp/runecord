@@ -11,8 +11,7 @@ impl State {
 
     fn forget_dm(&mut self, id: &str) {
         self.dms.retain(|c| c.id != id);
-        self.unread.remove(id);
-        self.mention_counts.remove(id);
+        self.unread.drop_badge(id);
         if self.channel.as_deref() == Some(id) {
             self.channel = None;
         }

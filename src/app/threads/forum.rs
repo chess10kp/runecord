@@ -269,7 +269,7 @@ mod tests {
         let (mut s, mut rx) = testing::state();
         let forum = json!({"id": "30", "type": 15, "name": "f", "flags": 16, "available_tags": [{"id": "a", "name": "A"}, {"id": "m", "name": "M", "moderated": true}]});
         let forum: Channel = serde_json::from_value(forum).unwrap();
-        s.channels.get_mut("100").unwrap().push(forum.clone());
+        s.channels.upsert("100", forum.clone());
         for (id, last, tags) in [("41", "99", json!(["a"])), ("42", "50", json!([])), ("43", "60", json!(["a"]))] {
             s.note_thread(&json!({"id": id, "type": 11, "parent_id": "30", "name": id, "last_message_id": last, "applied_tags": tags}));
         }

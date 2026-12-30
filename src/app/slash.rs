@@ -1757,7 +1757,7 @@ mod tests {
         .expect("reply payload");
         assert_eq!(reply.invocation().map(|(u, c)| (u.id.as_str(), c)), Some(("1", "ban")));
         s.apply(Event::Message(reply), &mut Tx::default());
-        assert_ne!(s.latest_message_ids.get("20").map(String::as_str), Some("99"));
+        assert_ne!(s.unread.latest("20"), Some("99"));
         s.apply(
             Event::MessageUpdate {
                 channel: "20".into(),

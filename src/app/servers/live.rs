@@ -43,12 +43,12 @@ impl State {
             "MESSAGE_REACTION_REMOVE_ALL" | "MESSAGE_REACTION_REMOVE_EMOJI" => {
                 let message = data["message_id"].as_str().unwrap_or_default();
                 let gone: Option<Emoji> = serde_json::from_value(data["emoji"].clone()).ok();
-                let Some(m) = self.messages.get_mut(&channel).and_then(|l| l.iter_mut().find(|m| m.id == message)) else {
-                    return false;
-                };
-                match gone.filter(|_| kind.ends_with("EMOJI")) {
+                let updated = self.messages.update(&channel, message, |m| match gone.filter(|_| kind.ends_with("EMOJI")) {
                     Some(e) => m.reactions.retain(|r| if e.id.is_some() { r.emoji.id != e.id } else { r.emoji.name != e.name }),
                     None => m.reactions.clear(),
+                });
+                if updated.is_none() {
+                    return false;
                 }
             }
             "USER_UPDATE" => self.note_me(data),
@@ -88,7 +88,7 @@ impl State {
         if data["channels"].is_array() {
             let channels: Vec<Channel> = list(&data["channels"]);
             self.observe_channels(&channels);
-            self.channels.insert(id.to_owned(), channels);
+            self.channels.replace(id, channels);
         }
         for thread in list::<Channel>(&data["threads"]) {
             self.upsert_thread(thread);
@@ -128,6 +128,17 @@ mod tests {
     use super::super::super::rest::testing;
     use super::*;
 
+    #[test]
+    fn open_palette_follows_gateway_renames_without_another_keystroke() {
+        let (mut s, _rx) = testing::state();
+        let mut tx = Tx::default();
+        s.open_switcher(&mut tx);
+        s.switcher.as_mut().unwrap().query.text = "*renamed".into();
+        assert!(s.switcher_entries().is_empty());
+        s.apply_dispatch("GUILD_UPDATE", &json!({"id": "100", "name": "Renamed"}), &mut tx);
+        assert_eq!(s.switcher_entries()[0].label, "Renamed");
+    }
+
     /// Every event of a server's life, through the same path as the gateway's.
     #[test]
     fn each_live_event_changes_what_is_shown() {
@@ -139,17 +150,17 @@ mod tests {
         send(&mut s, "GUILD_CREATE", json!({"id": "900", "properties": {"name": "New", "icon": "i"},
             "channels": [{"id": "901", "type": 0, "name": "lobby"}], "emojis": [{"id": "5", "name": "wave"}]}));
         assert!(s.guilds.iter().any(|g| g.id == "900" && g.name == "New"));
-        assert_eq!(s.channels["900"][0].title(), "lobby");
+        assert_eq!(s.channels.get("900").unwrap()[0].title(), "lobby");
         assert_eq!(s.guild_emojis["900"].len(), 1);
         send(&mut s, "GUILD_UPDATE", json!({"id": "900", "name": "Renamed", "icon": null}));
         assert!(s.guilds.iter().any(|g| g.name == "Renamed" && g.icon.is_none()));
         send(&mut s, "GUILD_EMOJIS_UPDATE", json!({"guild_id": "900", "emojis": []}));
         assert!(s.guild_emojis["900"].is_empty());
         send(&mut s, "GUILD_DELETE", json!({"id": "900", "unavailable": true}));
-        assert!(s.channels.contains_key("900"), "an outage keeps the server");
+        assert!(s.channels.get("900").is_some(), "an outage keeps the server");
         s.guild = Some("900".into());
         send(&mut s, "GUILD_DELETE", json!({"id": "900"}));
-        assert!(!s.guilds.iter().any(|g| g.id == "900") && !s.channels.contains_key("900"));
+        assert!(!s.guilds.iter().any(|g| g.id == "900") && s.channels.get("900").is_none());
         assert_eq!(s.guild.as_deref(), Some(DMS));
 
         let ids: Vec<String> = s.messages["20"].iter().take(2).map(|m| m.id.clone()).collect();
@@ -157,10 +168,9 @@ mod tests {
         send(&mut s, "MESSAGE_DELETE_BULK", json!({"channel_id": "20", "guild_id": "100", "ids": ids}));
         assert_eq!(s.messages["20"].len(), left);
 
-        let m = &mut s.messages.get_mut("20").unwrap()[0];
-        let id = m.id.clone();
+        let id = s.messages["20"][0].id.clone();
         let reaction = |name: &str| Reaction { emoji: Emoji { name: Some(name.into()), ..Default::default() }, count: 2, ..Default::default() };
-        m.reactions = vec![reaction("a"), reaction("b"), reaction("c")];
+        s.messages.update("20", &id, |m| m.reactions = vec![reaction("a"), reaction("b"), reaction("c")]);
         send(&mut s, "MESSAGE_REACTION_REMOVE_EMOJI", json!({"channel_id": "20", "message_id": id, "emoji": {"id": null, "name": "b"}}));
         assert_eq!(s.messages["20"][0].reactions.len(), 2);
         send(&mut s, "MESSAGE_REACTION_REMOVE_ALL", json!({"channel_id": "20", "message_id": id}));

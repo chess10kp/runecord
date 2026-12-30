@@ -159,7 +159,7 @@ impl State {
 
     /// Moves a channel up or down among those beside it.
     fn move_channel(&mut self, guild: &str, id: &str, down: bool) {
-        let all = self.channels.get(guild).map_or(&[][..], Vec::as_slice);
+        let all = self.channels.get(guild).unwrap_or_default();
         let Some(c) = all.iter().find(|c| c.id == id) else { return };
         let mut beside: Vec<&Channel> = all
             .iter()
@@ -183,7 +183,7 @@ impl State {
     /// Puts a dragged channel where `target` is, or into it when that's a category.
     pub(in crate::app) fn drop_channel(&mut self, dragged: &str, target: &str) {
         let Some(guild) = self.guild.clone() else { return };
-        let all = self.channels.get(&guild).map_or(&[][..], Vec::as_slice);
+        let all = self.channels.get(&guild).unwrap_or_default();
         let find = |id: &str| all.iter().find(|c| c.id == id);
         let (Some(c), Some(t)) = (find(dragged), find(target)) else { return };
         if c.id == t.id || (c.is_category() && !t.is_category()) {
@@ -301,9 +301,9 @@ mod tests {
         assert_eq!((r.path.as_str(), &order[1]["id"], &order[1]["position"]), ("/guilds/100/channels", &json!("20"), &json!(1)));
         // An unlisted bit survives an edit.
         let odd = 1 << 60;
-        for c in s.channels.get_mut("100").unwrap().iter_mut().filter(|c| c.id == "20") {
-            c.permission_overwrites = vec![Overwrite { id: "2".into(), allow: perm::VIEW_CHANNEL | odd, ..Default::default() }];
-        }
+        let mut c = s.channel("20").unwrap().clone();
+        c.permission_overwrites = vec![Overwrite { id: "2".into(), allow: perm::VIEW_CHANNEL | odd, ..Default::default() }];
+        s.channels.upsert("100", c);
         s.edit_overwrite("20", false, "2", &mut tx);
         s.submit_dialog(&mut tx);
         let (_, r) = calls::next_call(&mut rx).unwrap();
@@ -320,7 +320,7 @@ mod tests {
         with_role(&mut s, perm::ADMINISTRATOR);
         s.guild = Some("100".into());
         let channel = |id: &str, kind: u8, position: i32, parent: Option<&str>| Channel { id: id.into(), kind, position, parent_id: parent.map(Into::into), ..Default::default() };
-        s.channels.insert("100".into(), vec![channel("1", 0, 0, None), channel("2", 0, 1, None), channel("3", 0, 2, None), channel("8", 4, 0, None), channel("9", 0, 0, Some("8"))]);
+        s.channels.replace("100", vec![channel("1", 0, 0, None), channel("2", 0, 1, None), channel("3", 0, 2, None), channel("8", 4, 0, None), channel("9", 0, 0, Some("8"))]);
         let mut sent = |s: &mut State, dragged: &str, target: &str| {
             s.drop_channel(dragged, target);
             calls::next_call(&mut rx).map(|(_, r)| r.body.unwrap())

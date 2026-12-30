@@ -373,7 +373,7 @@ mod tests {
         let (mut s, _rx) = testing::state();
         let me = s.me.clone().unwrap().id;
         let channel = s.channel.clone().unwrap();
-        let list = &s.messages[&channel];
+        let list = &s.messages[channel.as_str()];
         let mine = list.iter().find(|m| m.author.id == me).map(|m| m.id.clone());
         let other = list.iter().find(|m| m.author.id != me).unwrap().id.clone();
         let theirs = s.message_menu(&other);

@@ -260,18 +260,18 @@ mod tests {
     fn accounts_keep_their_own_state_and_the_hidden_one_still_alerts() {
         let mut tx = Tx::default();
         let (mut s, mut first, _made) = two_accounts();
-        assert!(s.me.is_none() && s.channels.is_empty() && s.screen == Screen::Login);
+        assert!(s.me.is_none() && s.channels.all().next().is_none() && s.screen == Screen::Login);
         s.apply(Event::LoggedIn { user: demo_user("500", "Second"), token: "t2".into() }, &mut tx);
         assert_eq!(s.account.others.len(), 1);
         while first.try_recv().is_ok() {}
         // It was reading channel 20 when it went behind: that isn't marked read now.
-        s.account.others[0].unread.clear();
+        s.account.others[0].unread.clear_unread();
         s.account.others[0].apply(message("20"), &mut tx);
         assert!(first.try_recv().is_err(), "nothing is acknowledged unseen");
         s.tick(1.0, &mut tx);
         let n = s.notification.clone().unwrap();
         assert_eq!(n.account.as_ref().unwrap().1, "Ann");
-        assert!(!s.unread.contains("20"), "the shown account has nothing to do with it");
+        assert!(!s.unread.is_unread("20"), "the shown account has nothing to do with it");
         assert_eq!(s.others_badge(), 1);
         s.cmd(Cmd::Typing { channel: "x".into() });
         assert!(first.try_recv().is_err(), "requests go out as the shown account");

@@ -847,7 +847,7 @@ pub(super) fn scene_attachments(s: &mut State) {
         ..Default::default()
     };
     let wave: Vec<u8> = (0..60).map(|i| ((i as f32 * 0.35).sin().abs() * 255.0) as u8).collect();
-    let list = s.messages.get_mut("20").expect("scene channel");
+    let mut list = s.messages.take("20");
     list.truncate(1);
     let base = Message {
         author: list[0].author.clone(),
@@ -886,6 +886,7 @@ pub(super) fn scene_attachments(s: &mut State) {
         }],
         ..base
     });
+    s.messages.replace("20", list);
     let art = ImageCache::new(Arc::new(|| {})).load(demo_png(260, 120, [88, 101, 242]));
     s.images.insert(s.messages["20"][0].attachments[0].thumb_url(), art);
     s.media.texts.insert(

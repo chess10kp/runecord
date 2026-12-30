@@ -71,9 +71,8 @@ impl State {
             "MESSAGE_UPDATE" => {
                 let (channel, id) = (data["channel_id"].as_str().unwrap_or_default(), data["id"].as_str());
                 let Some(new) = data["components"].as_array() else { return false };
-                let list = self.messages.get_mut(channel).into_iter().flatten();
-                for m in list.filter(|m| Some(m.id.as_str()) == id) {
-                    m.components.clone_from(new);
+                if let Some(id) = id {
+                    self.messages.update(channel, id, |m| m.components.clone_from(new));
                 }
                 true
             }
@@ -243,10 +242,12 @@ mod tests {
 
     fn bot_message(s: &mut State, components: Value) -> String {
         s.slash.session = Some("sess".into());
-        let m = &mut s.messages.get_mut("20").unwrap()[0];
-        m.application_id = Some("77".into());
-        m.components = components.as_array().unwrap().clone();
-        m.id.clone()
+        s.messages.edit("20", |list| {
+            let m = &mut list[0];
+            m.application_id = Some("77".into());
+            m.components = components.as_array().unwrap().clone();
+            m.id.clone()
+        }).unwrap()
     }
 
     #[test]

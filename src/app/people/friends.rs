@@ -324,7 +324,7 @@ pub(in crate::app) fn scene_pending(s: &mut State) {
 pub(in crate::app) fn scene_blocked(s: &mut State) {
     scene_main(s);
     s.replying = None;
-    s.messages.get_mut("20").expect("scene channel").truncate(4);
+    s.messages.edit("20", |l| l.truncate(4)).expect("scene channel");
     let user = s.messages["20"][0].author.clone();
     s.apply_relationship(Relationship { id: user.id.clone(), kind: BLOCKED, user: Some(user), nickname: None });
 }
@@ -346,7 +346,7 @@ mod tests {
         assert!(s.is_blocked("9") && s.is_hidden("9"));
         let m = json!({"id": "9000", "channel_id": "22", "guild_id": "100", "content": "x", "author": {"id": "9", "username": "bob"},
             "mention_everyone": true, "timestamp": "2026-12-20T05:59:03+00:00"});
-        s.unread.clear();
+        s.unread.clear_unread();
         s.apply(Event::Message(serde_json::from_value(m).unwrap()), &mut tx);
         assert!(!s.channel_unread("22") && s.badge("22") == 0 && s.notification.is_none());
         s.relation_call("DELETE", &bob, None, "Unblocked");

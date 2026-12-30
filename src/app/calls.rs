@@ -686,9 +686,9 @@ pub(super) fn scene_people(s: &mut State, kind: u8) {
     s.guild_info.clear();
     s.voice_guild = Some("100".into());
     s.voice_channel = Some("12".into());
-    if let Some(c) = s.channels.get_mut("100").into_iter().flatten().find(|c| c.id == "12") {
-        c.kind = kind;
-    }
+    let mut c = s.channel("12").expect("scene voice channel").clone();
+    c.kind = kind;
+    s.channels.upsert("100", c);
     for (id, muted) in [("1", false), ("9", false), ("8", true)] {
         s.voice_sessions.insert(id.into(), (Some("12".into()), format!("session-{id}"), muted, false));
     }

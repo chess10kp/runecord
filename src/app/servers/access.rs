@@ -153,9 +153,7 @@ impl State {
             let (c, id) = (channel.clone(), id.clone());
             s.call(Request::post(format!("/channels/{c}/messages/{id}/crosspost"), json!({})), move |s, result, _| match result {
                 Ok(_) => {
-                    if let Some(m) = s.messages.get_mut(&c).and_then(|l| l.iter_mut().find(|m| m.id == id)) {
-                        m.flags |= CROSSPOSTED;
-                    }
+                    s.messages.update(&c, &id, |m| m.flags |= CROSSPOSTED);
                     s.toast(tr("Published"));
                 }
                 Err(e) => s.notice = Some(tf!("Could not publish: {e}", e = e)),
@@ -197,9 +195,9 @@ pub(in crate::app) fn age_view(c: &Channel, p: &Pal) -> El {
 
 pub(in crate::app) fn scene_age_gate(s: &mut State) {
     scene_main(s);
-    for c in s.channels.values_mut().flatten() {
-        c.nsfw = c.id == "20";
-    }
+    let mut c = s.channel("20").expect("scene channel").clone();
+    c.nsfw = true;
+    s.channels.upsert("100", c);
 }
 
 pub(in crate::app) fn scene_no_permission(s: &mut State) {
@@ -228,15 +226,13 @@ mod tests {
     fn channels_without_view_disappear_everywhere() {
         let (mut s, _rx) = testing::state();
         limit(&mut s, perm::VIEW_CHANNEL | perm::SEND_MESSAGES);
-        for c in s.channels.get_mut("100").unwrap() {
-            if c.id == "22" {
-                c.permission_overwrites = vec![Overwrite { id: "100".into(), deny: perm::VIEW_CHANNEL, ..Default::default() }];
-            }
-        }
+        let mut c = s.channel("22").unwrap().clone();
+        c.permission_overwrites = vec![Overwrite { id: "100".into(), deny: perm::VIEW_CHANNEL, ..Default::default() }];
+        s.channels.upsert("100", c);
         let c = s.channel("22").unwrap().clone();
         assert!(!s.visible(&c) && s.visible(&s.channel("20").unwrap().clone()));
-        s.unread.insert("22".into());
-        s.mention_counts.insert("22".into(), 3);
+        s.unread.set_unread("22");
+        s.unread.set_count("22", 3);
         assert!(!s.has_unread(&c) && s.guild_badge("100") == 0);
         assert!(!s.navigable("100", &HashSet::new()).iter().any(|c| c.id == "22"));
         s.screen = Screen::Main;
@@ -278,9 +274,9 @@ mod tests {
     #[test]
     fn a_slow_channel_counts_down_unless_exempt() {
         let (mut s, _rx) = testing::state();
-        for c in s.channels.get_mut("100").unwrap() {
-            c.rate_limit_per_user = 30;
-        }
+        let mut c = s.channel("20").unwrap().clone();
+        c.rate_limit_per_user = 30;
+        s.channels.upsert("100", c);
         limit(&mut s, perm::VIEW_CHANNEL | perm::SEND_MESSAGES | perm::MANAGE_MESSAGES);
         s.start_slowmode("20");
         assert_eq!(s.slow_left(), 0);
@@ -296,9 +292,9 @@ mod tests {
     #[test]
     fn publishing_marks_the_message_once() {
         let (mut s, mut rx) = testing::state();
-        for c in s.channels.get_mut("100").unwrap() {
-            c.kind = NEWS;
-        }
+        let mut c = s.channel("20").unwrap().clone();
+        c.kind = NEWS;
+        s.channels.upsert("100", c);
         let m = s.messages["20"][0].clone();
         let mut items = Vec::new();
         s.publish_items(&m, &mut items);

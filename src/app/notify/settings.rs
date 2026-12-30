@@ -469,7 +469,7 @@ mod tests {
         s.save_notify("100", json!({"hide_muted_channels": true}));
         assert!(s.hidden_by_mute(&c));
         assert!(!s.has_unread(&c));
-        s.mention_counts.insert("22".into(), 1);
+        s.unread.set_count("22", 1);
         assert!(!s.hidden_by_mute(&c));
     }
 

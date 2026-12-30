@@ -315,13 +315,14 @@ fn picture(s: &State, media: &Value, about: Option<&str>, width: f32, height: f3
 fn scene_with(s: &mut State, components: Value) {
     scene_main(s);
     s.replying = None;
-    let list = s.messages.get_mut("20").expect("scene channel");
+    let mut list = s.messages.take("20");
     list.truncate(2);
     let bot = &mut list[1];
     bot.content = String::new();
     bot.referenced_message = None;
     bot.author = User { bot: true, ..demo_user("77", "Pizza Bot") };
     bot.components = components.as_array().cloned().unwrap_or_default();
+    s.messages.replace("20", list);
 }
 
 pub(in crate::app) fn scene_components(s: &mut State) {
@@ -338,7 +339,7 @@ pub(in crate::app) fn scene_components(s: &mut State) {
             {"type": 1, "components": [{"type": 5, "custom_id": "u", "placeholder": "Who is eating?", "max_values": 5}]}
         ]),
     );
-    s.messages.get_mut("20").expect("scene channel")[1].content = "What would you like?".into();
+    s.messages.edit("20", |list| list[1].content = "What would you like?".into()).expect("scene channel");
 }
 
 pub(in crate::app) fn scene_layout(s: &mut State) {
