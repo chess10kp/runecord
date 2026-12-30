@@ -27,13 +27,13 @@ impl State {
     }
 
     pub(super) fn channel_badge(&self, c: &Channel) -> u64 {
-        let threads = self.threads.get(&c.id).into_iter().flatten().map(|t| self.badge(&t.id));
+        let threads = self.thread_tools.active(&c.id).iter().map(|t| self.badge(&t.id));
         self.badge(&c.id) + threads.sum::<u64>()
     }
 
     pub(super) fn guild_badge(&self, guild: &str) -> u64 {
         let list = self.channels.get(guild).into_iter().flatten();
-        list.filter(|c| self.unread.has_count(&c.id) || self.threads.contains_key(&c.id))
+        list.filter(|c| self.unread.has_count(&c.id) || self.thread_tools.lists_active(&c.id))
             .filter(|c| self.visible(c))
             .map(|c| self.channel_badge(c))
             .sum()

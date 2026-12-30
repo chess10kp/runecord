@@ -125,15 +125,12 @@ mod tests {
                 ..Channel::default()
             }],
         );
-        s.threads.insert(
-            "c".into(),
-            vec![Channel {
-                id: "t".into(),
-                kind: 11,
-                parent_id: Some("c".into()),
-                ..Channel::default()
-            }],
-        );
+        s.thread_tools.upsert(Channel {
+            id: "t".into(),
+            kind: 11,
+            parent_id: Some("c".into()),
+            ..Channel::default()
+        });
         assert!(s.can("c", perm::SEND_MESSAGES), "unknown roles don't block");
         s.apply_guild_update(GuildUpdate::RoleUpsert {
             guild: "g".into(),

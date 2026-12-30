@@ -309,7 +309,7 @@ impl State {
             .and_then(|g| self.channels.get(g))
             .into_iter()
             .flatten()
-            .flat_map(|c| std::iter::once(c).chain(self.threads.get(&c.id).into_iter().flatten()))
+            .flat_map(|c| std::iter::once(c).chain(self.thread_tools.active(&c.id).iter()))
             .filter(|c| !c.is_category())
     }
 

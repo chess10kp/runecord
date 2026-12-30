@@ -610,7 +610,7 @@ impl State {
         let Some(channels) = self.command_guild().and_then(|g| self.channels.get(g)) else {
             return;
         };
-        let threads = channels.iter().filter_map(|c| self.threads.get(&c.id)).flatten();
+        let threads = channels.iter().flat_map(|c| self.thread_tools.active(&c.id));
         out.extend(
             channels
                 .iter()

@@ -249,7 +249,7 @@ impl State {
             tx.focus("composer", false);
             return true;
         }
-        if self.creating_post && !self.post_sending {
+        if self.thread_tools.writing_post() && !self.thread_tools.post_sending() {
             self.cancel_forum_post();
             return true;
         }
@@ -779,7 +779,7 @@ impl State {
             .flatten()
             .flat_map(|c| {
                 std::iter::once(&c.id)
-                    .chain(self.threads.get(&c.id).into_iter().flatten().map(|t| &t.id))
+                    .chain(self.thread_tools.active(&c.id).iter().map(|t| &t.id))
             })
             .cloned()
             .collect()
@@ -870,7 +870,7 @@ impl State {
 
     fn new_forum_post(&mut self, tx: &mut Tx) {
         self.start_forum_post();
-        if self.creating_post {
+        if self.thread_tools.writing_post() {
             tx.focus_when_shown("forum-post-title", false);
         }
     }
@@ -1023,15 +1023,11 @@ impl State {
         self.reading.fetching.clear();
         self.exhausted.clear();
         self.loading_older = false;
-        self.threads.clear();
-        self.forum_loaded.clear();
-        self.forum_loading.clear();
+        self.thread_tools.forget_lists();
         self.unread.abandon_acks();
         self.subscribed = None;
         self.ready_seen = false;
         self.stale_history = None;
-        self.archived_threads.clear();
-        self.archives.clear();
         self.members.clear();
         self.guild_emojis.clear();
         self.guild_emoji_errors.clear();

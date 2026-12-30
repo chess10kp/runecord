@@ -229,7 +229,7 @@ impl State {
                 Ok((guild, c)) => {
                     let id = c.id.clone();
                     if c.is_thread() {
-                        s.upsert_thread(c);
+                        s.thread_tools.upsert(c);
                     } else if let Some(guild) = guild.as_deref() {
                         s.channels.upsert(guild, c);
                     }

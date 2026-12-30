@@ -1,6 +1,7 @@
 //! Forum tags, sorting, previews and the post form's tags and files.
 
 use super::*;
+use crate::model::ForumTag;
 
 /// How a forum is shown.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -33,10 +34,9 @@ impl State {
     pub(in crate::app) fn listed_posts(&self, forum: &Channel) -> Vec<&Channel> {
         let tags = self.thread_tools.forums.get(&forum.id).map(|v| &v.tags);
         let mut list: Vec<&Channel> = self
-            .threads
-            .get(&forum.id)
-            .into_iter()
-            .flatten()
+            .thread_tools
+            .active(&forum.id)
+            .iter()
             .filter(|t| tags.is_none_or(|tags| tags.is_empty() || t.applied_tags.iter().any(|a| tags.contains(a))))
             .collect();
         if self.forum_look(forum).0 {
@@ -61,7 +61,7 @@ impl State {
     /// Why the post's tags aren't acceptable, if so.
     pub(in crate::app) fn tag_error(&self) -> Option<&'static str> {
         let forum = self.current_channel()?;
-        let n = self.thread_tools.post_tags.len();
+        let n = self.thread_tools.post.tags.len();
         if n > 5 {
             Some(tr("Choose at most 5 tags."))
         } else if n == 0 && forum.flags & NEEDS_TAG != 0 {
@@ -80,11 +80,9 @@ impl State {
         let Some(forum) = self.current_channel().filter(|c| c.is_forum()) else { return };
         let id = forum.id.clone();
         let tools = &self.thread_tools;
-        let new: Vec<String> = self
-            .threads
-            .get(&id)
-            .into_iter()
-            .flatten()
+        let new: Vec<String> = tools
+            .active(&id)
+            .iter()
             .map(|t| &t.id)
             .filter(|t| tools.visible_posts.contains(*t) && !tools.starters_asked.contains(*t))
             .take(100)
@@ -99,10 +97,8 @@ impl State {
             let Ok(v) = result else { return };
             for (id, data) in v["threads"].as_object().into_iter().flatten() {
                 let message: Option<Message> = serde_json::from_value(data["first_message"].clone()).ok();
-                if let Some(author) = message.as_ref().map(|m| m.author.clone())
-                    && let Some(t) = s.threads.values_mut().flatten().find(|t| t.id == *id)
-                {
-                    t.starter_author = Some(author);
+                if let Some(author) = message.as_ref().map(|m| m.author.clone()) {
+                    s.thread_tools.set_starter_author(id, author);
                 }
                 s.thread_tools.starters.insert(id.clone(), message);
             }
@@ -185,14 +181,14 @@ pub(in crate::app) fn filter_bar(s: &State, forum: &Channel, p: &Pal) -> El {
 
 /// Tags to put on the post being written, and its files.
 pub(in crate::app) fn post_extras(s: &State, forum: &Channel, p: &Pal) -> Vec<El> {
-    let picked = &s.thread_tools.post_tags;
+    let picked = &s.thread_tools.post.tags;
     let choices = s.tag_choices(forum, &|id| picked.contains(id));
     let mut out = Vec::new();
     if !choices.is_empty() {
         out.push(row().w_full().flex_wrap().gap(sc(6.0)).children(choices.into_iter().map(|(id, label, on)| {
             chip(format!("post-tag-{id}"), label, on, p, move |s| {
-                if !s.thread_tools.post_tags.remove(&id) {
-                    s.thread_tools.post_tags.insert(id.clone());
+                if !s.thread_tools.post.tags.remove(&id) {
+                    s.thread_tools.post.tags.insert(id.clone());
                 }
             })
         })));
@@ -254,6 +250,54 @@ pub(in crate::app) fn gallery(s: &State, forum: &Channel, p: &Pal) -> El {
     row().w_full().flex_wrap().gap(sc(12.0)).padding(sc(16.0)).children(cards)
 }
 
+pub(in crate::app) fn scene_forum(s: &mut State) {
+    scene_main(s);
+    let forum = Channel {
+        id: "30".into(),
+        kind: 15,
+        name: Some("help-and-support".into()),
+        parent_id: Some("10".into()),
+        topic: Some("Ask questions and share answers.".into()),
+        position: 3,
+        available_tags: vec![ForumTag {
+            id: "tag-q".into(),
+            name: "Question".into(),
+            emoji_name: Some("❓".into()),
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    s.channels.upsert("100", forum);
+    let thread = |id: &str, name: &str, owner: &str, last: &str, count: u32| Channel {
+        id: id.into(),
+        kind: 11,
+        name: Some(name.into()),
+        parent_id: Some("30".into()),
+        owner_id: Some(owner.into()),
+        last_message_id: Some(last.into()),
+        message_count: Some(count),
+        member_count: Some(4),
+        applied_tags: vec!["tag-q".into()],
+        thread_metadata: Some(ThreadMetadata {
+            locked: id == "32",
+            ..Default::default()
+        }),
+        starter_author: Some(demo_user(owner, if owner == "9" { "Bob" } else { "Cleo" })),
+        ..Default::default()
+    };
+    s.thread_tools.active.insert(
+        "30".into(),
+        vec![
+            thread("31", "How do I load a texture?", "9", "9002", 8),
+            thread("32", "Renderer crashes on launch", "8", "9004", 3),
+        ],
+    );
+    s.thread_tools.forum_loaded.insert("30".into());
+    s.unread.set_unread("32");
+    s.channel = Some("30".into());
+    s.composing.take_reply();
+}
+
 pub(in crate::app) fn scene_gallery(s: &mut State) {
     scene_forum(s);
     s.thread_tools.forums.entry("30".into()).or_default().gallery = Some(true);
@@ -281,7 +325,7 @@ mod tests {
         assert_eq!(ids(&s), ["43", "41"]);
         s.channel = Some("30".into());
         assert!(s.tag_error().is_some(), "this forum requires a tag");
-        s.thread_tools.post_tags.insert("a".into());
+        s.thread_tools.post.tags.insert("a".into());
         assert!(s.tag_error().is_none());
         s.request_starters();
         assert!(testing::next_call(&mut rx).is_none(), "nothing is on screen");

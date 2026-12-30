@@ -9,20 +9,306 @@ use super::menu::MenuItem;
 use super::*;
 use serde_json::{Value, json};
 
+/// Threads by parent channel, forum loading, the post being written and thread extras.
+///
+/// A thread is listed once: among its parent's active threads or its archived ones.
 #[derive(Default)]
 pub struct Threads {
+    /// Active threads keyed by their parent channel ID.
+    active: HashMap<String, Vec<Channel>>,
+    /// Archived threads keyed by their parent channel ID.
+    archived: HashMap<String, Vec<Channel>>,
+    archives: HashMap<String, archive::Archive>,
+    forum_loaded: HashSet<String>,
+    forum_loading: HashSet<String>,
+    /// When each forum's posts were last asked for, on the tick clock.
+    fetched_at: HashMap<String, f64>,
+    post: Post,
     joined: HashSet<String>,
-    pub(super) forums: HashMap<String, forum::View>,
-    /// Tags picked for the post being written.
-    pub(super) post_tags: HashSet<String>,
+    forums: HashMap<String, forum::View>,
     /// First messages of forum posts; `None` when they were deleted.
     starters: HashMap<String, Option<Message>>,
     starters_asked: HashSet<String>,
     /// Forum posts on screen.
-    pub(super) visible_posts: HashSet<String>,
-    /// When each forum's posts were last asked for, on the tick clock.
-    pub(super) fetched_at: HashMap<String, f64>,
+    visible_posts: HashSet<String>,
     events: HashMap<String, Vec<events::Event>>,
+}
+
+/// The forum post being written.
+#[derive(Default)]
+struct Post {
+    open: bool,
+    title: TextEdit,
+    body: TextEdit,
+    /// Tags picked for it.
+    tags: HashSet<String>,
+    sending: bool,
+    error: Option<String>,
+}
+
+/// Latest activity first.
+fn ordered(list: &mut [Channel]) {
+    list.sort_by(|a, b| {
+        snowflake_cmp(b.last_message_id.as_deref().unwrap_or(&b.id), a.last_message_id.as_deref().unwrap_or(&a.id))
+            .then_with(|| snowflake_cmp(&b.id, &a.id))
+    });
+}
+
+impl Threads {
+    pub(super) fn thread(&self, id: &str) -> Option<&Channel> {
+        self.all().find(|t| t.id == id)
+    }
+
+    fn thread_mut(&mut self, id: &str) -> Option<&mut Channel> {
+        self.active.values_mut().chain(self.archived.values_mut()).flatten().find(|t| t.id == id)
+    }
+
+    /// Every known thread, active ones first.
+    pub(super) fn all(&self) -> impl Iterator<Item = &Channel> {
+        self.active.values().chain(self.archived.values()).flatten()
+    }
+
+    pub(super) fn active(&self, parent: &str) -> &[Channel] {
+        self.active.get(parent).map(Vec::as_slice).unwrap_or_default()
+    }
+
+    pub(super) fn archived(&self, parent: &str) -> &[Channel] {
+        self.archived.get(parent).map(Vec::as_slice).unwrap_or_default()
+    }
+
+    /// Whether active threads were ever listed for the channel, even none.
+    pub(super) fn lists_active(&self, parent: &str) -> bool {
+        self.active.contains_key(parent)
+    }
+
+    pub(super) fn active_parents(&self) -> impl Iterator<Item = &String> {
+        self.active.keys()
+    }
+
+    /// Adds or updates a thread, keeping what the update leaves out, under its parent's
+    /// active or archived threads as its metadata says.
+    pub(super) fn upsert(&mut self, mut thread: Channel) {
+        if let Some(old) = self.thread(&thread.id) {
+            thread.parent_id = thread.parent_id.or_else(|| old.parent_id.clone());
+            thread.name = thread.name.or_else(|| old.name.clone());
+            thread.owner_id = thread.owner_id.or_else(|| old.owner_id.clone());
+            thread.last_message_id = thread.last_message_id.or_else(|| old.last_message_id.clone());
+            thread.message_count = thread.message_count.or(old.message_count);
+            thread.member_count = thread.member_count.or(old.member_count);
+            thread.thread_metadata = thread.thread_metadata.or_else(|| old.thread_metadata.clone());
+            thread.starter_author = thread.starter_author.or_else(|| old.starter_author.clone());
+        }
+        let Some(parent) = thread.parent_id.clone() else { return };
+        let archived = thread.thread_metadata.as_ref().is_some_and(|m| m.archived);
+        self.unlist(&thread.id, None);
+        let lists = if archived { &mut self.archived } else { &mut self.active };
+        let list = lists.entry(parent).or_default();
+        list.push(thread);
+        ordered(list);
+    }
+
+    /// Forgets a thread, returning its parent when known.
+    pub(super) fn remove(&mut self, id: &str, parent: Option<&str>) -> Option<String> {
+        let parent = parent.map(str::to_owned).or_else(|| {
+            self.active
+                .iter()
+                .chain(self.archived.iter())
+                .find_map(|(parent, list)| list.iter().any(|t| t.id == id).then(|| parent.clone()))
+        });
+        self.unlist(id, parent.as_deref());
+        parent
+    }
+
+    /// Takes a thread out of both lists, of one parent when given.
+    fn unlist(&mut self, id: &str, parent: Option<&str>) {
+        for (p, list) in self.active.iter_mut().chain(self.archived.iter_mut()) {
+            if parent.is_none_or(|parent| parent == p) {
+                list.retain(|t| t.id != id);
+            }
+        }
+    }
+
+    /// Records who started a post, from its first message.
+    fn set_starter_author(&mut self, id: &str, author: User) {
+        if let Some(thread) = self.thread_mut(id) {
+            thread.starter_author = Some(author);
+        }
+    }
+
+    /// Notes a message in a thread: its latest message, count and starter.
+    pub(super) fn note_message(&mut self, message: &Message, increment: bool) {
+        let Some(thread) = self.thread_mut(&message.channel_id) else { return };
+        if thread.last_message_id.as_deref().is_none_or(|id| snowflake_cmp(id, &message.id).is_lt()) {
+            thread.last_message_id = Some(message.id.clone());
+        }
+        if increment {
+            thread.message_count = Some(thread.message_count.unwrap_or(0).saturating_add(1));
+        }
+        if message.id == thread.id {
+            thread.starter_author = Some(message.author.clone());
+            thread.owner_id = Some(message.author.id.clone());
+        }
+        let parent = thread.parent_id.clone();
+        if let Some(list) = parent.and_then(|p| self.active.get_mut(&p)) {
+            ordered(list);
+        }
+        if let Some(list) = self.archived.values_mut().find(|l| l.iter().any(|t| t.id == message.channel_id)) {
+            ordered(list);
+        }
+    }
+
+    pub(super) fn set_member_count(&mut self, id: &str, count: u32) {
+        if let Some(t) = self.thread_mut(id) {
+            t.member_count = Some(count);
+        }
+    }
+
+    /// Takes the complete list of a channel's active threads, which ends its loading.
+    pub(super) fn load_forum(&mut self, parent: &str, mut threads: Vec<Channel>) {
+        let old = self.active(parent).iter().chain(self.archived(parent));
+        let authors: HashMap<&str, &User> =
+            old.filter_map(|t| Some((t.id.as_str(), t.starter_author.as_ref()?))).collect();
+        for thread in &mut threads {
+            if thread.starter_author.is_none() {
+                thread.starter_author = authors.get(thread.id.as_str()).map(|&u| u.clone());
+            }
+        }
+        if let Some(archived) = self.archived.get_mut(parent) {
+            archived.retain(|a| threads.iter().all(|t| t.id != a.id));
+        }
+        ordered(&mut threads);
+        self.active.insert(parent.to_owned(), threads);
+        self.forum_loaded.insert(parent.to_owned());
+        self.forum_loading.remove(parent);
+    }
+
+    pub(super) fn archive(&self, channel: &str) -> Option<&archive::Archive> {
+        self.archives.get(channel)
+    }
+
+    /// Forgets a channel's active threads.
+    pub(super) fn forget_active(&mut self, parent: &str) {
+        self.active.remove(parent);
+    }
+
+    /// Forgets every thread list, archive and forum load, as when signing out.
+    pub(super) fn forget_lists(&mut self) {
+        self.active.clear();
+        self.archived.clear();
+        self.archives.clear();
+        self.forget_forum_loads();
+    }
+
+    /// Forum lists may have missed changes: each is loaded again when opened.
+    pub(super) fn forget_forum_loads(&mut self) {
+        self.forum_loaded.clear();
+        self.forum_loading.clear();
+    }
+
+    pub(super) fn start_forum_load(&mut self, forum: &str, now: f64) {
+        self.forum_loading.insert(forum.to_owned());
+        self.fetched_at.insert(forum.to_owned(), now);
+    }
+
+    pub(super) fn forum_load_failed(&mut self, forum: &str) {
+        self.forum_loading.remove(forum);
+    }
+
+    pub(super) fn forum_loading(&self, forum: &str) -> bool {
+        self.forum_loading.contains(forum)
+    }
+
+    pub(super) fn forum_loaded(&self, forum: &str) -> bool {
+        self.forum_loaded.contains(forum)
+    }
+
+    /// Loaded, and asked for less than `keep` ago.
+    pub(super) fn forum_fresh(&self, forum: &str, now: f64, keep: f64) -> bool {
+        self.forum_loaded(forum) && self.fetched_at.get(forum).is_some_and(|at| now - at < keep)
+    }
+
+    pub(super) fn writing_post(&self) -> bool {
+        self.post.open
+    }
+
+    pub(super) fn post_sending(&self) -> bool {
+        self.post.sending
+    }
+
+    pub(super) fn post_error(&self) -> Option<&str> {
+        self.post.error.as_deref()
+    }
+
+    pub(super) fn post_title(&self) -> &TextEdit {
+        &self.post.title
+    }
+
+    pub(super) fn post_title_mut(&mut self) -> &mut TextEdit {
+        &mut self.post.title
+    }
+
+    pub(super) fn post_body(&self) -> &TextEdit {
+        &self.post.body
+    }
+
+    pub(super) fn post_body_mut(&mut self) -> &mut TextEdit {
+        &mut self.post.body
+    }
+
+    /// Opens an empty post form, keeping picked tags; not while a post is being sent.
+    pub(super) fn open_post(&mut self) {
+        if self.post.sending {
+            return;
+        }
+        self.post.open = true;
+        self.post.title.clear();
+        self.post.body.clear();
+        self.post.error = None;
+    }
+
+    /// Closes and empties the post form, unless it is being sent: false then.
+    pub(super) fn cancel_post(&mut self) -> bool {
+        if self.post.sending {
+            return false;
+        }
+        self.reset_post();
+        true
+    }
+
+    fn reset_post(&mut self) {
+        self.post.open = false;
+        self.post.sending = false;
+        self.post.title.clear();
+        self.post.body.clear();
+        self.post.tags.clear();
+        self.post.error = None;
+    }
+
+    pub(super) fn reject_post(&mut self, error: String) {
+        self.post.error = Some(error);
+    }
+
+    /// Marks the open post as on its way, returning its tags; `None` when no post can be sent.
+    pub(super) fn send_post(&mut self) -> Option<Vec<String>> {
+        if !self.post.open || self.post.sending {
+            return None;
+        }
+        self.post.error = None;
+        self.post.sending = true;
+        Some(self.post.tags.iter().cloned().collect())
+    }
+
+    pub(super) fn post_sent(&mut self) {
+        self.reset_post();
+    }
+
+    /// The post wasn't created: the form stays as written, showing the error when given.
+    pub(super) fn post_failed(&mut self, error: Option<String>) {
+        self.post.sending = false;
+        if error.is_some() {
+            self.post.error = error;
+        }
+    }
 }
 
 const DAYS: [(&str, &str); 4] = [("60", "1 hour"), ("1440", "1 day"), ("4320", "3 days"), ("10080", "1 week")];
@@ -48,7 +334,7 @@ impl State {
                 for t in data["guilds"].as_array().into_iter().flatten().flat_map(|g| g["threads"].as_array()).flatten() {
                     if let Ok(thread) = serde_json::from_value::<Channel>(t.clone()) {
                         self.thread_tools.joined.insert(thread.id.clone());
-                        self.upsert_thread(thread);
+                        self.thread_tools.upsert(thread);
                     }
                 }
             }
@@ -74,10 +360,8 @@ impl State {
                 if removed.any(|m| *m == me.as_str()) {
                     self.thread_tools.joined.remove(&id);
                 }
-                let count = data["member_count"].as_u64();
-                let lists = self.threads.values_mut().chain(self.archived_threads.values_mut());
-                if let (Some(t), Some(n)) = (lists.flatten().find(|t| t.id == id), count) {
-                    t.member_count = Some(n as u32);
+                if let Some(n) = data["member_count"].as_u64() {
+                    self.thread_tools.set_member_count(&id, n as u32);
                 }
             }
             "THREAD_DELETE" => _ = self.thread_tools.joined.remove(&id),
@@ -88,7 +372,7 @@ impl State {
 
     /// Threads listed under a channel in the sidebar: ours, and the open one.
     pub(super) fn sidebar_threads(&self, channel: &str) -> impl Iterator<Item = &Channel> {
-        self.threads.get(channel).into_iter().flatten().filter(|t| {
+        self.thread_tools.active(channel).iter().filter(|t| {
             self.thread_tools.joined.contains(&t.id) || self.channel.as_deref() == Some(t.id.as_str())
         })
     }
@@ -198,7 +482,7 @@ impl State {
         if let Ok(thread) = serde_json::from_value::<Channel>(v.clone())
             && thread.is_thread()
         {
-            self.upsert_thread(thread);
+            self.thread_tools.upsert(thread);
         }
     }
 
@@ -279,7 +563,7 @@ pub(super) fn scene_sidebar_threads(s: &mut State) {
         parent_id: Some("20".into()),
         ..Default::default()
     };
-    s.threads.insert("20".into(), vec![thread("61", "Release checklist"), thread("62", "Off topic")]);
+    s.thread_tools.active.insert("20".into(), vec![thread("61", "Release checklist"), thread("62", "Off topic")]);
     s.thread_tools.joined.extend(["61".to_owned(), "62".to_owned()]);
     let menu = s.channel_menu("61");
     s.open_menu(rune::PointerPress { x: 180.0, y: 140.0 }, menu);
@@ -331,5 +615,52 @@ mod tests {
         assert_eq!(labels(&s), ["Leave thread", "Edit thread", "Archive thread", "Lock thread", "Delete thread"]);
         s.membership_dispatch("THREAD_MEMBERS_UPDATE", &json!({"id": "61", "removed_member_ids": [me]}));
         assert_eq!(s.sidebar_threads("20").count(), 0);
+    }
+
+    fn thread(id: &str, archived: bool) -> Channel {
+        let thread_metadata = Some(ThreadMetadata { archived, ..Default::default() });
+        Channel { id: id.into(), kind: 11, parent_id: Some("20".into()), thread_metadata, ..Default::default() }
+    }
+
+    #[test]
+    fn a_thread_moves_between_active_and_archived_and_is_never_in_both() {
+        let mut t = Threads::default();
+        t.upsert(thread("61", false));
+        t.upsert(thread("61", true));
+        assert!(t.active("20").is_empty() && t.archived("20").len() == 1);
+        t.load_forum("20", vec![thread("61", false)]);
+        assert!(t.archived("20").is_empty() && t.active("20").len() == 1);
+        assert_eq!(t.remove("61", None).as_deref(), Some("20"));
+        assert!(t.thread("61").is_none());
+    }
+
+    #[test]
+    fn loading_a_forum_ends_its_loading_and_keeps_known_starters() {
+        let mut t = Threads::default();
+        t.upsert(Channel { starter_author: Some(demo_user("9", "Bob")), ..thread("61", true) });
+        t.start_forum_load("20", 0.0);
+        assert!(t.forum_loading("20") && !t.forum_fresh("20", 1.0, 10.0));
+        t.load_forum("20", vec![thread("61", false)]);
+        assert!(!t.forum_loading("20") && t.forum_fresh("20", 1.0, 10.0) && !t.forum_fresh("20", 10.0, 10.0));
+        assert_eq!(t.thread("61").unwrap().starter_author.as_ref().unwrap().id, "9");
+    }
+
+    #[test]
+    fn a_post_being_sent_cannot_be_reopened_or_cancelled_and_success_resets_it() {
+        let mut t = Threads::default();
+        assert!(t.send_post().is_none(), "no post is open");
+        t.open_post();
+        t.post_title_mut().text = "title".into();
+        t.post.tags.insert("a".into());
+        assert_eq!(t.send_post(), Some(vec!["a".to_owned()]));
+        assert!(t.send_post().is_none() && !t.cancel_post());
+        t.open_post();
+        assert_eq!(t.post_title().text, "title");
+        t.post_failed(Some("denied".into()));
+        assert!(t.writing_post() && t.post_error() == Some("denied"));
+        t.send_post();
+        t.post_sent();
+        assert!(!t.writing_post() && !t.post_sending() && t.post_error().is_none() && t.post_title().text.is_empty());
+        assert!(t.post.tags.is_empty());
     }
 }

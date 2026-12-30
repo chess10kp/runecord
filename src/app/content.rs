@@ -549,7 +549,7 @@ impl State {
                 .into_iter()
                 .flatten()
                 .filter(|c| c.is_textual() && !c.is_forum())
-                .flat_map(|c| std::iter::once(c).chain(self.threads.get(&c.id).into_iter().flatten()))
+                .flat_map(|c| std::iter::once(c).chain(self.thread_tools.active(&c.id).iter()))
                 .map(|c| (c, g.name.clone()))
         });
         let mut found: Vec<_> = dms

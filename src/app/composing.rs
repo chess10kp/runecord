@@ -574,7 +574,7 @@ impl State {
         };
         let channels = self.channels.get(guild).into_iter().flatten().filter(|c| !c.is_category());
         let mut found: Vec<(bool, &Channel)> = channels
-            .flat_map(|c| std::iter::once(c).chain(self.threads.get(&c.id).into_iter().flatten()))
+            .flat_map(|c| std::iter::once(c).chain(self.thread_tools.active(&c.id).iter()))
             .filter(|c| self.can(&c.id, perm::VIEW_CHANNEL))
             .filter_map(|c| {
                 let title = c.title().to_lowercase();

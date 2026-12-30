@@ -91,7 +91,7 @@ impl State {
             self.channels.replace(id, channels);
         }
         for thread in list::<Channel>(&data["threads"]) {
-            self.upsert_thread(thread);
+            self.thread_tools.upsert(thread);
         }
         if data["emojis"].is_array() {
             self.guild_emojis.insert(id.to_owned(), list(&data["emojis"]));
@@ -109,7 +109,7 @@ impl State {
         for channel in self.guild_channel_ids(id) {
             self.forget_channel(&channel);
             self.messages.remove(&channel);
-            self.threads.remove(&channel);
+            self.thread_tools.forget_active(&channel);
         }
         self.channels.remove(id);
         self.members.remove(id);

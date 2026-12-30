@@ -45,7 +45,7 @@ use crate::guild::{GuildInfo, GuildUpdate, perm};
 use crate::history::{self, Trail, Visit};
 use crate::markdown;
 use crate::model::{
-    Channel, Embed, EmbedMedia, Emoji, ForumTag, Guild, MAX_GROUP_DM_RECIPIENTS, MemberItem,
+    Channel, Embed, EmbedMedia, Emoji, Guild, MAX_GROUP_DM_RECIPIENTS, MemberItem,
     Message, Reaction, ReadState, Relationship, ThreadMetadata, User, fit_box, sidebar_order,
     snowflake_cmp,
 };
@@ -221,18 +221,6 @@ pub struct State {
     pub guild_info: HashMap<String, GuildInfo>,
     pub dms: Vec<Channel>,
     channels: directory::Directory,
-    /// Active posts keyed by their parent forum channel ID.
-    pub threads: HashMap<String, Vec<Channel>>,
-    /// Public archived threads keyed by their parent forum/text channel ID.
-    pub archived_threads: HashMap<String, Vec<Channel>>,
-    pub forum_loaded: HashSet<String>,
-    pub forum_loading: HashSet<String>,
-    archives: HashMap<String, threads::archive::Archive>,
-    pub creating_post: bool,
-    pub post_title: TextEdit,
-    pub post_body: TextEdit,
-    pub post_sending: bool,
-    pub post_error: Option<String>,
     pub guild: Option<String>,
     pub channel: Option<String>,
     pub panel: Option<ChannelPanel>,
@@ -887,8 +875,7 @@ impl State {
         self.messages.retain_channels(|c| Some(c) == open.as_deref());
         self.history_loaded.retain(|c| Some(c) == open.as_ref());
         self.exhausted.retain(|c| Some(c) == open.as_ref());
-        self.forum_loaded.clear();
-        self.forum_loading.clear();
+        self.thread_tools.forget_forum_loads();
         let Some(open) = open else { return };
         if self.channel(&open).is_some_and(Channel::is_forum) {
             self.fetch_forum(&open);
@@ -902,8 +889,7 @@ impl State {
     }
 
     fn fetch_forum(&mut self, id: &str) {
-        self.forum_loading.insert(id.to_owned());
-        self.thread_tools.fetched_at.insert(id.to_owned(), self.now);
+        self.thread_tools.start_forum_load(id, self.now);
         self.cmd(Cmd::OpenForum(id.to_owned()));
     }
 
@@ -927,19 +913,12 @@ impl State {
         if let Some((_, channel)) = self.channels.locate(id) {
             return Some(channel);
         }
-        self.dms
-            .iter()
-            .chain(self.threads.values().flatten())
-            .chain(self.archived_threads.values().flatten())
-            .find(|c| c.id == id)
+        self.dms.iter().find(|c| c.id == id).or_else(|| self.thread_tools.thread(id))
     }
 
     fn forum_has_unread(&self, forum: &str) -> bool {
         self.unread.is_unread(forum)
-            || self
-                .threads
-                .get(forum)
-                .is_some_and(|ts| ts.iter().any(|t| self.unread.is_unread(&t.id)))
+            || self.thread_tools.active(forum).iter().any(|t| self.unread.is_unread(&t.id))
     }
 
     /// Unread, counting a forum's posts.
@@ -955,150 +934,17 @@ impl State {
     /// Has an unread mention, counting a forum's posts.
     fn has_mention(&self, c: &Channel) -> bool {
         self.unread.is_mentioned(&c.id)
-            || (c.is_forum()
-                && self
-                    .threads
-                    .get(&c.id)
-                    .is_some_and(|ts| ts.iter().any(|t| self.unread.is_mentioned(&t.id))))
-    }
-
-    fn ordered_threads(mut threads: Vec<Channel>) -> Vec<Channel> {
-        threads.sort_by(|a, b| {
-            snowflake_cmp(
-                b.last_message_id.as_deref().unwrap_or(&b.id),
-                a.last_message_id.as_deref().unwrap_or(&a.id),
-            )
-            .then_with(|| snowflake_cmp(&b.id, &a.id))
-        });
-        threads
-    }
-
-    fn upsert_thread(&mut self, mut thread: Channel) {
-        let old = self
-            .threads
-            .values()
-            .flatten()
-            .chain(self.archived_threads.values().flatten())
-            .find(|t| t.id == thread.id)
-            .cloned();
-        if let Some(old) = old {
-            if thread.parent_id.is_none() {
-                thread.parent_id = old.parent_id.clone();
-            }
-            if thread.name.is_none() {
-                thread.name = old.name.clone();
-            }
-            if thread.owner_id.is_none() {
-                thread.owner_id = old.owner_id.clone();
-            }
-            if thread.last_message_id.is_none() {
-                thread.last_message_id = old.last_message_id.clone();
-            }
-            if thread.message_count.is_none() {
-                thread.message_count = old.message_count;
-            }
-            if thread.member_count.is_none() {
-                thread.member_count = old.member_count;
-            }
-            if thread.thread_metadata.is_none() {
-                thread.thread_metadata = old.thread_metadata.clone();
-            }
-            if thread.starter_author.is_none() {
-                thread.starter_author = old.starter_author;
-            }
-        }
-        let Some(parent) = thread.parent_id.clone() else {
-            return;
-        };
-        let archived = thread
-            .thread_metadata
-            .as_ref()
-            .is_some_and(|metadata| metadata.archived);
-        for list in self.threads.values_mut() {
-            list.retain(|existing| existing.id != thread.id);
-        }
-        for list in self.archived_threads.values_mut() {
-            list.retain(|existing| existing.id != thread.id);
-        }
-        let list = if archived {
-            self.archived_threads.entry(parent).or_default()
-        } else {
-            self.threads.entry(parent).or_default()
-        };
-        list.push(thread);
-        *list = Self::ordered_threads(std::mem::take(list));
+            || (c.is_forum() && self.thread_tools.active(&c.id).iter().any(|t| self.unread.is_mentioned(&t.id)))
     }
 
     fn remove_thread(&mut self, id: &str, parent: Option<&str>) {
-        let parent = parent.map(str::to_owned).or_else(|| {
-            self.threads
-                .iter()
-                .chain(self.archived_threads.iter())
-                .find_map(|(parent, list)| list.iter().any(|t| t.id == id).then(|| parent.clone()))
-        });
-        if let Some(parent) = parent.as_deref() {
-            if let Some(list) = self.threads.get_mut(parent) {
-                list.retain(|t| t.id != id);
-            }
-            if let Some(list) = self.archived_threads.get_mut(parent) {
-                list.retain(|t| t.id != id);
-            }
-        } else {
-            for list in self.threads.values_mut() {
-                list.retain(|t| t.id != id);
-            }
-            for list in self.archived_threads.values_mut() {
-                list.retain(|t| t.id != id);
-            }
-        }
+        let parent = self.thread_tools.remove(id, parent);
         if self.channel.as_deref() == Some(id) {
             self.set_channel(parent);
             self.players.clear();
             self.composing.cancel_edit();
         }
         self.unread.drop_unread(id);
-    }
-
-    fn note_thread_message(&mut self, message: &Message, increment: bool) {
-        let parent = if let Some(thread) = self
-            .threads
-            .values_mut()
-            .flatten()
-            .chain(self.archived_threads.values_mut().flatten())
-            .find(|t| t.id == message.channel_id)
-        {
-            if thread
-                .last_message_id
-                .as_deref()
-                .is_none_or(|id| snowflake_cmp(id, &message.id).is_lt())
-            {
-                thread.last_message_id = Some(message.id.clone());
-            }
-            if increment {
-                thread.message_count = Some(thread.message_count.unwrap_or(0).saturating_add(1));
-            }
-            if message.id == thread.id {
-                thread.starter_author = Some(message.author.clone());
-                thread.owner_id = Some(message.author.id.clone());
-            }
-            thread.parent_id.clone()
-        } else {
-            None
-        };
-        if let Some(parent) = parent
-            && let Some(list) = self.threads.get_mut(&parent)
-        {
-            *list = Self::ordered_threads(std::mem::take(list));
-        }
-        if let Some(parent) = self.archived_threads.iter().find_map(|(parent, threads)| {
-            threads
-                .iter()
-                .any(|thread| thread.id == message.channel_id)
-                .then(|| parent.clone())
-        }) && let Some(list) = self.archived_threads.get_mut(&parent)
-        {
-            *list = Self::ordered_threads(std::mem::take(list));
-        }
     }
 
     fn apply_thread_list_sync(
@@ -1119,8 +965,8 @@ impl State {
                 .map(|c| c.id.clone())
                 .collect();
             ids.extend(
-                self.threads
-                    .keys()
+                self.thread_tools
+                    .active_parents()
                     .filter(|parent| self.channel(parent).is_some_and(Channel::is_forum))
                     .cloned(),
             );
@@ -1128,35 +974,12 @@ impl State {
             ids
         };
         for parent in &parents {
-            let mut next: Vec<Channel> = threads
+            let next: Vec<Channel> = threads
                 .iter()
                 .filter(|t| t.parent_id.as_deref() == Some(parent.as_str()))
                 .cloned()
                 .collect();
-            let old: Vec<Channel> = self
-                .threads
-                .get(parent)
-                .into_iter()
-                .flatten()
-                .chain(self.archived_threads.get(parent).into_iter().flatten())
-                .cloned()
-                .collect();
-            for thread in &mut next {
-                if thread.starter_author.is_none() {
-                    thread.starter_author = old
-                        .iter()
-                        .find(|t| t.id == thread.id)
-                        .and_then(|t| t.starter_author.clone());
-                }
-            }
-            let active_ids: HashSet<String> = next.iter().map(|thread| thread.id.clone()).collect();
-            if let Some(archived) = self.archived_threads.get_mut(parent) {
-                archived.retain(|thread| !active_ids.contains(&thread.id));
-            }
-            self.threads
-                .insert(parent.clone(), Self::ordered_threads(next));
-            self.forum_loaded.insert(parent.clone());
-            self.forum_loading.remove(parent);
+            self.thread_tools.load_forum(parent, next);
         }
     }
 
@@ -1217,9 +1040,8 @@ impl State {
         self.show_call(false);
         if self.channel(id).is_some_and(Channel::is_forum) {
             // Threads of servers not opened yet change unseen, so a list isn't kept for long.
-            let recent = self.forum_loaded.contains(id)
-                && self.thread_tools.fetched_at.get(id).is_some_and(|at| self.now - at < FORUM_KEEP);
-            if !recent && !self.forum_loading.contains(id) {
+            let recent = self.thread_tools.forum_fresh(id, self.now, FORUM_KEEP);
+            if !recent && !self.thread_tools.forum_loading(id) {
                 self.fetch_forum(id);
             }
             return;
@@ -1359,25 +1181,16 @@ impl State {
     }
 
     pub fn start_forum_post(&mut self) {
-        if !self.current_channel().is_some_and(Channel::is_forum) || self.post_sending {
+        if !self.current_channel().is_some_and(Channel::is_forum) {
             return;
         }
-        self.creating_post = true;
-        self.post_title.clear();
-        self.post_body.clear();
-        self.post_error = None;
+        self.thread_tools.open_post();
     }
 
     pub fn cancel_forum_post(&mut self) {
-        if self.post_sending {
-            return;
+        if self.thread_tools.cancel_post() {
+            self.composing.clear_attachments();
         }
-        self.creating_post = false;
-        self.post_title.clear();
-        self.post_body.clear();
-        self.composing.clear_attachments();
-        self.thread_tools.post_tags.clear();
-        self.post_error = None;
     }
 
     pub fn submit_forum_post(&mut self) {
@@ -1388,38 +1201,33 @@ impl State {
         else {
             return;
         };
-        let title = self.post_title.text.trim().to_owned();
-        let content = self.post_body.text.trim().to_owned();
-        if !self.creating_post || self.post_sending {
+        if !self.thread_tools.writing_post() || self.thread_tools.post_sending() {
             return;
         }
-        if title.is_empty() || title.chars().count() > 100 {
-            self.post_error = Some(tr("Post titles must be 1–100 characters.").into());
-            return;
+        let title = self.thread_tools.post_title().text.trim().to_owned();
+        let content = self.thread_tools.post_body().text.trim().to_owned();
+        let error = if title.is_empty() || title.chars().count() > 100 {
+            Some(tr("Post titles must be 1–100 characters.").into())
+        } else if content.is_empty() && self.composing.attachments().is_empty() {
+            Some(tr("Add a message to start the post.").into())
+        } else if let Some(error) = self.tag_error() {
+            Some(error.into())
+        } else if let Some(error) = self.composing.attachments().iter().find_map(|f| self.attachment_error(f)) {
+            Some(error)
+        } else if content.chars().count() > 2000 {
+            Some(tr("Post messages must be 2,000 characters or less.").into())
+        } else {
+            None
+        };
+        if let Some(error) = error {
+            return self.thread_tools.reject_post(error);
         }
-        if content.is_empty() && self.composing.attachments().is_empty() {
-            self.post_error = Some(tr("Add a message to start the post.").into());
-            return;
-        }
-        if let Some(error) = self.tag_error() {
-            self.post_error = Some(error.into());
-            return;
-        }
-        if let Some(error) = self.composing.attachments().iter().find_map(|f| self.attachment_error(f)) {
-            self.post_error = Some(error);
-            return;
-        }
-        if content.chars().count() > 2000 {
-            self.post_error = Some(tr("Post messages must be 2,000 characters or less.").into());
-            return;
-        }
-        self.post_error = None;
-        self.post_sending = true;
+        let Some(tags) = self.thread_tools.send_post() else { return };
         self.cmd(Cmd::CreateForumPost {
             forum,
             title,
             content,
-            tags: self.thread_tools.post_tags.iter().cloned().collect(),
+            tags,
             files: self.upload_files(),
             limits: self.upload_limits().bytes(),
         });
@@ -2276,35 +2084,10 @@ impl State {
                 }
             }
             Event::ForumThreads { forum, threads } => {
-                let old: Vec<Channel> = self
-                    .threads
-                    .get(&forum)
-                    .into_iter()
-                    .flatten()
-                    .chain(self.archived_threads.get(&forum).into_iter().flatten())
-                    .cloned()
-                    .collect();
-                let mut threads = threads;
-                for thread in &mut threads {
-                    if thread.starter_author.is_none() {
-                        thread.starter_author = old
-                            .iter()
-                            .find(|t| t.id == thread.id)
-                            .and_then(|t| t.starter_author.clone());
-                    }
-                }
-                let active_ids: HashSet<String> =
-                    threads.iter().map(|thread| thread.id.clone()).collect();
-                if let Some(archived) = self.archived_threads.get_mut(&forum) {
-                    archived.retain(|thread| !active_ids.contains(&thread.id));
-                }
-                self.threads
-                    .insert(forum.clone(), Self::ordered_threads(threads));
-                self.forum_loaded.insert(forum.clone());
-                self.forum_loading.remove(&forum);
+                self.thread_tools.load_forum(&forum, threads);
             }
             Event::ForumThreadsFailed { forum, error } => {
-                self.forum_loading.remove(&forum);
+                self.thread_tools.forum_load_failed(&forum);
                 self.notice = Some(tf!("Could not load forum posts: {error}", error = error));
             }
             Event::ForumPostCreated { forum, mut thread } => {
@@ -2316,26 +2099,19 @@ impl State {
                 }
                 let should_open = self.channel.as_deref() == Some(forum.as_str());
                 let thread_id = thread.id.clone();
-                self.upsert_thread(thread);
-                self.post_sending = false;
-                self.creating_post = false;
-                self.post_title.clear();
-                self.post_body.clear();
+                self.thread_tools.upsert(thread);
+                self.thread_tools.post_sent();
                 self.composing.clear_attachments();
-                self.thread_tools.post_tags.clear();
-                self.post_error = None;
                 if should_open {
                     self.open_channel(&thread_id, tx);
                 }
             }
             Event::ForumPostFailed { forum, error } => {
-                self.post_sending = false;
-                if self.channel.as_deref() == Some(forum.as_str()) {
-                    self.post_error = Some(error.clone());
-                }
+                let shown = self.channel.as_deref() == Some(forum.as_str());
+                self.thread_tools.post_failed(shown.then(|| error.clone()));
                 self.notice = Some(tf!("Could not create forum post: {error}", error = error));
             }
-            Event::ThreadCreate(thread) | Event::ThreadUpdate(thread) => self.upsert_thread(thread),
+            Event::ThreadCreate(thread) | Event::ThreadUpdate(thread) => self.thread_tools.upsert(thread),
             Event::ThreadDelete { id, parent } => self.remove_thread(&id, parent.as_deref()),
             Event::ThreadListSync {
                 guild,
@@ -2357,7 +2133,7 @@ impl State {
                     return;
                 }
                 if let Some(starter) = messages.iter().find(|m| m.id == channel) {
-                    self.note_thread_message(starter, false);
+                    self.thread_tools.note_message(starter, false);
                 }
                 let refetched = self.stale_history.take_if(|c| *c == channel).is_some();
                 self.reserve_history(&channel);
@@ -2552,7 +2328,7 @@ impl State {
                 let marked_unread = is_new && !self.is_hidden(&m.author.id) && self.mark_unread(&m);
                 let ephemeral = m.is_ephemeral();
                 if !ephemeral {
-                    self.note_thread_message(&m, is_new);
+                    self.thread_tools.note_message(&m, is_new);
                 }
                 let mine = self.is_mine(&m);
                 // Around an older message the newest ones aren't loaded: adding this one would
@@ -5870,12 +5646,12 @@ fn archived_threads_panel(s: &State, p: &Pal) -> El {
         .gap(sc(6.0))
         .padding(sc(16.0))
         .scroll(ScrollSpec::default());
-    let archive = s.archives.get(&channel);
+    let archive = s.thread_tools.archive(&channel);
     let note = |words: &str, color| text(words.to_owned()).font(style(14.0, 500.0)).color(color).w_full().wrap().padding(sc(8.0));
-    if archive.is_some_and(|a| a.waiting == 0 && a.error.is_none()) && s.archived_threads.get(&channel).is_none_or(Vec::is_empty) {
+    if archive.is_some_and(|a| a.waiting == 0 && a.error.is_none()) && s.thread_tools.archived(&channel).is_empty() {
         body = body.child(note(tr("No archived threads in this channel."), p.muted));
     }
-    for thread in s.archived_threads.get(&channel).into_iter().flatten() {
+    for thread in s.thread_tools.archived(&channel) {
         let id = thread.id.clone();
         let details = tf!("Started by {thread_author}", thread_author = thread_author(s, thread));
         body = body.child(
@@ -6006,8 +5782,8 @@ fn forum_view(s: &State, p: &Pal) -> El {
         .grow(1.0)
         .shrink()
         .scroll(ScrollSpec::default());
-    if s.creating_post {
-        let title_input = text_input(&s.post_title, body_style())
+    if s.thread_tools.writing_post() {
+        let title_input = text_input(s.thread_tools.post_title(), body_style())
             .key("forum-post-title")
             .label(tr("Post title"))
             .placeholder(tr("Post title (1–100 characters)"), p.muted)
@@ -6015,8 +5791,8 @@ fn forum_view(s: &State, p: &Pal) -> El {
             .w_full()
             .h(sc(40.0))
             .padding(sc(10.0))
-            .on_edit(|s: &mut State| &mut s.post_title);
-        let body_input = text_input(&s.post_body, body_style())
+            .on_edit(|s: &mut State| s.thread_tools.post_title_mut());
+        let body_input = text_input(s.thread_tools.post_body(), body_style())
             .key("forum-post-body")
             .label(tr("Post message"))
             .placeholder(tr("Start the conversation"), p.muted)
@@ -6024,12 +5800,13 @@ fn forum_view(s: &State, p: &Pal) -> El {
             .w_full()
             .h(sc(42.0))
             .padding(sc(10.0))
-            .on_edit(|s: &mut State| &mut s.post_body)
+            .on_edit(|s: &mut State| s.thread_tools.post_body_mut())
             .on_submit(|s: &mut State, _: &mut Tx| s.submit_forum_post());
-        let valid = !s.post_sending
-            && !s.post_title.text.trim().is_empty()
-            && s.post_title.text.chars().count() <= 100
-            && (!s.post_body.text.trim().is_empty() || !s.composing.attachments().is_empty());
+        let (title, message) = (&s.thread_tools.post_title().text, &s.thread_tools.post_body().text);
+        let valid = !s.thread_tools.post_sending()
+            && !title.trim().is_empty()
+            && title.chars().count() <= 100
+            && (!message.trim().is_empty() || !s.composing.attachments().is_empty());
         let mut form = col()
             .w_full()
             .gap(sc(8.0))
@@ -6039,9 +5816,9 @@ fn forum_view(s: &State, p: &Pal) -> El {
             .child(title_input)
             .child(body_input)
             .children(threads::forum::post_extras(s, forum, p));
-        if let Some(error) = &s.post_error {
+        if let Some(error) = s.thread_tools.post_error() {
             form = form.child(
-                text(error.clone())
+                text(error.to_owned())
                     .font(style(12.0, 500.0))
                     .color(p.danger)
                     .w_full()
@@ -6055,7 +5832,7 @@ fn forum_view(s: &State, p: &Pal) -> El {
                 .child(
                     el().key("forum-post-submit")
                         .role("button")
-                        .label(if s.post_sending {
+                        .label(if s.thread_tools.post_sending() {
                             tr("Creating forum post")
                         } else {
                             tr("Create forum post")
@@ -6071,7 +5848,7 @@ fn forum_view(s: &State, p: &Pal) -> El {
                             p.blurple.alpha(0.45)
                         })
                         .child(
-                            text(if s.post_sending {
+                            text(if s.thread_tools.post_sending() {
                                 tr("Creating…")
                             } else {
                                 tr("Create post")
@@ -6085,7 +5862,7 @@ fn forum_view(s: &State, p: &Pal) -> El {
                     el().key("forum-post-cancel")
                         .role("button")
                         .label(tr("Cancel forum post"))
-                        .disabled(s.post_sending)
+                        .disabled(s.thread_tools.post_sending())
                         .h(sc(32.0))
                         .px(sc(12.0))
                         .center()
@@ -6128,10 +5905,10 @@ fn forum_view(s: &State, p: &Pal) -> El {
                 ),
         );
     }
-    if !s.creating_post {
+    if !s.thread_tools.writing_post() {
         list = list.child(threads::forum::filter_bar(s, forum, p));
     }
-    if s.forum_loading.contains(&forum_id) {
+    if s.thread_tools.forum_loading(&forum_id) {
         list = list.child(
             text(tr("Loading active posts…"))
                 .font(style(15.0, 400.0))
@@ -6141,7 +5918,7 @@ fn forum_view(s: &State, p: &Pal) -> El {
     } else {
         let threads = s.listed_posts(forum);
         if threads.is_empty() {
-            let label = if s.forum_loaded.contains(&forum_id) {
+            let label = if s.thread_tools.forum_loaded(&forum_id) {
                 tr("No active posts in this forum.")
             } else {
                 tr("Posts have not been loaded yet.")
@@ -7894,56 +7671,8 @@ fn scene_pins_empty(s: &mut State) {
     s.pins.show(Vec::new());
 }
 
-fn scene_forum(s: &mut State) {
-    scene_main(s);
-    let forum = Channel {
-        id: "30".into(),
-        kind: 15,
-        name: Some("help-and-support".into()),
-        parent_id: Some("10".into()),
-        topic: Some("Ask questions and share answers.".into()),
-        position: 3,
-        available_tags: vec![ForumTag {
-            id: "tag-q".into(),
-            name: "Question".into(),
-            emoji_name: Some("❓".into()),
-            ..Default::default()
-        }],
-        ..Default::default()
-    };
-    s.channels.upsert("100", forum);
-    let thread = |id: &str, name: &str, owner: &str, last: &str, count: u32| Channel {
-        id: id.into(),
-        kind: 11,
-        name: Some(name.into()),
-        parent_id: Some("30".into()),
-        owner_id: Some(owner.into()),
-        last_message_id: Some(last.into()),
-        message_count: Some(count),
-        member_count: Some(4),
-        applied_tags: vec!["tag-q".into()],
-        thread_metadata: Some(ThreadMetadata {
-            locked: id == "32",
-            ..Default::default()
-        }),
-        starter_author: Some(demo_user(owner, if owner == "9" { "Bob" } else { "Cleo" })),
-        ..Default::default()
-    };
-    s.threads.insert(
-        "30".into(),
-        vec![
-            thread("31", "How do I load a texture?", "9", "9002", 8),
-            thread("32", "Renderer crashes on launch", "8", "9004", 3),
-        ],
-    );
-    s.forum_loaded.insert("30".into());
-    s.unread.set_unread("32");
-    s.channel = Some("30".into());
-    s.composing.take_reply();
-}
-
 fn scene_thread(s: &mut State) {
-    scene_forum(s);
+    threads::forum::scene_forum(s);
     s.channel = Some("31".into());
     let starter = Message {
         id: "31".into(),
@@ -7965,38 +7694,15 @@ fn scene_thread(s: &mut State) {
 }
 
 fn scene_forum_empty(s: &mut State) {
-    scene_forum(s);
-    s.threads.insert("30".into(), vec![]);
-}
-
-fn scene_archived_threads(s: &mut State) {
-    scene_forum(s);
-    let thread = Channel {
-        id: "33".into(),
-        kind: 11,
-        name: Some("How should I cache textures?".into()),
-        parent_id: Some("30".into()),
-        owner_id: Some("8".into()),
-        last_message_id: Some("9012".into()),
-        message_count: Some(12),
-        member_count: Some(5),
-        thread_metadata: Some(ThreadMetadata {
-            archived: true,
-            ..Default::default()
-        }),
-        starter_author: Some(demo_user("8", "Cleo")),
-        ..Default::default()
-    };
-    s.archived_threads.insert("30".into(), vec![thread]);
-    s.archives.insert("30".into(), Default::default());
-    s.panel = Some(ChannelPanel::ArchivedThreads);
+    threads::forum::scene_forum(s);
+    s.thread_tools.load_forum("30", vec![]);
 }
 
 fn scene_forum_create(s: &mut State) {
-    scene_forum(s);
-    s.creating_post = true;
-    s.post_title.text = "How do I load a texture?".into();
-    s.post_body.text = "What path should I use for an image under assets/?".into();
+    threads::forum::scene_forum(s);
+    s.thread_tools.open_post();
+    s.thread_tools.post_title_mut().text = "How do I load a texture?".into();
+    s.thread_tools.post_body_mut().text = "What path should I use for an image under assets/?".into();
 }
 
 fn scene_switcher(s: &mut State) {
@@ -8468,10 +8174,10 @@ pub fn spec() -> AppSpec<State> {
             ("search-dm", scene_search_dm),
             ("pins", scene_pins_populated),
             ("pins-empty", scene_pins_empty),
-            ("forum", scene_forum),
+            ("forum", threads::forum::scene_forum),
             ("thread", scene_thread),
             ("forum-empty", scene_forum_empty),
-            ("archived-threads", scene_archived_threads),
+            ("archived-threads", threads::archive::scene_archived_threads),
             ("forum-create", scene_forum_create),
             ("server-icons", scene_server_icons),
             ("shortcuts", scene_shortcuts),
@@ -8998,15 +8704,15 @@ mod tests {
     #[test]
     fn thread_headless_scenes_cover_archives_and_post_creation() {
         let mut archived = State::default();
-        scene_archived_threads(&mut archived);
+        threads::archive::scene_archived_threads(&mut archived);
         assert_eq!(archived.panel, Some(ChannelPanel::ArchivedThreads));
-        assert!(archived.archives.contains_key("30"));
+        assert!(archived.thread_tools.archive("30").is_some());
         assert_eq!(
-            archived.archived_threads["30"][0].title(),
+            archived.thread_tools.archived("30")[0].title(),
             "How should I cache textures?"
         );
         assert!(
-            archived.archived_threads["30"][0]
+            archived.thread_tools.archived("30")[0]
                 .thread_metadata
                 .as_ref()
                 .is_some_and(|metadata| metadata.archived)
@@ -9014,9 +8720,9 @@ mod tests {
 
         let mut create = State::default();
         scene_forum_create(&mut create);
-        assert!(create.creating_post);
+        assert!(create.thread_tools.writing_post());
         assert!(create.current_channel().is_some_and(Channel::is_forum));
-        assert!(!create.post_title.text.is_empty() && !create.post_body.text.is_empty());
+        assert!(!create.thread_tools.post_title().text.is_empty() && !create.thread_tools.post_body().text.is_empty());
     }
 
     #[test]
@@ -10833,9 +10539,9 @@ mod tests {
     #[test]
     fn a_forum_opened_again_soon_keeps_its_posts() {
         let (mut s, mut rx) = rest::testing::state();
-        scene_forum(&mut s);
+        threads::forum::scene_forum(&mut s);
         s.set_channel(Some("20".into()));
-        s.forum_loaded.clear();
+        s.thread_tools.forget_forum_loads();
         let mut tx = Tx::default();
         let mut open = |s: &mut State| {
             s.open_channel("30", &mut tx);
@@ -11272,7 +10978,7 @@ mod tests {
         s.composing.draft_mut().text = "not sent".into();
         s.send_draft(&mut tx);
         assert!(rx.try_recv().is_err(), "forum channels are read-only");
-        assert!(s.forum_loading.contains("30"));
+        assert!(s.thread_tools.forum_loading("30"));
         s.apply(
             Event::ForumThreads {
                 forum: "30".into(),
@@ -11280,8 +10986,8 @@ mod tests {
             },
             &mut tx,
         );
-        assert!(s.forum_loaded.contains("30") && !s.forum_loading.contains("30"));
-        assert_eq!(s.threads["30"][0].id, "31");
+        assert!(s.thread_tools.forum_loaded("30") && !s.thread_tools.forum_loading("30"));
+        assert_eq!(s.thread_tools.active("30")[0].id, "31");
 
         s.apply(Event::Message(msg("31", "9")), &mut tx);
         assert!(s.unread.is_unread("31") && s.forum_has_unread("30"));
@@ -11315,14 +11021,16 @@ mod tests {
             matches!(rx.try_recv(), Ok(Cmd::Ack { channel, message }) if channel == "31" && message == "31")
         );
         assert_eq!(
-            s.threads["30"][0]
+            s.thread_tools.active("30")[0]
                 .starter_author
                 .as_ref()
                 .map(User::display),
             Some("Cleo")
         );
-        s.threads.get_mut("30").unwrap()[0].owner_id = Some("9".into());
-        assert_eq!(thread_author(&s, &s.threads["30"][0]), "Cleo");
+        let mut owned = s.thread_tools.active("30")[0].clone();
+        owned.owner_id = Some("9".into());
+        s.thread_tools.upsert(owned);
+        assert_eq!(thread_author(&s, &s.thread_tools.active("30")[0]), "Cleo");
         s.composing.draft_mut().text = "still not sent".into();
         s.send_draft(&mut tx);
         assert!(rx.try_recv().is_err(), "thread conversations are read-only");
@@ -11342,7 +11050,7 @@ mod tests {
             },
             &mut tx,
         );
-        assert!(s.threads["30"].is_empty());
+        assert!(s.thread_tools.active("30").is_empty());
         assert_eq!(s.channel.as_deref(), Some("30"));
     }
 
@@ -11369,16 +11077,16 @@ mod tests {
             }),
             &mut tx,
         );
-        assert_eq!(s.threads["30"].len(), 1);
+        assert_eq!(s.thread_tools.active("30").len(), 1);
         assert!(
-            s.archived_threads["30"]
+            s.thread_tools.archived("30")
                 .iter()
                 .any(|t| t.title() == "renamed"
                     && t.thread_metadata.as_ref().is_some_and(|m| m.archived))
         );
         s.apply(Event::ThreadUpdate(mk("32", "metadata retained")), &mut tx);
         assert!(
-            s.archived_threads["30"]
+            s.thread_tools.archived("30")
                 .iter()
                 .any(|t| t.title() == "metadata retained"
                     && t.thread_metadata.as_ref().is_some_and(|m| m.archived))
@@ -11392,7 +11100,7 @@ mod tests {
             &mut tx,
         );
         assert_eq!(
-            s.threads["30"]
+            s.thread_tools.active("30")
                 .iter()
                 .map(|t| t.id.as_str())
                 .collect::<Vec<_>>(),
@@ -11406,7 +11114,7 @@ mod tests {
             },
             &mut tx,
         );
-        assert!(s.threads["30"].is_empty());
+        assert!(s.thread_tools.active("30").is_empty());
         assert_eq!(s.channel.as_deref(), Some("30"));
     }
 
@@ -11444,17 +11152,17 @@ mod tests {
         let old = serde_json::json!({"id": "33", "type": 11, "name": "Old shader question", "parent_id": "30", "owner_id": "9"});
         s.answer_call(call, Ok(serde_json::json!({"threads": [old], "has_more": false})), &mut tx);
         assert!(
-            s.archived_threads["30"][0]
+            s.thread_tools.archived("30")[0]
                 .thread_metadata
                 .as_ref()
                 .is_some_and(|metadata| metadata.archived)
         );
         assert_eq!(
-            thread_author(&s, &s.archived_threads["30"][0]),
+            thread_author(&s, &s.thread_tools.archived("30")[0]),
             "Owner fallback"
         );
 
-        let mut resolved = s.archived_threads["30"][0].clone();
+        let mut resolved = s.thread_tools.archived("30")[0].clone();
         resolved.starter_author = Some(demo_user("10", "Starter author"));
         assert_eq!(thread_author(&s, &resolved), "Starter author");
 
@@ -11499,8 +11207,8 @@ mod tests {
         };
         let mut tx = Tx::default();
         s.start_forum_post();
-        s.post_title.text = "Shader question".into();
-        s.post_body.text = "How should I set up this shader?".into();
+        s.thread_tools.post_title_mut().text = "Shader question".into();
+        s.thread_tools.post_body_mut().text = "How should I set up this shader?".into();
         s.submit_forum_post();
         assert!(matches!(
             rx.try_recv(),
@@ -11521,7 +11229,7 @@ mod tests {
         );
         assert_eq!(s.channel.as_deref(), Some("40"));
         assert_eq!(
-            s.threads["30"][0]
+            s.thread_tools.active("30")[0]
                 .starter_author
                 .as_ref()
                 .unwrap()
@@ -11534,8 +11242,8 @@ mod tests {
         s.open_channel("30", &mut tx);
         assert!(matches!(rx.try_recv(), Ok(Cmd::OpenForum(id)) if id == "30"));
         s.start_forum_post();
-        s.post_title.text = "Another post".into();
-        s.post_body.text = "Keep this text on failure".into();
+        s.thread_tools.post_title_mut().text = "Another post".into();
+        s.thread_tools.post_body_mut().text = "Keep this text on failure".into();
         s.submit_forum_post();
         assert!(matches!(rx.try_recv(), Ok(Cmd::CreateForumPost { .. })));
         s.apply(
@@ -11545,11 +11253,11 @@ mod tests {
             },
             &mut tx,
         );
-        assert!(!s.post_sending && s.creating_post);
-        assert_eq!(s.post_body.text, "Keep this text on failure");
+        assert!(!s.thread_tools.post_sending() && s.thread_tools.writing_post());
+        assert_eq!(s.thread_tools.post_body().text, "Keep this text on failure");
         assert!(
-            s.post_error
-                .as_deref()
+            s.thread_tools
+                .post_error()
                 .is_some_and(|error| error.contains("mock denied"))
         );
 
@@ -11560,7 +11268,7 @@ mod tests {
             parent_id: Some("30".into()),
             ..Default::default()
         };
-        s.upsert_thread(active.clone());
+        s.thread_tools.upsert(active.clone());
         s.channel = Some("41".into());
         s.messages.replace(
             "41".into(),
@@ -11584,7 +11292,7 @@ mod tests {
             locked: true,
             ..Default::default()
         });
-        s.upsert_thread(active);
+        s.thread_tools.upsert(active);
         s.composing.draft_mut().text = "blocked".into();
         s.send_draft(&mut tx);
         assert!(rx.try_recv().is_err());

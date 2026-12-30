@@ -337,9 +337,8 @@ impl State {
                 if !skipped.contains(c.id.as_str()) {
                     offer(c.title_ref(), &g.name, if c.is_voice() { "♪" } else { "#" }, visited(&c.id), &|| target(&c.id));
                 }
-                if c.is_forum()
-                    && let Some(threads) = self.threads.get(&c.id)
-                {
+                let threads = if c.is_forum() { self.thread_tools.active(&c.id) } else { &[][..] };
+                if !threads.is_empty() {
                     let hint = format!("{} · {}", g.name, c.title_ref());
                     for t in threads.iter().filter(|t| !skipped.contains(t.id.as_str())) {
                         offer(t.title_ref(), &hint, "↳", visited(&t.id), &|| target(&t.id));
