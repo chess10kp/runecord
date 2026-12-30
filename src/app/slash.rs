@@ -236,7 +236,7 @@ impl State {
     /// The command the box names, and where its arguments start. The one picked from the list
     /// wins; otherwise the longest path ("/a b" over "/a"), built-ins first.
     fn invoked(&self) -> Option<(Command, usize)> {
-        let draft = &self.draft.text;
+        let draft = &self.composing.draft().text;
         if !draft.starts_with('/') {
             return None;
         }
@@ -266,7 +266,7 @@ impl State {
     /// The message box's suggestion list, while there is something to show and Escape hasn't
     /// closed it for this text.
     pub fn slash_popup(&self) -> Option<Popup> {
-        let draft = &self.draft.text;
+        let draft = &self.composing.draft().text;
         if !draft.starts_with('/')
             || (self.slash.dismissed && self.slash.seen == *draft)
             || !self.composer_available()
@@ -286,7 +286,7 @@ impl State {
 
     /// Commands matching what follows "/".
     fn command_popup(&self) -> Option<Popup> {
-        let draft = &self.draft.text;
+        let draft = &self.composing.draft().text;
         let query = &draft[1..];
         if query.starts_with(char::is_whitespace) || query.contains('\n') {
             return None;
@@ -345,8 +345,8 @@ impl State {
 
     /// The caret, kept inside the arguments that start at `start`.
     fn caret(&self, start: usize) -> usize {
-        let text = &self.draft.text;
-        text.floor_char_boundary(self.draft.focus.clamp(start, text.len()))
+        let text = &self.composing.draft().text;
+        text.floor_char_boundary(self.composing.draft().focus.clamp(start, text.len()))
     }
 
     /// Values or option names for the command being filled in.
@@ -364,7 +364,7 @@ impl State {
             popup.command = Some(command);
             return popup;
         };
-        let draft = &self.draft.text;
+        let draft = &self.composing.draft().text;
         let caret = self.caret(start);
         let args = slash::arguments(draft, start, &c.options);
         let word_start = draft[start..caret]
@@ -443,7 +443,7 @@ impl State {
                 .is_some_and(|a| a.choices.iter().any(|c| c.name == typed));
         }
         match option.kind {
-            slash::ATTACHMENT => self.attachments.iter().any(|f| f.name == typed),
+            slash::ATTACHMENT => self.composing.attachments().iter().any(|f| f.name == typed),
             _ => slash::option_value(option, typed, &[], || self.entities(option)).is_ok(),
         }
     }
@@ -503,11 +503,12 @@ impl State {
                         .map(|e| (e.shown, e.alias.unwrap_or_default(), Some(e.id.into()))),
                 ),
                 slash::ATTACHMENT => {
-                    if self.attachments.is_empty() {
+                    if self.composing.attachments().is_empty() {
                         popup.status = Some(tf!("Attach a file to fill in {name}", name = option.name));
                     }
                     found.extend(
-                        self.attachments
+                        self.composing
+                            .attachments()
                             .iter()
                             .filter(|f| contains_lower(&f.name, &query))
                             .map(|f| (f.name.clone(), attachment_size(f.size), None)),
@@ -624,10 +625,10 @@ impl State {
     }
 
     fn fill(&self, command: &SlashCommand, start: usize) -> Result<slash::Filled, String> {
-        let names: Vec<&str> = self.attachments.iter().map(|f| f.name.as_str()).collect();
+        let names: Vec<&str> = self.composing.attachments().iter().map(|f| f.name.as_str()).collect();
         slash::read_options(
             command,
-            &self.draft.text,
+            &self.composing.draft().text,
             start,
             &self.slash.picked,
             |o| self.entities(o),
@@ -637,9 +638,10 @@ impl State {
 
     /// Writes a suggestion into the box.
     pub fn accept_suggestion(&mut self, suggestion: Suggestion, tx: &mut Tx) {
-        self.draft
+        self.composing
+            .draft_mut()
             .set_selection(suggestion.replace.start, suggestion.replace.end);
-        self.draft.insert(&suggestion.insert);
+        self.composing.draft_mut().insert(&suggestion.insert);
         if let Some(chosen) = suggestion.choose {
             self.slash.chosen = Some(chosen);
             self.slash.picked.clear();
@@ -654,7 +656,7 @@ impl State {
 
     /// The highlighted row or tile among `count`; an edit starts over at the first.
     fn selection(&self, count: usize) -> usize {
-        if self.slash.seen == self.draft.text {
+        if self.slash.seen == self.composing.draft().text {
             self.slash.selected.min(count.saturating_sub(1))
         } else {
             0
@@ -663,7 +665,7 @@ impl State {
 
     /// Highlights row or tile `next` of the list on screen.
     fn select(&mut self, next: usize, tx: &mut Tx) {
-        self.slash.seen.clone_from(&self.draft.text);
+        self.slash.seen.clone_from(&self.composing.draft().text);
         self.slash.selected = next;
         self.slash.moved = true;
         self.slash.dismissed = false;
@@ -672,7 +674,7 @@ impl State {
 
     /// Keys the suggestion list takes before the message box does.
     pub(super) fn slash_key(&mut self, ev: &KeyEvent, tx: &mut Tx) -> bool {
-        if !self.draft.focused
+        if !self.composing.draft().focused
             || self.profile_user.is_some()
             || ev.mods.cmd
             || ev.mods.alt
@@ -698,10 +700,10 @@ impl State {
         }
         let count = popup.items.len();
         let selected = self.selection(count);
-        let moved = self.slash.seen == self.draft.text && self.slash.moved;
+        let moved = self.slash.seen == self.composing.draft().text && self.slash.moved;
         match ev.key {
             Key::Escape => {
-                self.slash.seen.clone_from(&self.draft.text);
+                self.slash.seen.clone_from(&self.composing.draft().text);
                 self.slash.dismissed = true;
             }
             Key::Up | Key::Down if count > 0 => {
@@ -742,7 +744,7 @@ impl State {
             return false;
         }
         let selected = self.selection(count);
-        let moved = self.slash.seen == self.draft.text && self.slash.moved;
+        let moved = self.slash.seen == self.composing.draft().text && self.slash.moved;
         let next = match ev.key {
             Key::Tab if ev.mods.shift => (selected + count - 1) % count,
             Key::Tab => (selected + 1) % count,
@@ -759,7 +761,7 @@ impl State {
 
     /// Why `/gif` has no result to send yet, or the grid is behind the text.
     fn gif_status(&self, start: usize) -> Option<String> {
-        let query = self.draft.text[start..].trim();
+        let query = &self.composing.draft().text[start..].trim();
         if query.is_empty() {
             return Some(tr("Type a search after /gif.").into());
         }
@@ -782,7 +784,7 @@ impl State {
                 return;
             }
         };
-        let query = self.draft.text[start..].trim();
+        let query = self.composing.draft().text[start..].trim();
         if query.is_empty() {
             self.slash.gifs = None;
             return;
@@ -844,7 +846,7 @@ impl State {
     /// Posts the highlighted `/gif` result, or says why there's none to post yet.
     fn send_picked_gif(&mut self, start: usize, tx: &mut Tx) {
         // Enter on a closed grid brings it back rather than sending something unseen.
-        if self.slash.dismissed && self.slash.seen == self.draft.text {
+        if self.slash.dismissed && self.slash.seen == self.composing.draft().text {
             self.slash.dismissed = false;
             return;
         }
@@ -881,17 +883,17 @@ impl State {
             return None;
         }
         let caret = self.caret(start);
-        let arg = slash::arguments(&self.draft.text, start, &c.options)
+        let arg = slash::arguments(&self.composing.draft().text, start, &c.options)
             .into_iter()
             .find(|a| a.value.start <= caret && caret <= a.value.end)?;
-        let typed = self.draft.text[arg.value.start..caret].trim().to_owned();
+        let typed = self.composing.draft().text[arg.value.start..caret].trim().to_owned();
         Some((c, arg.option, typed))
     }
 
     /// Fetches what the command in the box needs and keeps autocomplete and GIF search up to
     /// date. Cheap when the box holds no command.
     pub fn sync_commands(&mut self, tx: &mut Tx) {
-        if !self.draft.text.starts_with('/') {
+        if !self.composing.draft().text.starts_with('/') {
             self.slash.chosen = None;
             self.slash.picked.clear();
             self.slash.autocomplete = None;
@@ -986,7 +988,7 @@ impl State {
         };
         let options = slash::autocomplete_options(
             &command,
-            &self.draft.text,
+            &self.composing.draft().text,
             start,
             &self.slash.picked,
             |o| self.entities(o),
@@ -1075,7 +1077,7 @@ impl State {
                 None
             }
             Some((Command::Builtin(builtin), start)) => {
-                let content = builtin.apply(&self.draft.text[start..]);
+                let content = builtin.apply(&self.composing.draft().text[start..]);
                 if content.is_none() {
                     self.notice = Some(format!("/{} needs some text", builtin.name()));
                 }
@@ -1086,11 +1088,11 @@ impl State {
                 None
             }
             // Don't post a command as text just because its list hasn't arrived.
-            None if self.commands_loading() && names_command(&self.draft.text) => {
+            None if self.commands_loading() && names_command(&self.composing.draft().text) => {
                 self.notice = Some(tr("Commands are still loading; send again in a moment.").into());
                 None
             }
-            None => Some(self.draft.text.trim().to_owned()),
+            None => Some(self.composing.draft().text.trim().to_owned()),
         }
     }
 
@@ -1111,16 +1113,7 @@ impl State {
             return;
         };
         // Only the files the command names leave the box.
-        let mut pool: Vec<Option<PendingAttachment>> = std::mem::take(&mut self.attachments)
-            .into_iter()
-            .map(Some)
-            .collect();
-        let files: Vec<PendingAttachment> = filled
-            .files
-            .iter()
-            .filter_map(|&i| pool[i].take())
-            .collect();
-        self.attachments = pool.into_iter().flatten().collect();
+        let files = self.composing.take_attachments(&filled.files);
         let uploads = files
             .iter()
             .map(|f| UploadFile {
@@ -1146,13 +1139,13 @@ impl State {
             id: None,
             channel,
             path: command.path.clone(),
-            draft: self.draft.text.clone(),
+            draft: self.composing.draft().text.clone(),
             chosen: self.slash.chosen.take(),
             picked: std::mem::take(&mut self.slash.picked),
             files,
             expires: self.now + COMMAND_TIMEOUT,
         });
-        self.draft.clear();
+        self.composing.draft_mut().clear();
         tx.wake_after(Duration::from_secs_f64(COMMAND_TIMEOUT));
         self.scroll_to_newest(tx);
     }
@@ -1193,11 +1186,11 @@ impl State {
                 } else if let Some(p) = self.take_pending(&id, &nonce) {
                     self.notice = Some(format!("/{} failed: {reason}", p.path));
                     // Back into the box to try again, unless something else is there now.
-                    if self.draft.text.is_empty() && self.channel.as_ref() == Some(&p.channel) {
-                        self.draft.insert(&p.draft);
+                    if self.composing.draft().text.is_empty() && self.channel.as_ref() == Some(&p.channel) {
+                        self.composing.draft_mut().insert(&p.draft);
                         self.slash.chosen = p.chosen;
                         self.slash.picked = p.picked;
-                        self.attachments.extend(p.files);
+                        self.composing.restore_attachments(p.files);
                     }
                 }
             }
@@ -1441,8 +1434,8 @@ mod tests {
         let (_ev_tx, events) = std::sync::mpsc::channel();
         let mut s = State::default();
         scene_slash(&mut s);
-        s.draft.clear();
-        s.draft.focused = true;
+        s.composing.draft_mut().clear();
+        s.composing.draft_mut().focused = true;
         s.slash.session = Some("sess".into());
         s.worker = Some(Handle { cmds, events });
         (s, rx)
@@ -1455,7 +1448,7 @@ mod tests {
     }
 
     fn type_text(s: &mut State, text: &str) {
-        s.draft.insert(text);
+        s.composing.draft_mut().insert(text);
         s.sync_commands(&mut Tx::default());
     }
 
@@ -1497,11 +1490,11 @@ mod tests {
         type_text(&mut s, "/ba");
         assert_eq!(labels(&s), ["/ban"]);
         press(&mut s, Key::Enter);
-        assert_eq!(s.draft.text, "/ban user:");
+        assert_eq!(&s.composing.draft().text, "/ban user:");
         assert_eq!(labels(&s), ["@ann", "@bob", "@cleo"]);
         type_text(&mut s, "bo");
         press(&mut s, Key::Enter);
-        assert_eq!(s.draft.text, "/ban user:@bob ");
+        assert_eq!(&s.composing.draft().text, "/ban user:@bob ");
         assert_eq!(labels(&s), ["reason:"]);
         // Nothing required is missing, so Enter runs it.
         press(&mut s, Key::Enter);
@@ -1519,12 +1512,12 @@ mod tests {
             payload["data"]["options"],
             json!([{"type": 6, "name": "user", "value": "9"}])
         );
-        assert_eq!(s.draft.text, "");
+        assert_eq!(&s.composing.draft().text, "");
         assert_eq!(s.command_status().as_deref(), Some("Running /ban…"));
 
         let nonce = payload["nonce"].as_str().map(str::to_owned);
         update(&mut s, InteractionUpdate::Failed { id: None, nonce, reason: "nope".into() });
-        assert_eq!(s.draft.text, "/ban user:@bob ");
+        assert_eq!(&s.composing.draft().text, "/ban user:@bob ");
         assert_eq!(s.notice.as_deref(), Some("/ban failed: nope"));
         assert_eq!(s.command_status(), None);
         press(&mut s, Key::Enter);
@@ -1544,7 +1537,7 @@ mod tests {
         type_text(&mut s, "/ban reason:he hurt us");
         assert_eq!(labels(&s), ["user:"]);
         press(&mut s, Key::Enter);
-        assert_eq!(s.draft.text, "/ban reason:he hurt us");
+        assert_eq!(&s.composing.draft().text, "/ban reason:he hurt us");
         assert_eq!(s.notice.as_deref(), Some("/ban: user is required"));
         assert!(sent.try_recv().is_err());
 
@@ -1554,15 +1547,15 @@ mod tests {
             json!({"application_commands": [{"id": "1", "application_id": "2", "version": "3", "name": "roll",
                 "options": [{"type": 4, "name": "sides", "max_value": 100}, {"type": 4, "name": "times"}]}]}),
         );
-        s.draft.clear();
+        s.composing.draft_mut().clear();
         type_text(&mut s, "/roll sides:500 ");
         assert_eq!(labels(&s), ["times:"]);
         press(&mut s, Key::Enter);
-        assert_eq!(s.draft.text, "/roll sides:500 ");
+        assert_eq!(&s.composing.draft().text, "/roll sides:500 ");
         assert_eq!(s.notice.as_deref(), Some("/roll: sides must be at most 100"));
 
         for (typed, posted) in [("/shrug hi", "hi ¯\\_(ツ)_/¯"), ("/etc/passwd", "/etc/passwd")] {
-            s.draft.clear();
+            s.composing.draft_mut().clear();
             type_text(&mut s, typed);
             press(&mut s, Key::Enter);
             assert!(
@@ -1572,11 +1565,11 @@ mod tests {
         }
 
         // A command typed before its list arrives is kept, not posted as text.
-        s.draft.clear();
+        s.composing.draft_mut().clear();
         s.drop_command_index("100");
         type_text(&mut s, "/kick @bob");
         press(&mut s, Key::Enter);
-        assert_eq!(s.draft.text, "/kick @bob");
+        assert_eq!(&s.composing.draft().text, "/kick @bob");
         assert!(s.notice.as_deref().is_some_and(|n| n.contains("still loading")));
         assert!(matches!(sent.try_recv(), Ok(Cmd::CommandIndex(IndexSource::Guild(g))) if g == "100"));
         assert!(sent.try_recv().is_err());
@@ -1604,7 +1597,7 @@ mod tests {
         update(&mut s, InteractionUpdate::Choices { nonce, choices });
         assert_eq!(labels(&s), ["Paris, FR"]);
         press(&mut s, Key::Enter);
-        assert_eq!(s.draft.text, "/weather city:Paris, FR ");
+        assert_eq!(&s.composing.draft().text, "/weather city:Paris, FR ");
         press(&mut s, Key::Enter);
         let (run, _) = interaction(&mut sent);
         assert_eq!(run["type"], 2);
@@ -1626,11 +1619,11 @@ mod tests {
         assert_eq!(files.len(), 1);
         assert_eq!(payload["data"]["attachments"], json!([{"id": "0", "filename": "image.png"}]));
         assert_eq!(payload["data"]["options"][0]["value"], 0);
-        assert!(s.attachments.is_empty());
+        assert!(s.composing.attachments().is_empty());
         let nonce = payload["nonce"].as_str().map(str::to_owned);
         update(&mut s, InteractionUpdate::Failed { id: None, nonce, reason: "too big".into() });
-        assert_eq!(s.attachments.len(), 1);
-        assert_eq!(s.draft.text, "/up file:image.png");
+        assert_eq!(s.composing.attachments().len(), 1);
+        assert_eq!(&s.composing.draft().text, "/up file:image.png");
     }
 
     /// Discord answers the search for `query` with `n` GIFs.
@@ -1686,8 +1679,8 @@ mod tests {
         press(&mut s, Key::Right);
         press(&mut s, Key::Enter);
         assert_eq!(posted(&mut sent).as_deref(), Some("https://klipy.com/gifs/cat-5"));
-        assert!(s.draft.text.is_empty());
-        assert_eq!(s.attachments.len(), 1);
+        assert!(s.composing.draft().text.is_empty());
+        assert_eq!(s.composing.attachments().len(), 1);
         assert!(s.slash.gifs.is_none(), "previews are released");
     }
 
@@ -1742,7 +1735,7 @@ mod tests {
         rt.click("slash-2");
         settle(&mut rt);
         assert_eq!(posted(&mut sent).as_deref(), Some("https://klipy.com/gifs/cat-2"));
-        assert!(rt.state.draft.text.is_empty());
+        assert!(rt.state.composing.draft().text.is_empty());
     }
 
     #[test]
@@ -1822,9 +1815,9 @@ mod tests {
     fn typing_slash_fetches_commands_and_the_list_is_clickable() {
         let mut s = State::default();
         scene_main(&mut s);
-        s.replying = None;
-        s.draft.clear();
-        s.draft.focused = true;
+        s.composing.take_reply();
+        s.composing.draft_mut().clear();
+        s.composing.draft_mut().focused = true;
         let (cmds, mut sent) = tokio::sync::mpsc::unbounded_channel();
         let (_ev_tx, events) = std::sync::mpsc::channel();
         s.worker = Some(Handle { cmds, events });
@@ -1843,6 +1836,6 @@ mod tests {
         settle(&mut rt);
         rt.click("slash-0");
         settle(&mut rt);
-        assert_eq!(rt.state.draft.text, "/ban user:");
+        assert_eq!(rt.state.composing.draft().text, "/ban user:");
     }
 }

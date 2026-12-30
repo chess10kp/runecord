@@ -92,7 +92,7 @@ fn in_server(s: &State) -> bool {
 }
 
 fn in_voice(s: &State) -> bool {
-    s.voice_channel.is_some()
+    s.voice_call.is_connected()
 }
 
 const COMMANDS: &[Command] = &[
@@ -441,7 +441,7 @@ impl State {
                 if voice {
                     self.visit_guild(&guild, tx);
                     // Picking the call you are already in must not hang up, as a sidebar click would.
-                    if self.voice_channel.as_deref() != Some(id.as_str()) {
+                    if !self.voice_call.is_in(&id) {
                         self.join_voice_channel(Some(guild), id);
                     }
                 } else {

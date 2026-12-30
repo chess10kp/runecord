@@ -24,11 +24,9 @@ enum Row {
 /// Loads `url` when the element comes into view.
 pub(in crate::app) fn wanting(frame: El, url: String) -> El {
     frame.on_visible(move |s: &mut State, on, _: &mut Tx| {
+        s.images.set_visible(&url, on);
         if on {
-            s.visible_images.insert(url.clone());
             s.want_image(url.clone());
-        } else {
-            s.visible_images.remove(&url);
         }
     })
 }
@@ -452,7 +450,7 @@ pub(in crate::app) fn picker_view(s: &State, p: &Pal) -> El {
 
 pub(in crate::app) fn scene_emoji_picker(s: &mut State) {
     scene_main(s);
-    s.replying = None;
+    s.composing.take_reply();
     s.local.emoji = [("👍", 9), ("🎉", 4), ("😂", 2)].map(|(e, n)| (e.to_owned(), n)).into();
     let custom = |id: &str, name: &str, animated| Emoji {
         id: Some(id.into()),
@@ -521,7 +519,7 @@ mod tests {
         }
         assert!(rt.elements().iter().filter(|e| e.role == "button").count() < 250);
         rt.click("emoji-choice-%F0%9F%8E%89");
-        assert_eq!(rt.state.draft.text, "🎉");
+        assert_eq!(rt.state.composing.draft().text, "🎉");
     }
 
     #[test]
@@ -531,12 +529,12 @@ mod tests {
         s.emoji_picker = Some(EmojiPicker::default());
         let far = Choice { emoji: custom("9", "crab", false), name: "crab".into(), guild: Some("101".into()) };
         s.use_emoji(&far, &mut tx);
-        assert!(s.draft.text.is_empty() && s.toast.is_some());
+        assert!(s.composing.draft().text.is_empty() && s.toast.is_some());
         assert!(s.emoji_blocked(&custom("1", "a", true), Some("100")).is_some());
         assert!(s.emoji_blocked(&custom("1", "a", false), Some("100")).is_none());
         s.me.as_mut().unwrap().premium_type = 2;
         s.use_emoji(&far, &mut tx);
-        assert_eq!(s.draft.text, "<:crab:9>");
+        assert_eq!(s.composing.draft().text, "<:crab:9>");
         assert_eq!(s.local.emoji["<:crab:9>"], 1);
     }
 

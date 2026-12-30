@@ -713,7 +713,7 @@ pub(super) fn cover(key: u64, p: &Pal) -> El {
 
 pub(super) fn scene_markdown(s: &mut State) {
     scene_main(s);
-    s.replying = None;
+    s.composing.take_reply();
     let mut list = s.messages.take("20");
     list.truncate(1);
     list[0].content = "# Release day\n## What changed\n- Faster **startup**\n- New pickers\n  - emoji\n  - stickers\n1. Read the notes\n2. Try it\n-# Sent from a test build\nThe answer is ||forty-two||, and it shipped <t:1766700000:F>.\n>>> Quoted from here\n### on, with `code`\nand the rest.".into();
@@ -722,7 +722,7 @@ pub(super) fn scene_markdown(s: &mut State) {
 
 pub(super) fn scene_mentions(s: &mut State) {
     scene_main(s);
-    s.replying = None;
+    s.composing.take_reply();
     s.guild_info.entry("100".into()).or_default().roles.push(crate::model::GuildRole {
         id: "500".into(),
         name: "Designers".into(),
@@ -738,7 +738,7 @@ pub(super) fn scene_mentions(s: &mut State) {
 
 pub(super) fn scene_new_divider(s: &mut State) {
     scene_main(s);
-    s.replying = None;
+    s.composing.take_reply();
     let mut list = s.messages.take("20");
     list.truncate(3);
     s.unread_from = Some(list[0].id.clone());
@@ -829,7 +829,7 @@ mod tests {
     #[test]
     fn older_messages_load_near_the_top_and_the_view_stays_put() {
         let (mut s, mut rx) = testing::state();
-        s.replying = None;
+        s.composing.take_reply();
         s.messages.replace("20".into(), numbered(1000..1050));
         s.history_loaded.insert("20".into());
         let mut rt = rune::Runtime::new(s, view, (1040.0, 700.0), rune::Env::new(true, 1.0));

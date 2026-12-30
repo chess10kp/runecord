@@ -429,7 +429,7 @@ pub(in crate::app) fn cards(s: &State, m: &Message, p: &Pal) -> Vec<El> {
 
 pub(in crate::app) fn scene_invite(s: &mut State) {
     scene_main(s);
-    s.replying = None;
+    s.composing.take_reply();
     let mut list = s.messages.take("20");
     list.truncate(3);
     list[1].content = "Come over: https://discord.gg/shaders".into();

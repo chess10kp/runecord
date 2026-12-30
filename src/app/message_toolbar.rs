@@ -26,12 +26,12 @@ fn icon_button(key: String, label: &'static str, glyph: &'static Icon, p: &Pal) 
 
 /// What can be done with `m`. Read-only channels keep copying and marking unread.
 pub(super) fn view(s: &State, m: &Message, p: &Pal) -> Option<El> {
-    if m.is_ephemeral() || s.editing.as_ref().is_some_and(|e| e.id == m.id) {
+    if m.is_ephemeral() || s.composing.editing().is_some_and(|e| e.id == m.id) {
         return None;
     }
     let writable = !s.is_read_only_channel();
     let mine = s.is_mine(m);
-    let armed = s.confirm_delete.as_deref() == Some(m.id.as_str());
+    let armed = s.composing.armed_delete() == Some(m.id.as_str());
     let selected = s.selected_message.as_deref() == Some(m.id.as_str());
 
     let mut bar = row()
@@ -140,7 +140,7 @@ mod tests {
     fn window(setup: impl FnOnce(&mut State)) -> (rune::Runtime<State>, UnboundedReceiver<Cmd>) {
         let mut s = State::default();
         scene_main(&mut s);
-        s.replying = None;
+        s.composing.take_reply();
         setup(&mut s);
         let (cmds, sent) = tokio::sync::mpsc::unbounded_channel();
         let (_ev_tx, events) = std::sync::mpsc::channel();
@@ -201,13 +201,13 @@ mod tests {
 
         // The part of a button above its own message still belongs to that message.
         press_from(&mut rt, "15", button[0] + button[2] / 2.0, button[1] + 3.0);
-        assert_eq!(rt.state.confirm_delete.as_deref(), Some("15"));
+        assert_eq!(rt.state.composing.armed_delete(), Some("15"));
         press(&mut rt, "15", "del-15");
         assert!(std::iter::from_fn(|| sent.try_recv().ok())
             .any(|c| matches!(c, Cmd::DeleteMessage { id, .. } if id == "15")));
 
         press(&mut rt, "15", "edit-15");
-        assert_eq!(rt.state.editing.as_ref().map(|e| e.id.as_str()), Some("15"));
+        assert_eq!(rt.state.composing.editing().map(|e| e.id.as_str()), Some("15"));
     }
 
     #[test]
@@ -240,11 +240,11 @@ mod tests {
         edit(&mut rt);
         assert!(rect(&rt, "edit-file-1").is_some() && rect(&rt, "edit-file-2").is_some());
         rt.state.commit_edit(&mut tx);
-        assert!(edits().is_empty() && rt.state.editing.is_none());
+        assert!(edits().is_empty() && rt.state.composing.editing().is_none());
 
         // Text may go while files stay.
         edit(&mut rt);
-        rt.state.editing.as_mut().unwrap().edit.clear();
+        rt.state.composing.edit_box().clear();
         rt.state.commit_edit(&mut tx);
         assert_eq!(edits(), [(String::new(), None)]);
 
@@ -260,17 +260,17 @@ mod tests {
         edit(&mut rt);
         click(&mut rt, "edit-remove-1");
         click(&mut rt, "edit-remove-2");
-        rt.state.editing.as_mut().unwrap().edit.clear();
+        rt.state.composing.edit_box().clear();
         rt.state.commit_edit(&mut tx);
         assert!(rt.state.dialog.is_some() && edits().is_empty());
         rt.state.dismiss_dialog(&mut tx);
-        assert!(rt.state.editing.is_some());
+        assert!(rt.state.composing.editing().is_some());
         settle(&mut rt);
         click(&mut rt, "edit-delete");
         assert!(rt.state.dialog.is_some() && edits().is_empty());
         rt.state.submit_dialog(&mut tx);
         assert_eq!(edits(), [("deleted 15".to_owned(), None)]);
-        assert!(rt.state.editing.is_none() && rt.state.dialog.is_none());
+        assert!(rt.state.composing.editing().is_none() && rt.state.dialog.is_none());
     }
 
     #[test]
@@ -282,7 +282,7 @@ mod tests {
         let (x, y) = (below[0] + below[2] / 2.0, above[1] + above[3] - 4.0);
         assert!(y > below[1] && y > rect(&rt, "del-14").map_or(0.0, |r| r[1] + r[3]));
         press_from(&mut rt, "14", x, y);
-        assert_eq!(rt.state.confirm_delete, None);
+        assert_eq!(rt.state.composing.armed_delete(), None);
     }
 
     #[test]

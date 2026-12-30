@@ -233,12 +233,11 @@ impl State {
             self.close_emoji_picker(tx);
             return true;
         }
-        if self.editing.take().is_some() {
+        if self.composing.cancel_edit() {
             tx.focus("composer", false);
             return true;
         }
-        if self.replying.take().is_some() || self.confirm_delete.take().is_some() {
-            self.composing.quiet_reply = false;
+        if self.composing.dismiss_reply_or_delete() {
             return true;
         }
         if self.selected_message.take().is_some() {
@@ -292,7 +291,7 @@ impl State {
             }
             ('b', false, false) => {
                 // Never leave a channel with text in the box: Enter would send it elsewhere.
-                if !self.format_selection("**") && self.draft.text.is_empty() {
+                if !self.format_selection("**") && self.composing.draft().text.is_empty() {
                     self.return_to_previous_channel(tx);
                 }
             }
@@ -329,7 +328,7 @@ impl State {
         match key {
             "e" | "E" => {
                 self.start_edit(id, tx);
-                if self.editing.is_some() {
+                if self.composing.editing().is_some() {
                     self.selected_message = None;
                 }
             }
@@ -384,14 +383,14 @@ impl State {
         match &ev.key {
             Key::Up
                 if plain
-                    && self.draft.focused
-                    && self.draft.text.is_empty()
-                    && self.attachments.is_empty() =>
+                    && self.composing.draft().focused
+                    && self.composing.draft().text.is_empty()
+                    && self.composing.attachments().is_empty() =>
             {
                 self.edit_last_message(tx)
             }
             Key::Backspace if plain => self.backspace_file(),
-            Key::Tab if plain && ev.mods.shift && self.draft.focused => {
+            Key::Tab if plain && ev.mods.shift && self.composing.draft().focused => {
                 let Some(id) = self.current_messages().last().map(|m| m.id.clone()) else {
                     return false;
                 };
@@ -416,7 +415,7 @@ impl State {
                     && !t.chars().any(char::is_control) =>
             {
                 self.selected_message = None;
-                self.draft.insert(t);
+                self.composing.draft_mut().insert(t);
                 tx.focus("composer", false);
                 true
             }
@@ -427,24 +426,19 @@ impl State {
     /// Backspace with the caret before all text takes off the last file of the message being
     /// written or edited. Holding it to clear the text stops at the files.
     fn backspace_file(&mut self) -> bool {
-        const REPEAT: std::time::Duration = std::time::Duration::from_millis(100);
-        let now = std::time::Instant::now();
-        let held = self.last_backspace.replace(now).is_some_and(|last| now - last < REPEAT);
+        let held = self.composing.backspace_repeats();
         let at_start = |e: &TextEdit| !held && e.focused && e.range() == (0, 0) && !e.is_composing();
-        if let Some(e) = self.editing.as_ref().filter(|e| at_start(&e.edit)) {
+        if let Some(e) = self.composing.editing().filter(|e| at_start(&e.edit)) {
             let last = self
                 .current_messages()
                 .iter()
                 .find(|m| m.id == e.id)
                 .and_then(|m| m.attachments.iter().rev().find(|a| !e.removed.contains(&a.id)))
                 .map(|a| a.id.clone());
-            let (Some(e), Some(last)) = (&mut self.editing, last) else {
-                return false;
-            };
-            return e.removed.insert(last);
+            return last.is_some_and(|last| self.composing.drop_edit_file(last));
         }
-        if self.uploading.is_none() && at_start(&self.draft) {
-            return self.attachments.pop().is_some();
+        if at_start(self.composing.draft()) {
+            return self.composing.pop_attachment();
         }
         false
     }
@@ -481,7 +475,7 @@ impl State {
             None => list.len().checked_sub(1),
         };
         let next = next.map(|i| list[i].id.clone());
-        self.confirm_delete = None;
+        self.composing.disarm_delete();
         match next {
             Some(id) => self.select_message(id, tx),
             None => {
@@ -860,10 +854,8 @@ impl State {
 
     /// Wraps (or unwraps) the selection of the focused message or edit box in a markdown marker.
     fn format_selection(&mut self, marker: &str) -> bool {
-        let edit = match &mut self.editing {
-            Some(e) if e.edit.focused => &mut e.edit,
-            _ if self.draft.focused => &mut self.draft,
-            _ => return false,
+        let Some(edit) = self.composing.focused_box() else {
+            return false;
         };
         toggle_marker(edit, marker)
     }
@@ -883,8 +875,7 @@ impl State {
         }
     }
     pub(super) fn voice_state(&self, guild: Option<String>, channel: Option<String>, mute: bool, deaf: bool) -> bool {
-        // A camera stays on in this call only.
-        let self_video = self.self_video && channel == self.voice_channel;
+        let self_video = self.voice_call.camera_for(channel.as_deref());
         self.worker.as_ref().is_some_and(|worker| worker.cmds.send(Cmd::VoiceStateUpdate {
             guild,
             channel,
@@ -894,36 +885,44 @@ impl State {
         }).is_ok())
     }
 
+    /// Our call's server and channel, to send our voice state for.
+    pub(super) fn voice_place(&self) -> (Option<String>, Option<String>) {
+        (self.voice_call.guild().map(str::to_owned), self.voice_call.channel().map(str::to_owned))
+    }
+
     pub(super) fn toggle_voice_mute(&mut self) {
-        if self.voice_channel.is_none() { return; }
-        let mute = !self.voice_muted;
-        if self.voice_state(self.voice_guild.clone(), self.voice_channel.clone(), mute, self.voice_deafened) {
-            self.voice_muted = mute;
+        if !self.voice_call.is_connected() { return; }
+        let mute = !self.voice_call.muted();
+        let (guild, channel) = self.voice_place();
+        if self.voice_state(guild, channel, mute, self.voice_call.deafened()) {
+            self.voice_call.set_muted(mute);
             sounds::play(if mute { Sound::Mute } else { Sound::Unmute });
         }
     }
 
     pub(super) fn toggle_voice_deafen(&mut self) {
-        if self.voice_channel.is_none() { return; }
-        let deaf = !self.voice_deafened;
-        if self.voice_state(self.voice_guild.clone(), self.voice_channel.clone(), self.voice_muted, deaf) {
-            self.voice_deafened = deaf;
+        if !self.voice_call.is_connected() { return; }
+        let deaf = !self.voice_call.deafened();
+        let (guild, channel) = self.voice_place();
+        if self.voice_state(guild, channel, self.voice_call.muted(), deaf) {
+            self.voice_call.set_deafened(deaf);
             sounds::play(if deaf { Sound::Deafen } else { Sound::Undeafen });
         }
     }
 
     pub(super) fn disconnect_voice(&mut self) {
-        if self.voice_channel.is_some() {
-            self.voice_state(self.voice_guild.clone(), None, self.voice_muted, self.voice_deafened);
+        if self.voice_call.is_connected() {
+            let (guild, _) = self.voice_place();
+            self.voice_state(guild, None, self.voice_call.muted(), self.voice_call.deafened());
         }
     }
 
     pub(super) fn join_voice_channel(&mut self, guild: Option<String>, channel: String) {
-        if self.voice_channel.as_deref() == Some(channel.as_str()) {
+        if self.voice_call.is_in(&channel) {
             self.disconnect_voice();
         } else {
-            self.self_video = false;
-            self.voice_state(guild, Some(channel), self.voice_muted, self.voice_deafened);
+            self.voice_call.set_camera(false);
+            self.voice_state(guild, Some(channel), self.voice_call.muted(), self.voice_call.deafened());
         }
     }
 
@@ -932,18 +931,15 @@ impl State {
             return;
         }
         let Some(channel) = self.channel.clone() else { return; };
-        let available = self.voice_channel.as_deref() == Some(channel.as_str())
-            || self.voice_sessions.values().any(|(voice, ..)| voice.as_deref() == Some(channel.as_str()));
+        let available = self.voice_call.is_in(&channel) || self.voice_call.anyone_in(&channel);
         if available {
             self.join_voice_channel(None, channel);
         }
     }
 
     pub(super) fn toggle_screen_share(&self) {
-        let (Some(guild), Some(channel), Some(worker)) =
-            (self.voice_guild.clone(), self.voice_channel.clone(), self.worker.as_ref())
-        else { return; };
-        let command = if self.self_stream {
+        let ((Some(guild), Some(channel)), Some(worker)) = (self.voice_place(), self.worker.as_ref()) else { return; };
+        let command = if self.voice_call.sharing() {
             let user = self.me.as_ref().map_or("", |me| me.id.as_str());
             Cmd::StopBroadcast { stream_key: format!("guild:{guild}:{channel}:{user}") }
         } else {
@@ -954,23 +950,21 @@ impl State {
 
     pub(super) fn toggle_watch_key(&mut self, key: &str) {
         let Some(worker) = self.worker.as_ref() else { return; };
-        if self.watching_stream.as_deref() == Some(key) {
-            self.watching_stream = None;
+        if self.voice_call.watching() == Some(key) {
+            self.voice_call.watch(None);
             let _ = worker.cmds.send(Cmd::StopWatching { stream_key: key.to_owned() });
         } else {
-            self.watching_stream = Some(key.to_owned());
+            self.voice_call.watch(Some(key.to_owned()));
             let _ = worker.cmds.send(Cmd::WatchStream { stream_key: key.to_owned() });
         }
     }
 
     pub(super) fn toggle_stream_watch(&mut self) {
-        let (Some(channel), Some(guild)) = (self.voice_channel.as_deref(), self.voice_guild.as_deref()) else {
+        let (Some(channel), Some(guild)) = (self.voice_call.channel(), self.voice_call.guild()) else {
             return;
         };
-        let Some(user) = self.voice_sessions.iter().find_map(|(user, (voice_channel, ..))| {
-            (voice_channel.as_deref() == Some(channel) && self.live.contains(user)
-                && !self.me.as_ref().is_some_and(|me| me.id == *user)).then_some(user.as_str())
-        }) else { return; };
+        let me = self.me.as_ref().map(|me| me.id.as_str());
+        let Some(user) = self.voice_call.sharers_in(channel).find(|user| Some(user.as_str()) != me) else { return; };
         let key = format!("guild:{guild}:{channel}:{user}");
         self.toggle_watch_key(&key);
     }
@@ -1044,7 +1038,7 @@ impl State {
         self.guild_emoji_requested.clear();
         self.forget_commands();
         // Failed image downloads get another try.
-        self.requested.retain(|url| self.images.contains_key(url));
+        self.images.forget_undelivered();
         if let Some(guild) = self.guild.clone().filter(|g| g != DMS && g != FRIENDS) {
             self.cmd(Cmd::OpenGuild(guild.clone()));
             self.request_guild_emojis(&guild);
@@ -1144,7 +1138,7 @@ mod tests {
         let mut s = State::default();
         scene_main(&mut s);
         s.worker = Some(Handle { cmds, events });
-        s.replying = None;
+        s.composing.take_reply();
         s.dms = vec![Channel {
             id: "7".into(),
             kind: 1,
@@ -1239,10 +1233,10 @@ mod tests {
         press(&mut s, ctrl('b'));
         assert_eq!(at(&s), ("100", "23"));
         press(&mut s, ctrl('b'));
-        s.draft.insert("unsent");
+        s.composing.draft_mut().insert("unsent");
         press(&mut s, ctrl('b'));
         assert_eq!(at(&s), ("100", "20"), "a draft keeps Ctrl+B from leaving");
-        s.draft = TextEdit::default();
+        *s.composing.draft_mut() = TextEdit::default();
 
         // Ctrl+1..9 and Ctrl+Alt+Up/Down move through the rail, with DMs on top.
         press(&mut s, ctrl('3'));
@@ -1281,10 +1275,10 @@ mod tests {
             s.unread.set_latest(channel, latest);
             s.unread.set_unread(channel);
         }
-        s.replying = Some("12".into());
+        s.composing.reply_to("12".into());
         let esc = key(Key::Escape, "");
         assert!(s.on_key(&esc, &mut tx));
-        assert!(s.replying.is_none() && sent(&mut rx).is_empty(), "Esc only cancels the reply");
+        assert!(s.composing.replying().is_none() && sent(&mut rx).is_empty(), "Esc only cancels the reply");
         s.on_key(&esc, &mut tx);
         assert!(matches!(sent(&mut rx).as_slice(),
             [Cmd::Ack { channel, message }] if channel == "20" && message == "15"));
@@ -1299,9 +1293,9 @@ mod tests {
         let mut tx = Tx::default();
         let shift_tab = key(Key::Tab, "s");
         let select_newest = |s: &mut State, tx: &mut Tx| {
-            s.draft.focused = true;
+            s.composing.draft_mut().focused = true;
             assert!(s.on_key(&shift_tab, tx));
-            s.draft.focused = false;
+            s.composing.draft_mut().focused = false;
         };
         let backspace = key(Key::Backspace, "");
         let up = key(Key::Up, "");
@@ -1317,15 +1311,15 @@ mod tests {
         assert!(matches!(sent(&mut rx).as_slice(),
             [Cmd::DeleteMessage { id, .. }] if id == "15"));
         s.on_key(&typed("e"), &mut tx);
-        assert_eq!(s.editing.as_ref().map(|e| e.id.as_str()), Some("15"));
+        assert_eq!(s.composing.editing().map(|e| e.id.as_str()), Some("15"));
         assert!(s.selected_message.is_none());
 
-        s.editing = None;
+        s.composing.cancel_edit();
         select_newest(&mut s, &mut tx);
         s.on_key(&up, &mut tx);
         s.on_key(&up, &mut tx);
         s.on_key(&typed("e"), &mut tx);
-        assert!(s.editing.is_none(), "someone else's message can't be edited");
+        assert!(s.composing.editing().is_none(), "someone else's message can't be edited");
         assert_eq!(s.selected_message.as_deref(), Some("13"));
 
         // Alt+Enter: unread from here, and a late ack of the newest message doesn't re-read it.
@@ -1345,7 +1339,7 @@ mod tests {
         assert!(s.unread.is_unread("20") && s.unread.is_mentioned("20"));
 
         s.on_key(&typed("r"), &mut tx);
-        assert_eq!(s.replying.as_deref(), Some("13"));
+        assert_eq!(s.composing.replying(), Some("13"));
         assert!(s.selected_message.is_none());
     }
 
@@ -1356,22 +1350,22 @@ mod tests {
         let backspace = key(Key::Backspace, "");
         let file = |id: &str| crate::model::Attachment { id: id.into(), ..Default::default() };
         s.messages.update("20", "15", |mine| mine.attachments = vec![file("1"), file("2")]).unwrap();
-        s.draft.focused = true;
+        s.composing.draft_mut().focused = true;
         s.on_key(&key(Key::Up, ""), &mut tx);
-        s.draft.focused = false;
+        s.composing.draft_mut().focused = false;
         let press = |s: &mut State, tx: &mut Tx| {
-            s.last_backspace = None;
+            s.composing.release_backspace();
             s.on_key(&backspace, tx)
         };
         let removed = |s: &State| {
-            let mut ids: Vec<_> = s.editing.as_ref().unwrap().removed.iter().cloned().collect();
+            let mut ids: Vec<_> = s.composing.editing().unwrap().removed.iter().cloned().collect();
             ids.sort();
             ids
         };
-        s.editing.as_mut().unwrap().edit.focused = true;
+        s.composing.edit_box().focused = true;
         assert!(!press(&mut s, &mut tx), "editing starts after the text, which goes first");
         assert!(removed(&s).is_empty());
-        s.editing.as_mut().unwrap().edit.clear();
+        s.composing.edit_box().clear();
         assert!(!s.on_key(&backspace, &mut tx), "a held key stops at the files");
         assert!(removed(&s).is_empty());
         assert!(press(&mut s, &mut tx));
@@ -1381,17 +1375,17 @@ mod tests {
         assert!(!press(&mut s, &mut tx));
 
         // The same before sending.
-        s.editing = None;
-        s.draft.clear();
-        s.draft.focused = true;
+        s.composing.cancel_edit();
+        s.composing.draft_mut().clear();
+        s.composing.draft_mut().focused = true;
         s.add_pasted_image(Arc::from(&b"x"[..]));
-        s.draft.insert("hi");
+        s.composing.draft_mut().insert("hi");
         assert!(!press(&mut s, &mut tx));
-        s.draft.set_selection(0, 2);
+        s.composing.draft_mut().set_selection(0, 2);
         assert!(!press(&mut s, &mut tx), "a selection is deleted, not the file");
-        s.draft.set_selection(0, 0);
+        s.composing.draft_mut().set_selection(0, 0);
         assert!(press(&mut s, &mut tx));
-        assert!(s.attachments.is_empty() && s.draft.text == "hi");
+        assert!(s.composing.attachments().is_empty() && s.composing.draft().text == "hi");
     }
 
     #[test]
@@ -1399,14 +1393,14 @@ mod tests {
         let (mut s, _rx) = state();
         let mut tx = Tx::default();
         let up = key(Key::Up, "");
-        s.draft.focused = true;
+        s.composing.draft_mut().focused = true;
         assert!(s.on_key(&up, &mut tx));
-        assert_eq!(s.editing.as_ref().map(|e| e.id.as_str()), Some("15"));
-        s.editing = None;
-        s.draft.insert("hi");
+        assert_eq!(s.composing.editing().map(|e| e.id.as_str()), Some("15"));
+        s.composing.cancel_edit();
+        s.composing.draft_mut().insert("hi");
         assert!(!s.on_key(&up, &mut tx), "with a draft, Up moves the caret");
 
-        s.draft.set_selection(0, 2);
+        s.composing.draft_mut().set_selection(0, 2);
         for (combo, expected) in [
             (ctrl('b'), "**hi**"),
             (ctrl('i'), "***hi***"),
@@ -1417,10 +1411,10 @@ mod tests {
             (key(Key::Command('s'), "cs"), "~~hi~~"),
         ] {
             assert!(s.on_key(&combo, &mut tx));
-            assert_eq!(s.draft.text, expected);
+            assert_eq!(s.composing.draft().text, expected);
         }
 
-        s.draft = TextEdit::default();
+        *s.composing.draft_mut() = TextEdit::default();
         assert!(s.on_key(&typed("y"), &mut tx), "typing with nothing focused reaches the box");
         assert!(s.on_key(&ctrl('e'), &mut tx));
         let wave = Emoji {
@@ -1429,7 +1423,7 @@ mod tests {
             animated: true,
         };
         s.select_picker_emoji(&wave, &mut tx);
-        assert_eq!(s.draft.text, "y<a:wave:5>");
+        assert_eq!(s.composing.draft().text, "y<a:wave:5>");
         assert!(s.emoji_picker.is_none());
     }
 
@@ -1567,12 +1561,10 @@ mod tests {
         s.on_key(&chord('m'), &mut tx);
         assert!(sent(&mut rx).is_empty(), "nothing to mute outside a call");
 
-        s.voice_guild = Some("100".into());
-        s.voice_channel = Some("12".into());
+        s.voice_call.note_own_state(Some("100".into()), Some("12".into()), false, false, false, true);
         for user in ["1", "9"] {
-            s.voice_sessions.insert(user.into(), (Some("12".into()), "s".into(), false, false));
+            s.voice_call.note_participant(user.into(), Some("12".into()), "s".into(), false, false, user == "9");
         }
-        s.live.insert("9".into());
         for c in ['m', 'd', 'g', 'w', 'w', 'e'] {
             s.on_key(&chord(c), &mut tx);
             if c == 'g' {

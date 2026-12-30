@@ -44,8 +44,7 @@ impl State {
 
     /// Puts this state behind another, which becomes the shown one.
     fn show_instead(&mut self, mut other: State, tx: &mut Tx) {
-        if let Some(channel) = self.voice_channel.clone() {
-            let guild = self.voice_guild.clone();
+        if let (guild, Some(channel)) = self.voice_place() {
             self.join_voice_channel(guild, channel);
         }
         self.stop_qr();
@@ -61,8 +60,7 @@ impl State {
         // again when it is.
         other.cache = self.cache.take();
         other.take_talk_key(self);
-        let loaded = &self.images;
-        self.requested.retain(|url| loaded.contains_key(url));
+        self.images.forget_undelivered();
         other.account.spawn = spawn;
         other.notification_mode = self.notification_mode;
         other.window_unfocused = self.window_unfocused;

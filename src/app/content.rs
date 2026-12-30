@@ -441,7 +441,7 @@ impl State {
         let Some(channel) = self.channel.clone() else {
             return;
         };
-        if let Some(id) = self.replying.take() {
+        if let Some(id) = self.composing.take_reply() {
             message["message_reference"] = json!({"message_id": id, "channel_id": channel, "fail_if_not_exists": false});
         }
         self.call_or_notice(what, Request::post(format!("/channels/{channel}/messages"), message));
@@ -729,7 +729,7 @@ fn sticker_view(s: &State, sticker: &Sticker, message: Option<&str>, size: f32, 
             }
         });
     }
-    match image_pixels(s, &url) {
+    match s.images.pixels(&url) {
         Some(pixels) => frame.pixels_fit(&pixels, SurfaceFit::Fit),
         None => frame.radius(sc(8.0)).fill(p.hover).padding(sc(6.0)).child(
             text(sticker.name.clone())

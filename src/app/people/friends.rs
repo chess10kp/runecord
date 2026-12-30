@@ -323,7 +323,7 @@ pub(in crate::app) fn scene_pending(s: &mut State) {
 
 pub(in crate::app) fn scene_blocked(s: &mut State) {
     scene_main(s);
-    s.replying = None;
+    s.composing.take_reply();
     s.messages.edit("20", |l| l.truncate(4)).expect("scene channel");
     let user = s.messages["20"][0].author.clone();
     s.apply_relationship(Relationship { id: user.id.clone(), kind: BLOCKED, user: Some(user), nickname: None });

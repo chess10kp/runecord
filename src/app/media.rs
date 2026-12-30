@@ -341,9 +341,9 @@ impl State {
         let alt = |f: &PendingAttachment| {
             self.media.options.get(&f.id).map(|o| o.alt.as_str()).filter(|a| !a.is_empty())
         };
-        self.attachments.iter().any(|f| alt(f).is_some()).then(|| {
+        self.composing.attachments().iter().any(|f| alt(f).is_some()).then(|| {
             let entry = |f| alt(f).map_or_else(|| json!({}), |a| json!({"description": a}));
-            self.attachments.iter().map(entry).collect()
+            self.composing.attachments().iter().map(entry).collect()
         })
     }
 
@@ -376,7 +376,7 @@ impl State {
             return;
         }
         let channel = std::mem::take(&mut self.media.recording_channel);
-        let reply_to = if self.channel.as_ref() == Some(&channel) { self.replying.take() } else { None };
+        let reply_to = if self.channel.as_ref() == Some(&channel) { self.composing.take_reply() } else { None };
         self.next_nonce += 1;
         self.cmd(Cmd::SendVoiceMessage {
             channel,
@@ -620,7 +620,7 @@ pub(super) fn attachment_view(s: &State, m: &Message, a: &Attachment, p: &Pal) -
             // Blurring would still show the colours, so nothing of it is drawn.
             return frame.fill(p.rail).center().child(reading::cover(key, p));
         }
-        let still = image_pixels(s, &a.still_url());
+        let still = s.images.pixels(&a.still_url());
         let frame = match still {
             Some(pixels) => frame.pixels_fit(&pixels, SurfaceFit::Fit),
             None => frame,
@@ -672,7 +672,7 @@ pub(super) fn attachment_view(s: &State, m: &Message, a: &Attachment, p: &Pal) -
 /// An attachment in the edit box: a small still of a picture or video, else its usual view.
 pub(super) fn edit_preview(s: &State, m: &Message, a: &Attachment, p: &Pal) -> El {
     let covered = a.is_spoiler() && s.is_covered(State::cover_key(&m.id, &a.url));
-    let Some(pixels) = image_pixels(s, &a.still_url()).filter(|_| a.width.is_some() && !covered) else {
+    let Some(pixels) = s.images.pixels(&a.still_url()).filter(|_| a.width.is_some() && !covered) else {
         return attachment_view(s, m, a, p);
     };
     let [w, h] = a.fit(240.0, 180.0);
@@ -746,7 +746,7 @@ pub(super) fn viewer_view(s: &State, p: &Pal, window: [f32; 2]) -> Option<El> {
     let image = s.media.full.get(&picture.url).filter(|i| i.is_ready());
     let pixels = match image {
         Some(i) => Some(i.pixels().clone()),
-        None => image_pixels(s, &picture.preview),
+        None => s.images.pixels(&picture.preview),
     };
     let room = [(window[0] - sc(160.0)).max(200.0), (window[1] - sc(130.0)).max(150.0)];
     let [w, h] = picture.size;
@@ -837,7 +837,7 @@ pub(super) fn viewer_view(s: &State, p: &Pal, window: [f32; 2]) -> Option<El> {
 
 pub(super) fn scene_attachments(s: &mut State) {
     scene_main(s);
-    s.replying = None;
+    s.composing.take_reply();
     let cdn = |n: &str| format!("https://cdn.discordapp.com/attachments/1/2/{n}");
     let file = |name: &str, kind: &str| Attachment {
         filename: name.into(),
@@ -949,9 +949,9 @@ mod tests {
     fn uploads_carry_descriptions_and_the_spoiler_name() {
         let (mut s, mut rx) = testing::state();
         let mut tx = Tx::default();
-        s.replying = None;
-        for id in [1, 2] {
-            s.attachments.push(PendingAttachment {
+        s.composing.take_reply();
+        for _ in [1, 2] {
+            s.composing.attach(|id| PendingAttachment {
                 id,
                 source: FileSource::Memory(Arc::from(&b"x"[..])),
                 name: format!("{id}.png"),

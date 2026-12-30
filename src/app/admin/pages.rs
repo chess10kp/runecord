@@ -198,7 +198,7 @@ impl State {
             use base64::Engine;
             let bytes = data.split_once(',').and_then(|d| base64::engine::general_purpose::STANDARD.decode(d.1).ok());
             if let (Some(bytes), Some(cache)) = (bytes, &s.cache) {
-                s.images.insert(NEW_ICON.into(), cache.load_scaled(bytes, 128.0, 1.0));
+                s.images.insert_local(NEW_ICON, cache.load_scaled(bytes, 128.0, 1.0));
             }
             s.admin.draft.replace("icon", data.into());
         });

@@ -314,7 +314,7 @@ fn picture(s: &State, media: &Value, about: Option<&str>, width: f32, height: f3
 
 fn scene_with(s: &mut State, components: Value) {
     scene_main(s);
-    s.replying = None;
+    s.composing.take_reply();
     let mut list = s.messages.take("20");
     list.truncate(2);
     let bot = &mut list[1];

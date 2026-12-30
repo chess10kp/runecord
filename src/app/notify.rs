@@ -145,7 +145,7 @@ pub(super) fn badge_view(n: u64) -> Option<El> {
 
 pub(super) fn scene_badges(s: &mut State) {
     scene_main(s);
-    s.replying = None;
+    s.composing.take_reply();
     for (channel, count) in [("22", 3), ("23", 120)] {
         s.unread.set_count(channel, count);
         s.unread.set_unread(channel);
@@ -162,7 +162,7 @@ pub(super) fn scene_badges(s: &mut State) {
 
 pub(super) fn scene_mention_highlight(s: &mut State) {
     scene_main(s);
-    s.replying = None;
+    s.composing.take_reply();
     let me = s.me.clone().expect("account");
     let mut list = s.messages.take("20");
     list.truncate(2);

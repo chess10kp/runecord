@@ -27,7 +27,7 @@ const RATES: [u32; 3] = [15, 30, 60];
 
 impl State {
     pub(super) fn call_shown(&self) -> bool {
-        self.video.open && self.voice_channel.is_some()
+        self.video.open && self.voice_call.is_connected()
     }
 
     pub(super) fn show_call(&mut self, on: bool) {
@@ -36,27 +36,27 @@ impl State {
     }
 
     pub(super) fn toggle_camera(&mut self) {
-        let (Some(channel), guild) = (self.voice_channel.clone(), self.voice_guild.clone()) else { return };
-        self.self_video = !self.self_video;
-        self.voice_state(guild, Some(channel), self.voice_muted, self.voice_deafened);
-        if self.self_video {
+        let ((guild, Some(channel)), on) = (self.voice_place(), !self.voice_call.camera()) else { return };
+        self.voice_call.set_camera(on);
+        self.voice_state(guild, Some(channel), self.voice_call.muted(), self.voice_call.deafened());
+        if on {
             self.video.open = true;
         }
     }
 
     pub(super) fn camera_failed(&mut self, why: &str) {
         self.notice = Some(tf!("Could not use the camera: {why}", why = why));
-        if self.self_video {
+        if self.voice_call.camera() {
             self.toggle_camera();
         }
     }
 
     pub(super) fn may_show_video(&self) -> bool {
-        self.voice_guild.is_none() || self.voice_channel.as_ref().is_some_and(|c| self.can(c, perm::STREAM))
+        self.voice_call.guild().is_none() || self.voice_call.channel().is_some_and(|c| self.can(c, perm::STREAM))
     }
 
     fn boost_tier(&self) -> u8 {
-        self.voice_guild.as_ref().and_then(|g| self.guild_info.get(g)).map_or(0, |info| info.premium_tier)
+        self.voice_call.guild().and_then(|g| self.guild_info.get(g)).map_or(0, |info| info.premium_tier)
     }
 
     fn share_choices(&self) -> Vec<Quality> {
@@ -67,7 +67,7 @@ impl State {
 
     /// Stops sharing, or asks what to share.
     pub(super) fn ask_screen_share(&mut self, tx: &mut Tx) {
-        if self.self_stream {
+        if self.voice_call.sharing() {
             return self.toggle_screen_share();
         }
         let choices = self.share_choices();
@@ -94,11 +94,11 @@ impl State {
     }
 
     fn call_tiles(&self) -> Vec<Tile> {
-        let Some(channel) = &self.voice_channel else { return Vec::new() };
-        let mut people: Vec<&String> = self.voice_sessions.iter().filter(|(_, (c, ..))| c.as_ref() == Some(channel)).map(|(user, _)| user).collect();
+        let Some(channel) = self.voice_call.channel() else { return Vec::new() };
+        let mut people: Vec<&String> = self.voice_call.participants_in(channel).map(|(user, _)| user).collect();
         people.sort_by_key(|user| voice_display_name(self, user).to_lowercase());
-        let place = self.voice_guild.as_ref().map_or_else(|| format!("call:{channel}"), |g| format!("guild:{g}:{channel}"));
-        let screens = people.iter().filter(|u| self.live.contains(**u)).map(|u| Tile { key: format!("stream:{place}:{u}"), user: (*u).clone(), screen: true });
+        let place = self.voice_call.guild().map_or_else(|| format!("call:{channel}"), |g| format!("guild:{g}:{channel}"));
+        let screens = people.iter().filter(|u| self.voice_call.is_live(u)).map(|u| Tile { key: format!("stream:{place}:{u}"), user: (*u).clone(), screen: true });
         let faces = people.iter().map(|u| Tile { key: format!("camera:{u}"), user: (*u).clone(), screen: false });
         screens.chain(faces).collect()
     }
@@ -120,7 +120,7 @@ impl State {
     }
 
     pub(super) fn video_tick(&mut self, tx: &mut Tx) {
-        if self.voice_channel.is_none() && (self.video.open || self.video.full) {
+        if !self.voice_call.is_connected() && (self.video.open || self.video.full) {
             self.leave_picture(tx);
             self.show_call(false);
         }
@@ -166,7 +166,7 @@ fn tile_view(s: &State, tile: &Tile, large: bool, p: &Pal) -> El {
         Some(surface) => out.child(el().w_full().h_full().native_surface(&surface, SurfaceFit::Fit)),
         None if tile.screen => {
             let stream = tile.key.trim_start_matches("stream:").to_owned();
-            let waiting = mine || s.watching_stream.as_deref() == Some(stream.as_str());
+            let waiting = mine || s.voice_call.watching() == Some(stream.as_str());
             let face = if waiting {
                 text(tr("Loading the picture…")).font(style(14.0, 500.0)).color(p.muted)
             } else {
@@ -214,9 +214,9 @@ pub(super) fn call_buttons(s: &State, p: &Pal) -> El {
             .child(text(label.to_owned()).font(style(12.0, 500.0)).color(if on { Color::WHITE } else { p.text })).on_press(press)
     };
     if s.may_show_video() {
-        out = out.child(action("voice-camera", tr("Camera"), s.self_video, |s, _| s.toggle_camera()));
-        if s.voice_guild.is_some() {
-            out = out.child(action("voice-share", if s.self_stream { tr("Stop sharing") } else { tr("Share") }, s.self_stream, State::ask_screen_share));
+        out = out.child(action("voice-camera", tr("Camera"), s.voice_call.camera(), |s, _| s.toggle_camera()));
+        if s.voice_call.guild().is_some() {
+            out = out.child(action("voice-share", if s.voice_call.sharing() { tr("Stop sharing") } else { tr("Share") }, s.voice_call.sharing(), State::ask_screen_share));
         }
     }
     out.child(action("voice-leave", tr("Leave"), false, |s, _| s.disconnect_voice()))
@@ -225,7 +225,7 @@ pub(super) fn call_buttons(s: &State, p: &Pal) -> El {
 /// The call instead of the chat.
 pub(super) fn call_view(s: &State, p: &Pal) -> El {
     let tiles = s.call_tiles();
-    let title = s.voice_channel.as_deref().and_then(|id| s.channel(id)).map(Channel::title).unwrap_or_default();
+    let title = s.voice_call.channel().and_then(|id| s.channel(id)).map(Channel::title).unwrap_or_default();
     let focus = s.video.focus.as_ref().and_then(|key| tiles.iter().find(|t| t.key == *key));
     let mut stage = col().w_full().grow(1.0).min_h(0.0).padding(sc(12.0)).gap(sc(8.0));
     if let Some(large) = focus {
@@ -299,7 +299,7 @@ pub(super) fn camera_settings(s: &State, p: &Pal) -> El {
 
 pub(super) fn scene_call(s: &mut State) {
     calls::scene_people(s, 2);
-    s.live.insert("8".into());
+    s.voice_call.note_participant("8".into(), Some("12".into()), "session-8".into(), true, false, true);
     s.show_call(true);
 }
 
@@ -326,7 +326,7 @@ mod tests {
         assert_eq!(sent(), [true], "muting leaves the camera on");
         s.apply(Event::VoiceStatus(VoiceStatus::CameraFailed("busy".into())), &mut tx);
         assert_eq!(sent(), [false]);
-        assert!(!s.self_video && s.notice.is_some() && s.voice_channel.is_some());
+        assert!(!s.voice_call.camera() && s.notice.is_some() && s.voice_call.is_connected());
         s.toggle_camera();
         s.join_voice_channel(Some("100".into()), "13".into());
         assert_eq!(sent(), [true, false], "a new call starts without it");

@@ -29,7 +29,7 @@ impl State {
     }
 
     pub(super) fn is_speaking(&self, user: &str) -> bool {
-        self.voice.speaking.contains(user) && self.voice_sessions.get(user).is_some_and(|(_, _, muted, deaf)| !muted && !deaf) && self.may_be_heard(user)
+        self.voice.speaking.contains(user) && self.voice_call.participant(user).is_some_and(|p| !p.muted && !p.deafened) && self.may_be_heard(user)
     }
 
     pub(super) fn quiet_everyone(&mut self) {
@@ -39,7 +39,7 @@ impl State {
     /// Call before a voice state is taken over: plays when someone joins or leaves our call.
     pub(super) fn voice_sounds(&mut self, user: &str, channel: Option<&str>, local: bool) {
         let mine = self.me.as_ref().is_some_and(|me| me.id == user);
-        let ours = self.voice_channel.as_deref();
+        let ours = self.voice_call.channel();
         if mine {
             let next = channel.filter(|_| local);
             if next != ours && (local || channel.is_some()) {
@@ -51,7 +51,7 @@ impl State {
             return;
         }
         let Some(ours) = ours else { return };
-        let before = self.voice_sessions.get(user).is_some_and(|(c, ..)| c.as_deref() == Some(ours));
+        let before = self.voice_call.participant(user).is_some_and(|p| p.channel == ours);
         let after = channel == Some(ours);
         if before != after {
             self.voice.speaking.remove(user);
@@ -128,7 +128,7 @@ impl State {
     }
 
     pub(super) fn voice_user_items(&self, user: &User, items: &mut Vec<MenuItem>) {
-        if !self.voice_sessions.contains_key(&user.id) || self.me.as_ref().is_some_and(|me| me.id == user.id) {
+        if !self.voice_call.in_voice(&user.id) || self.me.as_ref().is_some_and(|me| me.id == user.id) {
             return;
         }
         let now = self.volume_of(&user.id);
@@ -364,7 +364,7 @@ mod tests {
         s.apply(joined("9", None, false), &mut tx);
         s.apply(joined("9", Some("12"), false), &mut tx);
         assert!(!s.is_speaking("9"), "a mark doesn't outlive leaving");
-        assert_eq!(s.voice_status, None, "speaking isn't a connection state");
+        assert_eq!(s.voice_call.status(), None, "speaking isn't a connection state");
     }
 
     #[test]

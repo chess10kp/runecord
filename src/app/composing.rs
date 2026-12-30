@@ -14,14 +14,17 @@ use std::ops::Range;
 const SUPPRESS_NOTIFICATIONS: u64 = 1 << 12;
 const SILENT: &str = "@silent";
 
-/// What was being written in a channel that isn't open.
+/// What is written in one channel: the open one's, or kept until it opens again.
 #[derive(Default)]
-pub(super) struct Draft {
+struct Draft {
     text: TextEdit,
-    pub(super) attachments: Vec<PendingAttachment>,
+    /// Files for the next message.
+    attachments: Vec<PendingAttachment>,
+    /// Message id the next send replies to.
     replying: Option<String>,
+    /// The reply doesn't ping its author.
     quiet_reply: bool,
-    pub(super) uploading: Option<UploadInProgress>,
+    uploading: Option<UploadInProgress>,
 }
 
 impl Draft {
@@ -31,18 +34,307 @@ impl Draft {
             && self.replying.is_none()
             && self.uploading.is_none()
     }
+
+    fn uploads(&self, nonce: &str) -> bool {
+        self.uploading.as_ref().is_some_and(|u| u.nonce == nonce)
+    }
+
+    /// Ends the upload; once sent, what was sent leaves the draft and what changed since stays.
+    fn end_upload(&mut self, sent: bool) {
+        let Some(upload) = self.uploading.take() else {
+            return;
+        };
+        if sent {
+            self.attachments.clear();
+            if self.text.text.trim() == upload.draft {
+                self.text.clear();
+            }
+            if self.replying == upload.reply_to {
+                self.replying = None;
+            }
+        }
+    }
 }
 
+/// The message box and what is written in it: every channel's draft with its reply, files and
+/// upload, the message being edited and the delete waiting for its second click.
 #[derive(Default)]
 pub struct Composing {
+    /// The open channel's draft.
+    open: Draft,
+    /// Other channels' drafts, never empty ones.
     drafts: HashMap<String, Draft>,
-    /// The reply being written doesn't ping its author.
-    pub(super) quiet_reply: bool,
+    /// The id given to the last file attached.
+    next_attachment_id: u64,
+    /// When typing was last announced, on the tick clock.
+    typing_sent_at: f64,
+    /// How long the box was at the last tick.
+    typing_sent_len: usize,
+    editing: Option<Editing>,
+    /// A delete waiting for its second click.
+    confirm_delete: Option<String>,
+    /// When Backspace was last heard, to tell a held key from a press.
+    last_backspace: Option<std::time::Instant>,
     /// The draft that the suggestion state belongs to; an edit resets it.
     seen: String,
     selected: usize,
     dismissed: bool,
     pub(super) gifs: Option<gifs::Picker>,
+}
+
+impl Composing {
+    // The box
+
+    pub(super) fn draft(&self) -> &TextEdit {
+        &self.open.text
+    }
+
+    /// The message box's text, for its input and the edits made to it.
+    pub(super) fn draft_mut(&mut self) -> &mut TextEdit {
+        &mut self.open.text
+    }
+
+    /// The box with the focus: the edit's, or the message box.
+    pub(super) fn focused_box(&mut self) -> Option<&mut TextEdit> {
+        match &mut self.editing {
+            Some(e) if e.edit.focused => Some(&mut e.edit),
+            _ if self.open.text.focused => Some(&mut self.open.text),
+            _ => None,
+        }
+    }
+
+    /// Puts `to`'s draft in the box, keeping what was written in `from` unless it's empty.
+    fn switch(&mut self, from: Option<String>, to: Option<&str>) {
+        let written = std::mem::take(&mut self.open);
+        if let Some(from) = from
+            && !written.is_empty()
+        {
+            self.drafts.insert(from, written);
+        }
+        if let Some(d) = to.and_then(|id| self.drafts.remove(id)) {
+            self.open = d;
+        }
+        self.typing_sent_len = self.open.text.text.len();
+    }
+
+    // Replies
+
+    pub(super) fn replying(&self) -> Option<&str> {
+        self.open.replying.as_deref()
+    }
+
+    pub(super) fn reply_to(&mut self, id: String) {
+        self.open.replying = Some(id);
+    }
+
+    pub(super) fn take_reply(&mut self) -> Option<String> {
+        self.open.replying.take()
+    }
+
+    #[cfg(test)]
+    pub(super) fn quiet_reply(&self) -> bool {
+        self.open.quiet_reply
+    }
+
+    /// Drops the reply, or else the armed delete; then the next reply pings again.
+    pub(super) fn dismiss_reply_or_delete(&mut self) -> bool {
+        let dismissed = self.open.replying.take().is_some() || self.confirm_delete.take().is_some();
+        if dismissed {
+            self.open.quiet_reply = false;
+        }
+        dismissed
+    }
+
+    // Files
+
+    pub(super) fn attachments(&self) -> &[PendingAttachment] {
+        &self.open.attachments
+    }
+
+    /// Adds the file `make` builds under a new id, and returns the id.
+    pub(super) fn attach(&mut self, make: impl FnOnce(u64) -> PendingAttachment) -> u64 {
+        self.next_attachment_id += 1;
+        let id = self.next_attachment_id;
+        self.open.attachments.push(make(id));
+        id
+    }
+
+    /// Takes a file off, unless an upload is carrying the files.
+    pub(super) fn remove_attachment(&mut self, id: u64) {
+        if self.open.uploading.is_none() {
+            self.open.attachments.retain(|file| file.id != id);
+        }
+    }
+
+    /// Takes the last file off, unless an upload is carrying the files.
+    pub(super) fn pop_attachment(&mut self) -> bool {
+        self.open.uploading.is_none() && self.open.attachments.pop().is_some()
+    }
+
+    pub(super) fn clear_attachments(&mut self) {
+        self.open.attachments.clear();
+    }
+
+    /// Takes the files at the `picked` positions out of the box, in that order.
+    pub(super) fn take_attachments(&mut self, picked: &[usize]) -> Vec<PendingAttachment> {
+        let mut pool: Vec<Option<PendingAttachment>> =
+            std::mem::take(&mut self.open.attachments).into_iter().map(Some).collect();
+        let files = picked.iter().filter_map(|&i| pool[i].take()).collect();
+        self.open.attachments = pool.into_iter().flatten().collect();
+        files
+    }
+
+    pub(super) fn restore_attachments(&mut self, files: Vec<PendingAttachment>) {
+        self.open.attachments.extend(files);
+    }
+
+    // Sending
+
+    pub(super) fn is_uploading(&self) -> bool {
+        self.open.uploading.is_some()
+    }
+
+    /// The message `nonce` is on its way and the next reply pings again. Without files the box
+    /// empties now; with them it waits for the upload to succeed.
+    pub(super) fn sending(&mut self, nonce: String, with_files: bool) {
+        let d = &mut self.open;
+        d.quiet_reply = false;
+        if with_files {
+            d.uploading = Some(UploadInProgress {
+                nonce,
+                draft: d.text.text.trim().to_owned(),
+                reply_to: d.replying.clone(),
+            });
+        } else {
+            d.replying = None;
+            d.text.clear();
+        }
+    }
+
+    /// Stops the open channel's upload and returns its nonce; its text and files stay.
+    pub(super) fn cancel_upload(&mut self) -> Option<String> {
+        self.open.uploading.take().map(|u| u.nonce)
+    }
+
+    /// Ends upload `nonce` in the channel it started in; once sent, what was sent leaves it.
+    pub(super) fn end_upload(&mut self, nonce: &str, sent: bool) {
+        if self.open.uploads(nonce) {
+            return self.open.end_upload(sent);
+        }
+        let Some(channel) = self.drafts.iter().find(|(_, d)| d.uploads(nonce)).map(|(id, _)| id.clone()) else {
+            return;
+        };
+        if let Some(d) = self.drafts.get_mut(&channel) {
+            d.end_upload(sent);
+            if d.is_empty() {
+                self.drafts.remove(&channel);
+            }
+        }
+    }
+
+    // Typing
+
+    /// The box grew since the last tick, typing wasn't announced in the last 8 s, and it isn't a
+    /// command.
+    pub(super) fn typing_due(&self, now: f64) -> bool {
+        let text = &self.open.text.text;
+        text.len() > self.typing_sent_len && now - self.typing_sent_at >= 8.0 && !text.starts_with('/')
+    }
+
+    /// Notes the box at this tick, and when typing was `announced` if it was.
+    pub(super) fn note_typing(&mut self, announced: Option<f64>) {
+        if let Some(at) = announced {
+            self.typing_sent_at = at;
+        }
+        self.typing_sent_len = self.open.text.text.len();
+    }
+
+    // Editing
+
+    pub(super) fn editing(&self) -> Option<&Editing> {
+        self.editing.as_ref()
+    }
+
+    /// The edit's box, for its input.
+    pub(super) fn edit_box(&mut self) -> &mut TextEdit {
+        &mut self.editing.get_or_insert_with(Editing::default).edit
+    }
+
+    /// Edits message `id`, its `text` in the box with the caret at the end. Disarms a delete.
+    pub(super) fn start_edit(&mut self, id: String, text: &str) {
+        let mut edit = TextEdit::default();
+        edit.text = text.to_owned();
+        edit.set_selection(text.len(), text.len());
+        self.editing = Some(Editing {
+            id,
+            edit,
+            removed: HashSet::new(),
+        });
+        self.confirm_delete = None;
+    }
+
+    pub(super) fn take_edit(&mut self) -> Option<Editing> {
+        self.editing.take()
+    }
+
+    /// Puts back an edit taken to be saved.
+    pub(super) fn resume_edit(&mut self, e: Editing) {
+        self.editing = Some(e);
+    }
+
+    pub(super) fn cancel_edit(&mut self) -> bool {
+        self.editing.take().is_some()
+    }
+
+    /// Stops the edit if it's of message `id`.
+    pub(super) fn stop_editing(&mut self, id: &str) -> bool {
+        let editing = self.editing.as_ref().is_some_and(|e| e.id == id);
+        if editing {
+            self.editing = None;
+        }
+        editing
+    }
+
+    /// Marks attachment `id` of the edited message to come off when the edit is saved.
+    pub(super) fn drop_edit_file(&mut self, id: String) -> bool {
+        self.editing.as_mut().is_some_and(|e| e.removed.insert(id))
+    }
+
+    // Deleting
+
+    pub(super) fn armed_delete(&self) -> Option<&str> {
+        self.confirm_delete.as_deref()
+    }
+
+    pub(super) fn arm_delete(&mut self, id: String) {
+        self.confirm_delete = Some(id);
+    }
+
+    pub(super) fn disarm_delete(&mut self) -> bool {
+        self.confirm_delete.take().is_some()
+    }
+
+    /// The first call for `id` arms its delete; the next confirms it, true, and disarms.
+    pub(super) fn confirm_delete(&mut self, id: &str) -> bool {
+        if self.confirm_delete.as_deref() != Some(id) {
+            self.confirm_delete = Some(id.to_owned());
+            return false;
+        }
+        self.confirm_delete = None;
+        true
+    }
+
+    /// Backspace is heard now: whether it's a held key repeating rather than a press.
+    pub(super) fn backspace_repeats(&mut self) -> bool {
+        const REPEAT: std::time::Duration = std::time::Duration::from_millis(100);
+        let now = std::time::Instant::now();
+        self.last_backspace.replace(now).is_some_and(|last| now - last < REPEAT)
+    }
+
+    #[cfg(test)]
+    pub(super) fn release_backspace(&mut self) {
+        self.last_backspace = None;
+    }
 }
 
 /// One suggestion for a half-typed `@`, `#` or `:`.
@@ -87,26 +379,7 @@ impl State {
         {
             self.exhausted.remove(old);
         }
-        let written = Draft {
-            text: std::mem::take(&mut self.draft),
-            attachments: std::mem::take(&mut self.attachments),
-            replying: self.replying.take(),
-            quiet_reply: std::mem::take(&mut self.composing.quiet_reply),
-            uploading: self.uploading.take(),
-        };
-        if let Some(old) = self.channel.take()
-            && !written.is_empty()
-        {
-            self.composing.drafts.insert(old, written);
-        }
-        if let Some(d) = id.as_ref().and_then(|id| self.composing.drafts.remove(id)) {
-            self.draft = d.text;
-            self.attachments = d.attachments;
-            self.replying = d.replying;
-            self.composing.quiet_reply = d.quiet_reply;
-            self.uploading = d.uploading;
-        }
-        self.typing_sent_len = self.draft.text.len();
+        self.composing.switch(self.channel.take(), id.as_deref());
         self.channel = id;
     }
 
@@ -114,42 +387,10 @@ impl State {
         self.composing.drafts.remove(channel);
     }
 
-    /// A channel that isn't open whose upload is `nonce`.
-    pub(super) fn background_upload(&mut self, nonce: &str) -> Option<String> {
-        self.composing
-            .drafts
-            .iter()
-            .find(|(_, d)| d.uploading.as_ref().is_some_and(|u| u.nonce == nonce))
-            .map(|(id, _)| id.clone())
-    }
-
-    /// Ends an upload of a channel that isn't open; what was sent leaves its draft.
-    pub(super) fn end_background_upload(&mut self, channel: &str, sent: bool) {
-        let Some(d) = self.composing.drafts.get_mut(channel) else {
-            return;
-        };
-        let Some(upload) = d.uploading.take() else {
-            return;
-        };
-        if sent {
-            d.attachments.clear();
-            if d.text.text.trim() == upload.draft {
-                d.text.clear();
-            }
-            if d.replying == upload.reply_to {
-                d.replying = None;
-            }
-        }
-        if d.is_empty() {
-            self.composing.drafts.remove(channel);
-        }
-    }
-
     /// Every draft's files, for answers that arrive after a switch.
     pub(super) fn draft_files(&mut self) -> impl Iterator<Item = &mut PendingAttachment> {
-        self.attachments
-            .iter_mut()
-            .chain(self.composing.drafts.values_mut().flat_map(|d| d.attachments.iter_mut()))
+        let c = &mut self.composing;
+        c.open.attachments.iter_mut().chain(c.drafts.values_mut().flat_map(|d| d.attachments.iter_mut()))
     }
 
     // Sending
@@ -165,7 +406,7 @@ impl State {
             text = rest.trim_start();
             extra["flags"] = json!(SUPPRESS_NOTIFICATIONS);
         }
-        if self.replying.is_some() && self.composing.quiet_reply {
+        if self.composing.open.replying.is_some() && self.composing.open.quiet_reply {
             extra["allowed_mentions"] = json!({"parse": ["users", "roles", "everyone"], "replied_user": false});
         }
         (self.expand_emoji(text), extra)
@@ -204,11 +445,11 @@ impl State {
 
     /// The `@`, `#` or `:` word before the caret, if suggestions could complete it.
     fn trigger(&self) -> Option<(char, Range<usize>)> {
-        let text = &self.draft.text;
-        if !self.draft.focused || text.starts_with('/') {
+        let text = &self.composing.open.text.text;
+        if !self.composing.open.text.focused || text.starts_with('/') {
             return None;
         }
-        let caret = text.floor_char_boundary(self.draft.focus.min(text.len()));
+        let caret = text.floor_char_boundary(self.composing.open.text.focus.min(text.len()));
         let start = text[..caret]
             .rfind(|c: char| c.is_whitespace() || matches!(c, '(' | '"' | '\''))
             .map_or(0, |i| i + text[i..].chars().next().map_or(1, char::len_utf8));
@@ -219,13 +460,13 @@ impl State {
     }
 
     fn hints(&self) -> Vec<Hint> {
-        if self.composing.dismissed && self.composing.seen == self.draft.text {
+        if self.composing.dismissed && self.composing.seen == self.composing.open.text.text {
             return Vec::new();
         }
         let Some((sign, range)) = self.trigger() else {
             return Vec::new();
         };
-        let typed = self.draft.text[range.start + 1..range.end].to_lowercase();
+        let typed = self.composing.open.text.text[range.start + 1..range.end].to_lowercase();
         let mut found = match sign {
             '@' => self.people_hints(&typed),
             '#' => self.channel_hints(&typed),
@@ -354,13 +595,13 @@ impl State {
     }
 
     fn select_hint(&mut self, next: usize) {
-        self.composing.seen.clone_from(&self.draft.text);
+        self.composing.seen.clone_from(&self.composing.open.text.text);
         self.composing.selected = next;
         self.composing.dismissed = false;
     }
 
     fn hint_selection(&self, count: usize) -> usize {
-        if self.composing.seen == self.draft.text {
+        if self.composing.seen == self.composing.open.text.text {
             self.composing.selected.min(count.saturating_sub(1))
         } else {
             0
@@ -371,8 +612,8 @@ impl State {
         let Some((sign, range)) = self.trigger() else {
             return;
         };
-        self.draft.set_selection(range.start, range.end);
-        self.draft.insert(&format!("{} ", hint.insert));
+        self.composing.open.text.set_selection(range.start, range.end);
+        self.composing.open.text.insert(&format!("{} ", hint.insert));
         if sign == ':' {
             self.note_emoji_used(&hint.insert);
         }
@@ -395,7 +636,7 @@ impl State {
             Key::Down => self.select_hint((at + 1) % count),
             Key::Up => self.select_hint((at + count - 1) % count),
             Key::Escape => {
-                self.composing.seen.clone_from(&self.draft.text);
+                self.composing.seen.clone_from(&self.composing.open.text.text);
                 self.composing.dismissed = true;
             }
             _ => self.take_hint(&hints[at], tx),
@@ -408,7 +649,7 @@ impl State {
         let Some(('@', range)) = self.trigger() else {
             return;
         };
-        let typed = self.draft.text[range.start + 1..range.end].to_lowercase();
+        let typed = self.composing.open.text.text[range.start + 1..range.end].to_lowercase();
         self.look_up_members(&typed);
     }
 
@@ -507,7 +748,7 @@ pub(super) fn hints_view(s: &State, p: &Pal) -> Option<El> {
 
 /// Turns the ping of the reply on or off.
 pub(super) fn ping_toggle(s: &State, p: &Pal) -> El {
-    let on = !s.composing.quiet_reply;
+    let on = !s.composing.open.quiet_reply;
     el().key("reply-ping")
         .role("switch")
         .label(tr("Notify the author of the message"))
@@ -521,18 +762,18 @@ pub(super) fn ping_toggle(s: &State, p: &Pal) -> El {
                 .font(style(12.0, 700.0))
                 .color(if on { p.link } else { p.muted }),
         )
-        .on_press(|s: &mut State| s.composing.quiet_reply = !s.composing.quiet_reply)
+        .on_press(|s: &mut State| s.composing.open.quiet_reply = !s.composing.open.quiet_reply)
 }
 
 pub(super) fn scene_autocomplete(s: &mut State) {
     scene_main(s);
-    s.draft = TextEdit::new("Ask @");
-    s.draft.focused = true;
+    s.composing.open.text = TextEdit::new("Ask @");
+    s.composing.open.text.focused = true;
 }
 
 pub(super) fn scene_reply_ping(s: &mut State) {
     scene_main(s);
-    s.composing.quiet_reply = true;
+    s.composing.open.quiet_reply = true;
 }
 
 #[cfg(test)]
@@ -542,9 +783,9 @@ mod tests {
     use tokio::sync::mpsc::UnboundedReceiver;
 
     fn typed(s: &mut State, text: &str) {
-        s.draft = TextEdit::new(text);
-        s.draft.focused = true;
-        s.draft.set_selection(text.len(), text.len());
+        s.composing.open.text = TextEdit::new(text);
+        s.composing.open.text.focused = true;
+        s.composing.open.text.set_selection(text.len(), text.len());
     }
 
     fn sent(rx: &mut UnboundedReceiver<Cmd>) -> Vec<(String, String, Value, String)> {
@@ -573,16 +814,16 @@ mod tests {
     fn every_way_of_changing_channel_keeps_drafts_apart() {
         let (mut s, mut rx) = testing::state();
         let mut tx = Tx::default();
-        s.replying = None;
+        s.composing.open.replying = None;
         typed(&mut s, "for general");
-        s.attachments.push(file(1));
+        s.composing.open.attachments.push(file(1));
         s.open_channel("22", &mut tx);
-        assert!(s.draft.text.is_empty() && s.attachments.is_empty());
+        assert!(s.composing.open.text.text.is_empty() && s.composing.open.attachments.is_empty());
         typed(&mut s, "for random");
         s.jump_to_message("20", "1", Some("100"));
-        assert_eq!((s.draft.text.as_str(), s.attachments.len()), ("for general", 1));
+        assert_eq!((s.composing.open.text.text.as_str(), s.composing.open.attachments.len()), ("for general", 1));
         s.open_guild(DMS);
-        assert!(s.draft.text.is_empty());
+        assert!(s.composing.open.text.text.is_empty());
         s.open_guild("100");
         s.open_channel("22", &mut tx);
         sent(&mut rx);
@@ -590,25 +831,25 @@ mod tests {
         let all = sent(&mut rx);
         assert_eq!((all[0].0.as_str(), all[0].1.as_str()), ("22", "for random"));
         s.open_channel("20", &mut tx);
-        assert_eq!(s.draft.text, "for general");
+        assert_eq!(s.composing.open.text.text, "for general");
     }
 
     #[test]
     fn an_upload_ends_in_the_channel_it_started_in() {
         let (mut s, mut rx) = testing::state();
         let mut tx = Tx::default();
-        s.replying = None;
+        s.composing.open.replying = None;
         typed(&mut s, "with file");
-        s.attachments.push(file(1));
+        s.composing.open.attachments.push(file(1));
         s.send_draft(&mut tx);
         let nonce = sent(&mut rx)[0].3.clone();
         s.open_channel("22", &mut tx);
         typed(&mut s, "typing here");
         assert!(s.can_send(), "another channel's upload doesn't block this one");
         s.apply(Event::SendFailed { nonce: nonce.clone(), error: "offline".into() }, &mut tx);
-        assert_eq!(s.draft.text, "typing here");
+        assert_eq!(s.composing.open.text.text, "typing here");
         s.open_channel("20", &mut tx);
-        assert_eq!((s.draft.text.as_str(), s.attachments.len()), ("with file", 1));
+        assert_eq!((s.composing.open.text.text.as_str(), s.composing.open.attachments.len()), ("with file", 1));
         assert!(s.can_send());
 
         s.send_draft(&mut tx);
@@ -616,40 +857,40 @@ mod tests {
         s.open_channel("22", &mut tx);
         let message = Message { id: "999".into(), channel_id: "20".into(), ..Default::default() };
         s.apply(Event::Sent { nonce, message }, &mut tx);
-        assert_eq!(s.draft.text, "typing here");
+        assert_eq!(s.composing.open.text.text, "typing here");
         s.open_channel("20", &mut tx);
-        assert!(s.draft.text.is_empty() && s.attachments.is_empty());
+        assert!(s.composing.open.text.text.is_empty() && s.composing.open.attachments.is_empty());
     }
 
     #[test]
     fn a_cancelled_upload_leaves_its_text_and_files_in_the_box() {
         let (mut s, mut rx) = testing::state();
         let mut tx = Tx::default();
-        s.replying = None;
+        s.composing.open.replying = None;
         typed(&mut s, "with file");
-        s.attachments.push(file(1));
+        s.composing.open.attachments.push(file(1));
         s.send_draft(&mut tx);
         let nonce = sent(&mut rx)[0].3.clone();
         assert!(!s.can_send());
         s.cancel_upload();
         assert!(matches!(rx.try_recv(), Ok(Cmd::CancelSend { nonce: n }) if n == nonce));
-        assert_eq!((s.draft.text.as_str(), s.attachments.len()), ("with file", 1));
+        assert_eq!((s.composing.open.text.text.as_str(), s.composing.open.attachments.len()), ("with file", 1));
         assert!(s.can_send());
         // It had already arrived: the message shows and the box is left alone.
         let message = Message { id: "999".into(), channel_id: "20".into(), ..Default::default() };
         s.apply(Event::Sent { nonce, message }, &mut tx);
         assert!(s.current_messages().iter().any(|m| m.id == "999"));
-        assert_eq!(s.attachments.len(), 1);
+        assert_eq!(s.composing.open.attachments.len(), 1);
         s.remove_attachment(1);
-        assert!(s.attachments.is_empty());
+        assert!(s.composing.open.attachments.is_empty());
     }
 
     #[test]
     fn silent_and_quiet_replies_set_their_fields() {
         let (mut s, mut rx) = testing::state();
         let mut tx = Tx::default();
-        s.replying = Some("1".into());
-        s.composing.quiet_reply = true;
+        s.composing.open.replying = Some("1".into());
+        s.composing.open.quiet_reply = true;
         typed(&mut s, "@silent  hi");
         s.send_draft(&mut tx);
         let all = sent(&mut rx);
@@ -660,7 +901,7 @@ mod tests {
         s.send_draft(&mut tx);
         let all = sent(&mut rx);
         assert_eq!((all[0].1.as_str(), &all[0].2), ("@silently said", &json!({})));
-        assert!(!s.composing.quiet_reply, "the next reply pings again");
+        assert!(!s.composing.open.quiet_reply, "the next reply pings again");
     }
 
     #[test]
@@ -671,7 +912,7 @@ mod tests {
         typed(&mut s, "hey @bo");
         assert_eq!(labels(&s)[0], "<@9>");
         assert!(s.hint_key(&KeyEvent { key: Key::Enter, mods: Default::default() }, &mut tx));
-        assert_eq!(s.draft.text, "hey <@9> ");
+        assert_eq!(s.composing.open.text.text, "hey <@9> ");
         typed(&mut s, "see #ran");
         assert_eq!(labels(&s), ["<#22>"]);
         typed(&mut s, "x :smil");
@@ -727,5 +968,54 @@ mod tests {
         ] {
             assert_eq!(s.expand_emoji(from), to);
         }
+    }
+
+    #[test]
+    fn a_switch_carries_the_reply_files_and_ping_with_the_text() {
+        let mut c = Composing::default();
+        c.draft_mut().insert("hello");
+        c.reply_to("7".into());
+        c.open.quiet_reply = true;
+        c.attach(file);
+        c.switch(Some("a".into()), Some("b"));
+        assert!(c.draft().text.is_empty() && c.replying().is_none() && !c.quiet_reply() && c.attachments().is_empty());
+        c.switch(Some("b".into()), Some("a"));
+        assert_eq!((c.draft().text.as_str(), c.replying(), c.quiet_reply(), c.attachments().len()), ("hello", Some("7"), true, 1));
+        assert!(!c.typing_due(100.0), "a restored draft isn't typing");
+        c.switch(Some("a".into()), None);
+        c.switch(None, Some("b"));
+        assert!(!c.drafts.contains_key("b"), "empty drafts aren't kept");
+    }
+
+    #[test]
+    fn sending_empties_the_box_at_once_or_when_the_upload_succeeds() {
+        let mut c = Composing::default();
+        c.draft_mut().insert("hi");
+        c.reply_to("7".into());
+        c.open.quiet_reply = true;
+        c.sending("1".into(), false);
+        assert!(c.draft().text.is_empty() && c.replying().is_none() && !c.quiet_reply());
+
+        c.draft_mut().insert("caption");
+        c.reply_to("8".into());
+        c.attach(file);
+        c.sending("2".into(), true);
+        assert!(c.is_uploading() && !c.pop_attachment(), "files stay while uploading");
+        c.draft_mut().insert(" more");
+        c.end_upload("2", true);
+        assert!(!c.is_uploading() && c.attachments().is_empty() && c.replying().is_none());
+        assert_eq!(c.draft().text, "caption more", "text typed since stays");
+    }
+
+    #[test]
+    fn a_delete_takes_two_calls_and_an_edit_disarms_it() {
+        let mut c = Composing::default();
+        assert!(!c.confirm_delete("5"));
+        assert_eq!(c.armed_delete(), Some("5"));
+        c.start_edit("6".into(), "text");
+        assert_eq!((c.armed_delete(), c.editing().map(|e| e.edit.text.as_str())), (None, Some("text")));
+        assert!(!c.confirm_delete("5") && c.confirm_delete("5"));
+        assert_eq!(c.armed_delete(), None);
+        assert!(!c.stop_editing("5") && c.stop_editing("6") && c.editing().is_none());
     }
 }

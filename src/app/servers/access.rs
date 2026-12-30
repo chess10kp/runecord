@@ -202,7 +202,7 @@ pub(in crate::app) fn scene_age_gate(s: &mut State) {
 
 pub(in crate::app) fn scene_no_permission(s: &mut State) {
     scene_main(s);
-    s.replying = None;
+    s.composing.take_reply();
     let everyone = crate::model::GuildRole {
         id: "100".into(),
         permissions: perm::VIEW_CHANNEL,
@@ -283,7 +283,7 @@ mod tests {
         limit(&mut s, perm::VIEW_CHANNEL | perm::SEND_MESSAGES);
         s.start_slowmode("20");
         assert!((29..=30).contains(&s.slow_left()));
-        s.draft.text = "hi".into();
+        s.composing.draft_mut().text = "hi".into();
         assert!(!s.can_send());
         s.note_slowmode_error("20", 0.0);
         assert!(s.can_send());

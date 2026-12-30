@@ -55,24 +55,14 @@ impl State {
     /// The call is over here: we left, reloaded or logged out.
     pub(super) fn end_call(&mut self) {
         self.quiet_everyone();
-        self.voice_sessions.clear();
-        self.live.clear();
-        self.voice_channel = None;
-        self.voice_guild = None;
-        self.voice_muted = false;
-        self.voice_deafened = false;
-        self.voice_status = None;
-        self.watching_stream = None;
-        self.self_stream = false;
-        self.self_video = false;
+        self.voice_call.end();
         self.calling = Calling::default();
         sounds::stop_ring();
     }
 
     /// A new gateway session tells everything about calls again; the worker rejoins ours.
     pub(super) fn calls_restart(&mut self) {
-        self.voice_sessions.clear();
-        self.live.clear();
+        self.voice_call.forget_participants();
         self.quiet_everyone();
         self.calling = Calling { sounds: std::mem::take(&mut self.calling.sounds), ..Default::default() };
         self.sync_ring();
@@ -132,7 +122,7 @@ impl State {
                     let (Some(user), Some(session)) = (v["user_id"].as_str(), v["session_id"].as_str()) else { continue };
                     if user != self.my_id() {
                         let on = |key: &str| v[key] == true;
-                        self.voice_sessions.insert(user.to_owned(), (Some(channel.clone()), session.to_owned(), on("self_mute"), on("self_deaf")));
+                        self.voice_call.note_call_member(user.to_owned(), channel.clone(), session.to_owned(), on("self_mute"), on("self_deaf"));
                     }
                 }
                 if self.calling.starting.as_deref() == Some(channel.as_str()) && kind == "CALL_CREATE" {
@@ -146,7 +136,7 @@ impl State {
             }
             "CALL_DELETE" => {
                 self.calling.calls.remove(&channel);
-                self.voice_sessions.retain(|_, (c, ..)| c.as_deref() != Some(channel.as_str()));
+                self.voice_call.call_ended(&channel);
                 self.sync_ring();
             }
             _ => return false,
@@ -186,14 +176,14 @@ impl State {
     /// The call that rings for us.
     fn incoming_call(&self) -> Option<&str> {
         let mut calls = self.calling.calls.iter();
-        let (channel, _) = calls.find(|(c, ringing)| self.voice_channel.as_ref() != Some(*c) && ringing.iter().any(|u| u == self.my_id()))?;
+        let (channel, _) = calls.find(|(c, ringing)| !self.voice_call.is_in(c) && ringing.iter().any(|u| u == self.my_id()))?;
         Some(channel)
     }
 
     /// We called and nobody has answered yet.
     fn calling_out(&self) -> bool {
-        let Some(channel) = &self.voice_channel else { return false };
-        let answered = self.voice_sessions.iter().any(|(user, (c, ..))| user != self.my_id() && c.as_ref() == Some(channel));
+        let Some(channel) = self.voice_call.channel() else { return false };
+        let answered = self.voice_call.participants_in(channel).any(|(user, _)| user != self.my_id());
         !answered && self.calling.calls.get(channel).is_some_and(|ringing| ringing.iter().any(|u| u != self.my_id()))
     }
 
@@ -273,7 +263,7 @@ impl State {
     }
 
     pub(super) fn call_user_items(&self, user: &User, items: &mut Vec<MenuItem>) {
-        let Some((Some(channel), ..)) = self.voice_sessions.get(&user.id) else { return };
+        let Some(voice_call::Participant { channel, .. }) = self.voice_call.participant(&user.id) else { return };
         let Some(guild) = self.channel_guild(channel).filter(|g| *g != DMS).map(str::to_owned) else { return };
         let standing = self.standing(&user.id);
         let item = |label: &str, what: &'static str, change: Value| {
@@ -317,7 +307,7 @@ impl State {
     }
 
     fn change_my_standing(&mut self, channel: &str, change: Value) {
-        let Some(guild) = self.voice_guild.clone() else { return };
+        let Some(guild) = self.voice_call.guild().map(str::to_owned) else { return };
         let mut body = change;
         body["channel_id"] = channel.into();
         self.call_or_notice(tr("Changing the stage"), Request::patch(format!("/guilds/{guild}/voice-states/@me"), body));
@@ -358,7 +348,7 @@ impl State {
 
     pub(super) fn call_channel_items(&self, c: &Channel, items: &mut Vec<MenuItem>) {
         if c.kind == 2 {
-            let here = self.voice_channel.as_ref() == Some(&c.id);
+            let here = self.voice_call.is_in(&c.id);
             if self.can(&c.id, perm::SET_VOICE_CHANNEL_STATUS) && (here || self.can(&c.id, perm::MANAGE_CHANNELS)) {
                 let id = c.id.clone();
                 items.push(MenuItem::new(tr("Set channel status"), move |s, tx| s.ask_status(&id, tx)));
@@ -388,11 +378,11 @@ impl State {
     // Soundboard
 
     fn may_play(&self, sound: &Value) -> bool {
-        let Some(channel) = &self.voice_channel else { return false };
-        let Some(guild) = &self.voice_guild else { return false };
+        let Some(channel) = self.voice_call.channel() else { return false };
+        let Some(guild) = self.voice_call.guild() else { return false };
         let own = sound["guild_id"].as_str().is_none_or(|g| g == guild);
         let standing = self.standing(self.my_id());
-        sound["available"] != false && !self.voice_deafened && !self.voice_muted && !standing.mute && !standing.deaf && !standing.suppress
+        sound["available"] != false && !self.voice_call.deafened() && !self.voice_call.muted() && !standing.mute && !standing.deaf && !standing.suppress
             && self.can(channel, perm::SPEAK | perm::USE_SOUNDBOARD) && (own || (self.can(channel, perm::USE_EXTERNAL_SOUNDS) && self.has_nitro()))
     }
 
@@ -401,7 +391,7 @@ impl State {
     }
 
     pub(super) fn open_soundboard(&mut self) {
-        let Some(guild) = self.voice_guild.clone() else { return };
+        let Some(guild) = self.voice_call.guild().map(str::to_owned) else { return };
         for (key, path) in [(guild.clone(), format!("/guilds/{guild}/soundboard-sounds")), (String::new(), "/soundboard-default-sounds".to_owned())] {
             if matches!(self.calling.sounds.get(&key), Some(Ok(_))) {
                 continue;
@@ -415,7 +405,7 @@ impl State {
     }
 
     fn send_sound(&mut self, sound: &Value) {
-        let Some(channel) = self.voice_channel.clone() else { return };
+        let Some(channel) = self.voice_call.channel().map(str::to_owned) else { return };
         if !self.may_play(sound) {
             return self.toast(tr("You can't play this sound here."));
         }
@@ -429,8 +419,8 @@ impl State {
     /// Someone (maybe us) played a sound in a call.
     fn hear_effect(&mut self, data: &Value) -> bool {
         let id = data["sound_id"].as_str().map(str::to_owned).or_else(|| data["sound_id"].as_u64().map(|n| n.to_string()));
-        let ours = data["channel_id"].as_str().is_some_and(|c| self.voice_channel.as_deref() == Some(c));
-        if let Some(id) = id.filter(|_| ours && !self.voice_deafened) {
+        let ours = data["channel_id"].as_str().is_some_and(|c| self.voice_call.is_in(c));
+        if let Some(id) = id.filter(|_| ours && !self.voice_call.deafened()) {
             let own = data["user_id"].as_str().map_or(1.0, |u| self.volume_of(u));
             let volume = data["sound_volume"].as_f64().unwrap_or(1.0) as f32 * own * crate::config::get().soundboard_volume;
             self.cmd(Cmd::PlaySound { id, volume });
@@ -452,7 +442,7 @@ fn soundboard_page(s: &State, p: &Pal) -> El {
     let shift = |by: f32| move |s: &mut State| tweak(s, |c| c.soundboard_volume = ((c.soundboard_volume + by) * 10.0).round() / 10.0);
     let mut out = col().w_full().gap(sc(12.0)).child(setting_row(tr("Soundboard volume"), tr("For sounds anyone plays, on this computer."), p,
         stepper("soundboard-volume", percent, p, shift(-0.1), shift(0.1))));
-    let guild = s.voice_guild.as_deref().unwrap_or_default();
+    let guild = s.voice_call.guild().unwrap_or_default();
     let name = s.guilds.iter().find(|g| g.id == guild).map(|g| g.name.clone()).unwrap_or_default();
     for (key, title) in [(guild, name.as_str()), ("", tr("Discord's sounds"))] {
         out = out.child(text(title.to_uppercase()).font(style(12.0, 700.0)).color(p.muted));
@@ -583,7 +573,7 @@ fn participant(s: &State, channel: &str, user: &str, muted: bool, deafened: bool
 pub(super) fn voice_channel_view(s: &State, ch: &Channel, p: &Pal) -> Vec<El> {
     let id = ch.id.clone();
     let guild = s.guild.clone();
-    let active = s.voice_channel.as_deref() == Some(id.as_str());
+    let active = s.voice_call.is_in(&id);
     let stage = ch.kind == STAGE;
     let about = if stage { s.calling.stages.get(&id) } else { s.calling.statuses.get(&id) };
     let join = id.clone();
@@ -615,7 +605,7 @@ pub(super) fn voice_channel_view(s: &State, ch: &Channel, p: &Pal) -> Vec<El> {
                 move |s: &mut State, at, _: &mut Tx| s.open_menu(at, s.channel_menu(&id))
             }),
     ];
-    let mut people: Vec<_> = s.voice_sessions.iter().filter(|(_, (c, ..))| c.as_ref() == Some(&id)).map(|(user, (_, _, muted, deaf))| (voice_display_name(s, user).to_lowercase(), user, *muted, *deaf)).collect();
+    let mut people: Vec<_> = s.voice_call.participants_in(&id).map(|(user, at)| (voice_display_name(s, user).to_lowercase(), user, at.muted, at.deafened)).collect();
     people.sort();
     let (audience, speakers): (Vec<_>, Vec<_>) = people.into_iter().partition(|(_, user, ..)| stage && s.standing(user).suppress);
     let heading = |label: &str, n: usize| text(format!("{} — {n}", label.to_uppercase())).font(style(11.0, 700.0)).color(p.muted).pl(sc(34.0)).py(sc(4.0));
@@ -628,7 +618,7 @@ pub(super) fn voice_channel_view(s: &State, ch: &Channel, p: &Pal) -> Vec<El> {
         }
         for (_, user, muted, deafened) in group {
             out.push(participant(s, &id, user, muted, deafened, p));
-            if let Some(image) = s.stream_previews.get(user) {
+            if let Some(image) = s.voice_call.preview(user) {
                 out.push(el().key(format!("stream-preview-{user}")).w(sc(160.0)).h(sc(90.0)).ml(sc(34.0)).pixels_fit(image.pixels(), SurfaceFit::Fit));
             }
         }
@@ -660,19 +650,19 @@ pub(super) fn voice_channel_view(s: &State, ch: &Channel, p: &Pal) -> Vec<El> {
             }));
         }
     }
-    if s.voice_guild.is_some() {
+    if s.voice_call.guild().is_some() {
         if s.can(&id, perm::USE_SOUNDBOARD) {
             out.push(small_link(format!("soundboard-{id}"), tr("Soundboard"), p, |s, _| s.open_soundboard()));
         }
     }
     // Discord sends stream details only once asked, so offer what voice states announce.
-    for (user, (channel, ..)) in &s.voice_sessions {
-        if channel.as_ref() != Some(&id) || !s.live.contains(user) || user == s.my_id() {
+    for user in s.voice_call.sharers_in(&id) {
+        if user == s.my_id() {
             continue;
         }
-        let guild = s.voice_guild.as_deref().unwrap_or_default();
+        let guild = s.voice_call.guild().unwrap_or_default();
         let key = format!("guild:{guild}:{id}:{user}");
-        let watching = s.watching_stream.as_deref() == Some(key.as_str());
+        let watching = s.voice_call.watching() == Some(key.as_str());
         let name = voice_display_name(s, user);
         let label = if watching { tf!("Stop watching {name}", name = name) } else { tf!("Watch {name}", name = name) };
         out.push(small_link(format!("stream-watch-{user}"), &label, p, move |s, _| s.toggle_watch_key(&key)));
@@ -684,15 +674,14 @@ pub(super) fn scene_people(s: &mut State, kind: u8) {
     scene_main(s);
     s.me = Some(demo_user("1", "Ann"));
     s.guild_info.clear();
-    s.voice_guild = Some("100".into());
-    s.voice_channel = Some("12".into());
+    s.voice_call.note_own_state(Some("100".into()), Some("12".into()), false, false, false, true);
     let mut c = s.channel("12").expect("scene voice channel").clone();
     c.kind = kind;
     s.channels.upsert("100", c);
     for (id, muted) in [("1", false), ("9", false), ("8", true)] {
-        s.voice_sessions.insert(id.into(), (Some("12".into()), format!("session-{id}"), muted, false));
+        s.voice_call.note_participant(id.into(), Some("12".into()), format!("session-{id}"), muted, false, false);
     }
-    s.voice_status = Some(VoiceStatus::Connected);
+    s.voice_call.set_status(VoiceStatus::Connected);
     s.note_speaking("9".into(), true);
 }
 
@@ -751,13 +740,13 @@ mod tests {
         let call = |ringing: Value| json!({"channel_id": id, "ringing": ringing, "voice_states": [{"user_id": "9", "session_id": "x"}]});
         s.calls_dispatch("CALL_CREATE", &call(json!(["1"])), &mut tx);
         assert_eq!((s.incoming_call(), s.calling.ring), (Some(id.as_str()), Some(Sound::Ring)));
-        assert!(s.voice_sessions.contains_key("9"), "whoever calls is in the call");
+        assert!(s.voice_call.in_voice("9"), "whoever calls is in the call");
         s.calls_dispatch("CALL_UPDATE", &call(json!([])), &mut tx);
         assert_eq!((s.incoming_call(), s.calling.ring), (None, None), "answered on another device");
         s.calls_dispatch("CALL_UPDATE", &call(json!(["1"])), &mut tx);
         s.calls_dispatch("CALL_DELETE", &json!({"channel_id": id}), &mut tx);
         assert_eq!((s.incoming_call(), s.calling.ring), (None, None));
-        assert!(!s.voice_sessions.contains_key("9"));
+        assert!(!s.voice_call.in_voice("9"));
         // That one is set to do not disturb.
         people::status::scene_status(&mut s);
         s.me = Some(demo_user("1", "Ann"));
@@ -791,12 +780,12 @@ mod tests {
         assert_eq!((r.method, r.path), ("GET", format!("/channels/{id}/call")));
         s.answer_call(call, Ok(json!({"ringable": true})), &mut tx);
         assert_eq!(joins(&mut rx), [Some(id.clone())]);
-        s.voice_channel = Some(id.clone());
+        s.voice_call.note_own_state(None, Some(id.clone()), false, false, false, true);
         s.calls_dispatch("CALL_CREATE", &json!({"channel_id": id, "ringing": []}), &mut tx);
         assert_eq!(testing::next_call(&mut rx).unwrap().1.path, format!("/channels/{id}/call/ring"));
         s.calls_dispatch("CALL_UPDATE", &json!({"channel_id": id, "ringing": ["9"]}), &mut tx);
         assert_eq!(s.calling.ring, Some(Sound::RingOut));
-        s.voice_sessions.insert("9".into(), (Some(id.clone()), "x".into(), false, false));
+        s.voice_call.note_participant("9".into(), Some(id.clone()), "x".into(), false, false, false);
         s.sync_ring();
         assert_eq!(s.calling.ring, None, "they answered");
         let (mut s, mut rx, id) = dm();
@@ -817,7 +806,7 @@ mod tests {
         let (mut s, mut rx) = testing::state();
         let mut tx = Tx::default();
         with_role(&mut s, perm::VIEW_CHANNEL | perm::CONNECT);
-        s.voice_sessions.insert("9".into(), (Some("12".into()), "x".into(), false, false));
+        s.voice_call.note_participant("9".into(), Some("12".into()), "x".into(), false, false, false);
         assert!(labels(&s, "9").is_empty());
         with_role(&mut s, perm::VIEW_CHANNEL | perm::CONNECT | perm::DEAFEN_MEMBERS);
         assert_eq!(labels(&s, "9"), ["Server deafen"]);
@@ -861,14 +850,14 @@ mod tests {
     fn soundboard_sounds_are_heard_in_our_call_only() {
         let (mut s, mut rx) = testing::state();
         let mut tx = Tx::default();
-        s.voice_channel = Some("12".into());
+        s.voice_call.note_own_state(None, Some("12".into()), false, false, false, true);
         let heard = |s: &mut State, rx: &mut tokio::sync::mpsc::UnboundedReceiver<Cmd>, tx: &mut Tx, channel: &str| {
             s.calls_dispatch("VOICE_CHANNEL_EFFECT_SEND", &json!({"channel_id": channel, "user_id": "9", "sound_id": 4, "sound_volume": 0.5}), tx);
             std::iter::from_fn(|| rx.try_recv().ok()).find_map(|c| if let Cmd::PlaySound { id, volume } = c { Some((id, volume)) } else { None })
         };
         assert_eq!(heard(&mut s, &mut rx, &mut tx, "12"), Some(("4".into(), 0.25)), "at half volume by default");
         assert_eq!(heard(&mut s, &mut rx, &mut tx, "13"), None);
-        s.voice_deafened = true;
+        s.voice_call.set_deafened(true);
         assert_eq!(heard(&mut s, &mut rx, &mut tx, "12"), None);
     }
 
@@ -878,11 +867,11 @@ mod tests {
         let mut tx = Tx::default();
         scene_people(&mut s, 2);
         s.apply(Event::Online(false), &mut tx);
-        assert_eq!(s.voice_channel.as_deref(), Some("12"), "a resumed session leaves the call running");
-        assert_eq!(s.voice_sessions.len(), 3);
+        assert_eq!(s.voice_call.channel(), Some("12"), "a resumed session leaves the call running");
+        assert_eq!(s.voice_call.participants_in("12").count(), 3);
         s.apply(Event::CallsRestart, &mut tx);
-        assert!(s.voice_sessions.is_empty() && s.voice_channel.is_some());
+        assert!(s.voice_call.participants_in("12").next().is_none() && s.voice_call.is_connected());
         s.end_call();
-        assert_eq!((s.voice_channel.as_ref(), s.voice_guild.as_ref()), (None, None));
+        assert_eq!((s.voice_call.channel(), s.voice_call.guild()), (None, None));
     }
 }

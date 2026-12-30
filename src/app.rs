@@ -10,6 +10,7 @@ mod dialog;
 mod directory;
 mod guild;
 mod icons;
+mod images;
 mod media;
 mod mfa;
 mod menu;
@@ -33,6 +34,7 @@ mod timeline_rows;
 mod unread;
 mod video;
 mod voice;
+mod voice_call;
 
 use crate::auth;
 use crate::config::{Config, Mode, NotificationMode};
@@ -53,7 +55,7 @@ pub use rest::Request;
 pub use shortcuts::palette::{Switcher, Target};
 use rune::TextStyle;
 use rune::{
-    AnimationControl, AppSpec, ClipboardContent, Color, Cx, El, FileDialogOptions, Image,
+    AppSpec, ClipboardContent, Color, Cx, El, FileDialogOptions, Image,
     ImageCache, ImageLimits, InlineImage, Key, KeyEvent, Link, Pixels, Player, PlayerState,
     ScrollSpec, SecretInput, Span, SurfaceFit, TextEdit, Tx, Waker, auto_grow, col, el, rich, row,
     secret_input, text, text_input,
@@ -68,10 +70,6 @@ pub const DMS: &str = "@dms";
 pub const FRIENDS: &str = "@friends";
 /// Messages the open channel holds; only the ones near the screen are ever built.
 const KEEP: usize = 10_000;
-// Media previews and GIFs decoded in memory. Least recently shown go first, so the channels
-// just left keep theirs; a burst of downloads between sweeps fits above the target.
-const IMAGE_HIGH_WATER: usize = 512;
-const IMAGE_TARGET: usize = 384;
 use timeline_history::{BACKGROUND_KEEP, HISTORY_CHANNELS, History};
 const MAX_ANIMATED_GIF_FRAMES: usize = 300;
 const GIF_DECODE_LIMITS: ImageLimits = ImageLimits::new()
@@ -264,13 +262,8 @@ pub struct State {
     pub jump_request: u64,
     timeline_rows: timeline_rows::Rows,
     pub messages: History,
-    pub draft: TextEdit,
-    /// Slash commands typed into `draft`.
+    /// Slash commands typed into the message box.
     pub slash: slash::Slash,
-    /// Files selected for the next message.
-    pub attachments: Vec<PendingAttachment>,
-    pub next_attachment_id: u64,
-    uploading: Option<UploadInProgress>,
     /// Read markers, unread and mention flags, counts and acks on their way.
     unread: unread::Unread,
     /// Latest eligible in-app alert, cleared after a few seconds or when opened.
@@ -295,22 +288,8 @@ pub struct State {
     /// Channels whose full history is loaded.
     pub exhausted: HashSet<String>,
     pub loading_older: bool,
-    /// Active voice channel selected through the sidebar.
-    pub voice_channel: Option<String>,
-    pub voice_guild: Option<String>,
-    pub voice_muted: bool,
-    pub voice_deafened: bool,
-    /// Media connection of `voice_channel`; `None` until the voice server is reached.
-    pub voice_status: Option<VoiceStatus>,
-    pub self_stream: bool,
-    /// Users sharing their screen, according to their voice states.
-    pub live: HashSet<String>,
-    pub watching_stream: Option<String>,
-    /// Stream thumbnails and when each was last fetched, keyed by the sharer's user ID.
-    pub stream_previews: HashMap<String, Image>,
-    stream_preview_requested_at: HashMap<String, f64>,
-    /// Last observed voice sessions, keyed by user ID.
-    pub voice_sessions: HashMap<String, (Option<String>, String, bool, bool)>,
+    /// Our call, everyone's voice sessions, and the screens shared there.
+    voice_call: voice_call::VoiceCall,
     pub online: bool,
     pub notice: Option<String>,
     pub persist_token: bool,
@@ -324,39 +303,19 @@ pub struct State {
     pub guild_emojis: HashMap<String, Vec<Emoji>>,
     pub guild_emoji_errors: HashMap<String, String>,
     pub guild_emoji_requested: HashSet<String>,
-    pub editing: Option<Editing>,
-    /// When Backspace was last heard, to tell a held key from a press.
-    last_backspace: Option<std::time::Instant>,
     /// Category ids collapsed in the sidebar.
     pub collapsed: HashSet<String>,
     /// Clock from `poll` (seconds), used to expire typing indicators.
     pub now: f64,
     /// channel -> (user id, display name, expires at)
     pub typing: HashMap<String, Vec<(String, String, f64)>>,
-    pub typing_sent_at: f64,
-    pub typing_sent_len: usize,
-    /// Message id the next send replies to.
-    pub replying: Option<String>,
-    /// A delete waiting for its second click.
-    pub confirm_delete: Option<String>,
     pub cache: Option<ImageCache>,
-    /// Decoded avatars and media previews by URL.
-    pub images: HashMap<String, Image>,
-    /// Evictable downloaded images (media and GIFs) by when they were last wanted. Static
-    /// avatars, icons and emoji are small and on nearly every screen, so they stay.
-    image_seen: HashMap<String, u64>,
-    image_clock: u64,
-    /// First-frame-only image handles used if a GIF animation fails to decode.
-    pub image_fallbacks: HashMap<String, Image>,
-    /// Playback controls are per image view; Rune wakes the view at each frame boundary.
-    pub animation_controls: HashMap<String, AnimationControl>,
-    /// URLs already asked for (also covers failures, so they are not retried every frame).
-    pub requested: HashSet<String>,
-    /// Messages, servers and image addresses on screen. A row that left without saying so may
-    /// linger; its images were asked for already.
+    /// Decoded pictures by URL, what was asked for and is on screen, and their byte budgets.
+    pub images: images::Images,
+    /// Messages and servers on screen. A row that left without saying so may linger; its images
+    /// were asked for already.
     visible_messages: HashSet<String>,
     visible_guilds: HashSet<String>,
-    visible_images: HashSet<String>,
     /// Players for embedded video and audio, by media-proxy URL. Dropping one stops it.
     players: HashMap<String, Player>,
     /// The message each playing GIF is in, by the GIF's URL.
@@ -399,8 +358,6 @@ pub struct State {
     voice: voice::Voice,
     calling: calls::Calling,
     video: video::Video,
-    /// Our camera is on.
-    self_video: bool,
     mfa_confirm: mfa::Mfa,
     local: local::Local,
     local_store: local::Store,
@@ -588,7 +545,7 @@ impl State {
         match picker.message.clone() {
             Some(message) if picker.burst => self.react(&message, emoji, true),
             Some(message) => self.toggle_reaction(&message, emoji),
-            None => self.draft.insert(&emoji_markup(emoji)),
+            None => self.composing.draft_mut().insert(&emoji_markup(emoji)),
         }
         self.close_emoji_picker(tx);
     }
@@ -751,9 +708,7 @@ impl State {
 
     fn remove_message(&mut self, channel: &str, id: &str) {
         self.messages.retain(channel, |m| m.id != id);
-        if self.editing.as_ref().is_some_and(|e| e.id == id) {
-            self.editing = None;
-        }
+        self.composing.stop_editing(id);
     }
 
     fn mentions_me(&self, m: &Message) -> bool {
@@ -882,7 +837,7 @@ impl State {
             self.set_channel(None);
             self.drop_draft(id);
             self.players.clear();
-            self.editing = None;
+            self.composing.cancel_edit();
             self.selected_message = None;
             self.pins.clear();
             self.pins_loaded = false;
@@ -1195,7 +1150,7 @@ impl State {
         if self.channel.as_deref() == Some(id) {
             self.set_channel(parent);
             self.players.clear();
-            self.editing = None;
+            self.composing.cancel_edit();
         }
         self.unread.drop_unread(id);
     }
@@ -1517,7 +1472,7 @@ impl State {
         self.creating_post = false;
         self.post_title.clear();
         self.post_body.clear();
-        self.attachments.clear();
+        self.composing.clear_attachments();
         self.thread_tools.post_tags.clear();
         self.post_error = None;
     }
@@ -1539,7 +1494,7 @@ impl State {
             self.post_error = Some(tr("Post titles must be 1–100 characters.").into());
             return;
         }
-        if content.is_empty() && self.attachments.is_empty() {
+        if content.is_empty() && self.composing.attachments().is_empty() {
             self.post_error = Some(tr("Add a message to start the post.").into());
             return;
         }
@@ -1547,7 +1502,7 @@ impl State {
             self.post_error = Some(error.into());
             return;
         }
-        if let Some(error) = self.attachments.iter().find_map(|f| self.attachment_error(f)) {
+        if let Some(error) = self.composing.attachments().iter().find_map(|f| self.attachment_error(f)) {
             self.post_error = Some(error);
             return;
         }
@@ -1610,7 +1565,7 @@ impl State {
     /// Streamer mode: whether email, invite links and what notifications say stay off the screen.
     pub(crate) fn hides_personal(&self) -> bool {
         let cfg = crate::config::get();
-        cfg.streamer_mode || (cfg.streamer_auto && self.self_stream)
+        cfg.streamer_mode || (cfg.streamer_auto && self.voice_call.sharing())
     }
 
     fn post_system_notification(&self, notification: &IncomingNotification) {
@@ -1676,7 +1631,8 @@ impl State {
     }
 
     fn attachment_total_size(&self) -> Option<u64> {
-        self.attachments
+        self.composing
+            .attachments()
             .iter()
             .try_fold(0u64, |total, file| total.checked_add(file.size?))
     }
@@ -1706,16 +1662,17 @@ impl State {
     }
 
     pub fn can_send(&self) -> bool {
-        if self.channel.is_none() || self.uploading.is_some() || self.slow_left() > 0 {
+        if self.channel.is_none() || self.composing.is_uploading() || self.slow_left() > 0 {
             return false;
         }
-        let has_files = !self.attachments.is_empty();
-        if self.draft.text.trim().is_empty() && !has_files {
+        let has_files = !self.composing.attachments().is_empty();
+        if self.composing.draft().text.trim().is_empty() && !has_files {
             return false;
         }
         if has_files
             && self
-                .attachments
+                .composing
+                .attachments()
                 .iter()
                 .any(|file| self.attachment_error(file).is_some())
         {
@@ -1729,7 +1686,7 @@ impl State {
     pub fn can_attach(&self) -> bool {
         self.channel.is_some()
             && self.panel.is_none()
-            && self.uploading.is_none()
+            && !self.composing.is_uploading()
             && !self.is_read_only_channel()
             && self.channel.as_deref().is_some_and(|c| self.can(c, perm::ATTACH_FILES))
     }
@@ -1766,28 +1723,28 @@ impl State {
     }
 
     pub fn add_attachment_paths(&mut self, paths: Vec<PathBuf>) {
-        if self.uploading.is_some() {
+        if self.composing.is_uploading() {
             return;
         }
         let max_file_bytes = self.upload_limits().file_bytes();
         let mut requests = Vec::new();
         for path in paths {
             if self
-                .attachments
+                .composing
+                .attachments()
                 .iter()
                 .any(|file| matches!(&file.source, FileSource::Path(p) if *p == path))
             {
                 continue;
             }
-            self.next_attachment_id += 1;
-            let id = self.next_attachment_id;
             let name = path
                 .file_name()
                 .map(|n| n.to_string_lossy().into_owned())
                 .unwrap_or_else(|| "file".into());
-            self.attachments.push(PendingAttachment {
+            let source = FileSource::Path(path.clone());
+            let id = self.composing.attach(|id| PendingAttachment {
                 id,
-                source: FileSource::Path(path.clone()),
+                source,
                 name,
                 size: None,
                 content_type: String::new(),
@@ -1830,33 +1787,31 @@ impl State {
     }
 
     fn add_pasted_image(&mut self, png: Arc<[u8]>) {
-        self.next_attachment_id += 1;
         self.notice = None;
-        self.attachments.push(PendingAttachment {
-            id: self.next_attachment_id,
+        let preview = self
+            .cache
+            .as_ref()
+            .map(|cache| cache.load_scaled(png.clone(), 64.0, 1.0));
+        self.composing.attach(|id| PendingAttachment {
+            id,
             name: "image.png".into(),
             size: Some(png.len() as u64),
             content_type: "image/png".into(),
             loading: false,
             error: None,
-            preview: self
-                .cache
-                .as_ref()
-                .map(|cache| cache.load_scaled(png.clone(), 64.0, 1.0)),
+            preview,
             source: FileSource::Memory(png),
         });
     }
 
     pub fn remove_attachment(&mut self, id: u64) {
-        if self.uploading.is_none() {
-            self.attachments.retain(|file| file.id != id);
-        }
+        self.composing.remove_attachment(id);
     }
 
     /// Stops the open channel's upload; its text and files stay in the box.
     pub fn cancel_upload(&mut self) {
-        if let Some(upload) = self.uploading.take() {
-            self.cmd(Cmd::CancelSend { nonce: upload.nonce });
+        if let Some(nonce) = self.composing.cancel_upload() {
+            self.cmd(Cmd::CancelSend { nonce });
         }
     }
 
@@ -1874,7 +1829,8 @@ impl State {
     /// Posts to the open channel, as a reply when one is being written. With files the box is
     /// kept until the upload succeeds.
     fn upload_files(&self) -> Vec<UploadFile> {
-        self.attachments
+        self.composing
+            .attachments()
             .iter()
             .map(|file| UploadFile {
                 source: file.source.clone(),
@@ -1892,22 +1848,12 @@ impl State {
         let nonce = format!("{}", 1_000_000_000_000_000_000u64 + self.next_nonce);
         let caps = self.upload_limits();
         let (max_file_bytes, max_total_bytes) = (caps.file_bytes(), caps.total_bytes());
-        let reply_to = self.replying.clone();
+        let reply_to = self.composing.replying().map(str::to_owned);
         let (content, mut extra) = self.message_options(&content);
         if let Some(described) = self.upload_descriptions().filter(|_| !files.is_empty()) {
             extra["attachments"] = described;
         }
-        self.composing.quiet_reply = false;
-        if files.is_empty() {
-            self.replying = None;
-            self.draft.clear();
-        } else {
-            self.uploading = Some(UploadInProgress {
-                nonce: nonce.clone(),
-                draft: self.draft.text.trim().to_owned(),
-                reply_to: reply_to.clone(),
-            });
-        }
+        self.composing.sending(nonce.clone(), !files.is_empty());
         self.cmd(Cmd::Send {
             channel,
             content,
@@ -1940,12 +1886,12 @@ impl State {
         if self.is_read_only_channel() || self.is_ephemeral(id) {
             return;
         }
-        self.replying = Some(id.to_owned());
+        self.composing.reply_to(id.to_owned());
         tx.focus("composer", false);
     }
 
     fn reply_target(&self) -> Option<&Message> {
-        let id = self.replying.as_deref()?;
+        let id = self.composing.replying()?;
         self.channel
             .as_ref()
             .and_then(|c| self.messages.get(c))?
@@ -1979,20 +1925,12 @@ impl State {
         if !self.is_mine(m) {
             return;
         }
-        let mut edit = TextEdit::default();
-        edit.text = m.content.clone();
-        edit.set_selection(m.content.len(), m.content.len());
-        self.editing = Some(Editing {
-            id: id.to_owned(),
-            edit,
-            removed: HashSet::new(),
-        });
-        self.confirm_delete = None;
+        self.composing.start_edit(id.to_owned(), &m.content);
         tx.focus_when_shown("edit-input", false);
     }
 
     pub fn commit_edit(&mut self, tx: &mut Tx) {
-        let Some(e) = self.editing.take() else { return };
+        let Some(e) = self.composing.take_edit() else { return };
         let Some(channel) = self.channel.clone() else {
             return;
         };
@@ -2009,7 +1947,7 @@ impl State {
                 if content.is_empty() && keep.is_empty() && m.sticker_items.is_empty() {
                     // Discord refuses an empty message. The edit stays in case they decline.
                     let id = e.id.clone();
-                    self.editing = Some(e);
+                    self.composing.resume_edit(e);
                     return self.ask_delete_message(&id, tx);
                 }
                 self.cmd(Cmd::EditMessage {
@@ -2034,11 +1972,10 @@ impl State {
                 tr("Delete"),
                 move |s, _, tx| {
                     s.close_dialog();
-                    if s.editing.as_ref().is_some_and(|e| e.id == id) {
-                        s.editing = None;
+                    if s.composing.stop_editing(&id) {
                         tx.focus("composer", false);
                     }
-                    s.confirm_delete = Some(id.clone());
+                    s.composing.arm_delete(id.clone());
                     s.delete_message(&id);
                 },
             ),
@@ -2054,11 +1991,9 @@ impl State {
         if self.is_closed_channel() {
             return;
         }
-        if self.confirm_delete.as_deref() != Some(id) {
-            self.confirm_delete = Some(id.to_owned());
+        if !self.composing.confirm_delete(id) {
             return;
         }
-        self.confirm_delete = None;
         if let Some(channel) = self.channel.clone() {
             self.cmd(Cmd::DeleteMessage {
                 channel,
@@ -2547,7 +2482,7 @@ impl State {
                 self.creating_post = false;
                 self.post_title.clear();
                 self.post_body.clear();
-                self.attachments.clear();
+                self.composing.clear_attachments();
                 self.thread_tools.post_tags.clear();
                 self.post_error = None;
                 if should_open {
@@ -2860,22 +2795,7 @@ impl State {
             }
             Event::Sent { nonce, message: m } => {
                 self.start_slowmode(&m.channel_id);
-                if self
-                    .uploading
-                    .as_ref()
-                    .is_some_and(|upload| upload.nonce == nonce)
-                {
-                    let upload = self.uploading.take().expect("matching upload");
-                    self.attachments.clear();
-                    if self.draft.text.trim() == upload.draft {
-                        self.draft.clear();
-                    }
-                    if self.replying == upload.reply_to {
-                        self.replying = None;
-                    }
-                } else if let Some(channel) = self.background_upload(&nonce) {
-                    self.end_background_upload(&channel, true);
-                }
+                self.composing.end_upload(&nonce, true);
                 let here = self.channel.as_deref() == Some(m.channel_id.as_str());
                 let is_dm = self.is_dm_message(&m);
                 let channel_id = m.channel_id.clone();
@@ -2897,15 +2817,7 @@ impl State {
             }
             Event::Slowmode { channel, seconds } => self.note_slowmode_error(&channel, seconds),
             Event::SendFailed { nonce, error } => {
-                if self
-                    .uploading
-                    .as_ref()
-                    .is_some_and(|upload| upload.nonce == nonce)
-                {
-                    self.uploading = None;
-                } else if let Some(channel) = self.background_upload(&nonce) {
-                    self.end_background_upload(&channel, false);
-                }
+                self.composing.end_upload(&nonce, false);
                 self.notice = Some(tf!("Send failed: {error}", error = error));
             }
             Event::MessageUpdate {
@@ -2989,46 +2901,16 @@ impl State {
                 local,
             } => {
                 self.voice_sounds(&user, channel.as_deref(), local);
-                // A join on another client takes the call over. A leave counts only for the
-                // server we are connected in: switching servers reports the old one late.
-                if self.me.as_ref().is_some_and(|me| me.id == user)
-                    && (channel.is_some() || (local && self.voice_guild == guild))
-                {
-                    let connected = channel.clone().filter(|_| local);
-                    if self.voice_channel != connected {
-                        self.voice_status = None;
-                    }
-                    self.voice_channel = connected;
-                    self.self_stream = local && self_stream;
-                    if local {
-                        self.voice_guild = guild;
-                        self.voice_muted = self_mute;
-                        self.voice_deafened = self_deaf;
-                    }
+                if self.me.as_ref().is_some_and(|me| me.id == user) {
+                    self.voice_call.note_own_state(guild, channel.clone(), self_mute, self_deaf, self_stream, local);
                 }
-                if self_stream && channel.is_some() {
-                    self.live.insert(user.clone());
-                } else {
-                    self.live.remove(&user);
-                }
-                if let Some(channel) = channel {
-                    self.voice_sessions
-                        .insert(user, (Some(channel), session, self_mute, self_deaf));
-                } else {
-                    self.voice_sessions.remove(&user);
-                }
+                self.voice_call.note_participant(user, channel, session, self_mute, self_deaf, self_stream);
             }
             // Streamers come from voice states; these carry nothing the UI shows.
             Event::StreamCreate(_) | Event::StreamUpdate(_) | Event::StreamServerUpdate(_) => {}
-            Event::StreamDelete(stream) => {
-                if self.watching_stream.as_deref() == stream["stream_key"].as_str() {
-                    self.watching_stream = None;
-                }
-            }
+            Event::StreamDelete(stream) => self.voice_call.stream_ended(stream["stream_key"].as_str()),
             Event::StreamWatchEnded { stream_key, error } => {
-                if self.watching_stream.as_deref() == Some(stream_key.as_str()) {
-                    self.watching_stream = None;
-                }
+                self.voice_call.stream_ended(Some(stream_key.as_str()));
                 if let Some(error) = error {
                     self.notice = Some(tf!("Screen-share watch failed: {error}", error = error));
                 }
@@ -3040,7 +2922,7 @@ impl State {
                 if status != VoiceStatus::Connected {
                     self.quiet_everyone();
                 }
-                self.voice_status = Some(status);
+                self.voice_call.set_status(status);
             }
             Event::Download { id, progress } => self.apply_download(id, progress),
             Event::Text { url, result } => self.apply_text(&url, result),
@@ -3057,9 +2939,6 @@ impl State {
                     return;
                 }
                 if let (Some(bytes), Some(cache)) = (bytes, &self.cache) {
-                    if !small_static_art(&url) {
-                        self.image_seen.insert(url.clone(), self.image_clock);
-                    }
                     let size = match url.strip_prefix("https://cdn.discordapp.com/") {
                         Some(path)
                             if path.starts_with("avatars/") || path.starts_with("icons/") =>
@@ -3080,9 +2959,7 @@ impl State {
                             );
                             let animated =
                                 cache.load_scaled_with_limits(bytes, size, 2.0, GIF_DECODE_LIMITS);
-                            self.image_fallbacks.insert(url.clone(), fallback);
-                            self.animation_controls.entry(url.clone()).or_default();
-                            self.images.insert(url, animated);
+                            self.images.insert_animated(url, animated, fallback);
                         } else {
                             // Reject malformed, single-frame, and pathological frame counts as
                             // animations, but still ask Rune for a bounded first-frame decode.
@@ -3101,11 +2978,8 @@ impl State {
             }
             Event::StreamPreview { stream_key, bytes } => {
                 let Some(sharer) = stream_key.rsplit(':').next() else { return };
-                if let (Some(bytes), Some(cache)) = (bytes, &self.cache) {
-                    self.stream_previews.insert(sharer.to_owned(), cache.load_scaled(bytes, 400.0, 2.0));
-                } else {
-                    self.stream_previews.remove(sharer);
-                }
+                let image = bytes.zip(self.cache.as_ref()).map(|(bytes, cache)| cache.load_scaled(bytes, 400.0, 2.0));
+                self.voice_call.set_preview(sharer, image);
             }
             Event::Error(e) => self.notice = Some(e),
             Event::ConfigChanged => {
@@ -3120,26 +2994,11 @@ impl State {
     /// Thumbnails of the live shares in our voice channel, refetched every minute while live.
     /// Our own comes from the capture itself.
     fn refresh_stream_previews(&mut self, now: f64, tx: &mut Tx) {
-        let (live, sessions, channel) = (&self.live, &self.voice_sessions, self.voice_channel.as_deref());
-        let shown = |user: &String| {
-            live.contains(user)
-                && sessions.get(user).is_some_and(|(at, ..)| channel.is_some() && at.as_deref() == channel)
-        };
-        self.stream_previews.retain(|user, _| shown(user));
-        self.stream_preview_requested_at.retain(|user, _| shown(user));
-        let (Some(guild), Some(channel)) = (self.voice_guild.as_deref(), channel) else { return };
         let me = self.me.as_ref().map(|me| me.id.as_str());
-        let due: Vec<(String, String)> = live
-            .iter()
-            .filter(|user| Some(user.as_str()) != me && shown(user))
-            .filter(|user| self.stream_preview_requested_at.get(*user).is_none_or(|last| now - last >= 60.0))
-            .map(|user| (user.clone(), format!("guild:{guild}:{channel}:{user}")))
-            .collect();
-        for (user, stream_key) in due {
-            self.stream_preview_requested_at.insert(user, now);
+        for stream_key in self.voice_call.previews_due(me, now) {
             self.cmd(Cmd::FetchStreamPreview { stream_key });
         }
-        if !self.stream_preview_requested_at.is_empty() {
+        if self.voice_call.previews_pending() {
             tx.wake_after(std::time::Duration::from_secs(60));
         }
     }
@@ -3191,17 +3050,14 @@ impl State {
         changed |= self.feature_tick(tx);
         self.sync_commands(tx);
         // Tell Discord we're typing (at most every 8 s) while the draft is growing.
-        let len = self.draft.text.len();
-        if len > self.typing_sent_len
-            && let Some(channel) = self.channel.as_ref()
-            && now - self.typing_sent_at >= 8.0
-            && !self.draft.text.starts_with('/')
+        if self.composing.typing_due(now)
+            && let Some(channel) = self.channel.clone()
             && !self.is_read_only_channel()
         {
-            self.typing_sent_at = now;
-            self.cmd(Cmd::Typing { channel: channel.clone() });
+            self.composing.note_typing(Some(now));
+            self.cmd(Cmd::Typing { channel });
         }
-        self.typing_sent_len = len;
+        self.composing.note_typing(None);
         changed
     }
 
@@ -3258,7 +3114,7 @@ impl State {
                 }
             }
         }
-        if rescan || (any && self.image_seen.len() > IMAGE_HIGH_WATER) {
+        if rescan || (any && self.images.over_budget()) {
             self.request_images();
         }
         any
@@ -3271,39 +3127,9 @@ impl State {
         })
     }
 
-    fn trim_images(&mut self, urls: &[String]) {
-        self.image_clock += 1;
-        let now = self.image_clock;
-        for url in urls {
-            if let Some(seen) = self.image_seen.get_mut(url) {
-                *seen = now;
-            }
-        }
-        if self.image_seen.len() <= IMAGE_HIGH_WATER {
-            return;
-        }
-        let mut oldest: Vec<(u64, String)> = self.image_seen.iter()
-            .filter(|(_, seen)| **seen < now)
-            .map(|(url, seen)| (*seen, url.clone()))
-            .collect();
-        let excess = (self.image_seen.len() - IMAGE_TARGET).min(oldest.len());
-        if excess == 0 {
-            return;
-        }
-        oldest.select_nth_unstable(excess - 1);
-        for (_, url) in oldest.into_iter().take(excess) {
-            self.image_seen.remove(&url);
-            self.images.remove(&url);
-            self.image_fallbacks.remove(&url);
-            self.animation_controls.remove(&url);
-            self.requested.remove(&url);
-        }
-    }
-
     /// Fetches `url` once; Ctrl+R lets a failed one be asked for again.
     fn want_image(&mut self, url: String) {
-        if !self.requested.contains(&url) {
-            self.requested.insert(url.clone());
+        if self.images.request(&url) {
             self.cmd(Cmd::FetchImage { url });
         }
     }
@@ -3315,7 +3141,7 @@ impl State {
         if self.is_behind() {
             return;
         }
-        let mut urls: Vec<String> = self.visible_images.iter().cloned().collect();
+        let mut urls: Vec<String> = self.images.visible().map(str::to_owned).collect();
         urls.extend(
             self.guilds
                 .iter()
@@ -3353,7 +3179,7 @@ impl State {
         urls.extend(self.picker_sticker_urls());
         urls.extend(self.forum_images());
         self.request_invites();
-        self.trim_images(&urls);
+        self.images.trim(&urls);
         for url in urls {
             self.want_image(url);
         }
@@ -3425,13 +3251,6 @@ impl State {
             self.open_folders.insert(id);
         }
     }
-}
-
-/// Avatars, server icons and emoji decode to at most 128 px, so keeping them costs little.
-fn small_static_art(url: &str) -> bool {
-    url.strip_prefix("https://cdn.discordapp.com/")
-        .is_some_and(|path| ["avatars/", "icons/", "emojis/"].iter().any(|p| path.starts_with(p)))
-        && !is_gif_media_url(url)
 }
 
 fn is_gif_media_url(url: &str) -> bool {
@@ -3513,25 +3332,6 @@ fn skip_gif_sub_blocks(bytes: &[u8], mut pos: usize) -> Option<usize> {
             return None;
         }
     }
-}
-
-/// Chooses an animated, explicitly controlled GIF view, or the bounded static fallback if Rune's
-/// animation decode failed. Other images keep the existing zero-overhead pixel path.
-fn image_pixels(s: &State, url: &str) -> Option<Pixels> {
-    let image = s.images.get(url)?;
-    if is_gif_media_url(url) {
-        if (!image.is_ready() || image.error().is_some())
-            && let Some(fallback) = s.image_fallbacks.get(url)
-        {
-            return Some(fallback.pixels().clone());
-        }
-        if image.is_animated()
-            && let Some(control) = s.animation_controls.get(url)
-        {
-            return Some(image.controlled(control));
-        }
-    }
-    Some(image.pixels().clone())
 }
 
 fn notification_preview(m: &Message) -> String {
@@ -4827,7 +4627,7 @@ fn sidebar_view(s: &State, p: &Pal, width: f32) -> El {
                 .child(text(tr("Settings")).font(style(13.0, 500.0)).color(p.muted))
                 .on_press(|s: &mut State| s.screen = Screen::Settings)
         });
-    let voice_controls = if s.voice_channel.is_some() && s.worker.is_some()
+    let voice_controls = if s.voice_call.is_connected() && s.worker.is_some()
     {
         Some(
             row()
@@ -4838,14 +4638,14 @@ fn sidebar_view(s: &State, p: &Pal, width: f32) -> El {
                     el()
                         .key("voice-mute")
                         .role("button")
-                        .label(if s.voice_muted { tr("Unmute microphone") } else { tr("Mute microphone") })
+                        .label(if s.voice_call.muted() { tr("Unmute microphone") } else { tr("Mute microphone") })
                         .grow(1.0)
                         .h(sc(28.0))
                         .center()
                         .radius(sc(4.0))
                         .hover(p.hover)
                         .child(
-                            text(if s.voice_muted { tr("Unmute") } else { tr("Mute") })
+                            text(if s.voice_call.muted() { tr("Unmute") } else { tr("Mute") })
                                 .font(style(12.0, 500.0))
                                 .color(p.text),
                         )
@@ -4855,14 +4655,14 @@ fn sidebar_view(s: &State, p: &Pal, width: f32) -> El {
                     el()
                         .key("voice-deafen")
                         .role("button")
-                        .label(if s.voice_deafened { tr("Undeafen") } else { tr("Deafen") })
+                        .label(if s.voice_call.deafened() { tr("Undeafen") } else { tr("Deafen") })
                         .grow(1.0)
                         .h(sc(28.0))
                         .center()
                         .radius(sc(4.0))
                         .hover(p.hover)
                         .child(
-                            text(if s.voice_deafened { tr("Undeafen") } else { tr("Deafen") })
+                            text(if s.voice_call.deafened() { tr("Undeafen") } else { tr("Deafen") })
                                 .font(style(12.0, 500.0))
                                 .color(p.text),
                         )
@@ -4888,7 +4688,7 @@ fn sidebar_view(s: &State, p: &Pal, width: f32) -> El {
         ),
     );
     if let Some(controls) = voice_controls {
-        let (status, tone) = match &s.voice_status {
+        let (status, tone) = match s.voice_call.status() {
             None | Some(VoiceStatus::Connecting) => (tr("Voice connecting…").to_owned(), p.muted),
             Some(VoiceStatus::Connected | VoiceStatus::Speaking(..) | VoiceStatus::CameraFailed(_)) => (tr("Voice connected").to_owned(), p.green),
             Some(VoiceStatus::Retrying(why)) => (tf!("Voice reconnecting: {why}", why = why), p.danger),
@@ -5150,7 +4950,7 @@ fn embed_view(s: &State, message: &str, e: &Embed, p: &Pal) -> El {
         .child(inner);
     // The side thumbnail; a video shows it as its still instead.
     if e.video.is_none()
-        && let Some(pixels) = e.thumb_preview_url().and_then(|url| image_pixels(s, &url))
+        && let Some(pixels) = e.thumb_preview_url().and_then(|url| s.images.pixels(&url))
     {
         card = card.child(
             col().padding(sc(12.0)).child(
@@ -5171,7 +4971,7 @@ fn embed_media(s: &State, message: &str, e: &Embed, p: &Pal) -> Option<El> {
         return Some(audio_player(s, url, link, p));
     }
     if let Some(video) = &e.video {
-        let poster = e.poster_url().and_then(|url| image_pixels(s, &url));
+        let poster = e.poster_url().and_then(|url| s.images.pixels(&url));
         let frame = media_frame(video.width, video.height, poster, p);
         let gif = e.kind.as_deref() == Some("gifv");
         return Some(match media_source(video) {
@@ -5192,7 +4992,7 @@ fn embed_media(s: &State, message: &str, e: &Embed, p: &Pal) -> Option<El> {
         None if e.is_bare() => (e.thumbnail.as_ref()?, e.thumb_preview_url()?),
         None => return None,
     };
-    let frame = media_frame(media.width, media.height, image_pixels(s, &url), p);
+    let frame = media_frame(media.width, media.height, s.images.pixels(&url), p);
     Some(media::viewable(frame, message, url, tr("Open image")))
 }
 
@@ -5338,14 +5138,14 @@ fn audio_player(s: &State, url: &str, link: Option<&str>, p: &Pal) -> El {
 
 /// Message text (Discord markdown) followed by its attachments.
 fn message_body(s: &State, m: &Message, p: &Pal) -> El {
-    if let Some(e) = s.editing.as_ref().filter(|e| e.id == m.id) {
+    if let Some(e) = s.composing.editing().filter(|e| e.id == m.id) {
         let input = text_input(&e.edit, body_style())
             .key("edit-input")
             .label(tr("Edit message"))
             .color(p.text)
             .w_full()
             .padding(sc(10.0))
-            .on_edit(|s: &mut State| &mut s.editing.get_or_insert_with(Editing::default).edit)
+            .on_edit(|s: &mut State| s.composing.edit_box())
             .on_submit(|s: &mut State, tx: &mut Tx| s.commit_edit(tx));
         let mut field = col().w_full().radius(sc(6.0)).fill(p.composer);
         for a in m.attachments.iter().filter(|a| !e.removed.contains(&a.id)) {
@@ -5370,9 +5170,7 @@ fn message_body(s: &State, m: &Message, p: &Pal) -> El {
                             .hover(p.selected)
                             .child(text("✕").font(style(13.0, 600.0)).color(p.text))
                             .on_press(move |s: &mut State| {
-                                if let Some(e) = &mut s.editing {
-                                    e.removed.insert(id.clone());
-                                }
+                                s.composing.drop_edit_file(id.clone());
                             }),
                     ),
             );
@@ -5815,11 +5613,11 @@ fn attachment_size(size: Option<u64>) -> String {
 }
 
 fn composer_attachments(s: &State, p: &Pal) -> Option<El> {
-    if s.attachments.is_empty() {
+    if s.composing.attachments().is_empty() {
         return None;
     }
     let mut list = col().w_full().gap(sc(4.0));
-    for file in &s.attachments {
+    for file in s.composing.attachments() {
         let id = file.id;
         let mut detail = col().w(0.0).grow(1.0).min_w(0.0).gap(sc(2.0)).child(
             text(format!("{} · {}", file.name, attachment_size(file.size)))
@@ -5829,7 +5627,7 @@ fn composer_attachments(s: &State, p: &Pal) -> Option<El> {
                 .max_lines(1),
         );
         // Under the name where both don't fit on a line.
-        let mut options = s.uploading.is_none().then(|| media::pending_buttons(s, id, p));
+        let mut options = (!s.composing.is_uploading()).then(|| media::pending_buttons(s, id, p));
         if s.is_narrow() {
             detail = detail.children(options.take());
         }
@@ -5865,7 +5663,7 @@ fn composer_attachments(s: &State, p: &Pal) -> Option<El> {
             .fill(p.rail)
             .child(icon)
             .child(detail);
-        if s.uploading.is_none() {
+        if !s.composing.is_uploading() {
             row = row.children(options).child(
                 el().key(format!("remove-upload-{}", file.id))
                     .role("button")
@@ -5881,7 +5679,7 @@ fn composer_attachments(s: &State, p: &Pal) -> Option<El> {
         }
         list = list.child(row);
     }
-    if s.uploading.is_some() {
+    if s.composing.is_uploading() {
         list = list.child(
             row()
                 .gap(sc(8.0))
@@ -6430,7 +6228,7 @@ fn forum_view(s: &State, p: &Pal) -> El {
         let valid = !s.post_sending
             && !s.post_title.text.trim().is_empty()
             && s.post_title.text.chars().count() <= 100
-            && (!s.post_body.text.trim().is_empty() || !s.attachments.is_empty());
+            && (!s.post_body.text.trim().is_empty() || !s.composing.attachments().is_empty());
         let mut form = col()
             .w_full()
             .gap(sc(8.0))
@@ -6731,11 +6529,8 @@ fn main_view(s: &State, dark: bool, layout: ResponsiveLayout) -> El {
         );
     if is_dm && let Some(channel) = cur {
         let channel_id = channel.id.clone();
-        let active = s.voice_channel.as_deref() == Some(channel_id.as_str());
-        let call_available = s
-            .voice_sessions
-            .values()
-            .any(|(voice_channel, _, _, _)| voice_channel.as_deref() == Some(channel_id.as_str()));
+        let active = s.voice_call.is_in(&channel_id);
+        let call_available = s.voice_call.anyone_in(&channel_id);
         if s.worker.is_some() {
             let action = if active { tr("Leave call") } else if call_available { tr("Join call") } else { tr("Call") };
             head = head.child(
@@ -6918,7 +6713,7 @@ fn main_view(s: &State, dark: bool, layout: ResponsiveLayout) -> El {
     } else {
         let text_style = body_style();
         let line = text_style.line_px();
-        let field = text_input(&s.draft, text_style)
+        let field = text_input(s.composing.draft(), text_style)
             .key("composer")
             .label(tr("Message"))
             .placeholder(placeholder, p.muted)
@@ -6926,8 +6721,8 @@ fn main_view(s: &State, dark: bool, layout: ResponsiveLayout) -> El {
             .w_full()
             .padding(sc(12.0))
             .spellcheck(crate::config::get().spellcheck)
-            .spellcheck_skip(composing::spelling::skipped(&s.draft.text))
-            .on_edit(|s: &mut State| &mut s.draft)
+            .spellcheck_skip(composing::spelling::skipped(&s.composing.draft().text))
+            .on_edit(|s: &mut State| s.composing.draft_mut())
             .on_input_change(|s: &mut State, tx: &mut Tx| {
                 s.sync_commands(tx);
                 s.composer_edited();
@@ -7018,7 +6813,9 @@ fn main_view(s: &State, dark: bool, layout: ResponsiveLayout) -> El {
                         .radius(sc(4.0))
                         .hover(p.selected)
                         .child(text("✕").font(style(13.0, 600.0)).color(p.muted))
-                        .on_press(|s: &mut State| s.replying = None),
+                        .on_press(|s: &mut State| {
+                            s.composing.take_reply();
+                        }),
                 ),
         );
     }
@@ -8012,7 +7809,7 @@ fn scene_main(s: &mut State) {
     let parent = list[0].clone();
     list[1].referenced_message = Some(Box::new(parent));
     s.messages.replace("20", list);
-    s.replying = Some("12".into());
+    s.composing.reply_to("12".into());
     s.images
         .insert(thumb, cache.load(demo_png(480, 280, [40, 60, 200])));
     s.images.insert(
@@ -8029,29 +7826,18 @@ fn scene_main(s: &mut State) {
 
 fn scene_voice(s: &mut State) {
     scene_main(s);
-    s.voice_channel = Some("12".into());
-    s.voice_guild = Some("100".into());
-    s.voice_status = Some(VoiceStatus::Connected);
-    s.voice_sessions.insert(
-        "1".into(),
-        (Some("12".into()), "local-session".into(), false, false),
-    );
-    s.voice_sessions.insert(
-        "9".into(),
-        (Some("12".into()), "remote-session".into(), true, false),
-    );
-    s.voice_sessions.insert(
-        "8".into(),
-        (Some("12".into()), "deafened-session".into(), false, true),
-    );
+    s.voice_call.note_own_state(Some("100".into()), Some("12".into()), false, false, false, true);
+    s.voice_call.set_status(VoiceStatus::Connected);
+    s.voice_call.note_participant("1".into(), Some("12".into()), "local-session".into(), false, false, false);
+    s.voice_call.note_participant("9".into(), Some("12".into()), "remote-session".into(), true, false, true);
+    s.voice_call.note_participant("8".into(), Some("12".into()), "deafened-session".into(), false, true, false);
     // Bob is sharing, with a thumbnail.
-    s.live.insert("9".into());
-    let cache = s.cache.as_ref().expect("scene image cache");
-    s.stream_previews.insert("9".into(), cache.load(demo_png(320, 180, [60, 140, 210])));
+    let image = s.cache.as_ref().expect("scene image cache").load(demo_png(320, 180, [60, 140, 210]));
+    s.voice_call.set_preview("9", Some(image));
 }
 fn scene_voice_error(s: &mut State) {
     scene_voice(s);
-    s.voice_status = Some(VoiceStatus::Retrying("voice heartbeat was not acknowledged".into()));
+    s.voice_call.set_status(VoiceStatus::Retrying("voice heartbeat was not acknowledged".into()));
 }
 fn scene_voice_dm(s: &mut State) {
     scene_main(s);
@@ -8064,10 +7850,7 @@ fn scene_voice_dm(s: &mut State) {
     }];
     s.guild = Some(DMS.into());
     s.channel = Some("7".into());
-    s.voice_sessions.insert(
-        "9".into(),
-        (Some("7".into()), "remote-call".into(), false, false),
-    );
+    s.voice_call.note_participant("9".into(), Some("7".into()), "remote-call".into(), false, false, false);
 }
 
 
@@ -8092,7 +7875,7 @@ fn scene_login_mfa(s: &mut State) {
 
 fn scene_embed(s: &mut State) {
     scene_main(s);
-    s.replying = None;
+    s.composing.take_reply();
     s.messages.edit("20", |list| {
         list.drain(3..);
         list.drain(..2);
@@ -8125,10 +7908,7 @@ fn scene_gif(s: &mut State) {
         2.0,
         GIF_DECODE_LIMITS.with_first_frame_only(true),
     );
-    s.images.insert(url.into(), animated);
-    s.image_fallbacks.insert(url.into(), fallback);
-    s.animation_controls
-        .insert(url.into(), AnimationControl::new());
+    s.images.insert_animated(url.into(), animated, fallback);
     let mut list = s.messages.take("20");
     list[4].attachments.push(crate::model::Attachment {
         filename: "loop.gif".into(),
@@ -8199,7 +7979,7 @@ fn scene_emoji_error(s: &mut State) {
 
 fn scene_emoji_target(s: &mut State) -> Message {
     scene_main(s);
-    s.replying = None;
+    s.composing.take_reply();
     let mut messages = s.messages.take("20");
     let mut target = messages.remove(2);
     target.embeds.clear();
@@ -8220,7 +8000,7 @@ fn scene_code(s: &mut State) {
             "Syntax samples:\n```rust\nfn main() {{ let answer: i32 = 42; println!(\"answer={{answer}}\"); }}\nlet payload = \"{long}\";\n```\n```python\ndef greet(name): return f\"hello, {{name}}\"\n```\n```unknown\nplain fallback: no lexer is selected\n```\nA long unbroken token: {long}"
         );
     }).expect("scene messages");
-    s.replying = None;
+    s.composing.take_reply();
 }
 
 fn scene_quote(s: &mut State) {
@@ -8248,7 +8028,7 @@ fn scene_normal(s: &mut State) {
 
 fn scene_hover_actions(s: &mut State) {
     scene_main(s);
-    s.replying = None;
+    s.composing.take_reply();
     s.messages.update("20", "15", |message| message.attachments.clear());
     rune::scene_hover("msg-15");
 }
@@ -8360,7 +8140,7 @@ fn scene_forum(s: &mut State) {
     s.forum_loaded.insert("30".into());
     s.unread.set_unread("32");
     s.channel = Some("30".into());
-    s.replying = None;
+    s.composing.take_reply();
 }
 
 fn scene_thread(s: &mut State) {
@@ -8499,40 +8279,35 @@ fn scene_notifications(s: &mut State) {
 
 fn scene_upload(s: &mut State) {
     scene_main(s);
-    s.replying = None;
+    s.composing.take_reply();
     let cache = s.cache.as_ref().expect("scene image cache");
-    s.attachments = vec![
-        PendingAttachment {
-            id: 1,
-            source: FileSource::Path("/scene/preview.png".into()),
-            name: "preview.png".into(),
-            size: Some(182_440),
-            content_type: "image/png".into(),
-            loading: false,
-            error: None,
-            preview: Some(cache.load(demo_png(120, 80, [60, 140, 210]))),
-        },
-        PendingAttachment {
-            id: 2,
-            source: FileSource::Path("/scene/notes.txt".into()),
-            name: "notes.txt".into(),
-            size: Some(932),
-            content_type: "text/plain".into(),
-            loading: false,
-            error: None,
-            preview: None,
-        },
-    ];
-    s.draft.text = "Two files, one message.".into();
+    let preview = cache.load(demo_png(120, 80, [60, 140, 210]));
+    s.composing.attach(|id| PendingAttachment {
+        id,
+        source: FileSource::Path("/scene/preview.png".into()),
+        name: "preview.png".into(),
+        size: Some(182_440),
+        content_type: "image/png".into(),
+        loading: false,
+        error: None,
+        preview: Some(preview),
+    });
+    s.composing.attach(|id| PendingAttachment {
+        id,
+        source: FileSource::Path("/scene/notes.txt".into()),
+        name: "notes.txt".into(),
+        size: Some(932),
+        content_type: "text/plain".into(),
+        loading: false,
+        error: None,
+        preview: None,
+    });
+    s.composing.draft_mut().text = "Two files, one message.".into();
 }
 
 fn scene_uploading(s: &mut State) {
     scene_upload(s);
-    s.uploading = Some(UploadInProgress {
-        nonce: "1".into(),
-        draft: s.draft.text.clone(),
-        reply_to: None,
-    });
+    s.composing.sending("1".into(), true);
 }
 
 fn scene_edit_files(s: &mut State) {
@@ -8542,9 +8317,9 @@ fn scene_edit_files(s: &mut State) {
 
 fn scene_upload_limit(s: &mut State) {
     scene_upload(s);
-    s.draft.clear();
-    for id in 3..=6 {
-        s.attachments.push(PendingAttachment {
+    s.composing.draft_mut().clear();
+    for _ in 3..=6 {
+        s.composing.attach(|id| PendingAttachment {
             id,
             source: FileSource::Path(format!("/scene/file-{id}.bin").into()),
             name: format!("file-{id}.bin"),
@@ -8712,7 +8487,7 @@ fn demo_commands() -> serde_json::Value {
 
 fn scene_slash(s: &mut State) {
     scene_main(s);
-    s.replying = None;
+    s.composing.take_reply();
     let mut tx = Tx::default();
     for (source, index) in [
         (IndexSource::Guild("100".into()), demo_commands()),
@@ -8721,20 +8496,20 @@ fn scene_slash(s: &mut State) {
         let result = Ok(parse_index(index));
         s.apply(Event::CommandIndex { source, result }, &mut tx);
     }
-    s.draft.insert("/");
+    s.composing.draft_mut().insert("/");
 }
 
 fn scene_slash_args(s: &mut State) {
     scene_slash(s);
-    s.draft.clear();
-    s.draft.insert("/ban user:");
+    s.composing.draft_mut().clear();
+    s.composing.draft_mut().insert("/ban user:");
 }
 
 fn scene_gif_search(s: &mut State) {
     scene_main(s);
-    s.replying = None;
+    s.composing.take_reply();
     let mut tx = Tx::default();
-    s.draft.insert("/gif cats");
+    s.composing.draft_mut().insert("/gif cats");
     s.sync_commands(&mut tx);
     let colors = [
         [200, 80, 80],
@@ -9074,13 +8849,13 @@ mod tests {
             },
             &mut tx,
         );
-        assert_eq!(s.voice_channel.as_deref(), Some("12"));
-        assert_eq!(s.voice_guild.as_deref(), Some("100"));
-        assert!(s.voice_muted);
-        assert!(s.self_stream);
+        assert_eq!(s.voice_call.channel(), Some("12"));
+        assert_eq!(s.voice_call.guild(), Some("100"));
+        assert!(s.voice_call.muted());
+        assert!(s.voice_call.sharing());
         assert_eq!(
-            s.voice_sessions.get("9"),
-            Some(&(Some("12".into()), "remote-session".into(), true, false))
+            s.voice_call.participant("9"),
+            Some(&voice_call::Participant { channel: "12".into(), session: "remote-session".into(), muted: true, deafened: false })
         );
         s.apply(
             Event::VoiceState {
@@ -9095,7 +8870,7 @@ mod tests {
             },
             &mut tx,
         );
-        assert!(!s.voice_sessions.contains_key("9"));
+        assert!(!s.voice_call.in_voice("9"));
         s.apply(
             Event::VoiceState {
                 guild: Some("100".into()),
@@ -9109,10 +8884,10 @@ mod tests {
             },
             &mut tx,
         );
-        assert_eq!(s.voice_channel, None);
-        assert!(!s.voice_muted);
-        assert!(!s.voice_deafened);
-        assert!(!s.self_stream);
+        assert_eq!(s.voice_call.channel(), None);
+        assert!(!s.voice_call.muted());
+        assert!(!s.voice_call.deafened());
+        assert!(!s.voice_call.sharing());
         s.apply(
             Event::VoiceState {
                 guild: Some("100".into()),
@@ -9127,8 +8902,8 @@ mod tests {
             &mut tx,
         );
         s.end_call();
-        assert!(s.voice_sessions.is_empty());
-        assert_eq!(s.voice_guild, None);
+        assert!(!s.voice_call.in_voice("1") && !s.voice_call.in_voice("8"));
+        assert_eq!(s.voice_call.guild(), None);
     }
 
     #[test]
@@ -9152,8 +8927,8 @@ mod tests {
             &mut tx,
         );
         // The mute button would otherwise pull the call onto this client.
-        assert_eq!(s.voice_channel, None);
-        assert!(s.voice_sessions.contains_key("1"));
+        assert_eq!(s.voice_call.channel(), None);
+        assert!(s.voice_call.in_voice("1"));
     }
     #[test]
     fn a_participant_going_live_is_offered_until_they_stop() {
@@ -9170,20 +8945,21 @@ mod tests {
             local: false,
         };
         s.apply(state(true), &mut tx);
-        assert!(s.live.contains("3"));
+        assert!(s.voice_call.is_live("3"));
         s.apply(state(false), &mut tx);
-        assert!(!s.live.contains("3"));
+        assert!(!s.voice_call.is_live("3"));
     }
 
     #[test]
     fn watch_failure_clears_the_selection() {
-        let mut s = State { watching_stream: Some("guild:1:voice:owner".into()), ..State::default() };
+        let mut s = State::default();
+        s.voice_call.watch(Some("guild:1:voice:owner".into()));
         let mut tx = Tx::default();
         s.apply(Event::StreamWatchEnded {
             stream_key: "guild:1:voice:owner".into(),
             error: Some("connection refused".into()),
         }, &mut tx);
-        assert_eq!(s.watching_stream, None);
+        assert_eq!(s.voice_call.watching(), None);
         assert_eq!(s.notice.as_deref(), Some("Screen-share watch failed: connection refused"));
     }
 
@@ -9201,16 +8977,17 @@ mod tests {
             },
             &mut Tx::default(),
         );
-        assert!(s.images.contains_key(url));
-        assert!(s.image_fallbacks.contains_key(url));
-        assert!(s.animation_controls.contains_key(url));
+        assert!(s.images.get(url).is_some());
+        assert!(s.images.has_fallback(url));
+        assert!(s.images.has_control(url));
         let image = s.images.get(url).unwrap();
         assert_eq!(image.wait(), Ok([1, 1]));
         assert!(image.is_animated());
         assert_eq!(image.frame_count(), 2);
-        assert_eq!(s.image_fallbacks[url].wait(), Ok([1, 1]));
-        assert!(!s.image_fallbacks[url].is_animated());
-        assert!(image_pixels(&s, url).is_some());
+        let fallback = s.images.fallback(url).unwrap();
+        assert_eq!(fallback.wait(), Ok([1, 1]));
+        assert!(!fallback.is_animated());
+        assert!(s.images.pixels(url).is_some());
     }
 
     #[test]
@@ -9221,7 +8998,7 @@ mod tests {
         assert!(list[4].attachments.iter().any(|a| a.is_animated_gif()));
         assert!(list[2].embeds[0].image_preview_url().is_some());
         assert_eq!(s.images.len(), 4); // screenshot, avatar, emoji, and synthetic GIF
-        assert_eq!(s.animation_controls.len(), 1);
+        assert_eq!(s.images.animations(), 1);
     }
 
     #[test]
@@ -9550,19 +9327,19 @@ mod tests {
         }
         let mut s = State::default();
         scene_main(&mut s);
-        s.draft.clear();
-        s.draft.focused = true;
+        s.composing.draft_mut().clear();
+        s.composing.draft_mut().focused = true;
         let mut rt = rune::Runtime::new(s, view, SIZE, rune::Env::new(true, 1.0));
 
         let line = body_style().line_px();
         let cap = COMPOSER_MAX_LINES as f32 * line + sc(24.0);
         let set = |rt: &mut rune::Runtime<State>, text: &str| {
-            rt.state.draft.text = text.to_owned();
-            rt.state.draft.set_caret(text.len());
+            rt.state.composing.draft_mut().text = text.to_owned();
+            rt.state.composing.draft_mut().set_caret(text.len());
             settle(rt);
-            assert_eq!(rt.state.draft.text, text);
-            assert_eq!(rt.state.draft.focus, text.len());
-            assert!(rt.state.draft.focused);
+            assert_eq!(rt.state.composing.draft().text, text);
+            assert_eq!(rt.state.composing.draft().focus, text.len());
+            assert!(rt.state.composing.draft().focused);
             let bar = rect(rt, "composer-bar");
             for key in ["attach", "send"] {
                 if key == "send" && text.is_empty() {
@@ -9593,7 +9370,7 @@ mod tests {
         set(&mut rt, "");
         rt.paste("pasted line\n".repeat(40));
         settle(&mut rt);
-        assert_eq!(rt.state.draft.text, "pasted line\n".repeat(40));
+        assert_eq!(rt.state.composing.draft().text, "pasted line\n".repeat(40));
         let (bar, field) = (rect(&rt, "composer-bar"), rect(&rt, "composer"));
         assert!((bar[3] - cap).abs() < 0.5, "{} != {cap}", bar[3]);
         assert!(field[3] > bar[3], "overflow scrolls inside the viewport");
@@ -9611,7 +9388,7 @@ mod tests {
             },
         });
         settle(&mut rt);
-        assert_eq!(rt.state.draft.focus, 0);
+        assert_eq!(rt.state.composing.draft().focus, 0);
         let field = rect(&rt, "composer");
         assert!(
             (field[1] - bar[1]).abs() < sc(12.0) + 0.5,
@@ -9630,7 +9407,7 @@ mod tests {
             },
         });
         settle(&mut rt);
-        assert_eq!(rt.state.draft.text, "hello\n");
+        assert_eq!(rt.state.composing.draft().text, "hello\n");
         assert!(rect(&rt, "composer-bar")[3] >= 2.0 * line + sc(24.0) - 0.5);
     }
 
@@ -9641,8 +9418,8 @@ mod tests {
         let runtime = |focused: bool| {
             let mut s = State::default();
             scene_main(&mut s);
-            s.draft.clear();
-            s.draft.focused = focused;
+            s.composing.draft_mut().clear();
+            s.composing.draft_mut().focused = focused;
             let mut rt = rune::Runtime::new(s, view, SIZE, rune::Env::new(true, 1.0));
             settle(&mut rt);
             rt
@@ -9654,23 +9431,23 @@ mod tests {
         // A file manager puts the paths on the clipboard as text too.
         rt.paste_content(ClipboardContent::new("/tmp/a.txt").with_files(["/tmp/a.txt".into()]));
         settle(&mut rt);
-        assert_eq!(rt.state.draft.text, "");
-        assert_eq!(rt.state.attachments.len(), 1);
+        assert_eq!(rt.state.composing.draft().text, "");
+        assert_eq!(rt.state.composing.attachments().len(), 1);
 
         rt.paste_content(ClipboardContent::default().with_image(image.clone()));
         settle(&mut rt);
-        assert_eq!(rt.state.attachments.len(), 2);
-        assert_eq!(rt.state.attachments[1].name, "image.png");
+        assert_eq!(rt.state.composing.attachments().len(), 2);
+        assert_eq!(rt.state.composing.attachments()[1].name, "image.png");
         assert_eq!(
-            rt.state.attachments[1].source,
+            rt.state.composing.attachments()[1].source,
             FileSource::Memory(png.into())
         );
 
         // Copied text that also carries a rendering of itself pastes as text.
         rt.paste_content(ClipboardContent::new("two cells").with_image(image));
         settle(&mut rt);
-        assert_eq!(rt.state.draft.text, "two cells");
-        assert_eq!(rt.state.attachments.len(), 2);
+        assert_eq!(rt.state.composing.draft().text, "two cells");
+        assert_eq!(rt.state.composing.attachments().len(), 2);
 
         let mut rt = runtime(false);
         rt.paste_content(ClipboardContent::default().with_files(["/tmp/b.txt".into()]));
@@ -9679,8 +9456,8 @@ mod tests {
             Some((SIZE.0 / 2.0, SIZE.1 / 2.0)),
         );
         settle(&mut rt);
-        assert!(!rt.state.draft.focused);
-        assert_eq!(rt.state.attachments.len(), 2);
+        assert!(!rt.state.composing.draft().focused);
+        assert_eq!(rt.state.composing.attachments().len(), 2);
     }
 
     #[test]
@@ -10038,9 +9815,9 @@ mod tests {
         let mut s = State {
             guild: Some(DMS.into()),
             channel: Some("7".into()),
-            replying: Some("15".into()),
             ..State::default()
         };
+        s.composing.reply_to("15".into());
         let mut tx = Tx::default();
         s.apply(
             Event::Dms(vec![
@@ -10117,7 +9894,7 @@ mod tests {
         s.apply(Event::DmChannelDelete { id: "7".into() }, &mut tx);
         assert!(!s.dms.iter().any(|c| c.id == "7"));
         assert_eq!(s.channel, None);
-        assert_eq!(s.replying, None);
+        assert_eq!(s.composing.replying(), None);
     }
 
     #[test]
@@ -10164,10 +9941,10 @@ mod tests {
         };
         let mut tx = Tx::default();
         s.start_reply("7", &mut tx);
-        s.draft.text = "hi".into();
+        s.composing.draft_mut().text = "hi".into();
         s.send_draft(&mut tx);
         assert!(matches!(rx.try_recv(), Ok(Cmd::Send { reply_to: Some(r), .. }) if r == "7"));
-        s.draft.text = "again".into();
+        s.composing.draft_mut().text = "again".into();
         s.send_draft(&mut tx);
         assert!(matches!(
             rx.try_recv(),
@@ -10192,9 +9969,9 @@ mod tests {
         let mut s = State {
             worker: Some(Handle { cmds, events }),
             channel: Some("20".into()),
-            attachments: vec![file],
             ..State::default()
         };
+        s.composing.attach(|_| file);
         let mut tx = Tx::default();
         assert!(s.can_send());
         s.send_draft(&mut tx);
@@ -10208,7 +9985,7 @@ mod tests {
             panic!("attachment send command")
         };
         assert!(content.is_empty() && files.len() == 1);
-        assert_eq!(s.attachments.len(), 1, "files remain until success");
+        assert_eq!(s.composing.attachments().len(), 1, "files remain until success");
         s.apply(
             Event::Sent {
                 nonce,
@@ -10216,7 +9993,7 @@ mod tests {
             },
             &mut tx,
         );
-        assert!(s.attachments.is_empty());
+        assert!(s.composing.attachments().is_empty());
     }
 
     #[test]
@@ -10236,11 +10013,11 @@ mod tests {
         let mut s = State {
             worker: Some(Handle { cmds, events }),
             channel: Some("20".into()),
-            attachments: vec![file],
-            replying: Some("7".into()),
             ..State::default()
         };
-        s.draft.text = "caption".into();
+        s.composing.attach(|_| file);
+        s.composing.reply_to("7".into());
+        s.composing.draft_mut().text = "caption".into();
         let mut tx = Tx::default();
         s.send_draft(&mut tx);
         let Ok(Cmd::Send {
@@ -10259,9 +10036,9 @@ mod tests {
             },
             &mut tx,
         );
-        assert_eq!(s.draft.text, "caption");
-        assert_eq!(s.replying.as_deref(), Some("7"));
-        assert_eq!(s.attachments.len(), 1);
+        assert_eq!(&s.composing.draft().text, "caption");
+        assert_eq!(s.composing.replying(), Some("7"));
+        assert_eq!(s.composing.attachments().len(), 1);
         assert!(s.can_send());
     }
 
@@ -10290,7 +10067,7 @@ mod tests {
 
     #[test]
     fn removing_a_file_clears_combined_size_error() {
-        let files = (1..=4)
+        let files: Vec<_> = (1..=4)
             .map(|id| PendingAttachment {
                 id,
                 source: FileSource::Path(format!("/tmp/file-{id}.bin").into()),
@@ -10305,17 +10082,19 @@ mod tests {
         let mut s = State {
             channel: Some("20".into()),
             me: Some(User { premium_type: 2, ..demo_user("1", "Ann") }),
-            attachments: files,
             ..State::default()
         };
+        for file in files {
+            s.composing.attach(|_| file);
+        }
         assert!(!s.can_send());
-        assert!(s.attachments.iter().any(|file| {
+        assert!(s.composing.attachments().iter().any(|file| {
             s.attachment_error(file)
                 .is_some_and(|e| e.contains("Combined"))
         }));
         s.remove_attachment(1);
         assert!(s.can_send());
-        assert_eq!(s.attachments.len(), 3);
+        assert_eq!(s.composing.attachments().len(), 3);
     }
 
     #[test]
@@ -10353,7 +10132,7 @@ mod tests {
         );
         assert!(s.can_send());
         s.remove_attachment(id);
-        assert!(s.attachments.is_empty());
+        assert!(s.composing.attachments().is_empty());
         assert!(!s.can_send());
     }
 
@@ -10549,14 +10328,14 @@ mod tests {
             ..State::default()
         };
         let mut tx = Tx::default();
-        s.draft.text = "h".into();
+        s.composing.draft_mut().text = "h".into();
         s.tick(10.0, &mut tx);
         assert!(matches!(rx.try_recv(), Ok(Cmd::Typing { .. })));
-        s.draft.text = "he".into();
+        s.composing.draft_mut().text = "he".into();
         s.tick(12.0, &mut tx);
         assert!(rx.try_recv().is_err());
 
-        s.draft.text = "hel".into();
+        s.composing.draft_mut().text = "hel".into();
         s.tick(19.0, &mut tx);
         assert!(matches!(rx.try_recv(), Ok(Cmd::Typing { .. })));
     }
@@ -10923,7 +10702,7 @@ mod tests {
     /// #general open with messages "100" to "139" loaded, as after its history arrived.
     fn reading() -> (State, tokio::sync::mpsc::UnboundedReceiver<Cmd>) {
         let (mut s, mut rx) = rest::testing::state();
-        s.replying = None;
+        s.composing.take_reply();
         s.messages.clear();
         s.channel = None;
         s.guild = Some("100".into());
@@ -11009,18 +10788,22 @@ mod tests {
         s.cache = Some(ImageCache::new(Arc::new(|| {})));
         let gif = "https://media.discordapp.net/attachments/1/2/loop.gif";
         let mut tx = Tx::default();
-        s.requested.insert(gif.into());
+        assert!(s.images.request(gif));
         s.apply(Event::Image { url: gif.into(), bytes: Some(demo_gif(2).into()) }, &mut tx);
-        let pixels: Arc<[u8]> = demo_png(1, 1, [0, 0, 0]).into();
-        for i in 0..IMAGE_HIGH_WATER {
-            s.apply(Event::Image { url: format!("preview-{i}"), bytes: Some(pixels.clone()) }, &mut tx);
+        // 1 MiB each: the previews alone fill the 12 MiB media budget, so one more must go.
+        let pixels: Arc<[u8]> = demo_png(512, 512, [0, 0, 0]).into();
+        for i in 0..13 {
+            let url = format!("preview-{i}");
+            s.apply(Event::Image { url: url.clone(), bytes: Some(pixels.clone()) }, &mut tx);
+            s.images.get(&url).unwrap().wait().unwrap();
         }
-        s.trim_images(&["preview-0".into()]);
-        assert_eq!(s.image_seen.len(), IMAGE_TARGET);
-        assert!(s.images.contains_key("preview-0"));
-        assert!(!s.images.contains_key(gif));
-        assert!(!s.image_fallbacks.contains_key(gif));
-        assert!(!s.animation_controls.contains_key(gif));
+        assert!(s.images.over_budget());
+        s.images.trim(&["preview-0".into()]);
+        assert!(!s.images.over_budget());
+        assert!(s.images.get("preview-0").is_some());
+        assert!(s.images.get(gif).is_none());
+        assert!(!s.images.has_fallback(gif));
+        assert!(!s.images.has_control(gif));
         s.want_image(gif.into());
         assert!(matches!(rx.try_recv(), Ok(Cmd::FetchImage { url }) if url == gif));
     }
@@ -11030,25 +10813,31 @@ mod tests {
         let (mut s, _rx) = reading();
         s.cache = Some(ImageCache::new(Arc::new(|| {})));
         let mut tx = Tx::default();
-        let pixels: Arc<[u8]> = demo_png(1, 1, [0, 0, 0]).into();
+        let small: Arc<[u8]> = demo_png(1, 1, [0, 0, 0]).into();
+        let pixels: Arc<[u8]> = demo_png(512, 512, [0, 0, 0]).into();
         let avatar = "https://cdn.discordapp.com/avatars/1/a.png";
         let left = "https://media.discordapp.net/attachments/1/2/left.png";
-        for url in [avatar, left] {
-            s.apply(Event::Image { url: url.into(), bytes: Some(pixels.clone()) }, &mut tx);
+        let mut load = |s: &mut State, url: &str, bytes: &Arc<[u8]>| {
+            s.apply(Event::Image { url: url.into(), bytes: Some(bytes.clone()) }, &mut tx);
+            s.images.get(url).unwrap().wait().unwrap();
+        };
+        load(&mut s, avatar, &small);
+        load(&mut s, left, &pixels);
+        // Downloaded first, but shown last before switching away: 11 of the 12 MiB media budget.
+        for i in 0..10 {
+            load(&mut s, &format!("old-{i}"), &pixels);
         }
-        // Downloaded first, but shown last before switching away.
-        for i in 0..IMAGE_TARGET + 16 {
-            s.apply(Event::Image { url: format!("old-{i}"), bytes: Some(pixels.clone()) }, &mut tx);
+        s.images.trim(&[left.into()]);
+        assert!(!s.images.over_budget());
+        for i in 0..4 {
+            load(&mut s, &format!("new-{i}"), &pixels);
         }
-        s.trim_images(&[left.into()]);
-        for i in 0..IMAGE_HIGH_WATER - IMAGE_TARGET - 16 {
-            s.apply(Event::Image { url: format!("new-{i}"), bytes: Some(pixels.clone()) }, &mut tx);
-        }
-        s.trim_images(&["new-0".into()]);
-        assert_eq!(s.image_seen.len(), IMAGE_TARGET);
-        assert!(s.images.contains_key(left));
-        assert!(s.images.contains_key(avatar));
-        assert!(!s.images.contains_key("old-0"));
+        s.images.trim(&["new-0".into()]);
+        assert!(!s.images.over_budget());
+        assert!(s.images.get(left).is_some());
+        assert!(s.images.get(avatar).is_some());
+        assert!(s.images.get("old-0").is_none());
+        assert!(s.images.get("new-3").is_some());
     }
 
     #[test]
@@ -11061,7 +10850,8 @@ mod tests {
         let (mut s, mut rx) = reading();
         s.cache = Some(ImageCache::new(Arc::new(|| {})));
         let mut tx = Tx::default();
-        let pixels: Arc<[u8]> = demo_png(1, 1, [0, 0, 0]).into();
+        // 1 MiB decoded each.
+        let pixels: Arc<[u8]> = demo_png(512, 512, [0, 0, 0]).into();
         let pictured = |channel: &str, id: u32| Message {
             id: id.to_string(),
             attachments: vec![crate::model::Attachment {
@@ -11087,18 +10877,19 @@ mod tests {
             for cmd in &cmds {
                 if let Cmd::FetchImage { url } = cmd {
                     s.apply(Event::Image { url: url.clone(), bytes: Some(pixels.clone()) }, &mut tx);
+                    s.images.get(url).unwrap().wait().unwrap();
                 }
             }
             cmds
         };
-        show(&mut s, "20", Some((100..140).map(|i| pictured("20", i)).collect()));
-        // Enough other channels' pictures to pass the in-memory image limit.
-        for c in 0..12u32 {
+        show(&mut s, "20", Some((100..104).map(|i| pictured("20", i)).collect()));
+        // Enough other channels' pictures to pass the 12 MiB media budget, only once all arrive.
+        for c in 0..3u32 {
             let channel = format!("other-{c}");
-            let page = (0..40).map(|i| pictured(&channel, 1000 + c * 100 + i)).collect();
+            let page = (0..4).map(|i| pictured(&channel, 1000 + c * 100 + i)).collect();
             show(&mut s, &channel, Some(page));
         }
-        assert!(s.image_seen.len() > IMAGE_TARGET, "the image limit was never reached");
+        assert!(s.images.over_budget(), "the image budget was never passed");
         let cmds = show(&mut s, "20", None);
         let history = cmds.iter().filter(|c| matches!(c, Cmd::OpenChannel(_))).count();
         let images = cmds.iter().filter(|c| matches!(c, Cmd::FetchImage { .. })).count();
@@ -11677,7 +11468,7 @@ mod tests {
         let mut tx = Tx::default();
         s.open_channel("30", &mut tx);
         assert!(matches!(rx.try_recv(), Ok(Cmd::OpenForum(id)) if id == "30"));
-        s.draft.text = "not sent".into();
+        s.composing.draft_mut().text = "not sent".into();
         s.send_draft(&mut tx);
         assert!(rx.try_recv().is_err(), "forum channels are read-only");
         assert!(s.forum_loading.contains("30"));
@@ -11731,7 +11522,7 @@ mod tests {
         );
         s.threads.get_mut("30").unwrap()[0].owner_id = Some("9".into());
         assert_eq!(thread_author(&s, &s.threads["30"][0]), "Cleo");
-        s.draft.text = "still not sent".into();
+        s.composing.draft_mut().text = "still not sent".into();
         s.send_draft(&mut tx);
         assert!(rx.try_recv().is_err(), "thread conversations are read-only");
         s.apply(
@@ -11872,7 +11663,7 @@ mod tests {
         assert!(matches!(rx.try_recv(), Ok(Cmd::Members { channel, .. }) if channel == "30"));
         assert!(matches!(rx.try_recv(), Ok(Cmd::OpenChannel(id)) if id == "33"));
         s.start_reply("33", &mut tx);
-        s.draft.text = "cannot reply to archived thread".into();
+        s.composing.draft_mut().text = "cannot reply to archived thread".into();
         s.send_draft(&mut tx);
         assert!(rx.try_recv().is_err());
 
@@ -11980,7 +11771,7 @@ mod tests {
             }],
         );
         s.start_reply("42", &mut tx);
-        s.draft.text = "A reply in the thread".into();
+        s.composing.draft_mut().text = "A reply in the thread".into();
         s.send_draft(&mut tx);
         assert!(matches!(
             rx.try_recv(),
@@ -11993,7 +11784,7 @@ mod tests {
             ..Default::default()
         });
         s.upsert_thread(active);
-        s.draft.text = "blocked".into();
+        s.composing.draft_mut().text = "blocked".into();
         s.send_draft(&mut tx);
         assert!(rx.try_recv().is_err());
     }
@@ -12010,7 +11801,7 @@ mod tests {
         let (_, events) = std::sync::mpsc::channel();
         let mut s = State::default();
         scene_main(&mut s);
-        s.replying = None;
+        s.composing.take_reply();
         s.messages.replace("20".into(), Vec::new());
         let mut tx = Tx::default();
         let mut m = msg("20", "9");
@@ -12239,7 +12030,7 @@ mod tests {
             },
             &mut Tx::default(),
         );
-        assert_eq!(s.images[&url].wait(), Ok([300, 300]));
+        assert_eq!(s.images.get(&url).unwrap().wait(), Ok([300, 300]));
     }
 
     #[test]

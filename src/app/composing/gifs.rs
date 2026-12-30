@@ -388,7 +388,7 @@ pub(in crate::app) fn picker_view(s: &State, p: &Pal) -> Option<El> {
 
 pub(in crate::app) fn scene_gif_picker(s: &mut State) {
     scene_main(s);
-    s.replying = None;
+    s.composing.take_reply();
     s.toggle_gif_picker(&mut Tx::default());
     let art = ImageCache::new(Arc::new(|| {})).load(demo_png(220, 160, [235, 69, 158]));
     if let Some(picker) = &mut s.composing.gifs {
