@@ -210,7 +210,7 @@ impl State {
             return self.escape_key(ev.mods.shift, tx);
         }
         // A profile card is modal, but the quick switcher still opens over it.
-        if self.screen != Screen::Main || (self.profile_user.is_some() && !ev.is_command('k')) {
+        if self.screen != Screen::Main || (self.people.profile().is_some() && !ev.is_command('k')) {
             return false;
         }
         if let Key::Command(c) = ev.key {
@@ -221,7 +221,7 @@ impl State {
 
     /// Closes the topmost thing; with nothing open, marks the channel read (Shift: the server).
     fn escape_key(&mut self, shift: bool, tx: &mut Tx) -> bool {
-        if self.profile_user.is_some() {
+        if self.people.profile().is_some() {
             self.close_profile();
             return true;
         }
@@ -863,7 +863,7 @@ impl State {
     /// Ctrl+Shift+T: pick friends for a group DM on the Friends page.
     fn new_group_dm(&mut self, tx: &mut Tx) {
         self.visit_guild(FRIENDS, tx);
-        if !self.friends_loaded {
+        if !self.people.friends_loaded() {
             self.load_friends();
         }
     }
@@ -1461,12 +1461,12 @@ mod tests {
         s.on_key(&esc, &mut tx);
         assert_eq!(s.screen, Screen::Main);
 
-        s.profile_user = Some(demo_user("9", "Bob"));
+        s.people.open_profile(demo_user("9", "Bob"));
         s.on_key(&ctrl('k'), &mut tx);
         assert!(s.switcher.is_some(), "the switcher opens over a profile card");
         s.on_key(&esc, &mut tx);
-        assert!(s.switcher.is_none() && s.profile_user.is_some());
-        s.profile_user = None;
+        assert!(s.switcher.is_none() && s.people.profile().is_some());
+        s.people.close_profile();
 
         let collapse = key(Key::Command('a'), "cs");
         s.on_key(&collapse, &mut tx);

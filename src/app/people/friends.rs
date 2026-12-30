@@ -14,24 +14,152 @@ pub(in crate::app) enum Tab {
 
 const FRIEND: u8 = 1;
 const BLOCKED: u8 = 2;
+const INCOMING: u8 = 3;
 const SENT: u8 = 4;
 
-impl State {
-    /// Takes in one relationship; friends and requests to us are kept in their own lists.
-    pub(in crate::app) fn note_other_relationship(&mut self, r: &Relationship) {
-        let id = r.friend_id().to_owned();
-        if matches!(r.kind, BLOCKED | SENT) {
-            self.people.others.insert(id, r.clone());
+impl People {
+    /// Takes in one relationship, moving the person into the one list it now belongs in.
+    pub(in crate::app) fn apply_relationship(&mut self, relationship: Relationship) {
+        let id = relationship.friend_id().to_owned();
+        if id.is_empty() {
+            return;
+        }
+        if matches!(relationship.kind, BLOCKED | SENT) {
+            self.others.insert(id.clone(), relationship.clone());
         } else {
-            self.people.others.remove(&id);
+            self.others.remove(&id);
+        }
+        self.friend_requests.retain(|r| r.friend_id() != id);
+        self.pending_friend_updates.remove(&id);
+        if relationship.kind != FRIEND {
+            self.group_dm_selection.retain(|user| user.id != id);
+        }
+        match relationship.kind {
+            INCOMING => self.friend_requests.push(relationship),
+            FRIEND if relationship.user.is_some() => match self.friends.iter_mut().find(|r| r.friend_id() == id) {
+                Some(existing) => *existing = relationship,
+                None => self.friends.push(relationship),
+            },
+            FRIEND => {}
+            _ => self.friends.retain(|r| r.friend_id() != id),
+        }
+        self.friends.sort_by_key(|r| r.user.as_ref().map(|u| u.display().to_lowercase()).unwrap_or_default());
+        self.friends_loaded = true;
+    }
+
+    /// The person no longer has any relationship with us.
+    pub(in crate::app) fn remove_relationship(&mut self, id: &str) {
+        self.others.remove(id);
+        self.ignored.remove(id);
+        self.friends.retain(|r| r.friend_id() != id);
+        self.friend_requests.retain(|r| r.friend_id() != id);
+        self.group_dm_selection.retain(|user| user.id != id);
+        self.pending_friend_updates.remove(id);
+        self.friends_loaded = true;
+    }
+
+    /// The whole friends list, as loaded; a group DM keeps only people still friends.
+    pub(in crate::app) fn replace_friends(&mut self, relationships: Vec<Relationship>) {
+        self.friends.clear();
+        self.friend_requests.clear();
+        for relationship in relationships {
+            self.apply_relationship(relationship);
+        }
+        self.friends_loading = false;
+        self.friends_loaded = true;
+        self.friends_error = None;
+        let friends = &self.friends;
+        self.group_dm_selection.retain(|user| friends.iter().any(|r| r.friend_id() == user.id));
+    }
+
+    /// Starts loading the friends list; false while a load is already under way.
+    pub(in crate::app) fn start_friends_load(&mut self) -> bool {
+        if self.friends_loading {
+            return false;
+        }
+        self.friends_loading = true;
+        self.friends_error = None;
+        true
+    }
+
+    /// The friends list is on its way without being asked for (it comes with logging in).
+    pub(in crate::app) fn expect_friends(&mut self) {
+        self.friends_loading = true;
+    }
+
+    pub(in crate::app) fn friends_failed(&mut self, error: String) {
+        self.friends_loading = false;
+        self.friends_error = Some(error);
+    }
+
+    /// Marks a request to us as being answered; false if it already is, or there is no one.
+    pub(in crate::app) fn begin_friend_update(&mut self, id: &str) -> bool {
+        !id.is_empty() && self.pending_friend_updates.insert(id.to_owned())
+    }
+
+    pub(in crate::app) fn friend_update_failed(&mut self, id: &str) {
+        self.pending_friend_updates.remove(id);
+    }
+
+    /// Their request to us was accepted: they become a friend.
+    pub(in crate::app) fn friend_request_accepted(&mut self, id: &str) {
+        self.pending_friend_updates.remove(id);
+        if let Some(mut relationship) = self.friend_requests.iter().find(|r| r.friend_id() == id).cloned() {
+            relationship.kind = FRIEND;
+            self.apply_relationship(relationship);
         }
     }
 
-    pub(in crate::app) fn drop_other_relationship(&mut self, id: &str) {
-        self.people.others.remove(id);
-        self.people.ignored.remove(id);
+    pub(in crate::app) fn friend_request_declined(&mut self, id: &str) {
+        self.pending_friend_updates.remove(id);
+        self.friend_requests.retain(|r| r.friend_id() != id);
     }
 
+    pub(in crate::app) fn set_friend_nickname(&mut self, id: &str, nickname: Option<String>) {
+        if let Some(r) = self.friends.iter_mut().find(|r| r.friend_id() == id) {
+            r.nickname = nickname;
+        }
+    }
+
+    pub(in crate::app) fn friends(&self) -> &[Relationship] {
+        &self.friends
+    }
+
+    pub(in crate::app) fn friend_users(&self) -> impl Iterator<Item = &User> {
+        self.friends.iter().filter_map(|r| r.user.as_ref())
+    }
+
+    pub(in crate::app) fn friend(&self, id: &str) -> Option<&Relationship> {
+        self.friends.iter().find(|r| r.friend_id() == id)
+    }
+
+    pub(in crate::app) fn is_friend(&self, id: &str) -> bool {
+        self.friend(id).is_some()
+    }
+
+    /// Requests to us.
+    pub(in crate::app) fn friend_requests(&self) -> &[Relationship] {
+        &self.friend_requests
+    }
+
+    pub(in crate::app) fn friend_update_pending(&self, id: &str) -> bool {
+        self.pending_friend_updates.contains(id)
+    }
+
+    pub(in crate::app) fn friends_loaded(&self) -> bool {
+        self.friends_loaded
+    }
+
+    pub(in crate::app) fn friends_loading(&self) -> bool {
+        self.friends_loading
+    }
+
+    pub(in crate::app) fn friends_error(&self) -> Option<&str> {
+        self.friends_error.as_deref()
+    }
+}
+
+impl State {
     pub(super) fn relations_dispatch(&mut self, kind: &str, data: &Value) -> bool {
         let flag = |s: &mut State, r: &Value| {
             if let Some(id) = r["id"].as_str() {
@@ -60,7 +188,7 @@ impl State {
                         parsed.user = users.get(id).and_then(|u| serde_json::from_value((*u).clone()).ok());
                     }
                     if parsed.user.is_some() {
-                        self.apply_relationship(parsed);
+                        self.people.apply_relationship(parsed);
                     }
                 }
                 true
@@ -68,10 +196,8 @@ impl State {
             "RELATIONSHIP_ADD" | "RELATIONSHIP_UPDATE" => {
                 flag(self, data);
                 // An update carries only what changed.
-                if let (Some(id), Some(nick)) = (data["id"].as_str(), data.get("nickname"))
-                    && let Some(r) = self.friends.iter_mut().find(|r| r.friend_id() == id)
-                {
-                    r.nickname = nick.as_str().map(str::to_owned);
+                if let (Some(id), Some(nick)) = (data["id"].as_str(), data.get("nickname")) {
+                    self.people.set_friend_nickname(id, nick.as_str().map(str::to_owned));
                 }
                 true
             }
@@ -104,11 +230,9 @@ impl State {
                 let kind = body.as_ref().and_then(|b| b["type"].as_u64()).unwrap_or(0) as u8;
                 let id = user.id.clone();
                 if kind == 0 {
-                    s.friends.retain(|r| r.friend_id() != id);
-                    s.friend_requests.retain(|r| r.friend_id() != id);
-                    s.people.others.remove(&id);
+                    s.people.remove_relationship(&id);
                 } else {
-                    s.apply_relationship(Relationship { id, kind, user: Some(user), nickname: None });
+                    s.people.apply_relationship(Relationship { id, kind, user: Some(user), nickname: None });
                 }
                 s.toast(done);
             }
@@ -117,8 +241,8 @@ impl State {
     }
 
     pub(super) fn relation_items(&self, user: &User, items: &mut Vec<MenuItem>) {
-        let friend = self.friends.iter().any(|r| r.friend_id() == user.id);
-        let asked = self.friend_requests.iter().any(|r| r.friend_id() == user.id);
+        let friend = self.people.is_friend(&user.id);
+        let asked = self.people.friend_requests().iter().any(|r| r.friend_id() == user.id);
         let sent = self.people.others.get(&user.id).is_some_and(|r| r.kind == SENT);
         let blocked = self.is_blocked(&user.id);
         let u = user.clone();
@@ -178,15 +302,13 @@ impl State {
 
     fn edit_friend_nickname(&mut self, user: &User, tx: &mut Tx) {
         let id = user.id.clone();
-        let now = self.friends.iter().find(|r| r.friend_id() == id).and_then(|r| r.nickname.clone());
+        let now = self.people.friend(&id).and_then(|r| r.nickname.clone());
         let fields = vec![Field::text("nick", tr("Only you see it"), &now.unwrap_or_default())];
         self.open_dialog(Dialog::new(tf!("Nickname for {display}", display = user.display()), tr("Save"), fields, move |s, v, _| {
             let nick = Some(v.text("nick").trim().to_owned()).filter(|n| !n.is_empty());
             let id = id.clone();
             s.submit_call(Request::patch(format!("/users/@me/relationships/{id}"), json!({"nickname": nick})), move |s, _, _| {
-                if let Some(r) = s.friends.iter_mut().find(|r| r.friend_id() == id) {
-                    r.nickname = nick;
-                }
+                s.people.set_friend_nickname(&id, nick);
             });
         }), tx);
     }
@@ -239,7 +361,7 @@ pub(in crate::app) fn tabs_view(s: &State, p: &Pal) -> El {
                 .gap(sc(2.0))
                 .child(tab(Tab::Online, tr("Online"), 0))
                 .child(tab(Tab::All, tr("All"), 0))
-                .child(tab(Tab::Pending, tr("Pending"), s.friend_requests.len()))
+                .child(tab(Tab::Pending, tr("Pending"), s.people.friend_requests().len()))
                 .child(tab(Tab::Blocked, tr("Blocked"), 0)),
         )
 }
@@ -268,14 +390,14 @@ pub(in crate::app) fn others_view(s: &State, p: &Pal) -> Vec<El> {
     let kind = match s.people.tab {
         Tab::Pending => SENT,
         Tab::Blocked => BLOCKED,
-        Tab::Online if !s.friends.iter().any(|r| s.friend_listed(r.friend_id())) => {
+        Tab::Online if !s.people.friends().iter().any(|r| s.friend_listed(r.friend_id())) => {
             return vec![text(tr("No friends are online.")).font(style(14.0, 400.0)).color(p.muted).padding(sc(8.0))];
         }
         _ => return Vec::new(),
     };
     let mut list: Vec<&User> = s.people.others.values().filter(|r| r.kind == kind).filter_map(|r| r.user.as_ref()).collect();
     list.sort_by_key(|u| u.display().to_lowercase());
-    if list.is_empty() && (kind == BLOCKED || s.friend_requests.is_empty()) {
+    if list.is_empty() && (kind == BLOCKED || s.people.friend_requests().is_empty()) {
         let words = if kind == BLOCKED { tr("You haven't blocked anyone.") } else { tr("No pending requests.") };
         return vec![text(words).font(style(14.0, 400.0)).color(p.muted).padding(sc(8.0))];
     }
@@ -318,7 +440,7 @@ pub(in crate::app) fn scene_pending(s: &mut State) {
     scene_friends(s);
     s.people.tab = Tab::Pending;
     let sent = Relationship { id: "31".into(), kind: SENT, user: Some(demo_user("31", "Dana")), nickname: None };
-    s.apply_relationship(sent);
+    s.people.apply_relationship(sent);
 }
 
 pub(in crate::app) fn scene_blocked(s: &mut State) {
@@ -326,7 +448,7 @@ pub(in crate::app) fn scene_blocked(s: &mut State) {
     s.composing.take_reply();
     s.messages.edit("20", |l| l.truncate(4)).expect("scene channel");
     let user = s.messages["20"][0].author.clone();
-    s.apply_relationship(Relationship { id: user.id.clone(), kind: BLOCKED, user: Some(user), nickname: None });
+    s.people.apply_relationship(Relationship { id: user.id.clone(), kind: BLOCKED, user: Some(user), nickname: None });
 }
 
 #[cfg(test)]
@@ -364,9 +486,40 @@ mod tests {
         assert!(testing::next_call(&mut rx).is_none(), "an empty name isn't sent");
         s.relations_dispatch("READY", &json!({"users": [{"id": "5", "username": "eve"}],
             "relationships": [{"id": "5", "user_id": "5", "type": 1, "nickname": "E"}, {"id": "6", "type": 2, "user": {"id": "6", "username": "x"}, "user_ignored": true}]}));
-        assert_eq!(s.friends[0].nickname.as_deref(), Some("E"));
+        assert_eq!(s.people.friends()[0].nickname.as_deref(), Some("E"));
         assert!(s.is_blocked("6"));
         s.relations_dispatch("RELATIONSHIP_UPDATE", &json!({"id": "5", "nickname": null, "user_ignored": true}));
-        assert!(s.friends[0].nickname.is_none() && s.is_hidden("5"));
+        assert!(s.people.friends()[0].nickname.is_none() && s.is_hidden("5"));
+    }
+
+    fn rel(id: &str, kind: u8) -> Relationship {
+        Relationship { id: id.into(), kind, user: Some(demo_user(id, id)), nickname: None }
+    }
+
+    #[test]
+    fn a_relationship_lives_in_one_list_at_a_time() {
+        let mut people = People::default();
+        people.apply_relationship(rel("7", INCOMING));
+        assert_eq!(people.friend_requests().len(), 1);
+        people.apply_relationship(rel("7", FRIEND));
+        assert!(people.is_friend("7") && people.friend_requests().is_empty());
+        people.apply_relationship(rel("7", BLOCKED));
+        assert!(!people.is_friend("7") && people.others.contains_key("7"));
+        people.apply_relationship(rel("7", FRIEND));
+        assert!(people.is_friend("7") && !people.others.contains_key("7"));
+    }
+
+    #[test]
+    fn removing_a_relationship_forgets_the_person_everywhere() {
+        let mut people = People::default();
+        people.apply_relationship(rel("7", FRIEND));
+        people.apply_relationship(rel("8", INCOMING));
+        people.ignored.insert("7".into());
+        people.toggle_group_dm_member(&demo_user("7", "7"));
+        assert!(people.begin_friend_update("8"));
+        people.remove_relationship("7");
+        people.remove_relationship("8");
+        assert!(people.friends().is_empty() && people.friend_requests().is_empty() && people.ignored.is_empty());
+        assert!(people.group_dm_count() == 0 && !people.friend_update_pending("8"));
     }
 }

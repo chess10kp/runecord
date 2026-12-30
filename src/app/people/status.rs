@@ -357,7 +357,7 @@ pub(in crate::app) fn scene_presences(s: &mut State) {
             s.people.presences.insert(user.id.clone(), p);
         }
     }
-    for (r, line) in s.friends.iter().zip(["Playing Minecraft", "Listening to Rain"]) {
+    for (r, line) in s.people.friends.iter().zip(["Playing Minecraft", "Listening to Rain"]) {
         let p = Presence { status: "idle".into(), lines: vec![line.into()] };
         s.people.presences.insert(r.friend_id().to_owned(), p);
     }

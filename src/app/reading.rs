@@ -148,7 +148,7 @@ impl State {
             })
             .chain(self.me.iter())
             .chain(self.dms.iter().flat_map(|c| c.recipients.iter()))
-            .chain(self.friends.iter().filter_map(|r| r.user.as_ref()))
+            .chain(self.people.friend_users())
             .chain(self.current_messages().iter().map(|m| &m.author))
             .find(|u| u.id == id)
     }
@@ -781,7 +781,7 @@ mod tests {
         assert_eq!(s.channel.as_deref(), Some("20"));
         assert!(commands(&mut rx).iter().any(|c| matches!(c, Cmd::OpenAround { message, .. } if message == "77")));
         s.follow_link("mention:@9", &mut tx);
-        assert_eq!(s.profile_user.as_ref().unwrap().display(), "Bob");
+        assert_eq!(s.people.profile().unwrap().display(), "Bob");
     }
 
     #[test]

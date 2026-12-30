@@ -115,7 +115,7 @@ impl State {
     pub(in crate::app) fn name_here<'a>(&'a self, u: &'a User) -> &'a str {
         let nick = self.here().and_then(|g| self.member(g, &u.id)?.nick.as_deref());
         let friend = || {
-            let r = self.friends.iter().find(|r| r.friend_id() == u.id)?;
+            let r = self.people.friend(&u.id)?;
             r.nickname.as_deref().filter(|n| !n.is_empty() && self.here().is_none())
         };
         nick.or_else(friend).unwrap_or_else(|| u.display())

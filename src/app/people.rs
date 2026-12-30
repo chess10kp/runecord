@@ -24,10 +24,36 @@ pub struct People {
     /// Relationships that are neither friends nor requests to us, by user.
     others: HashMap<String, Relationship>,
     ignored: HashSet<String>,
+    /// Kept sorted by name.
+    friends: Vec<Relationship>,
+    /// Requests to us.
+    friend_requests: Vec<Relationship>,
+    /// People whose request we are answering.
+    pending_friend_updates: HashSet<String>,
+    friends_loaded: bool,
+    friends_loading: bool,
+    friends_error: Option<String>,
+    /// People we are opening a DM with.
+    pending_dms: HashSet<String>,
+    group_dm_selection: Vec<User>,
+    group_dm_creating: bool,
+    profile_user: Option<User>,
+    /// Only the answer to the latest profile request is taken.
+    profile_request: u64,
+    profile_loading: bool,
+    profile_error: Option<String>,
     /// Runs of blocked messages opened by their first message.
     shown_blocked: HashSet<String>,
     tab: friends::Tab,
     notes: HashMap<String, String>,
+}
+
+impl People {
+    /// A blank slate for the next account; profile requests keep counting so a late answer
+    /// for the last account can't land.
+    pub(super) fn for_next_login(&self) -> People {
+        People { profile_request: self.profile_request, ..People::default() }
+    }
 }
 
 impl State {

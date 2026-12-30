@@ -28,6 +28,58 @@ fn made(id: &str) -> Option<chrono::DateTime<chrono::Local>> {
     Some(chrono::DateTime::from_timestamp_millis(ms as i64)?.with_timezone(&chrono::Local))
 }
 
+impl People {
+    /// Shows someone's profile card as we know them, and returns the request id for the details.
+    pub(in crate::app) fn open_profile(&mut self, user: User) -> u64 {
+        self.profile_user = Some(user);
+        self.profile_request = self.profile_request.wrapping_add(1);
+        self.profile_loading = true;
+        self.profile_error = None;
+        self.profile_request
+    }
+
+    pub(in crate::app) fn close_profile(&mut self) {
+        self.profile_user = None;
+        self.profile_loading = false;
+        self.profile_error = None;
+    }
+
+    fn answers_profile(&self, user: &str, request: u64) -> bool {
+        self.profile_request == request && self.profile_user.as_ref().is_some_and(|u| u.id == user)
+    }
+
+    /// The details for the card; false when they answer a card no longer shown.
+    pub(in crate::app) fn profile_loaded(&mut self, user_id: &str, request: u64, user: User) -> bool {
+        if !self.answers_profile(user_id, request) {
+            return false;
+        }
+        self.profile_user = Some(user);
+        self.profile_loading = false;
+        self.profile_error = None;
+        true
+    }
+
+    pub(in crate::app) fn profile_failed(&mut self, user_id: &str, request: u64, error: String) {
+        if self.answers_profile(user_id, request) {
+            self.profile_loading = false;
+            self.profile_error = Some(error);
+        }
+    }
+
+    /// The person whose card is open.
+    pub(in crate::app) fn profile(&self) -> Option<&User> {
+        self.profile_user.as_ref()
+    }
+
+    pub(in crate::app) fn profile_loading(&self) -> bool {
+        self.profile_loading
+    }
+
+    pub(in crate::app) fn profile_error(&self) -> Option<&str> {
+        self.profile_error.as_deref()
+    }
+}
+
 impl State {
     pub(super) fn own_profile_items(&self) -> Vec<MenuItem> {
         let mut items = vec![

@@ -623,7 +623,7 @@ impl State {
     /// Keys while suggestions show. Returns true when the key is theirs.
     pub(super) fn hint_key(&mut self, ev: &KeyEvent, tx: &mut Tx) -> bool {
         let wanted = matches!(ev.key, Key::Up | Key::Down | Key::Tab | Key::Enter | Key::Escape);
-        if !wanted || ev.mods.cmd || ev.mods.alt || ev.mods.shift || self.profile_user.is_some() {
+        if !wanted || ev.mods.cmd || ev.mods.alt || ev.mods.shift || self.people.profile().is_some() {
             return false;
         }
         let hints = self.hints();

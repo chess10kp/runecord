@@ -4,6 +4,67 @@ use super::*;
 
 const LIMIT: usize = 10;
 
+impl People {
+    /// Marks a DM with someone as being opened; false if it already is.
+    pub(in crate::app) fn begin_dm(&mut self, user: &str) -> bool {
+        self.pending_dms.insert(user.to_owned())
+    }
+
+    /// The DM with someone opened, or failed to.
+    pub(in crate::app) fn dm_settled(&mut self, user: &str) {
+        self.pending_dms.remove(user);
+    }
+
+    #[cfg(test)]
+    pub(in crate::app) fn dm_pending(&self) -> bool {
+        !self.pending_dms.is_empty()
+    }
+
+    /// Picks or unpicks someone for a new group DM, up to the most a group takes; the pick is
+    /// fixed while the group is being made.
+    pub(in crate::app) fn toggle_group_dm_member(&mut self, user: &User) {
+        if self.group_dm_creating || user.id.is_empty() {
+            return;
+        }
+        if let Some(i) = self.group_dm_selection.iter().position(|u| u.id == user.id) {
+            self.group_dm_selection.remove(i);
+        } else if self.group_dm_selection.len() < MAX_GROUP_DM_RECIPIENTS {
+            self.group_dm_selection.push(user.clone());
+        }
+    }
+
+    /// Starts making a group DM of the picked people, whose ids it returns; `None` when one is
+    /// already being made or the pick is too small.
+    pub(in crate::app) fn begin_group_dm(&mut self) -> Option<Vec<String>> {
+        if self.group_dm_creating || !(2..=MAX_GROUP_DM_RECIPIENTS).contains(&self.group_dm_selection.len()) {
+            return None;
+        }
+        self.group_dm_creating = true;
+        Some(self.group_dm_selection.iter().map(|u| u.id.clone()).collect())
+    }
+
+    pub(in crate::app) fn group_dm_created(&mut self) {
+        self.group_dm_creating = false;
+        self.group_dm_selection.clear();
+    }
+
+    pub(in crate::app) fn group_dm_failed(&mut self) {
+        self.group_dm_creating = false;
+    }
+
+    pub(in crate::app) fn group_dm_creating(&self) -> bool {
+        self.group_dm_creating
+    }
+
+    pub(in crate::app) fn group_dm_count(&self) -> usize {
+        self.group_dm_selection.len()
+    }
+
+    pub(in crate::app) fn in_group_dm(&self, user: &str) -> bool {
+        self.group_dm_selection.iter().any(|u| u.id == user)
+    }
+}
+
 impl State {
     fn dm_mut(&mut self, id: &str) -> Option<&mut Channel> {
         self.dms.iter_mut().find(|c| c.id == id)
@@ -163,9 +224,8 @@ impl State {
     fn ask_people(&mut self, c: &Channel, tx: &mut Tx) {
         let room = LIMIT.saturating_sub(c.recipients.len() + 1);
         let choices: Vec<(String, String, bool)> = self
-            .friends
-            .iter()
-            .filter_map(|r| r.user.as_ref())
+            .people
+            .friend_users()
             .filter(|u| !c.recipients.iter().any(|r| r.id == u.id))
             .map(|u| (u.id.clone(), u.display().to_owned(), false))
             .collect();
@@ -201,7 +261,7 @@ impl State {
 
     /// "Add to group" in a person's menu.
     pub(super) fn group_user_items(&self, user: &User, items: &mut Vec<MenuItem>) {
-        let friend = self.friends.iter().any(|r| r.friend_id() == user.id);
+        let friend = self.people.is_friend(&user.id);
         let groups: Vec<MenuItem> = self
             .dms
             .iter()
@@ -251,5 +311,23 @@ mod tests {
         assert_eq!((r.method, r.path.as_str()), ("DELETE", "/channels/70"));
         s.answer_call(id, Ok(Value::Null), &mut tx);
         assert!(s.channel.is_none() && s.channel("70").is_none());
+    }
+
+    #[test]
+    fn a_group_dm_pick_is_bounded_and_fixed_while_being_made() {
+        let mut people = People::default();
+        for i in 0..=MAX_GROUP_DM_RECIPIENTS {
+            people.toggle_group_dm_member(&demo_user(&i.to_string(), "x"));
+        }
+        assert_eq!(people.group_dm_count(), MAX_GROUP_DM_RECIPIENTS);
+        assert_eq!(people.begin_group_dm().map(|ids| ids.len()), Some(MAX_GROUP_DM_RECIPIENTS));
+        assert!(people.begin_group_dm().is_none(), "one at a time");
+        people.toggle_group_dm_member(&demo_user("0", "x"));
+        assert!(people.in_group_dm("0"));
+        people.group_dm_failed();
+        people.toggle_group_dm_member(&demo_user("0", "x"));
+        assert!(!people.in_group_dm("0"));
+        people.group_dm_created();
+        assert!(people.group_dm_count() == 0 && !people.group_dm_creating());
     }
 }

@@ -582,7 +582,7 @@ impl State {
             });
         let friends = direct
             .into_iter()
-            .flat_map(|_| self.friends.iter().filter_map(|r| r.user.as_ref()));
+            .flat_map(|_| self.people.friend_users());
         let users = direct
             .into_iter()
             .flat_map(|c| &c.recipients)
@@ -675,7 +675,7 @@ impl State {
     /// Keys the suggestion list takes before the message box does.
     pub(super) fn slash_key(&mut self, ev: &KeyEvent, tx: &mut Tx) -> bool {
         if !self.composing.draft().focused
-            || self.profile_user.is_some()
+            || self.people.profile().is_some()
             || ev.mods.cmd
             || ev.mods.alt
             || (ev.mods.shift && ev.key != Key::Tab)
