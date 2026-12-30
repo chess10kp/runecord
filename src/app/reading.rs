@@ -6,9 +6,12 @@ use super::*;
 use serde_json::Value;
 use std::hash::{Hash, Hasher};
 
-/// Older messages load once the list's top is this close.
-const NEAR: f32 = 600.0;
+/// Older messages load once the list's top is this close: well before it can be seen.
+const NEAR_TOP: f32 = 1500.0;
+const NEAR_BOTTOM: f32 = 600.0;
 const PAGE: usize = 50;
+/// Seconds the pointer rests on a channel before its messages are fetched.
+const HOVER: f64 = 0.08;
 
 #[derive(Default)]
 pub struct Reading {
@@ -21,10 +24,16 @@ pub struct Reading {
     older_error: Option<String>,
     loading_newer: bool,
     newer_error: Option<String>,
-    divider_visible: bool,
+    pub(super) divider_visible: bool,
     /// The message just jumped to, tinted until then.
     flash: Option<(String, f64)>,
     refreshed_at: f64,
+    /// Channels whose newest messages are on their way.
+    pub(super) fetching: HashSet<String>,
+    /// Why the open channel's messages didn't load.
+    history_error: Option<String>,
+    /// The channel under the pointer and when to fetch it.
+    hovered: Option<(String, f64)>,
 }
 
 /// A Discord link's server, channel and message.
@@ -251,12 +260,62 @@ impl State {
         self.reading.flash.as_ref().is_some_and(|f| f.0 == message)
     }
 
+    /// The open message list's key. Each channel has its own, so it opens at its end.
+    pub(super) fn list_key(&self) -> String {
+        format!("messages-{}", self.channel.as_deref().unwrap_or_default())
+    }
+
+    pub(super) fn scroll_to_newest(&self, tx: &mut Tx) {
+        tx.scroll_to_bottom_instant(self.list_key());
+    }
+
+    /// Asks for a channel's newest messages, unless they are on their way.
+    pub(super) fn fetch_history(&mut self, channel: &str) {
+        if self.reading.fetching.insert(channel.to_owned()) {
+            self.cmd(Cmd::OpenChannel(channel.to_owned()));
+        }
+    }
+
+    /// The open channel's messages didn't load. Over messages already there it is only a notice.
+    pub(super) fn history_failed(&mut self, error: String) {
+        if self.current_messages().is_empty() {
+            self.reading.history_error = Some(error);
+        } else {
+            self.notice = Some(error);
+        }
+    }
+
+    /// The pointer came onto a channel in the sidebar, or left it.
+    fn hover_channel(&mut self, channel: &str, on: bool, tx: &mut Tx) {
+        if on {
+            self.reading.hovered = Some((channel.to_owned(), tx.clock() + HOVER));
+            tx.wake_after(std::time::Duration::from_secs_f64(HOVER));
+        } else if self.reading.hovered.as_ref().is_some_and(|h| h.0 == channel) {
+            self.reading.hovered = None;
+        }
+    }
+
+    /// Fetches the channel the pointer rests on, so it is there when it's pressed.
+    fn prefetch_hovered(&mut self, tx: &mut Tx) {
+        let Some((_, due)) = &self.reading.hovered else { return };
+        let wait = due - self.now;
+        if wait > 0.0 {
+            return tx.wake_after(std::time::Duration::from_secs_f64(wait));
+        }
+        let Some((id, _)) = self.reading.hovered.take() else { return };
+        let readable = self.channel(&id).is_some_and(|c| c.is_textual() && !c.is_forum() && self.visible(c));
+        if readable && !self.history_current(&id) {
+            self.fetch_history(&id);
+        }
+    }
+
     /// Forgets where the list stood when another channel opens.
     pub(super) fn reset_scroll_state(&mut self) {
         self.reading.near_top = false;
         self.reading.near_bottom = false;
         self.reading.older_error = None;
         self.reading.newer_error = None;
+        self.reading.history_error = None;
         self.reading.loading_newer = false;
         self.reading.divider_visible = false;
         self.reading.settled_at = self.now + 0.3;
@@ -269,14 +328,15 @@ impl State {
         }
     }
 
-    /// An older page arrives: the message on top stays where it is.
+    /// An older page arrives: the message on top of the screen stays where it is.
     pub(super) fn older_loaded(&mut self, tx: &mut Tx) {
         // The first message can lose its header to the group above it; the second doesn't move.
-        let list = self.current_messages();
-        if let Some(m) = list.get(1).or(list.first()) {
+        let mut on_screen = self.current_messages().iter().filter(|m| self.visible_messages.contains(&m.id));
+        let first = on_screen.next();
+        if let Some(m) = on_screen.next().or(first) {
             tx.keep_on_screen(format!("msg-{}", m.id));
         }
-        self.reading.settled_at = self.now + 0.3;
+        self.reading.settled_at = self.now + 0.1;
     }
 
     fn load_newer(&mut self) {
@@ -323,6 +383,7 @@ impl State {
     }
 
     pub(super) fn reading_tick(&mut self, tx: &mut Tx) -> bool {
+        self.prefetch_hovered(tx);
         let mut changed = false;
         if self.reading.flash.as_ref().is_some_and(|f| f.1 <= self.now) {
             self.reading.flash = None;
@@ -331,6 +392,8 @@ impl State {
         let wants_older = self.reading.near_top
             && !self.loading_older
             && self.reading.older_error.is_none()
+            // Past the limit a page would be dropped again.
+            && self.current_messages().len() < KEEP
             && self.channel.as_ref().is_some_and(|c| {
                 self.history_loaded.contains(c) && !self.exhausted.contains(c)
             });
@@ -402,7 +465,6 @@ pub(super) fn divider_view(p: &Pal) -> El {
                 .fill(p.danger)
                 .child(text("NEW").font(style(11.0, 700.0)).color(Color::WHITE)),
         )
-        .on_visible(|s: &mut State, on, _: &mut Tx| s.reading.divider_visible = on)
 }
 
 /// "12 new messages · Mark as read", while the divider is out of view.
@@ -470,11 +532,29 @@ pub(super) fn older_view(s: &State, p: &Pal) -> El {
         .child(note(if s.loading_older { tr("Loading older messages…") } else { "" }))
 }
 
-/// The row under the last message while looking at older ones.
-pub(super) fn newer_view(s: &State, p: &Pal) -> Option<El> {
-    if !s.viewing_around {
-        return None;
+/// In place of the messages while there are none: on their way, failed, or really none.
+pub(super) fn empty_view(s: &State, p: &Pal) -> El {
+    // Its own key, so the messages arrive as a new list, which mounts at once.
+    let area = col().key(format!("no-{}", s.list_key())).transition(rune::Transition::none()).mount_whole();
+    let area = area.w_full().grow(1.0).shrink().min_h(0.0).center().gap(sc(12.0)).padding(sc(16.0));
+    let note = |t: &str| text(t.to_owned()).font(style(16.0, 400.0)).color(p.muted);
+    if let Some(e) = &s.reading.history_error {
+        return area
+            .child(note(&tf!("Messages didn't load: {e}", e = e)))
+            .child(button("load-history", tr("Try again"), Tone::Plain, p, |s, tx| {
+                if let Some(channel) = s.channel.clone() {
+                    s.open_channel(&channel, tx);
+                }
+            }));
     }
+    if s.viewing_around || s.channel.as_ref().is_some_and(|c| !s.history_loaded.contains(c)) {
+        return area.child(note(tr("Loading messages…")));
+    }
+    area.child(note(tr("No messages yet. Say hi!")))
+}
+
+/// The row under the last message while looking at older ones.
+pub(super) fn newer_view(s: &State, p: &Pal) -> El {
     let mut line = row().w_full().center().gap(sc(8.0)).py(sc(8.0));
     if let Some(e) = &s.reading.newer_error {
         line = line
@@ -485,15 +565,24 @@ pub(super) fn newer_view(s: &State, p: &Pal) -> Option<El> {
             )
             .child(button("load-newer", tr("Try again"), Tone::Plain, p, |s, _| s.load_newer()));
     }
-    Some(line.child(button("jump-present", tr("Jump to present"), Tone::Plain, p, |s, tx| {
+    line.child(button("jump-present", tr("Jump to present"), Tone::Plain, p, |s, tx| {
         s.jump_to_present(tx)
-    })))
+    }))
 }
 
 pub(super) fn observe_scroll(list: El) -> El {
     list.scroll_anchor()
-        .on_near_top(NEAR, |s: &mut State, near| s.reading.near_top = near)
-        .on_scroll_tail_gap(NEAR, |s: &mut State, away| s.reading.near_bottom = !away)
+        .on_near_top(NEAR_TOP, |s: &mut State, near| s.reading.near_top = near)
+        .on_scroll_tail_gap(NEAR_BOTTOM, |s: &mut State, away| s.reading.near_bottom = !away)
+}
+
+/// Fetches `channel` when the pointer rests on its row.
+pub(super) fn prefetching(row: El, channel: &str) -> El {
+    let id = channel.to_owned();
+    row.on_hover_change(move |s: &mut State, on, tx: &mut Tx| {
+        tx.live_only();
+        s.hover_channel(&id, on, tx);
+    })
 }
 
 /// A fenced code block.
@@ -721,7 +810,7 @@ mod tests {
         };
         frames(&mut rt);
         assert_eq!(loads(&mut rx), 0, "opened at the bottom");
-        rt.update(|_, tx| tx.scroll_to_instant("messages", 0.0, 100.0));
+        rt.update(|_, tx| tx.scroll_to_instant("messages-20", 0.0, 100.0));
         frames(&mut rt);
         assert_eq!(loads(&mut rx), 1);
         let y = |rt: &rune::Runtime<State>| {
@@ -785,5 +874,80 @@ mod tests {
         assert_eq!(s.unread_divider(), Some(("102", 3)));
         s.mark_channel_read(&mut tx);
         assert_eq!(s.unread_divider(), None);
+    }
+
+    #[test]
+    fn resting_on_a_channel_fetches_it_once_and_opening_it_waits_for_that() {
+        let (mut s, mut rx) = testing::state();
+        let mut tx = Tx::default();
+        let fetched = |rx: &mut _| commands(rx).iter().filter(|c| matches!(c, Cmd::OpenChannel(id) if id == "22")).count();
+        s.forget_history("22");
+        s.hover_channel("22", true, &mut tx);
+        s.hover_channel("22", false, &mut tx);
+        s.now = 1.0;
+        s.reading_tick(&mut tx);
+        assert_eq!(fetched(&mut rx), 0, "the pointer only passed by");
+        s.hover_channel("22", true, &mut tx);
+        s.reading_tick(&mut tx);
+        assert_eq!(fetched(&mut rx), 1);
+        s.open_channel("22", &mut tx);
+        assert_eq!(fetched(&mut rx), 0);
+        s.latest_message_ids.remove("22");
+        s.apply(Event::History { channel: "22".into(), messages: vec![] }, &mut tx);
+        s.hover_channel("22", true, &mut tx);
+        s.reading_tick(&mut tx);
+        assert_eq!(fetched(&mut rx), 0, "it is there already");
+    }
+
+    #[test]
+    fn an_empty_channel_says_whether_it_is_loading_failed_or_empty() {
+        let (mut s, mut rx) = testing::state();
+        s.forget_history("22");
+        s.latest_message_ids.remove("22");
+        s.open_channel("22", &mut Tx::default());
+        let mut rt = rune::Runtime::new(s, view, (1040.0, 700.0), rune::Env::new(true, 1.0));
+        let says = |rt: &mut rune::Runtime<State>, words: &str| {
+            rt.settle_all();
+            rt.frame(1.0 / 60.0);
+            rt.elements().iter().any(|e| e.text.as_deref() == Some(words))
+        };
+        assert!(says(&mut rt, "Loading messages…"));
+        rt.update(|s, tx| s.apply(Event::HistoryFailed { channel: "22".into(), error: "offline".into() }, tx));
+        assert!(says(&mut rt, "Messages didn't load: offline"));
+        commands(&mut rx);
+        rt.update(|s, tx| s.open_channel("22", tx));
+        assert!(commands(&mut rx).iter().any(|c| matches!(c, Cmd::OpenChannel(id) if id == "22")), "a retry asks again");
+        assert!(says(&mut rt, "Loading messages…"));
+        rt.update(|s, tx| s.apply(Event::History { channel: "22".into(), messages: vec![] }, tx));
+        assert!(says(&mut rt, "No messages yet. Say hi!"));
+    }
+
+    #[test]
+    fn a_long_history_builds_only_what_is_near_the_screen_and_opens_at_its_end() {
+        let (mut s, _rx) = testing::state();
+        s.messages.insert("20".into(), numbered(1000..3000));
+        let mut rt = rune::Runtime::new(s, view, (1040.0, 700.0), rune::Env::new(true, 1.0));
+        rt.frame(1.0 / 60.0);
+        assert!(rt.state.visible_messages.contains("2999"), "the first frame shows the newest");
+        rt.settle_all();
+        rt.frame(1.0 / 60.0);
+        let built = rt.elements().iter().filter(|e| e.key.as_deref().is_some_and(|k| k.starts_with("msg-"))).count();
+        assert!(built < 100, "{built} rows");
+        rt.update(|s, tx| s.go_to_message("20", "1500", tx));
+        for _ in 0..60 {
+            rt.frame(1.0 / 30.0);
+        }
+        assert!(rt.state.visible_messages.contains("1500"), "a row that wasn't built is reached");
+    }
+
+    #[test]
+    fn a_full_history_asks_for_no_more() {
+        let (mut s, mut rx) = testing::state();
+        s.messages.insert("20".into(), numbered(1..KEEP as u64 + 1));
+        s.history_loaded.insert("20".into());
+        s.reading.near_top = true;
+        s.now = 10.0;
+        s.reading_tick(&mut Tx::default());
+        assert!(commands(&mut rx).is_empty());
     }
 }

@@ -22,7 +22,7 @@ use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use tokio::sync::mpsc::{UnboundedSender, WeakUnboundedSender, unbounded_channel};
 
-const OLDER_PAGE: u32 = 50;
+const OLDER_PAGE: u32 = 100;
 
 pub type Waker = Arc<dyn Fn() + Send + Sync>;
 
@@ -309,6 +309,10 @@ pub enum Event {
     SmsSent,
     /// The gateway said the stored token is no longer valid.
     LoggedOut,
+    HistoryFailed {
+        channel: String,
+        error: String,
+    },
     Guilds(Vec<Guild>),
     Dms(Vec<Channel>),
     DmChannelUpsert(Channel),
@@ -1357,7 +1361,7 @@ async fn handle(api: Api, cmd: Cmd, out: Out) {
         }
         Cmd::OpenChannel(channel) => match api.messages(&channel, 50).await {
             Ok(messages) => out.send(Event::History { channel, messages }),
-            Err(e) => report(&out, e),
+            Err(e) => out.send(Event::HistoryFailed { channel, error: e.to_string() }),
         },
         Cmd::Ack { channel, message } => match api.ack_message(&channel, &message).await {
             Ok(()) => out.send(Event::Acked { channel, message }),

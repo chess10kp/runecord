@@ -115,19 +115,7 @@ fn all() -> impl Iterator<Item = (Mode, &'static str)> {
 
 impl State {
     pub(super) fn set_theme(&mut self, mode: Mode) {
-        let current = crate::config::get().theme;
-        if mode == Mode::Amoled && current != mode {
-            self.theme_before_amoled = Some(current);
-        }
         tweak(self, |c| c.theme = mode);
-    }
-
-    pub(super) fn toggle_amoled_theme(&mut self) {
-        if crate::config::get().theme == Mode::Amoled {
-            self.set_theme(self.theme_before_amoled.unwrap_or(Mode::Dark));
-        } else {
-            self.set_theme(Mode::Amoled);
-        }
     }
 
     /// Lists the themes to pick from, from anywhere.

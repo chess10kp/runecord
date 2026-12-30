@@ -49,7 +49,6 @@ const HELP: &[(&str, &[(&str, &str)])] = &[
             ("Ctrl+Shift+E", "Disconnect from voice"),
             ("Ctrl+Shift+G", "Start / stop screen sharing"),
             ("Ctrl+Shift+W", "Watch / stop watching a live stream"),
-            ("Ctrl+Shift+O", "Toggle AMOLED theme"),
         ],
     ),
     (
@@ -270,7 +269,6 @@ impl State {
             ('e', true, false) => self.disconnect_voice(),
             ('g', true, false) => self.ask_screen_share(tx),
             ('w', true, false) => self.toggle_stream_watch(),
-            ('o', true, false) => self.toggle_amoled_theme(),
             ('\'', false, false) => self.join_open_dm_call(),
             ('k', _, false) | ('t', false, false) => self.open_switcher(tx),
             ('t', true, false) => self.new_group_dm(tx),
@@ -371,7 +369,7 @@ impl State {
                     && self.channel.is_some()
                     && !self.current_channel().is_some_and(Channel::is_forum) =>
             {
-                tx.scroll_page("messages", step)
+                tx.scroll_page(self.list_key(), step)
             }
             (Key::Function(1), false, false, false) => self.open_help(tx),
             _ => return false,
@@ -846,7 +844,7 @@ impl State {
             self.exhausted.remove(&channel);
             self.open_channel(&channel, tx);
         } else {
-            tx.scroll_to_bottom("messages");
+            self.scroll_to_newest(tx);
         }
     }
 
@@ -1043,6 +1041,7 @@ impl State {
         self.notice = None;
         self.messages.clear();
         self.history_loaded.clear();
+        self.reading.fetching.clear();
         self.exhausted.clear();
         self.loading_older = false;
         self.threads.clear();
@@ -1513,6 +1512,7 @@ mod tests {
         s.unread.insert("20".into());
         s.read_markers.insert("20".into(), "5".into());
         s.open_channel("20", &mut tx);
+        s.apply(Event::History { channel: "20".into(), messages: vec![] }, &mut tx);
         sent(&mut rx);
         assert!(s.on_key(&key(Key::PageUp, "s"), &mut tx));
         assert!(sent(&mut rx)

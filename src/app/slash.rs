@@ -1154,7 +1154,7 @@ impl State {
         });
         self.draft.clear();
         tx.wake_after(Duration::from_secs_f64(COMMAND_TIMEOUT));
-        tx.scroll_to_bottom("messages");
+        self.scroll_to_newest(tx);
     }
 
     /// "Running /ping…" while a command sent from the open channel is unconfirmed.

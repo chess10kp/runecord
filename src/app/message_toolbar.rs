@@ -124,7 +124,7 @@ pub(super) fn view(s: &State, m: &Message, p: &Pal) -> Option<El> {
             .group_opacity(if armed || selected { 1.0 } else { 0.0 }, 1.0)
             .child(bar)
             .anchored(format!("msg-{}", m.id), Side::Top, Align::End, -sc(8.0))
-            .anchored_in("messages")
+            .anchored_in(s.list_key())
             .anchored_flip(false)
             .anchored_margin(0.0),
     )
@@ -299,7 +299,7 @@ mod tests {
                 .collect();
             s.messages.insert("20".into(), long);
         });
-        let list = rect(&rt, "messages").expect("list");
+        let list = rect(&rt, "messages-20").expect("list");
         // The row the top edge of the list runs through, with room left to point at.
         let id = (100..130)
             .map(|i| i.to_string())

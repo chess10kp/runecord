@@ -56,11 +56,13 @@ use rune::{
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
+use std::rc::Rc;
 use std::sync::Arc;
 
 pub const DMS: &str = "@dms";
 pub const FRIENDS: &str = "@friends";
-const KEEP: usize = 2000;
+/// Messages the open channel holds; only the ones near the screen are ever built.
+const KEEP: usize = 10_000;
 // Media previews and GIFs decoded in memory. Least recently shown go first, so the channels
 // just left keep theirs; a burst of downloads between sweeps fits above the target.
 const IMAGE_HIGH_WATER: usize = 512;
@@ -305,8 +307,6 @@ pub struct State {
     pub voice_deafened: bool,
     /// Media connection of `voice_channel`; `None` until the voice server is reached.
     pub voice_status: Option<VoiceStatus>,
-    /// Theme to restore when leaving AMOLED.
-    pub(super) theme_before_amoled: Option<crate::config::Mode>,
     pub self_stream: bool,
     /// Users sharing their screen, according to their voice states.
     pub live: HashSet<String>,
@@ -364,9 +364,11 @@ pub struct State {
     visible_images: HashSet<String>,
     /// Players for embedded video and audio, by media-proxy URL. Dropping one stops it.
     players: HashMap<String, Player>,
+    /// The message each playing GIF is in, by the GIF's URL.
+    playing_gifs: HashMap<String, String>,
     /// How many `players` were playing at the last tick, to redraw when one ends.
     playing: usize,
-    /// Set by the running app, never headless: GIF embeds autoplay and players wake the UI.
+    /// Set by the running app, never headless: players wake the UI.
     media_waker: Option<Waker>,
     /// The server list layout from the account's settings, and the folders expanded here.
     pub guild_folders: Vec<GuildFolder>,
@@ -1153,6 +1155,8 @@ impl State {
         } else if !self.viewing_around {
             self.history_loaded.remove(&open);
             self.stale_history = Some(open.clone());
+            // Even with a request on its way: that one may have been answered too early.
+            self.reading.fetching.insert(open.clone());
             self.cmd(Cmd::OpenChannel(open));
         }
     }
@@ -1495,10 +1499,10 @@ impl State {
             self.subscribe(g, member_channel);
         }
         if !self.history_current(id) {
-            self.cmd(Cmd::OpenChannel(id.to_owned()));
+            self.fetch_history(id);
         }
         self.request_ack(id);
-        tx.scroll_to_bottom("messages");
+        self.scroll_to_newest(tx);
     }
 
     /// Remembers the open channel for the switcher, "return to channel" and back/forward.
@@ -2037,7 +2041,7 @@ impl State {
             max_total_bytes,
             extra,
         });
-        tx.scroll_to_bottom("messages");
+        self.scroll_to_newest(tx);
     }
 
     /// Blocks (or allows) notifications for every joined server. Channel and DM entries are untouched.
@@ -2715,7 +2719,20 @@ impl State {
                 channel_ids,
                 threads,
             } => self.apply_thread_list_sync(&guild, channel_ids, threads),
+            Event::HistoryFailed { channel, error } => {
+                self.reading.fetching.remove(&channel);
+                self.stale_history.take_if(|c| *c == channel);
+                // A channel only hovered over asks again when it is opened.
+                if self.channel.as_deref() == Some(channel.as_str()) {
+                    self.history_failed(error);
+                }
+            }
             Event::History { channel, messages } => {
+                self.reading.fetching.remove(&channel);
+                // Around an older message the newest page would hide the gap between them.
+                if self.viewing_around && self.channel.as_deref() == Some(channel.as_str()) {
+                    return;
+                }
                 if let Some(starter) = messages.iter().find(|m| m.id == channel) {
                     self.note_thread_message(starter, false);
                 }
@@ -2739,7 +2756,7 @@ impl State {
                 if self.channel.as_deref() == Some(channel.as_str()) {
                     self.request_ack(&channel);
                     if !(refetched && joined) {
-                        tx.scroll_to_bottom("messages");
+                        self.scroll_to_newest(tx);
                     }
                 }
             }
@@ -2936,7 +2953,7 @@ impl State {
             } => {
                 if self.jump_request == request && self.channel.as_deref() == Some(channel.as_str())
                 {
-                    self.notice = Some(tf!("Could not open message: {error}", error = error));
+                    self.history_failed(tf!("Could not open message: {error}", error = error));
                 }
             }
             Event::Members { guild, items } => {
@@ -3025,7 +3042,7 @@ impl State {
                     self.ack_soon(tx);
                     // The list follows its end by itself unless scrolled up to read.
                     if mine {
-                        tx.scroll_to_bottom("messages");
+                        self.scroll_to_newest(tx);
                     }
                 }
             }
@@ -3063,7 +3080,7 @@ impl State {
                     if let Some(channel) = self.channel.clone() {
                         self.request_ack(&channel);
                     }
-                    tx.scroll_to_bottom("messages");
+                    self.scroll_to_newest(tx);
                 }
             }
             Event::Slowmode { channel, seconds } => self.note_slowmode_error(&channel, seconds),
@@ -3552,21 +3569,36 @@ impl State {
         }
     }
 
-    /// GIF embeds loop silently while on screen and pause off it. Headless runs keep the still.
-    pub fn gif_visible(&mut self, url: &str, visible: bool) {
-        if self.media_waker.is_none() {
+    /// Plays a GIF embed in `message` silently in a loop, or puts its still back. Video needs the
+    /// GPU, which a window never gives back, so a GIF doesn't start by itself.
+    pub fn toggle_gif(&mut self, message: &str, url: &str) {
+        if self.players.remove(url).is_some() {
+            self.playing_gifs.remove(url);
             return;
         }
-        if visible {
-            let player = self.player(url, || {
-                let player = Player::video_only(url);
-                player.set_looping(true);
-                player
-            });
-            player.play();
-        } else if let Some(player) = self.players.get(url) {
-            player.pause();
-        }
+        self.playing_gifs.insert(url.to_owned(), message.to_owned());
+        self.player(url, || {
+            let player = Player::video_only(url);
+            player.set_looping(true);
+            player
+        })
+        .play();
+    }
+
+    /// The messages on screen changed. Returns whether the view shows it.
+    fn note_visible(&mut self, messages: HashSet<String>, divider: bool) -> bool {
+        self.visible_messages = messages;
+        let mut changed = std::mem::replace(&mut self.reading.divider_visible, divider) != divider;
+        let (visible, players) = (&self.visible_messages, &mut self.players);
+        self.playing_gifs.retain(|url, message| {
+            let on = visible.contains(message);
+            if !on {
+                changed |= players.remove(url).is_some();
+            }
+            on
+        });
+        self.request_images();
+        changed
     }
 
     fn player(&mut self, url: &str, create: impl FnOnce() -> Player) -> &Player {
@@ -4429,7 +4461,7 @@ fn rail_view(s: &State, p: &Pal, width: f32) -> El {
             .size(sc(48.0), sc(48.0))
             .radius(sc(if selected { 16.0 } else { 24.0 }))
             .on_press(move |s: &mut State, tx: &mut Tx| s.visit_guild(&picked, tx));
-        let tile = if id == DMS || id == FRIENDS {
+        let tile = if id == DMS {
             tile
         } else {
             let id = id.to_owned();
@@ -4446,13 +4478,12 @@ fn rail_view(s: &State, p: &Pal, width: f32) -> El {
                 }
             })
         };
-        let tile = if id == DMS || id == FRIENDS { tile } else { wanting_icon(tile, id) };
+        let tile = if id == DMS { tile } else { wanting_icon(tile, id) };
         let tile = match icon {
             Some(img) => tile.fill(tile_fill).pixels_fit(img.pixels(), SurfaceFit::Fill),
             None => {
                 let initial = match id {
                     DMS => "DM".to_owned(),
-                    FRIENDS => "♥".to_owned(),
                     _ => initials(label),
                 };
                 tile.center()
@@ -4487,18 +4518,10 @@ fn rail_view(s: &State, p: &Pal, width: f32) -> El {
         .fill(p.rail)
         .scroll(ScrollSpec::default());
     rail = rail.child(btn(
-        FRIENDS,
-        tr("Friends"),
-        None,
-        s.guild.as_deref() == Some(FRIENDS),
-        false,
-        0,
-    ));
-    rail = rail.child(btn(
         DMS,
         tr("Direct Messages"),
         None,
-        s.guild.as_deref() == Some(DMS),
+        matches!(s.guild.as_deref(), Some(DMS | FRIENDS)),
         s.dms_unread(),
         s.dms_badge(),
     ));
@@ -4582,6 +4605,16 @@ fn sidebar_view(s: &State, p: &Pal, width: f32) -> El {
         ),
     };
     let mut list = col().w_full().gap(sc(2.0)).padding(sc(8.0));
+    if friends_page {
+        list = list.child(nav_item("back-to-dms".into(), tr("Direct Messages").into(), Some("‹"), false, false, 0, false, p, None, |s, tx| {
+            s.visit_guild(DMS, tx)
+        }));
+    } else if matches!(s.guild.as_deref(), Some(DMS) | None) {
+        let people = rune::icon(&icons::PEOPLE, sc(20.0)).color(p.muted);
+        list = list.child(nav_item("open-friends".into(), tr("Friends").into(), None, false, false, 0, false, p, Some(el().child(people)), |s, tx| {
+            s.visit_guild(FRIENDS, tx)
+        }));
+    }
     if friends_page {
         let create = el()
             .key("create-group-dm")
@@ -4901,36 +4934,7 @@ fn sidebar_view(s: &State, p: &Pal, width: f32) -> El {
             list = list.children(rows.next().map(|line| arrange(line, ch))).children(rows);
             continue;
         }
-        let lead = ch.is_dm().then(|| match &ch.recipients[..] {
-            [u] if ch.kind == 1 => people::status::face(s, u, 28.0, p),
-            _ => avatar(s, &ch.title(), &ch.id, 28.0, ch.icon_url(), p),
-        });
-        let glyph = if ch.is_forum() {
-            Some("▤")
-        } else if ch.is_dm() {
-            None
-        } else {
-            Some("#")
-        };
-        let unread = s.has_unread(ch);
-        let badge = s.channel_badge(ch);
-        let line = nav_item(
-            format!("chan-{}", ch.id),
-            ch.title(),
-            glyph,
-            s.channel.as_deref() == Some(ch.id.as_str()),
-            unread,
-            badge,
-            s.is_muted(&ch.id),
-            p,
-            lead,
-            move |s: &mut State, tx: &mut Tx| s.open_channel(&id, tx),
-        )
-        .on_secondary_press({
-            let id = ch.id.clone();
-            move |s: &mut State, at, _: &mut Tx| s.open_menu(at, s.channel_menu(&id))
-        });
-        list = list.child(arrange(line, ch));
+        list = list.child(arrange(channel_line(s, ch, p), ch));
         for t in s.sidebar_threads(&ch.id) {
             let (id, menu) = (t.id.clone(), t.id.clone());
             let item = nav_item(
@@ -4946,7 +4950,7 @@ fn sidebar_view(s: &State, p: &Pal, width: f32) -> El {
                 move |s: &mut State, tx: &mut Tx| s.open_channel(&id, tx),
             )
             .on_secondary_press(move |s: &mut State, at, _: &mut Tx| s.open_menu(at, s.channel_menu(&menu)));
-            list = list.child(el().w_full().pl(sc(20.0)).child(item));
+            list = list.child(el().w_full().pl(sc(20.0)).child(reading::prefetching(item, &t.id)));
         }
     }
     let (me, me_id) =
@@ -5367,7 +5371,7 @@ fn embed_media(s: &State, message: &str, e: &Embed, p: &Pal) -> Option<El> {
         let frame = media_frame(video.width, video.height, poster, p);
         let gif = e.kind.as_deref() == Some("gifv");
         return Some(match media_source(video) {
-            Some(url) if gif => gif_player(s, url, frame, link),
+            Some(url) if gif => gif_player(s, message, url, frame, link, p),
             Some(url) => video_player(s, url, frame, link, p),
             // A provider's own player (YouTube and the like): open its page.
             None => {
@@ -5457,20 +5461,34 @@ fn video_player(s: &State, url: &str, frame: El, link: Option<&str>, p: &Pal) ->
         .on_press(move |s: &mut State| s.toggle_playback(&url, false))
 }
 
-/// A GIF Discord serves as a video: loops silently while on screen.
-fn gif_player(s: &State, url: &str, frame: El, link: Option<&str>) -> El {
-    let frame = match s.players.get(url) {
+/// A GIF Discord serves as a video: its still until pressed, then a silent loop.
+fn gif_player(s: &State, message: &str, url: &str, frame: El, link: Option<&str>, p: &Pal) -> El {
+    let player = s.players.get(url);
+    if let Some(failed) = playback_failed(player, link.unwrap_or(url), p) {
+        return failed;
+    }
+    let frame = match player {
         Some(player) => frame.child(video_surface(player)),
-        None => frame,
+        None => frame.child(gif_badge()),
     };
-    let frame = match link {
-        Some(link) => frame.href(link),
-        None => frame.role("img"),
-    };
-    let url = url.to_owned();
+    let (message, url) = (message.to_owned(), url.to_owned());
     frame
-        .label("GIF")
-        .on_visible(move |s: &mut State, visible, _| s.gif_visible(&url, visible))
+        .role("button")
+        .label(if player.is_some() { tr("Stop GIF") } else { tr("Play GIF") })
+        .on_press(move |s: &mut State| s.toggle_gif(&message, &url))
+}
+
+fn gif_badge() -> El {
+    el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+        .center()
+        .child(
+            el().h(sc(40.0))
+                .px(sc(14.0))
+                .radius(sc(20.0))
+                .center()
+                .fill(Color::BLACK.alpha(0.6))
+                .child(text("GIF").font(style(15.0, 800.0)).color(Color::WHITE)),
+        )
 }
 
 /// A sound link: a play button beside its file name.
@@ -5772,35 +5790,35 @@ fn date_separator(label: &str, p: &Pal) -> El {
         .child(el().grow(1.0).h(sc(1.0)).fill(p.edge))
 }
 
-fn messages_view(s: &State, p: &Pal) -> El {
-    let cfg = crate::config::get();
-    let mut msgs = col().w_full().py(sc(16.0)).gap(0.0);
-    let list = s.channel.as_ref().and_then(|c| s.messages.get(c));
-    if list.is_none_or(|l| l.is_empty()) {
-        msgs = msgs.child(
-            text(tr("No messages yet. Say hi!"))
-                .font(style(16.0, 400.0))
-                .color(p.muted)
-                .padding(sc(16.0)),
-        );
-    }
-    if list.is_some_and(|l| !l.is_empty()) {
-        msgs = msgs.child(reading::older_view(s, p));
-    }
-    let gutter = if cfg.compact { 0.0 } else { cfg.avatar_size };
+/// One row of the message list.
+enum Line {
+    Older,
+    /// A run of `count` blocked people's messages, starting at message `at`.
+    Hidden { at: usize, count: usize },
+    /// The day message `at` starts.
+    Date { at: usize, label: String },
+    Divider,
+    /// The space above message `at`, which starts a group.
+    Gap { at: usize },
+    Message { at: usize, first: bool },
+    Newer,
+}
+
+fn message_lines(s: &State, all: &[Message]) -> Vec<Line> {
+    let mut lines = Vec::with_capacity(all.len() * 2 + 2);
+    lines.push(Line::Older);
     let divider = s.unread_divider().map(|(id, _)| id);
     let mut prev: Option<&Message> = None;
     // The first message of the run of blocked people's messages being passed over.
     let mut hidden: Option<&str> = None;
-    let all = list.map_or(&[][..], Vec::as_slice);
-    for (i, m) in all.iter().enumerate() {
+    for (at, m) in all.iter().enumerate() {
         if s.is_hidden(&m.author.id) {
             let start = hidden.is_none();
             let first = *hidden.get_or_insert(m.id.as_str());
             if !s.run_shown(first) {
                 if start {
-                    let run = all[i..].iter().take_while(|m| s.is_hidden(&m.author.id)).count();
-                    msgs = msgs.child(people::friends::hidden_run(first, run, p));
+                    let count = all[at..].iter().take_while(|m| s.is_hidden(&m.author.id)).count();
+                    lines.push(Line::Hidden { at, count });
                 }
                 continue;
             }
@@ -5809,126 +5827,175 @@ fn messages_view(s: &State, p: &Pal) -> El {
         }
         let unread = divider == Some(m.id.as_str());
         let new_day = prev.is_none_or(|pm| pm.local_day() != m.local_day());
-        if new_day && !m.date_label().is_empty() {
-            msgs = msgs.child(date_separator(&m.date_label(), p));
+        if new_day {
+            let label = m.date_label();
+            if !label.is_empty() {
+                lines.push(Line::Date { at, label });
+            }
         }
         if unread {
-            msgs = msgs.child(reading::divider_view(p));
+            lines.push(Line::Divider);
         }
         let first = new_day || unread || m.starts_group_after(prev, GROUP_MINUTES);
         prev = Some(m);
-        let body = message_body(s, m, p);
-        let author = m.author.clone();
-        let name_row = row()
-            .gap(sc(8.0))
-            .center_y()
-            .child(
-                el().role("button")
-                    .label(tf!("View {display}'s profile", display = author.display()))
-                    .hover(p.hover)
-                    .radius(sc(3.0))
-                    .child(
-                        text(s.name_here(&author).to_owned())
-                            .font(style(cfg.font_size, 600.0))
-                            .color(s.color_here(&author.id).unwrap_or(p.text)),
-                    )
-                    .on_press(move |s: &mut State| s.show_profile(author.clone())),
-            )
-            .children(s.role_mark(&m.author.id, p))
-            .children(people::flair::tag(s, &m.author, p))
-            .child(
-                text(m.clock().to_owned())
-                    .font(style(12.0, 400.0))
-                    .color(p.muted),
-            );
-        let line = if first {
-            msgs = msgs.child(el().h(sc(cfg.message_spacing)));
-            let mut r = row()
-                .key(format!("msg-{}", m.id))
-                .w_full()
-                .gap(sc(16.0))
-                .px(sc(16.0))
-                .py(sc(2.0))
-                .hover(p.hover.alpha(0.5))
-                .hover_group();
-            if m.is_notice() {
-                r = r.child(el().w(sc(gutter)));
-            } else if !cfg.compact {
-                let picture = avatar(s, m.author.display(), &m.author.id, cfg.avatar_size, s.avatar_url_here(&m.author), p);
-                r = r.child(people::flair::decorated(s, &m.author, cfg.avatar_size, picture));
-            }
-            r.child(
-                col()
-                    .grow(1.0)
-                    .shrink()
-                    .gap(sc(2.0))
-                    .children(reply_preview(s, m, p))
-                    .children(invocation_line(m, p))
-                    .child(if m.is_notice() { content::notice_view(m, p) } else { name_row })
-                    .child(body),
-            )
-            .children(message_toolbar::view(s, m, p))
-        } else {
-            let mut r = row()
-                .key(format!("msg-{}", m.id))
-                .w_full()
-                .gap(sc(16.0))
-                .px(sc(16.0))
-                .py(sc(1.0))
-                .hover(p.hover.alpha(0.5))
-                .hover_group();
-            if !cfg.compact {
-                r = r.child(el().w(sc(gutter)));
-            }
-            r.child(
-                col()
-                    .grow(1.0)
-                    .shrink()
-                    .children(reply_preview(s, m, p))
-                    .child(body),
-            )
-            .children(message_toolbar::view(s, m, p))
-        };
-        let id = m.id.clone();
-        let visible_id = m.id.clone();
-        let line = line.on_visible(move |s: &mut State, visible, _| {
-            if visible {
-                s.visible_messages.insert(visible_id.clone());
-                s.request_images();
-            } else {
-                s.visible_messages.remove(&visible_id);
-            }
-        });
-        let line = line.on_secondary_press(move |s: &mut State, at, _: &mut Tx| {
-            s.open_menu(at, s.message_menu(&id))
-        });
-        msgs = msgs.child(if s.selected_message.as_deref() == Some(m.id.as_str()) || s.is_selected(&m.id) {
-            line.fill(p.selected)
-        } else if s.mentions_me(m) && !s.is_flashing(&m.id) {
-            line.fill(c("#f0b232").alpha(0.1)).child(
-                el().pin(Some(0.0), Some(0.0), None, Some(0.0)).w(sc(3.0)).fill(c("#f0b232")),
-            )
-        } else if s.is_flashing(&m.id) {
-            line.fill(p.blurple.alpha(0.25))
-        } else {
-            line
-        });
+        if first {
+            lines.push(Line::Gap { at });
+        }
+        lines.push(Line::Message { at, first });
     }
-    msgs = msgs.children(reading::newer_view(s, p));
+    if s.viewing_around {
+        lines.push(Line::Newer);
+    }
+    lines
+}
+
+fn line_key(line: &Line, all: &[Message]) -> String {
+    let id = |at: &usize| all.get(*at).map_or("", |m| m.id.as_str());
+    match line {
+        Line::Older => "older".into(),
+        Line::Hidden { at, .. } => format!("hidden-{}", id(at)),
+        Line::Date { at, .. } => format!("date-{}", id(at)),
+        Line::Divider => "divider".into(),
+        Line::Gap { at } => format!("gap-{}", id(at)),
+        Line::Message { at, .. } => format!("msg-{}", id(at)),
+        Line::Newer => "newer".into(),
+    }
+}
+
+fn message_row(s: &State, m: &Message, first: bool, p: &Pal) -> El {
+    let cfg = crate::config::get();
+    let gutter = if cfg.compact { 0.0 } else { cfg.avatar_size };
+    let body = message_body(s, m, p);
+    let line = row()
+        .key(format!("msg-{}", m.id))
+        .w_full()
+        .gap(sc(16.0))
+        .px(sc(16.0))
+        .hover(p.hover.alpha(0.5))
+        .hover_group();
+    let line = if first {
+        let mut r = line.py(sc(2.0));
+        if m.is_notice() {
+            r = r.child(el().w(sc(gutter)));
+        } else if !cfg.compact {
+            let picture = avatar(s, m.author.display(), &m.author.id, cfg.avatar_size, s.avatar_url_here(&m.author), p);
+            r = r.child(people::flair::decorated(s, &m.author, cfg.avatar_size, picture));
+        }
+        r.child(
+            col()
+                .grow(1.0)
+                .shrink()
+                .gap(sc(2.0))
+                .children(reply_preview(s, m, p))
+                .children(invocation_line(m, p))
+                .child(if m.is_notice() { content::notice_view(m, p) } else { name_row(s, m, p) })
+                .child(body),
+        )
+    } else {
+        let mut r = line.py(sc(1.0));
+        if !cfg.compact {
+            r = r.child(el().w(sc(gutter)));
+        }
+        r.child(col().grow(1.0).shrink().children(reply_preview(s, m, p)).child(body))
+    };
+    let id = m.id.clone();
+    let line = line
+        .children(message_toolbar::view(s, m, p))
+        .on_secondary_press(move |s: &mut State, at, _: &mut Tx| s.open_menu(at, s.message_menu(&id)));
+    if s.selected_message.as_deref() == Some(m.id.as_str()) || s.is_selected(&m.id) {
+        line.fill(p.selected)
+    } else if s.is_flashing(&m.id) {
+        line.fill(p.blurple.alpha(0.25))
+    } else if s.mentions_me(m) {
+        line.fill(c("#f0b232").alpha(0.1)).child(
+            el().pin(Some(0.0), Some(0.0), None, Some(0.0)).w(sc(3.0)).fill(c("#f0b232")),
+        )
+    } else {
+        line
+    }
+}
+
+/// Who wrote a message and when, above the first of a group.
+fn name_row(s: &State, m: &Message, p: &Pal) -> El {
+    let author = m.author.clone();
+    row()
+        .gap(sc(8.0))
+        .center_y()
+        .child(
+            el().role("button")
+                .label(tf!("View {display}'s profile", display = author.display()))
+                .hover(p.hover)
+                .radius(sc(3.0))
+                .child(
+                    text(s.name_here(&author).to_owned())
+                        .font(style(crate::config::get().font_size, 600.0))
+                        .color(s.color_here(&author.id).unwrap_or(p.text)),
+                )
+                .on_press(move |s: &mut State| s.show_profile(author.clone())),
+        )
+        .children(s.role_mark(&m.author.id, p))
+        .children(people::flair::tag(s, &m.author, p))
+        .child(text(m.clock().to_owned()).font(style(12.0, 400.0)).color(p.muted))
+}
+
+fn messages_view(s: &State, p: &Pal) -> El {
+    let all = s.current_messages();
+    if all.is_empty() {
+        return reading::empty_view(s, p);
+    }
+    let lines: Rc<[Line]> = message_lines(s, all).into();
+    let (keys, shown, colors) = (lines.clone(), lines.clone(), p.clone());
+    let rows = col()
+        .key("rows")
+        .w_full()
+        .max_w(sc(960.0))
+        .py(sc(16.0))
+        .growth(rune::GrowthSpec::default())
+        .instant_changes()
+        .virtual_rows(
+            lines.len(),
+            sc(32.0),
+            move |s: &State, i| line_key(&keys[i], s.current_messages()).into(),
+            move |s: &State, i| {
+                let (p, all) = (&colors, s.current_messages());
+                match &lines[i] {
+                    Line::Older => reading::older_view(s, p),
+                    Line::Hidden { at, count } => match all.get(*at) {
+                        Some(m) => people::friends::hidden_run(&m.id, *count, p),
+                        None => el(),
+                    },
+                    Line::Date { label, .. } => date_separator(label, p),
+                    Line::Divider => reading::divider_view(p),
+                    Line::Gap { .. } => el().h(sc(crate::config::get().message_spacing)),
+                    Line::Message { at, first } => all.get(*at).map_or_else(el, |m| message_row(s, m, *first, p)),
+                    Line::Newer => reading::newer_view(s, p),
+                }
+            },
+        )
+        // Enough beyond the screen to scroll into; more slows down opening a channel.
+        .virtual_overscan(0.5, 0.25)
+        .on_visible_rows(move |s: &mut State, rows| {
+            let on = shown.get(rows).unwrap_or_default();
+            let all = s.current_messages();
+            let messages = on.iter().filter_map(|line| match line {
+                Line::Message { at, .. } => all.get(*at).map(|m| m.id.clone()),
+                _ => None,
+            });
+            let messages = messages.collect();
+            s.note_visible(messages, on.iter().any(|line| matches!(line, Line::Divider)))
+        });
     let list = col()
-        .key("messages")
+        .key(s.list_key())
         .w_full()
         .grow(1.0)
         .shrink()
         // Around an older message the end isn't the present, so it isn't followed.
         .scroll(ScrollSpec { stick_bottom: !s.viewing_around })
         .scroll_edge_fade(16.0)
-        .child(
-            row()
-                .w_full()
-                .justify_center()
-                .child(msgs.w_full().max_w(sc(960.0))),
-        );
+        // Another channel's list replaces this one at once, rather than cross-fading with it.
+        .transition(rune::Transition::none())
+        .mount_whole()
+        .child(row().w_full().justify_center().child(rows));
     col()
         .w_full()
         .grow(1.0)
@@ -10147,7 +10214,7 @@ mod tests {
         assert_eq!(s.dms[0].title(), "Bob");
         assert!(matches!(rx.try_recv(), Ok(Cmd::OpenChannel(id)) if id == "70"));
         s.open_dm_for(&bob, &mut tx);
-        assert!(matches!(rx.try_recv(), Ok(Cmd::OpenChannel(id)) if id == "70"));
+        assert!(rx.try_recv().is_err(), "its history is on its way already");
         assert!(s.pending_dms.is_empty());
     }
 
@@ -12231,7 +12298,7 @@ mod tests {
         use serde_json::json;
         const CONTROLS: [(&str, &str); 4] = [
             ("link", "Open image"),
-            ("link", "GIF"),
+            ("button", "Play GIF"),
             ("link", "Open video"),
             ("button", "Play video"),
         ];
@@ -12283,7 +12350,7 @@ mod tests {
             json!([{"type": "gifv", "url": tenor, "provider": {"name": "Tenor"},
                 "thumbnail": {"url": "https://media.tenor.com/c.png", "proxy_url": proxied("c.png"), "width": 498, "height": 280},
                 "video": {"url": "https://media.tenor.com/c.mp4", "proxy_url": proxied("c.mp4"), "width": 498, "height": 280}}]),
-            Some(("link", "GIF".to_owned())),
+            Some(("button", "Play GIF".to_owned())),
             Some(still("c.png", "png", 498, 280)),
         ));
         // A page with its own video file.
@@ -12360,17 +12427,17 @@ mod tests {
         s.toggle_playback(&video, false);
         assert!(!s.players[&video].is_playing());
 
-        s.gif_visible(&gif, true);
-        assert!(
-            !s.players.contains_key(&gif),
-            "headless runs never autoplay"
-        );
-        s.media_waker = Some(Arc::new(|| {}));
-        s.gif_visible(&gif, true);
+        s.toggle_gif("1", &gif);
         let player = &s.players[&gif];
         assert!(player.is_playing() && player.looping() && player.muted());
-        s.gif_visible(&gif, false);
-        assert!(!s.players[&gif].is_playing());
+        s.toggle_gif("1", &gif);
+        assert!(!s.players.contains_key(&gif), "a second press puts the still back");
+        s.toggle_gif("1", &gif);
+        s.note_visible(HashSet::from(["1".into()]), false);
+        assert!(s.players.contains_key(&gif));
+        s.note_visible(HashSet::from(["2".into()]), false);
+        assert!(!s.players.contains_key(&gif), "scrolled away");
+        assert!(s.players.contains_key(&audio), "sound goes on");
 
         s.open_channel("22", &mut tx);
         assert!(s.players.is_empty());

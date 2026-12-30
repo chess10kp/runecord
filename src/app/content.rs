@@ -456,7 +456,7 @@ impl State {
             message["message_reference"] = json!({"message_id": id, "channel_id": channel, "fail_if_not_exists": false});
         }
         self.call_or_notice(what, Request::post(format!("/channels/{channel}/messages"), message));
-        tx.scroll_to_bottom("messages");
+        self.scroll_to_newest(tx);
         tx.focus("composer", false);
     }
 
@@ -510,7 +510,7 @@ impl State {
                 });
                 s.submit_call(
                     Request::post(format!("/channels/{channel}/messages"), json!({"poll": poll})),
-                    |_, _, tx| tx.scroll_to_bottom("messages"),
+                    |s, _, tx| s.scroll_to_newest(tx),
                 );
             },
         );
