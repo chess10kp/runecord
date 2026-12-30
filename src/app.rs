@@ -17,6 +17,7 @@ mod menu;
 mod message_toolbar;
 pub mod notify;
 pub mod people;
+mod pins;
 mod reactions;
 mod reading;
 mod local;
@@ -248,17 +249,7 @@ pub struct State {
     pub guild: Option<String>,
     pub channel: Option<String>,
     pub panel: Option<ChannelPanel>,
-    pub search_query: TextEdit,
-    pub search_results: Option<Vec<Message>>,
-    pub search_loading: bool,
-    pub search_error: Option<String>,
-    pub search_request: u64,
-    pub pins: Vec<Message>,
-    pub pinned_messages: HashSet<(String, String)>,
-    pub pins_loaded: bool,
-    pub pins_loading: bool,
-    pub pins_error: Option<String>,
-    pub pins_request: u64,
+    pins: pins::Pins,
     pub jump_request: u64,
     timeline_rows: timeline_rows::Rows,
     pub messages: History,
@@ -338,8 +329,6 @@ pub struct State {
     unread_from: Option<String>,
     /// The message list shows a window around an older message rather than the newest.
     viewing_around: bool,
-    /// The search panel is limited to the open channel (Ctrl+F).
-    search_in_channel: bool,
     shortcuts_open: bool,
     content: content::Content,
     components: components::Components,
@@ -839,9 +828,7 @@ impl State {
             self.players.clear();
             self.composing.cancel_edit();
             self.selected_message = None;
-            self.pins.clear();
-            self.pins_loaded = false;
-            self.pins_error = None;
+            self.pins.forget_list();
         }
     }
 
@@ -1295,7 +1282,7 @@ impl State {
         }
         self.close_panel();
         if channel_changed {
-            self.pins_request = self.pins_request.wrapping_add(1);
+            self.pins.cancel();
             self.unread_from = self.unread.unread_from(id);
             self.players.clear();
         }
@@ -1377,7 +1364,7 @@ impl State {
 
     pub fn close_panel(&mut self) {
         self.panel = None;
-        self.search_request = self.search_request.wrapping_add(1);
+        self.search.cancel();
     }
 
     fn current_search_target(&self) -> Option<worker::SearchTarget> {
@@ -1388,7 +1375,7 @@ impl State {
                 .map(|channel| worker::SearchTarget::Channel(channel.id.clone())),
             FRIENDS => None,
             guild => Some(match &self.channel {
-                Some(channel) if self.search_in_channel => worker::SearchTarget::GuildChannel {
+                Some(channel) if self.search.in_channel() => worker::SearchTarget::GuildChannel {
                     guild: guild.to_owned(),
                     channel: channel.clone(),
                 },
@@ -1401,12 +1388,8 @@ impl State {
         if self.current_search_target().is_none() {
             return;
         }
-        self.search_request = self.search_request.wrapping_add(1);
-        self.search_in_channel = false;
+        self.search.open();
         self.panel = Some(ChannelPanel::Search);
-        self.search_results = None;
-        self.search_error = None;
-        self.search_loading = false;
         tx.focus_when_shown("search-input", false);
     }
 
@@ -1420,15 +1403,18 @@ impl State {
     }
 
     fn load_pins(&mut self, channel: String) {
-        self.pins_request = self.pins_request.wrapping_add(1);
-        self.pins.clear();
-        self.pins_loaded = false;
-        self.pins_loading = true;
-        self.pins_error = None;
-        self.cmd(Cmd::Pins {
-            channel,
-            request: self.pins_request,
-        });
+        let request = self.pins.start_load();
+        self.cmd(Cmd::Pins { channel, request });
+    }
+
+    /// Reloads the open channel's pins: the shown list afresh, else in the background.
+    fn refresh_pins(&mut self, channel: String) {
+        if self.panel == Some(ChannelPanel::Pins) {
+            self.load_pins(channel);
+        } else {
+            let request = self.pins.start_refresh();
+            self.cmd(Cmd::Pins { channel, request });
+        }
     }
 
     pub fn set_message_pin(&mut self, channel: &str, message: &str, pinned: bool) {
@@ -1905,8 +1891,7 @@ impl State {
 
     fn is_pinned(&self, m: &Message) -> bool {
         m.pinned.unwrap_or_else(|| {
-            self.pinned_messages
-                .contains(&(m.channel_id.clone(), m.id.clone()))
+            self.pins.is_pinned(&m.channel_id, &m.id)
         })
     }
 
@@ -2104,29 +2089,12 @@ impl State {
     }
 
     fn set_pin_state(&mut self, channel: &str, id: &str, pinned: bool) {
-        let key = (channel.to_owned(), id.to_owned());
-        if pinned {
-            self.pinned_messages.insert(key);
-        } else {
-            self.pinned_messages.remove(&key);
-        }
         self.messages.update(channel, id, |message| message.pinned = Some(pinned));
-        if self.panel == Some(ChannelPanel::Pins)
-            && self.channel.as_deref() == Some(channel)
-        {
-            if pinned {
-                if !self.pins.iter().any(|item| item.id == id)
-                    && let Some(message) = self
-                        .messages
-                        .message(channel, id)
-                        .cloned()
-                {
-                    self.pins.push(message);
-                }
-            } else {
-                self.pins.retain(|item| item.id != id);
-            }
-        }
+        let shown = self.panel == Some(ChannelPanel::Pins)
+            && self.channel.as_deref() == Some(channel);
+        self.pins.set_pinned(channel, id, pinned, shown, || {
+            self.messages.message(channel, id).cloned()
+        });
     }
 
     /// Visits are remembered for each account apart.
@@ -2581,13 +2549,9 @@ impl State {
                 total,
             } => {
                 if self.panel == Some(ChannelPanel::Search)
-                    && self.search_request == request
                     && self.current_search_target().as_ref() == Some(&target)
                 {
-                    self.search_loading = false;
-                    self.search_error = None;
-                    self.search_results = Some(messages);
-                    self.search.total = total;
+                    self.search.accept(request, messages, total);
                 }
             }
             Event::SearchFailed {
@@ -2596,51 +2560,29 @@ impl State {
                 error,
             } => {
                 if self.panel == Some(ChannelPanel::Search)
-                    && self.search_request == request
                     && self.current_search_target().as_ref() == Some(&target)
                 {
-                    self.search_loading = false;
-                    self.search_results = None;
-                    self.search_error = Some(error);
+                    self.search.fail(request, error);
                 }
             }
             Event::Pins {
                 channel,
                 request,
-                mut messages,
+                messages,
             } => {
-                if self.pins_request == request
-                    && self.channel.as_deref() == Some(channel.as_str())
+                if self.channel.as_deref() == Some(channel.as_str())
+                    && self.pins.accept(&channel, request, messages)
                 {
-                    self.pinned_messages
-                        .retain(|(pinned_channel, _)| pinned_channel != &channel);
-                    for message in &mut messages {
-                        message.pinned = Some(true);
-                        self.pinned_messages
-                            .insert((channel.clone(), message.id.clone()));
-                    }
                     let pinned_ids: HashSet<_> =
-                        messages.iter().map(|message| message.id.as_str()).collect();
+                        self.pins.list().iter().map(|message| message.id.as_str()).collect();
                     self.messages.update_each(&channel, |message| {
                         message.pinned = Some(pinned_ids.contains(message.id.as_str()));
                     });
-                    self.pins_loading = false;
-                    self.pins_loaded = true;
-                    self.pins_error = None;
-                    self.pins = messages;
                 }
             }
             Event::PinsChanged(channel) => {
                 if self.channel.as_deref() == Some(channel.as_str()) {
-                    if self.panel == Some(ChannelPanel::Pins) {
-                        self.load_pins(channel);
-                    } else {
-                        self.pins_request = self.pins_request.wrapping_add(1);
-                        self.cmd(Cmd::Pins {
-                            channel,
-                            request: self.pins_request,
-                        });
-                    }
+                    self.refresh_pins(channel);
                 }
             }
             Event::PinsFailed {
@@ -2648,12 +2590,8 @@ impl State {
                 request,
                 error,
             } => {
-                if self.pins_request == request
-                    && self.channel.as_deref() == Some(channel.as_str())
-                {
-                    self.pins_loading = false;
-                    self.pins_loaded = false;
-                    self.pins_error = Some(error);
+                if self.channel.as_deref() == Some(channel.as_str()) {
+                    self.pins.fail(request, error);
                 }
             }
             Event::PinUpdated {
@@ -2668,15 +2606,7 @@ impl State {
                     tr("Message unpinned").into()
                 });
                 if self.channel.as_deref() == Some(channel.as_str()) {
-                    if self.panel == Some(ChannelPanel::Pins) {
-                        self.load_pins(channel);
-                    } else {
-                        self.pins_request = self.pins_request.wrapping_add(1);
-                        self.cmd(Cmd::Pins {
-                            channel,
-                            request: self.pins_request,
-                        });
-                    }
+                    self.refresh_pins(channel);
                 }
             }
             Event::Around {
@@ -5767,13 +5697,13 @@ fn result_snippet(m: &Message) -> String {
 
 fn search_panel(s: &State, p: &Pal) -> El {
     let dm_search = s.guild.as_deref() == Some(DMS);
-    let input = text_input(&s.search_query, body_style())
+    let input = text_input(s.search.query(), body_style())
         .key("search-input")
         .label(tr("Search messages"))
         .placeholder(
             if dm_search {
                 tr("Search this conversation").to_owned()
-            } else if s.search_in_channel {
+            } else if s.search.in_channel() {
                 let title = s.current_channel().map(Channel::title).unwrap_or_default();
                 tf!("Search #{title}", title = title)
             } else {
@@ -5785,7 +5715,7 @@ fn search_panel(s: &State, p: &Pal) -> El {
         .grow(1.0)
         .h(sc(42.0))
         .padding(sc(12.0))
-        .on_edit(|s: &mut State| &mut s.search_query)
+        .on_edit(|s: &mut State| s.search.query_mut())
         .on_input_change(|s: &mut State, _: &mut Tx| search::input_changed(s))
         .on_submit(|s: &mut State, _: &mut Tx| s.search());
     let form = row().w_full().gap(sc(8.0)).center_y().child(input).child(
@@ -5809,23 +5739,23 @@ fn search_panel(s: &State, p: &Pal) -> El {
         .gap(sc(6.0))
         .padding(sc(16.0))
         .scroll(ScrollSpec::default());
-    if s.search_loading {
+    if s.search.loading() {
         body = body.child(
             text(tr("Searching…"))
                 .font(style(14.0, 500.0))
                 .color(p.muted)
                 .padding(sc(8.0)),
         );
-    } else if let Some(error) = &s.search_error {
+    } else if let Some(error) = s.search.error() {
         body = body.child(
-            text(error.clone())
+            text(error.to_owned())
                 .font(style(14.0, 500.0))
                 .color(p.danger)
                 .w_full()
                 .wrap()
                 .padding(sc(8.0)),
         );
-    } else if let Some(results) = &s.search_results {
+    } else if let Some(results) = s.search.results() {
         if results.is_empty() {
             body = body.child(
                 text(tr("No messages found."))
@@ -5889,7 +5819,7 @@ fn search_panel(s: &State, p: &Pal) -> El {
         body = body.child(
             text(if dm_search {
                 tr("Search messages in this conversation. Search runs only when you submit the query.")
-            } else if s.search_in_channel {
+            } else if s.search.in_channel() {
                 tr("Search messages in this channel. Search runs only when you submit the query.")
             } else {
                 tr("Search messages across this server. Search runs only when you submit the query.")
@@ -5945,23 +5875,23 @@ fn pins_panel(s: &State, p: &Pal) -> El {
         .gap(sc(6.0))
         .padding(sc(16.0))
         .scroll(ScrollSpec::default());
-    if s.pins_loading {
+    if s.pins.loading() {
         body = body.child(
             text(tr("Loading pinned messages…"))
                 .font(style(14.0, 500.0))
                 .color(p.muted)
                 .padding(sc(8.0)),
         );
-    } else if let Some(error) = &s.pins_error {
+    } else if let Some(error) = s.pins.error() {
         body = body.child(
-            text(error.clone())
+            text(error.to_owned())
                 .font(style(14.0, 500.0))
                 .color(p.danger)
                 .w_full()
                 .wrap()
                 .padding(sc(8.0)),
         );
-    } else if s.pins_loaded && s.pins.is_empty() {
+    } else if s.pins.loaded() && s.pins.list().is_empty() {
         body = body.child(
             text(tr("No pinned messages in this channel."))
                 .font(style(14.0, 400.0))
@@ -5969,7 +5899,7 @@ fn pins_panel(s: &State, p: &Pal) -> El {
                 .padding(sc(8.0)),
         );
     }
-    for m in &s.pins {
+    for m in s.pins.list() {
         let channel = m.channel_id.clone();
         let id = m.id.clone();
         let unpin_channel = m.channel_id.clone();
@@ -8036,23 +7966,22 @@ fn scene_hover_actions(s: &mut State) {
 fn scene_search_populated(s: &mut State) {
     scene_main(s);
     s.panel = Some(ChannelPanel::Search);
-    s.search_query.text = "renderer".into();
+    s.search.query_mut().text = "renderer".into();
     let mut result = s.messages["20"][2].clone();
     result.channel_id = "22".into();
     result.content = "The GPU renderer keeps the entire window smooth.".into();
-    s.search_results = Some(vec![s.messages["20"][0].clone(), result]);
+    s.search.show_results(vec![s.messages["20"][0].clone(), result]);
 }
 
 fn scene_search_empty(s: &mut State) {
     scene_search_populated(s);
-    s.search_query.text = "not found".into();
-    s.search_results = Some(Vec::new());
+    s.search.query_mut().text = "not found".into();
+    s.search.show_results(Vec::new());
 }
 
 fn scene_search_error(s: &mut State) {
     scene_search_populated(s);
-    s.search_results = None;
-    s.search_error = Some("HTTP 403: Search is unavailable for this server.".into());
+    s.search.show_error("HTTP 403: Search is unavailable for this server.".into());
 }
 
 fn scene_search_dm(s: &mut State) {
@@ -8079,20 +8008,19 @@ fn scene_search_dm(s: &mut State) {
         }],
     );
     s.panel = Some(ChannelPanel::Search);
-    s.search_query.text = "private conversation".into();
-    s.search_results = Some(s.messages["7"].to_vec());
+    s.search.query_mut().text = "private conversation".into();
+    s.search.show_results(s.messages["7"].to_vec());
 }
 
 fn scene_pins_populated(s: &mut State) {
     scene_main(s);
     s.panel = Some(ChannelPanel::Pins);
-    s.pins_loaded = true;
-    s.pins = vec![s.messages["20"][0].clone(), s.messages["20"][3].clone()];
+    s.pins.show(vec![s.messages["20"][0].clone(), s.messages["20"][3].clone()]);
 }
 
 fn scene_pins_empty(s: &mut State) {
     scene_pins_populated(s);
-    s.pins.clear();
+    s.pins.show(Vec::new());
 }
 
 fn scene_forum(s: &mut State) {
@@ -9018,21 +8946,25 @@ mod tests {
         let mut s = State {
             channel: Some("20".into()),
             panel: Some(ChannelPanel::Pins),
-            pinned_messages: HashSet::from([("20".into(), "12".into())]),
-            pins: vec![Message {
+            ..State::default()
+        };
+        let request = s.pins.start_load();
+        s.pins.accept(
+            "20",
+            request,
+            vec![Message {
                 id: "12".into(),
                 channel_id: "20".into(),
                 ..Default::default()
             }],
-            ..State::default()
-        };
+        );
         let mut tx = Tx::default();
         s.apply(
             Event::Error("Unpin failed: Missing permissions".into()),
             &mut tx,
         );
-        assert_eq!(s.pins.len(), 1);
-        assert!(s.pinned_messages.contains(&("20".into(), "12".into())));
+        assert_eq!(s.pins.list().len(), 1);
+        assert!(s.pins.is_pinned("20", "12"));
 
         s.apply(
             Event::PinUpdated {
@@ -9042,8 +8974,8 @@ mod tests {
             },
             &mut tx,
         );
-        assert!(s.pins.is_empty());
-        assert!(!s.pinned_messages.contains(&("20".into(), "12".into())));
+        assert!(s.pins.list().is_empty());
+        assert!(!s.pins.is_pinned("20", "12"));
         assert_eq!(s.notice.as_deref(), Some("Message unpinned"));
     }
 
@@ -9055,8 +8987,6 @@ mod tests {
             worker: Some(Handle { cmds, events }),
             channel: Some("20".into()),
             panel: Some(ChannelPanel::Pins),
-            pins_request: 4,
-            pins_loading: false,
             ..State::default()
         };
         let mut tx = Tx::default();
@@ -9068,7 +8998,7 @@ mod tests {
         }))
         .unwrap();
         s.apply(Event::Message(pinned), &mut tx);
-        assert!(s.pinned_messages.contains(&("20".into(), "12".into())));
+        assert!(s.pins.is_pinned("20", "12"));
         assert_eq!(s.messages["20"][0].pinned, Some(true));
 
         s.apply(
@@ -9084,7 +9014,7 @@ mod tests {
             },
             &mut tx,
         );
-        assert!(!s.pinned_messages.contains(&("20".into(), "12".into())));
+        assert!(!s.pins.is_pinned("20", "12"));
         assert_eq!(s.messages["20"][0].pinned, Some(false));
 
         s.apply(
@@ -9095,12 +9025,12 @@ mod tests {
             },
             &mut tx,
         );
-        assert!(s.pins_loading);
-        assert!(matches!(rx.try_recv(), Ok(Cmd::Pins { channel, request }) if channel == "20" && request == 5));
-        assert!(s.pinned_messages.contains(&("20".into(), "12".into())));
+        assert!(s.pins.loading());
+        assert!(matches!(rx.try_recv(), Ok(Cmd::Pins { channel, request }) if channel == "20" && request == 1));
+        assert!(s.pins.is_pinned("20", "12"));
 
         s.apply(Event::PinsChanged("20".into()), &mut tx);
-        assert!(matches!(rx.try_recv(), Ok(Cmd::Pins { channel, request }) if channel == "20" && request == 6));
+        assert!(matches!(rx.try_recv(), Ok(Cmd::Pins { channel, request }) if channel == "20" && request == 2));
     }
 
     #[test]
@@ -9113,15 +9043,15 @@ mod tests {
         let mut s = State {
             worker: Some(Handle { cmds, events }),
             channel: Some("20".into()),
-            pins_request: 8,
             messages: [("20", vec![message])].into_iter().collect(),
             ..State::default()
         };
+        let first = s.pins.start_refresh();
         let mut tx = Tx::default();
         s.apply(
             Event::Pins {
                 channel: "20".into(),
-                request: 8,
+                request: first,
                 messages: vec![Message {
                     id: "12".into(),
                     channel_id: "20".into(),
@@ -9131,7 +9061,7 @@ mod tests {
             &mut tx,
         );
         assert_eq!(s.messages["20"][0].pinned, Some(true));
-        assert!(s.pinned_messages.contains(&("20".into(), "12".into())));
+        assert!(s.pins.is_pinned("20", "12"));
 
         s.apply(
             Event::PinUpdated {
@@ -9141,29 +9071,28 @@ mod tests {
             },
             &mut tx,
         );
-        assert_eq!(s.pins_request, 9);
-        assert!(matches!(rx.try_recv(), Ok(Cmd::Pins { channel, request }) if channel == "20" && request == 9));
+        assert!(matches!(rx.try_recv(), Ok(Cmd::Pins { channel, request }) if channel == "20" && request == first + 1));
         s.apply(
             Event::Pins {
                 channel: "20".into(),
-                request: 8,
+                request: first,
                 messages: Vec::new(),
             },
             &mut tx,
         );
         assert_eq!(s.messages["20"][0].pinned, Some(true));
-        assert!(s.pinned_messages.contains(&("20".into(), "12".into())));
+        assert!(s.pins.is_pinned("20", "12"));
 
         s.apply(
             Event::Pins {
                 channel: "20".into(),
-                request: 9,
+                request: first + 1,
                 messages: Vec::new(),
             },
             &mut tx,
         );
         assert_eq!(s.messages["20"][0].pinned, Some(false));
-        assert!(!s.pinned_messages.contains(&("20".into(), "12".into())));
+        assert!(!s.pins.is_pinned("20", "12"));
     }
 
     #[test]
@@ -9171,16 +9100,15 @@ mod tests {
         let mut s = State {
             channel: Some("20".into()),
             panel: Some(ChannelPanel::Pins),
-            pins_request: 3,
-            pins_loading: true,
             ..State::default()
         };
+        let request = s.pins.start_load();
         s.close_panel();
-        assert_eq!(s.pins_request, 3);
+        assert_eq!(s.pins.request(), request);
         s.apply(
             Event::Pins {
                 channel: "20".into(),
-                request: 3,
+                request,
                 messages: vec![Message {
                     id: "12".into(),
                     channel_id: "20".into(),
@@ -9189,7 +9117,7 @@ mod tests {
             },
             &mut Tx::default(),
         );
-        assert!(s.pinned_messages.contains(&("20".into(), "12".into())));
+        assert!(s.pins.is_pinned("20", "12"));
     }
 
     #[test]
@@ -11122,53 +11050,53 @@ mod tests {
         let mut s = State {
             guild: Some("100".into()),
             panel: Some(ChannelPanel::Search),
-            search_request: 2,
-            search_loading: true,
             ..State::default()
         };
+        s.search.query_mut().text = "notes".into();
+        s.search();
         let mut tx = Tx::default();
         s.apply(
             Event::SearchResults {
                 target: worker::SearchTarget::Guild("100".into()),
+                request: 0,
+                messages: vec![msg("22", "9")],
+                total: 1,
+            },
+            &mut tx,
+        );
+        assert!(s.search.results().is_none() && s.search.loading());
+        s.apply(
+            Event::SearchResults {
+                target: worker::SearchTarget::Guild("101".into()),
                 request: 1,
                 messages: vec![msg("22", "9")],
                 total: 1,
             },
             &mut tx,
         );
-        assert!(s.search_results.is_none() && s.search_loading);
-        s.apply(
-            Event::SearchResults {
-                target: worker::SearchTarget::Guild("101".into()),
-                request: 2,
-                messages: vec![msg("22", "9")],
-                total: 1,
-            },
-            &mut tx,
-        );
-        assert!(s.search_results.is_none() && s.search_loading);
+        assert!(s.search.results().is_none() && s.search.loading());
         s.apply(
             Event::SearchResults {
                 target: worker::SearchTarget::Guild("100".into()),
-                request: 2,
+                request: 1,
                 messages: Vec::new(),
                 total: 1,
             },
             &mut tx,
         );
-        assert_eq!(s.search_results, Some(Vec::new()));
-        assert!(!s.search_loading);
+        assert!(s.search.results().is_some_and(<[Message]>::is_empty));
+        assert!(!s.search.loading());
         s.panel = None;
-        s.search_request = 3;
+        s.search.cancel();
         s.apply(
             Event::SearchFailed {
                 target: worker::SearchTarget::Guild("100".into()),
-                request: 2,
+                request: 1,
                 error: "old failure".into(),
             },
             &mut tx,
         );
-        assert!(s.search_error.is_none());
+        assert!(s.search.error().is_none());
     }
 
     #[test]
@@ -11199,7 +11127,7 @@ mod tests {
         s.open_search(&mut tx);
         assert_eq!(s.panel, Some(ChannelPanel::Search));
         assert_eq!(channel_label(&s, "7"), "@Bob");
-        s.search_query.text = "release notes".into();
+        s.search.query_mut().text = "release notes".into();
         s.search();
         assert!(matches!(
             rx.try_recv(),
@@ -11219,7 +11147,7 @@ mod tests {
             },
             &mut tx,
         );
-        assert!(s.search_results.is_none() && s.search_loading);
+        assert!(s.search.results().is_none() && s.search.loading());
         s.apply(
             Event::SearchResults {
                 target: worker::SearchTarget::Channel("7".into()),
@@ -11229,7 +11157,7 @@ mod tests {
             },
             &mut tx,
         );
-        assert!(s.search_results.is_none() && s.search_loading);
+        assert!(s.search.results().is_none() && s.search.loading());
         let hit = Message {
             id: "71".into(),
             channel_id: "7".into(),
@@ -11246,12 +11174,10 @@ mod tests {
             },
             &mut tx,
         );
-        assert_eq!(s.search_results.as_ref().unwrap()[0].channel_id, "7");
-        assert!(!s.search_loading);
+        assert_eq!(s.search.results().unwrap()[0].channel_id, "7");
+        assert!(!s.search.loading());
 
         s.channel = Some("8".into());
-        s.search_loading = true;
-        s.search_results = None;
         s.apply(
             Event::SearchFailed {
                 target: worker::SearchTarget::Channel("7".into()),
@@ -11260,7 +11186,7 @@ mod tests {
             },
             &mut tx,
         );
-        assert!(s.search_loading && s.search_error.is_none());
+        assert!(s.search.results().is_some() && s.search.error().is_none());
 
         s.channel = Some("7".into());
         s.apply(
@@ -11271,7 +11197,7 @@ mod tests {
             },
             &mut tx,
         );
-        assert!(!s.search_loading && s.search_error.as_deref() == Some("mock denied"));
+        assert!(!s.search.loading() && s.search.error() == Some("mock denied"));
         s.jump_to_message("7", "71", Some(DMS));
         assert_eq!(s.guild.as_deref(), Some(DMS));
         assert_eq!(s.channel.as_deref(), Some("7"));
@@ -11283,7 +11209,7 @@ mod tests {
 
         s.channel = Some("8".into());
         s.open_search(&mut tx);
-        s.search_query.text = "group context".into();
+        s.search.query_mut().text = "group context".into();
         s.search();
         assert!(matches!(
             rx.try_recv(),
@@ -11304,9 +11230,9 @@ mod tests {
         let mut tx = Tx::default();
         s.open_search(&mut tx);
         assert_eq!(s.panel, None);
-        s.search_query.text = "query".into();
+        s.search.query_mut().text = "query".into();
         s.search();
-        assert!(s.search_results.is_none() && s.search_error.is_none());
+        assert!(s.search.results().is_none() && s.search.error().is_none());
     }
 
     #[test]
@@ -11314,38 +11240,38 @@ mod tests {
         let mut s = State {
             channel: Some("20".into()),
             panel: Some(ChannelPanel::Pins),
-            pins_request: 4,
-            pins_loading: true,
             ..State::default()
         };
+        let stale = s.pins.start_load();
+        let request = s.pins.start_load();
         let mut tx = Tx::default();
         s.apply(
             Event::Pins {
                 channel: "21".into(),
-                request: 4,
+                request,
                 messages: Vec::new(),
             },
             &mut tx,
         );
-        assert!(s.pins_loading && !s.pins_loaded);
+        assert!(s.pins.loading() && !s.pins.loaded());
         s.apply(
             Event::Pins {
                 channel: "20".into(),
-                request: 3,
+                request: stale,
                 messages: Vec::new(),
             },
             &mut tx,
         );
-        assert!(s.pins_loading && !s.pins_loaded);
+        assert!(s.pins.loading() && !s.pins.loaded());
         s.apply(
             Event::Pins {
                 channel: "20".into(),
-                request: 4,
+                request,
                 messages: Vec::new(),
             },
             &mut tx,
         );
-        assert!(!s.pins_loading && s.pins_loaded && s.pins.is_empty());
+        assert!(!s.pins.loading() && s.pins.loaded() && s.pins.list().is_empty());
     }
 
     #[test]

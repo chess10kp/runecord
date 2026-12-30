@@ -840,7 +840,7 @@ impl State {
     fn search_channel(&mut self, tx: &mut Tx) {
         if self.channel.is_some() {
             self.open_search(tx);
-            self.search_in_channel = true;
+            self.search.limit_to_channel();
         }
     }
 

@@ -39,8 +39,8 @@ struct Cursor {
 
 #[derive(Default)]
 pub struct Search {
-    pub sort: Sort,
-    pub total: u32,
+    sort: Sort,
+    total: u32,
     /// The filters and text of the shown results, encoded, without paging.
     params: Vec<(&'static str, String)>,
     /// The pages up to the shown one.
@@ -48,6 +48,114 @@ pub struct Search {
     /// Members looked up for a name being typed, by server and user id.
     pub(super) members: HashMap<String, HashMap<String, User>>,
     looked_up: HashSet<(String, String)>,
+    query: TextEdit,
+    results: Option<Vec<Message>>,
+    loading: bool,
+    error: Option<String>,
+    /// Only the answer to this request is shown; any other is stale.
+    request: u64,
+    /// The panel is limited to the open channel (Ctrl+F).
+    in_channel: bool,
+}
+
+impl Search {
+    pub fn query(&self) -> &TextEdit {
+        &self.query
+    }
+
+    /// The search box's text, bound to its input.
+    pub fn query_mut(&mut self) -> &mut TextEdit {
+        &mut self.query
+    }
+
+    pub fn set_query(&mut self, text: impl Into<String>) {
+        self.query = TextEdit::new(text.into());
+    }
+
+    pub fn results(&self) -> Option<&[Message]> {
+        self.results.as_deref()
+    }
+
+    pub fn loading(&self) -> bool {
+        self.loading
+    }
+
+    pub fn error(&self) -> Option<&str> {
+        self.error.as_deref()
+    }
+
+    pub fn in_channel(&self) -> bool {
+        self.in_channel
+    }
+
+    /// A fresh panel over the whole server or conversation; any pending answer goes stale.
+    pub fn open(&mut self) {
+        self.cancel();
+        self.in_channel = false;
+        self.results = None;
+        self.error = None;
+        self.loading = false;
+    }
+
+    /// Limits the open panel to the open channel.
+    pub fn limit_to_channel(&mut self) {
+        self.in_channel = true;
+    }
+
+    /// Makes any pending answer stale.
+    pub fn cancel(&mut self) {
+        self.request = self.request.wrapping_add(1);
+    }
+
+    /// Starts a request; returns its id.
+    fn start(&mut self) -> u64 {
+        self.cancel();
+        self.loading = true;
+        self.results = None;
+        self.error = None;
+        self.request
+    }
+
+    /// Shows an error found before asking; an answer still on its way is for the previous query.
+    fn reject(&mut self, error: String) {
+        self.cancel();
+        self.loading = false;
+        self.results = None;
+        self.error = Some(error);
+    }
+
+    /// Takes an answer if it is for the current request.
+    pub fn accept(&mut self, request: u64, messages: Vec<Message>, total: u32) {
+        if request == self.request {
+            self.loading = false;
+            self.error = None;
+            self.results = Some(messages);
+            self.total = total;
+        }
+    }
+
+    /// Takes a failure if it is for the current request.
+    pub fn fail(&mut self, request: u64, error: String) {
+        if request == self.request {
+            self.loading = false;
+            self.results = None;
+            self.error = Some(error);
+        }
+    }
+
+    /// Shows results as if answered (scenes).
+    pub(super) fn show_results(&mut self, messages: Vec<Message>) {
+        self.loading = false;
+        self.error = None;
+        self.results = Some(messages);
+    }
+
+    /// Shows a failure as if answered (scenes).
+    pub(super) fn show_error(&mut self, error: String) {
+        self.loading = false;
+        self.results = None;
+        self.error = Some(error);
+    }
 }
 
 /// Splits a query at spaces outside double quotes; quotes are dropped.
@@ -276,7 +384,7 @@ impl State {
         if self.current_search_target().is_none() {
             return;
         }
-        let query = self.search_query.text.trim().to_owned();
+        let query = self.search.query.text.trim().to_owned();
         let params = if query.is_empty() {
             Err(tr("Enter a search term.").to_owned())
         } else {
@@ -291,10 +399,7 @@ impl State {
             }
             Err(e) => {
                 // An answer still on its way belongs to the previous query.
-                self.search_request = self.search_request.wrapping_add(1);
-                self.search_loading = false;
-                self.search_results = None;
-                self.search_error = Some(e);
+                self.search.reject(e);
             }
         }
     }
@@ -323,20 +428,17 @@ impl State {
             .map(|(k, v)| format!("{k}={}", percent_encode(v)))
             .collect::<Vec<_>>()
             .join("&");
-        self.search_request = self.search_request.wrapping_add(1);
-        self.search_loading = true;
-        self.search_results = None;
-        self.search_error = None;
+        let request = self.search.start();
         self.cmd(Cmd::Search {
             target,
             params,
-            request: self.search_request,
+            request,
         });
     }
 
     /// Whether results follow the shown page.
     fn next_search_page(&self) -> Option<Cursor> {
-        let results = self.search_results.as_ref()?;
+        let results = self.search.results.as_ref()?;
         let shown = self.search.pages.len() as u32 * PAGE;
         if results.is_empty() || shown >= self.search.total {
             return None;
@@ -356,7 +458,7 @@ impl State {
     }
 
     fn turn_search_page(&mut self, forward: bool, tx: &mut Tx) {
-        if self.search_loading {
+        if self.search.loading {
             return;
         }
         if forward {
@@ -378,7 +480,7 @@ impl State {
             return;
         }
         self.search.sort = sort;
-        if !self.search.pages.is_empty() && self.search_error.is_none() {
+        if !self.search.pages.is_empty() && self.search.error.is_none() {
             self.search.pages = vec![Cursor::default()];
             self.fetch_search_page();
         }
@@ -386,7 +488,7 @@ impl State {
 
     /// `(replacement of the last token, label, hint)` for what's being typed.
     fn search_suggestions(&self) -> Vec<(String, String, String)> {
-        let query = &self.search_query.text;
+        let query = &self.search.query.text;
         let token = &query[last_token(query)..];
         let Some((name, value)) = token.split_once(':') else {
             let lower = token.to_lowercase();
@@ -449,12 +551,12 @@ impl State {
     }
 
     fn take_search_suggestion(&mut self, replacement: &str, tx: &mut Tx) {
-        let query = &self.search_query.text;
+        let query = &self.search.query.text;
         let mut text = query[..last_token(query)].to_owned();
         text.push_str(replacement);
         let end = text.len();
-        self.search_query = TextEdit::new(text);
-        self.search_query.set_selection(end, end);
+        self.search.query = TextEdit::new(text);
+        self.search.query.set_selection(end, end);
         tx.focus("search-input", false);
         self.look_up_search_member();
     }
@@ -462,7 +564,7 @@ impl State {
     /// Tab in the search box takes the first suggestion.
     pub(super) fn search_tab(&mut self, tx: &mut Tx) -> bool {
         if self.panel != Some(ChannelPanel::Search)
-            || self.search_query.text.is_empty()
+            || self.search.query.text.is_empty()
             || !tx.focused().is_some_and(|k| k.ends_with("search-input"))
         {
             return false;
@@ -478,7 +580,7 @@ impl State {
 
     /// Asks the gateway for members matching a typed name; each prefix is asked once.
     fn look_up_search_member(&mut self) {
-        let query = &self.search_query.text;
+        let query = &self.search.query.text;
         let Some((name, value)) = query[last_token(query)..].split_once(':') else {
             return;
         };
@@ -523,8 +625,9 @@ impl State {
 fn suggestions_view(s: &State, p: &Pal) -> Option<El> {
     let choices = s.search_suggestions();
     // Results stay in view: with a finished query, only a filter being typed suggests.
-    let typing_filter = s.search_query.text[last_token(&s.search_query.text)..].contains(':');
-    if choices.is_empty() || ((s.search_results.is_some() || s.search_loading) && !typing_filter) {
+    let query = &s.search.query.text;
+    let typing_filter = query[last_token(query)..].contains(':');
+    if choices.is_empty() || ((s.search.results.is_some() || s.search.loading) && !typing_filter) {
         return None;
     }
     Some(col().w_full().px(sc(16.0)).pb(sc(8.0)).children(
@@ -564,7 +667,7 @@ pub(super) fn toolbar_view(s: &State, p: &Pal) -> El {
         ));
     }
     bar = bar.child(el().grow(1.0));
-    if s.search_results.is_some() && s.search.total > 0 {
+    if s.search.results.is_some() && s.search.total > 0 {
         let total = s.search.total;
         let page = s.search.pages.len();
         bar = bar.child(
@@ -597,7 +700,7 @@ pub(super) fn input_changed(s: &mut State) {
 pub(super) fn scene_search_filters(s: &mut State) {
     scene_main(s);
     s.panel = Some(ChannelPanel::Search);
-    s.search_query = TextEdit::new("renderer has:");
+    s.search.set_query("renderer has:");
 }
 
 #[cfg(test)]
@@ -667,7 +770,7 @@ mod tests {
         let (mut s, mut rx) = testing::state();
         let mut tx = Tx::default();
         s.open_search(&mut tx);
-        s.search_query = TextEdit::new("hi");
+        s.search.set_query("hi");
         s.search();
         let answer = |s: &mut State, request, last: &str| {
             let message = Message { id: last.into(), ..Default::default() };
@@ -704,17 +807,43 @@ mod tests {
         let mut tx = Tx::default();
         s.panel = Some(ChannelPanel::Search);
         let first = |s: &State| s.search_suggestions().first().map(|c| c.0.clone());
-        s.search_query = TextEdit::new("hello fr");
+        s.search.set_query("hello fr");
         assert_eq!(first(&s).as_deref(), Some("from:"));
         s.take_search_suggestion("from:", &mut tx);
-        assert_eq!(s.search_query.text, "hello from:");
+        assert_eq!(s.search.query.text, "hello from:");
         assert!(first(&s).unwrap().starts_with("from:"));
-        s.search_query = TextEdit::new("x in:#rand");
+        s.search.set_query("x in:#rand");
         assert_eq!(first(&s).as_deref(), Some("in:random "));
-        s.search_query = TextEdit::new("from:zed");
+        s.search.set_query("from:zed");
         assert!(first(&s).is_none());
         let chunk = json!({"guild_id": s.guild, "members": [{"user": {"id": "55", "username": "zeddy"}}]});
         assert!(s.search_dispatch("GUILD_MEMBERS_CHUNK", &chunk));
         assert_eq!(first(&s).as_deref(), Some("from:zeddy "));
+    }
+
+    #[test]
+    fn only_the_current_request_is_answered() {
+        let mut search = Search::default();
+        let old = search.start();
+        let current = search.start();
+        search.accept(old, vec![Message::default()], 1);
+        search.fail(old, "old".into());
+        assert!(search.loading() && search.results().is_none() && search.error().is_none());
+        search.accept(current, Vec::new(), 0);
+        assert!(!search.loading() && search.results().is_some());
+        search.cancel();
+        search.fail(current, "late".into());
+        assert!(search.error().is_none() && search.results().is_some());
+    }
+
+    #[test]
+    fn failure_clears_loading_and_results() {
+        let mut search = Search::default();
+        let request = search.start();
+        search.fail(request, "denied".into());
+        assert!(!search.loading() && search.results().is_none());
+        assert_eq!(search.error(), Some("denied"));
+        search.start();
+        assert!(search.loading() && search.error().is_none());
     }
 }
