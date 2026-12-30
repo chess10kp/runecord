@@ -13,6 +13,10 @@ fn now() -> i64 {
 impl State {
     /// Whether we may see the channel. A category shows for its visible channels.
     pub(in crate::app) fn visible(&self, c: &Channel) -> bool {
+        // DMs have no permissions to check; finding that out by id scans every channel.
+        if c.is_dm() {
+            return true;
+        }
         if !c.is_category() {
             return self.can(&c.id, perm::VIEW_CHANNEL);
         }

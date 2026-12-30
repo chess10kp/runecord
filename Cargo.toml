@@ -35,3 +35,13 @@ rsa = { version = "0.9", features = ["sha2"] }
 sha2 = "0.10"
 qrcode = { version = "0.14", default-features = false }
 ctap-hid-fido2 = "3.5.0"
+
+[features]
+# Rune's headless runner in optimized builds, so `--scene` renders without a display.
+bench = ["rune/tooling"]
+
+# Instruction counts under valgrind; see the file's header.
+[[bench]]
+name = "view_instructions"
+harness = false
+required-features = ["bench"]

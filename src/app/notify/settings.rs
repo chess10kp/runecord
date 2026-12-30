@@ -230,6 +230,18 @@ impl State {
         false
     }
 
+    /// [`Self::is_muted`] for a channel at hand. A DM's mutes are under "@me", so lists of
+    /// DMs skip looking up which server each id belongs to.
+    pub(in crate::app) fn is_muted_channel(&self, c: &Channel) -> bool {
+        if !c.is_dm() {
+            return self.is_muted(&c.id);
+        }
+        let now = now();
+        self.notify.settings.get(DMS).is_some_and(|s| {
+            s.mute.active(now) || s.channels.get(&c.id).is_some_and(|m| m.0.active(now))
+        })
+    }
+
     pub(in crate::app) fn notify_level(&self, channel: &str) -> Level {
         let place = self.settings_place(channel);
         let settings = self.notify.settings.get(&place);
@@ -387,6 +399,7 @@ impl State {
     /// Whether the sidebar leaves a channel out because it's muted.
     pub(in crate::app) fn hidden_by_mute(&self, c: &Channel) -> bool {
         !c.is_category()
+            && !c.is_dm()
             && self.channel.as_deref() != Some(c.id.as_str())
             && self
                 .channel_guild(&c.id)
@@ -458,6 +471,23 @@ mod tests {
         assert!(!s.has_unread(&c));
         s.mention_counts.insert("22".into(), 1);
         assert!(!s.hidden_by_mute(&c));
+    }
+
+    #[test]
+    fn a_dm_at_hand_is_muted_exactly_when_its_id_is() {
+        let (mut s, _rx) = testing::state();
+        let dm = Channel { id: "7".into(), kind: 1, ..Default::default() };
+        let other = Channel { id: "8".into(), kind: 3, ..Default::default() };
+        s.dms.extend([dm.clone(), other.clone()]);
+        let agree = |s: &State| [&dm, &other].map(|c| (s.is_muted_channel(c), s.is_muted(&c.id)));
+        assert_eq!(agree(&s), [(false, false), (false, false)]);
+        s.set_muted("7", true, None);
+        assert_eq!(agree(&s), [(true, true), (false, false)]);
+        // A muted server doesn't reach DMs, and a server channel still takes the slow path.
+        s.set_muted("100", true, None);
+        assert_eq!(agree(&s), [(true, true), (false, false)]);
+        let c = s.channel("22").unwrap().clone();
+        assert!(s.is_muted_channel(&c));
     }
 
     #[test]

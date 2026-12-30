@@ -36,9 +36,7 @@ fn main() {
         worker::sounds::enable();
     }
     let app = rune::App::new(app::spec())
-        // Don't load a graphics driver for plain chat. Rune promotes the window
-        // automatically when a frame needs GPU-only content.
-        .cpu_first(rune::CpuFirst::Only)
+        .cpu_first(app::RENDERER)
         .on_key_capture(|s: &mut app::State, ev: &rune::KeyEvent, tx: &mut rune::Tx| s.on_key(ev, tx))
         .on_window_pointer(|_| app::people::status::note_input())
         .keep_running()

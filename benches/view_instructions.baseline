@@ -1,0 +1,5 @@
+bench runecord::app::view 10484675
+bench runecord::app::members_view 65844
+bench runecord::app::member_row 1275234
+bench-dms runecord::app::view 4291805
+bench-dms runecord::app::channel_line 1297769

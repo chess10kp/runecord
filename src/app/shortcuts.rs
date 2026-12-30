@@ -681,7 +681,7 @@ impl State {
             .map(|n| all[(start + n * step).rem_euclid(len) as usize])
             .find(|(_, c)| {
                 Some(c.id.as_str()) != self.channel.as_deref()
-                    && !self.is_muted(&c.id)
+                    && !self.is_muted_channel(c)
                     && if mentions_only {
                         self.has_mention(c) || c.is_dm() && self.has_unread(c)
                     } else {

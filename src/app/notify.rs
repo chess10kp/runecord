@@ -40,7 +40,7 @@ impl State {
     }
 
     pub(super) fn dms_badge(&self) -> u64 {
-        self.dms.iter().filter(|c| !self.is_muted(&c.id)).map(|c| self.badge(&c.id)).sum()
+        self.dms.iter().filter(|c| !self.is_muted_channel(c)).map(|c| self.badge(&c.id)).sum()
     }
 
     pub(super) fn total_badge(&self) -> u64 {

@@ -699,6 +699,32 @@ pub struct Message {
     pub poll: Option<Box<Poll>>,
     #[serde(default, deserialize_with = "lenient")]
     pub call: Option<Box<CallInfo>>,
+    /// `local_day`, worked out once; message lists ask for it on every build.
+    #[serde(skip)]
+    pub day: DayCache,
+}
+
+/// A message's local day, filled on first use. Clones start empty, since a clone is often given
+/// another timestamp (`Message { timestamp, ..m.clone() }`); it never counts in equality.
+#[derive(Default)]
+pub struct DayCache(std::sync::OnceLock<Option<chrono::NaiveDate>>);
+
+impl Clone for DayCache {
+    fn clone(&self) -> Self {
+        Self::default()
+    }
+}
+
+impl PartialEq for DayCache {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
+impl std::fmt::Debug for DayCache {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("DayCache")
+    }
 }
 
 /// Decodes a field whose shape Discord may change; anything unexpected becomes the default
@@ -1084,11 +1110,9 @@ impl Message {
             .unwrap_or_default()
     }
 
-    /// `YYYY-MM-DD` in local time, to spot day changes.
-    pub fn date_key(&self) -> String {
-        self.local()
-            .map(|t| t.format("%Y-%m-%d").to_string())
-            .unwrap_or_default()
+    /// The day in local time, to spot day changes.
+    pub fn local_day(&self) -> Option<chrono::NaiveDate> {
+        *self.day.0.get_or_init(|| self.local().map(|t| t.date_naive()))
     }
 
     /// `HH:MM` in local time.
@@ -1283,7 +1307,10 @@ mod tests {
         assert!(m.starts_group_after(None, 7));
         assert!(!later_same(&m, 3).starts_group_after(Some(&m), 7));
         assert!(later_same(&m, 8).starts_group_after(Some(&m), 7));
-        assert_eq!(m.date_key(), local.format("%Y-%m-%d").to_string());
+        assert_eq!(m.local_day(), Some(local.date_naive()));
+        let moved = Message { timestamp: "2020-01-01T12:00:00+00:00".into(), ..m.clone() };
+        let moved_local = chrono::DateTime::parse_from_rfc3339(&moved.timestamp).unwrap().with_timezone(&chrono::Local);
+        assert_eq!(moved.local_day(), Some(moved_local.date_naive()), "a clone keeps no stale day");
         assert_eq!(m.date_label(), local.format("%B %-d, %Y").to_string());
         let later = Message {
             timestamp: "2026-12-20T06:01:03.000000+00:00".into(),

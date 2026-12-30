@@ -61,9 +61,10 @@ use std::sync::Arc;
 pub const DMS: &str = "@dms";
 pub const FRIENDS: &str = "@friends";
 const KEEP: usize = 2000;
-// Leave room for bursts of downloads between sweeps. Visible artwork always wins.
-const IMAGE_HIGH_WATER: usize = 256;
-const IMAGE_TARGET: usize = 192;
+// Media previews and GIFs decoded in memory. Least recently shown go first, so the channels
+// just left keep theirs; a burst of downloads between sweeps fits above the target.
+const IMAGE_HIGH_WATER: usize = 512;
+const IMAGE_TARGET: usize = 384;
 const HISTORY_CHANNELS: usize = 16;
 const BACKGROUND_KEEP: usize = 100;
 const MAX_ANIMATED_GIF_FRAMES: usize = 300;
@@ -346,8 +347,10 @@ pub struct State {
     pub cache: Option<ImageCache>,
     /// Decoded avatars and media previews by URL.
     pub images: HashMap<String, Image>,
-    /// Only downloaded images, never unsaved local artwork.
-    image_order: std::collections::VecDeque<String>,
+    /// Evictable downloaded images (media and GIFs) by when they were last wanted. Static
+    /// avatars, icons and emoji are small and on nearly every screen, so they stay.
+    image_seen: HashMap<String, u64>,
+    image_clock: u64,
     /// First-frame-only image handles used if a GIF animation fails to decode.
     pub image_fallbacks: HashMap<String, Image>,
     /// Playback controls are per image view; Rune wakes the view at each frame boundary.
@@ -1195,7 +1198,7 @@ impl State {
 
     /// Unread, counting a forum's posts.
     fn has_unread(&self, c: &Channel) -> bool {
-        if self.is_muted(&c.id) || !self.visible(c) {
+        if self.is_muted_channel(c) || !self.visible(c) {
             return false;
         }
         if c.is_forum() {
@@ -1433,7 +1436,7 @@ impl State {
     }
 
     pub fn dms_unread(&self) -> bool {
-        self.dms.iter().any(|c| self.channel_unread(&c.id) && !self.is_muted(&c.id))
+        self.dms.iter().any(|c| self.channel_unread(&c.id) && !self.is_muted_channel(c))
     }
 
     pub fn open_channel(&mut self, id: &str, tx: &mut Tx) {
@@ -3229,8 +3232,8 @@ impl State {
                     return;
                 }
                 if let (Some(bytes), Some(cache)) = (bytes, &self.cache) {
-                    if !self.images.contains_key(&url) {
-                        self.image_order.push_back(url.clone());
+                    if !small_static_art(&url) {
+                        self.image_seen.insert(url.clone(), self.image_clock);
                     }
                     let size = match url.strip_prefix("https://cdn.discordapp.com/") {
                         Some(path)
@@ -3430,7 +3433,7 @@ impl State {
                 }
             }
         }
-        if rescan || (any && self.image_order.len() > IMAGE_HIGH_WATER) {
+        if rescan || (any && self.image_seen.len() > IMAGE_HIGH_WATER) {
             self.request_images();
         }
         any
@@ -3444,19 +3447,27 @@ impl State {
     }
 
     fn trim_images(&mut self, urls: &[String]) {
-        if self.image_order.len() <= IMAGE_HIGH_WATER {
+        self.image_clock += 1;
+        let now = self.image_clock;
+        for url in urls {
+            if let Some(seen) = self.image_seen.get_mut(url) {
+                *seen = now;
+            }
+        }
+        if self.image_seen.len() <= IMAGE_HIGH_WATER {
             return;
         }
-        let visible: HashSet<_> = urls.iter().map(String::as_str).collect();
-        for _ in 0..self.image_order.len() {
-            if self.image_order.len() <= IMAGE_TARGET {
-                break;
-            }
-            let url = self.image_order.pop_front().unwrap();
-            if visible.contains(url.as_str()) {
-                self.image_order.push_back(url);
-                continue;
-            }
+        let mut oldest: Vec<(u64, String)> = self.image_seen.iter()
+            .filter(|(_, seen)| **seen < now)
+            .map(|(url, seen)| (*seen, url.clone()))
+            .collect();
+        let excess = (self.image_seen.len() - IMAGE_TARGET).min(oldest.len());
+        if excess == 0 {
+            return;
+        }
+        oldest.select_nth_unstable(excess - 1);
+        for (_, url) in oldest.into_iter().take(excess) {
+            self.image_seen.remove(&url);
             self.images.remove(&url);
             self.image_fallbacks.remove(&url);
             self.animation_controls.remove(&url);
@@ -3574,6 +3585,13 @@ impl State {
             self.open_folders.insert(id);
         }
     }
+}
+
+/// Avatars, server icons and emoji decode to at most 128 px, so keeping them costs little.
+fn small_static_art(url: &str) -> bool {
+    url.strip_prefix("https://cdn.discordapp.com/")
+        .is_some_and(|path| ["avatars/", "icons/", "emojis/"].iter().any(|p| path.starts_with(p)))
+        && !is_gif_media_url(url)
 }
 
 fn is_gif_media_url(url: &str) -> bool {
@@ -4792,12 +4810,11 @@ fn sidebar_view(s: &State, p: &Pal, width: f32) -> El {
                 .padding(sc(8.0)),
         );
     }
-    let ordered: Vec<&Channel> = if !friends_page && s.guild.as_deref().is_some_and(|g| g != DMS) {
-        sidebar_order(chans, &s.collapsed)
-    } else if friends_page {
+    let dm_page = !friends_page && matches!(s.guild.as_deref(), Some(DMS) | None);
+    let ordered: Vec<&Channel> = if dm_page || friends_page {
         Vec::new()
     } else {
-        s.listed_dms()
+        sidebar_order(chans, &s.collapsed)
     };
     if let Some(g) = s.guild.as_deref().filter(|g| s.guilds.iter().any(|x| x.id == *g)) {
         let count = s.upcoming(g).len();
@@ -4808,6 +4825,31 @@ fn sidebar_view(s: &State, p: &Pal, width: f32) -> El {
                 s.open_events(&g)
             }));
         }
+    }
+    if dm_page {
+        // Long-time users have hundreds of DMs: only the rows near the viewport are built.
+        let ids: Rc<[String]> = s
+            .listed_dms()
+            .into_iter()
+            .filter(|c| !s.hidden_by_mute(c) && s.visible(c))
+            .map(|c| c.id.clone())
+            .collect();
+        let (keys, colors) = (ids.clone(), p.clone());
+        list = list.child(
+            col()
+                .key("dm-rows")
+                .w_full()
+                .gap(sc(2.0))
+                .growth(rune::GrowthSpec::default())
+                .virtual_rows(
+                    ids.len(),
+                    sc(36.0),
+                    move |_: &State, i| format!("chan-{}", keys[i]).into(),
+                    move |s: &State, i| {
+                        s.dms.iter().find(|c| c.id == ids[i]).map_or_else(el, |c| channel_line(s, c, &colors))
+                    },
+                ),
+        );
     }
     let ours = s.guild.as_deref().is_some_and(|g| s.may_move_channels(g));
     let arrange = |line: El, ch: &Channel| if ours && !ch.is_dm() { admin::channels::draggable(line, ch) } else { line };
@@ -5089,6 +5131,41 @@ fn sidebar_view(s: &State, p: &Pal, width: f32) -> El {
                 .child(list),
         )
         .child(panel)
+}
+
+/// A text channel, forum or DM in the sidebar, fetched ahead when the pointer rests on it.
+// Out of line for `benches/view_instructions.rs`: DM rows build during layout, outside `view`.
+#[inline(never)]
+fn channel_line(s: &State, ch: &Channel, p: &Pal) -> El {
+    let lead = ch.is_dm().then(|| match &ch.recipients[..] {
+        [u] if ch.kind == 1 => people::status::face(s, u, 28.0, p),
+        _ => avatar(s, &ch.title(), &ch.id, 28.0, ch.icon_url(), p),
+    });
+    let glyph = if ch.is_forum() {
+        Some("▤")
+    } else if ch.is_dm() {
+        None
+    } else {
+        Some("#")
+    };
+    let id = ch.id.clone();
+    let line = nav_item(
+        format!("chan-{}", ch.id),
+        ch.title(),
+        glyph,
+        s.channel.as_deref() == Some(ch.id.as_str()),
+        s.has_unread(ch),
+        s.channel_badge(ch),
+        s.is_muted_channel(ch),
+        p,
+        lead,
+        move |s: &mut State, tx: &mut Tx| s.open_channel(&id, tx),
+    )
+    .on_secondary_press({
+        let id = ch.id.clone();
+        move |s: &mut State, at, _: &mut Tx| s.open_menu(at, s.channel_menu(&id))
+    });
+    reading::prefetching(line, &ch.id)
 }
 
 fn cfg_code_size() -> f32 {
@@ -5731,7 +5808,7 @@ fn messages_view(s: &State, p: &Pal) -> El {
             hidden = None;
         }
         let unread = divider == Some(m.id.as_str());
-        let new_day = prev.is_none_or(|pm| pm.date_key() != m.date_key());
+        let new_day = prev.is_none_or(|pm| pm.local_day() != m.local_day());
         if new_day && !m.date_label().is_empty() {
             msgs = msgs.child(date_separator(&m.date_label(), p));
         }
@@ -7450,75 +7527,50 @@ fn status_color(status: &str, p: &Pal) -> Color {
 }
 
 /// The online-members panel: group headers and members, stopping at the offline group.
+// Kept out of line so `benches/view_instructions.rs` can count its instructions alone.
+#[inline(never)]
 fn members_view(s: &State, p: &Pal, width: f32) -> Option<El> {
     let guild = s.guild.as_deref().filter(|g| *g != DMS && *g != FRIENDS)?;
     // Members are asked for by channel, so none come before one is open.
     if s.channel.is_none() || !crate::config::get().show_members {
         return None;
     }
-    let mut list = col().w_full().padding(sc(8.0)).gap(sc(2.0));
-    match s.members.get(guild) {
-        None => {
-            list = list.child(
-                text(tr("Loading members…"))
-                    .font(style(13.0, 500.0))
-                    .color(p.muted)
-                    .padding(sc(8.0)),
-            )
-        }
+    let list = match s.members.get(guild) {
+        None => col().w_full().padding(sc(8.0)).child(
+            text(tr("Loading members…"))
+                .font(style(13.0, 500.0))
+                .color(p.muted)
+                .padding(sc(8.0)),
+        ),
         Some(items) => {
-            for item in items {
-                match item {
-                    MemberItem::Group { id, .. } if id == "offline" && !s.local.show_offline => break,
-                    MemberItem::Group { id, count } => {
-                        let name = match id.as_str() {
-                            "online" => tr("Online").to_uppercase(),
-                            "offline" => tr("Offline").to_uppercase(),
-                            role => s.role(role).map_or_else(|| tr("Members").to_uppercase(), |r| r.name.to_uppercase()),
-                        };
-                        list = list.child(
-                            text(format!("{name} — {count}"))
-                                .font(style(12.0, 700.0))
-                                .color(p.muted)
-                                .padding(sc(8.0)),
-                        );
-                    }
-                    MemberItem::Member { user, .. } => {
-                        let profile = user.clone();
-                        list = list.child(
-                            row()
-                                .key(format!("member-{}", user.id))
-                                .role("button")
-                                .label(tf!("View {display}'s profile", display = user.display()))
-                                .w_full()
-                                .h(sc(42.0))
-                                .px(sc(8.0))
-                                .gap(sc(10.0))
-                                .center_y()
-                                .radius(sc(4.0))
-                                .hover(p.hover)
-                                .children(people::flair::nameplate(s, user))
-                                .child(people::status::face(s, user, 32.0, p))
-                                .child(people::status::name_and_doing(
-                                    user.display(),
-                                    s.doing(&user.id),
-                                    s.role_color(guild, &user.id).unwrap_or(p.muted),
-                                    p,
-                                ))
-                                .children(people::flair::tag(s, user, p))
-                                .on_press(move |s: &mut State| s.show_profile(profile.clone()))
-                                .on_secondary_press({
-                                    let user = user.clone();
-                                    move |s: &mut State, at, _: &mut Tx| {
-                                        s.open_menu(at, s.user_menu(&user))
-                                    }
-                                }),
-                        );
-                    }
-                }
-            }
+            let shown = items
+                .iter()
+                .position(|item| matches!(item, MemberItem::Group { id, .. } if id == "offline"))
+                .filter(|_| !s.local.show_offline)
+                .unwrap_or(items.len());
+            let (keys, rows, colors) = (guild.to_owned(), guild.to_owned(), p.clone());
+            // Only rows near the viewport are built; big servers list thousands online.
+            col()
+                .key("member-rows")
+                .w_full()
+                .padding(sc(8.0))
+                .gap(sc(2.0))
+                .growth(rune::GrowthSpec::default())
+                .virtual_rows(
+                    shown,
+                    sc(44.0),
+                    move |s: &State, i| match s.members.get(&keys).and_then(|items| items.get(i)) {
+                        Some(MemberItem::Member { user, .. }) => user.id.as_str().into(),
+                        Some(MemberItem::Group { id, .. }) => format!("group-{id}").into(),
+                        None => format!("gone-{i}").into(),
+                    },
+                    move |s: &State, i| match s.members.get(&rows).and_then(|items| items.get(i)) {
+                        Some(item) => member_row(s, &rows, item, &colors),
+                        None => el(),
+                    },
+                )
         }
-    }
+    };
     Some(
         col()
             .w(width)
@@ -7550,6 +7602,52 @@ fn members_view(s: &State, p: &Pal, width: f32) -> Option<El> {
                     .child(list),
             ),
     )
+}
+
+/// One line of the members panel: a group header or a member.
+// Out of line for `benches/view_instructions.rs`: rows build during layout, outside `view`.
+#[inline(never)]
+fn member_row(s: &State, guild: &str, item: &MemberItem, p: &Pal) -> El {
+    match item {
+        MemberItem::Group { id, count } => {
+            let name = match id.as_str() {
+                "online" => tr("Online").to_uppercase(),
+                "offline" => tr("Offline").to_uppercase(),
+                role => s.role(role).map_or_else(|| tr("Members").to_uppercase(), |r| r.name.to_uppercase()),
+            };
+            text(format!("{name} — {count}"))
+                .font(style(12.0, 700.0))
+                .color(p.muted)
+                .padding(sc(8.0))
+        }
+        MemberItem::Member { user, .. } => {
+            let profile = user.clone();
+            row()
+                .role("button")
+                .label(tf!("View {display}'s profile", display = user.display()))
+                .w_full()
+                .h(sc(42.0))
+                .px(sc(8.0))
+                .gap(sc(10.0))
+                .center_y()
+                .radius(sc(4.0))
+                .hover(p.hover)
+                .children(people::flair::nameplate(s, user))
+                .child(people::status::face(s, user, 32.0, p))
+                .child(people::status::name_and_doing(
+                    user.display(),
+                    s.doing(&user.id),
+                    s.role_color(guild, &user.id).unwrap_or(p.muted),
+                    p,
+                ))
+                .children(people::flair::tag(s, user, p))
+                .on_press(move |s: &mut State| s.show_profile(profile.clone()))
+                .on_secondary_press({
+                    let user = user.clone();
+                    move |s: &mut State, at, _: &mut Tx| s.open_menu(at, s.user_menu(&user))
+                })
+        }
+    }
 }
 
 fn tweak(s: &mut State, f: impl FnOnce(&mut Config)) {
@@ -8873,6 +8971,62 @@ fn scene_dialog(s: &mut State) {
     ));
 }
 
+/// A busy server for `benches/view_instructions.rs`: 2000 messages and 300 online members.
+fn scene_bench(s: &mut State) {
+    scene_main(s);
+    let body = [
+        "plain words that wrap across the message column of a wide window, twice over",
+        "**bold**, *italic*, `code` and a link https://example.com/docs",
+        "> a quote\nand a reply under it with <@1>",
+        "```rust\nfn main() { println!(\"hi\"); }\n```",
+    ];
+    let list = s.messages.get_mut("20").expect("scene messages");
+    let template = list[0].clone();
+    *list = (0..2000u32)
+        .map(|i| Message {
+            id: (1_000_000 + i).to_string(),
+            content: body[i as usize % body.len()].into(),
+            author: demo_user(&(1000 + i / 3 % 20).to_string(), "Member"),
+            ..template.clone()
+        })
+        .collect();
+    let mut members = vec![MemberItem::Group { id: "online".into(), count: 300 }];
+    members.extend((0..300).map(|i| MemberItem::Member {
+        user: demo_user(&(2000 + i).to_string(), &format!("Member {i}")),
+        status: ["online", "idle", "dnd"][i % 3].into(),
+    }));
+    s.members.insert("100".into(), members);
+}
+
+/// The DM page of a long-time user for `benches/view_instructions.rs`: 400 conversations,
+/// one open with 200 messages.
+fn scene_bench_dms(s: &mut State) {
+    scene_bench(s);
+    s.dms = (0..400u32)
+        .map(|i| Channel {
+            id: (50_000 + i).to_string(),
+            kind: if i % 10 == 9 { 3 } else { 1 },
+            name: (i % 10 == 9).then(|| format!("Group {i}")),
+            recipients: vec![demo_user(&(3000 + i).to_string(), &format!("Friend {i}"))],
+            last_message_id: Some((2_000_000 + 400 - i).to_string()),
+            ..Default::default()
+        })
+        .collect();
+    let open = s.dms[0].id.clone();
+    let mut list = s.messages.remove("20").expect("bench messages");
+    list.truncate(200);
+    for m in &mut list {
+        m.channel_id = open.clone();
+    }
+    s.messages.insert(open.clone(), list);
+    s.guild = Some(DMS.into());
+    s.channel = Some(open);
+}
+
+/// How windows start rendering. `CpuFirst::Only` software-paints every frame for good, which
+/// made scrolling and channel switches lag in 0.5.6; the default hands over to a hardware GPU.
+pub const RENDERER: rune::CpuFirst = rune::CpuFirst::Auto;
+
 pub fn spec() -> AppSpec<State> {
     AppSpec {
         scenes: &[
@@ -8908,6 +9062,8 @@ pub fn spec() -> AppSpec<State> {
             ("emoji-error", scene_emoji_error),
             ("code", scene_code),
             ("quote", scene_quote),
+            ("bench", scene_bench),
+            ("bench-dms", scene_bench_dms),
             ("narrow", scene_narrow),
             ("normal", scene_normal),
             ("hover-actions", scene_hover_actions),
@@ -11042,12 +11198,93 @@ mod tests {
             s.apply(Event::Image { url: format!("preview-{i}"), bytes: Some(pixels.clone()) }, &mut tx);
         }
         s.trim_images(&["preview-0".into()]);
+        assert_eq!(s.image_seen.len(), IMAGE_TARGET);
         assert!(s.images.contains_key("preview-0"));
         assert!(!s.images.contains_key(gif));
         assert!(!s.image_fallbacks.contains_key(gif));
         assert!(!s.animation_controls.contains_key(gif));
         s.want_image(gif.into());
         assert!(matches!(rx.try_recv(), Ok(Cmd::FetchImage { url }) if url == gif));
+    }
+
+    #[test]
+    fn eviction_spares_the_channel_just_left_and_small_art() {
+        let (mut s, _rx) = reading();
+        s.cache = Some(ImageCache::new(Arc::new(|| {})));
+        let mut tx = Tx::default();
+        let pixels: Arc<[u8]> = demo_png(1, 1, [0, 0, 0]).into();
+        let avatar = "https://cdn.discordapp.com/avatars/1/a.png";
+        let left = "https://media.discordapp.net/attachments/1/2/left.png";
+        for url in [avatar, left] {
+            s.apply(Event::Image { url: url.into(), bytes: Some(pixels.clone()) }, &mut tx);
+        }
+        // Downloaded first, but shown last before switching away.
+        for i in 0..IMAGE_TARGET + 16 {
+            s.apply(Event::Image { url: format!("old-{i}"), bytes: Some(pixels.clone()) }, &mut tx);
+        }
+        s.trim_images(&[left.into()]);
+        for i in 0..IMAGE_HIGH_WATER - IMAGE_TARGET - 16 {
+            s.apply(Event::Image { url: format!("new-{i}"), bytes: Some(pixels.clone()) }, &mut tx);
+        }
+        s.trim_images(&["new-0".into()]);
+        assert_eq!(s.image_seen.len(), IMAGE_TARGET);
+        assert!(s.images.contains_key(left));
+        assert!(s.images.contains_key(avatar));
+        assert!(!s.images.contains_key("old-0"));
+    }
+
+    #[test]
+    fn windows_do_not_stay_on_the_software_renderer() {
+        assert_ne!(RENDERER, rune::CpuFirst::Only, "every frame would be painted on the CPU");
+    }
+
+    #[test]
+    fn revisiting_a_recent_channel_fetches_neither_history_nor_images() {
+        let (mut s, mut rx) = reading();
+        s.cache = Some(ImageCache::new(Arc::new(|| {})));
+        let mut tx = Tx::default();
+        let pixels: Arc<[u8]> = demo_png(1, 1, [0, 0, 0]).into();
+        let pictured = |channel: &str, id: u32| Message {
+            id: id.to_string(),
+            attachments: vec![crate::model::Attachment {
+                id: id.to_string(),
+                filename: "shot.png".into(),
+                url: format!("https://cdn.discordapp.com/attachments/{channel}/{id}/shot.png"),
+                content_type: Some("image/png".into()),
+                width: Some(400),
+                height: Some(300),
+                ..Default::default()
+            }],
+            ..msg(channel, "9")
+        };
+        // Opens a channel, shows all of it and answers every download.
+        let mut show = |s: &mut State, channel: &str, page: Option<Vec<Message>>| {
+            s.open_channel(channel, &mut tx);
+            if let Some(messages) = page {
+                s.apply(Event::History { channel: channel.into(), messages }, &mut tx);
+            }
+            let ids = s.current_messages().iter().map(|m| m.id.clone()).collect();
+            s.note_visible(ids, false);
+            let cmds: Vec<Cmd> = std::iter::from_fn(|| rx.try_recv().ok()).collect();
+            for cmd in &cmds {
+                if let Cmd::FetchImage { url } = cmd {
+                    s.apply(Event::Image { url: url.clone(), bytes: Some(pixels.clone()) }, &mut tx);
+                }
+            }
+            cmds
+        };
+        show(&mut s, "20", Some((100..140).map(|i| pictured("20", i)).collect()));
+        // Enough other channels' pictures to pass the in-memory image limit.
+        for c in 0..12u32 {
+            let channel = format!("other-{c}");
+            let page = (0..40).map(|i| pictured(&channel, 1000 + c * 100 + i)).collect();
+            show(&mut s, &channel, Some(page));
+        }
+        assert!(s.image_seen.len() > IMAGE_TARGET, "the image limit was never reached");
+        let cmds = show(&mut s, "20", None);
+        let history = cmds.iter().filter(|c| matches!(c, Cmd::OpenChannel(_))).count();
+        let images = cmds.iter().filter(|c| matches!(c, Cmd::FetchImage { .. })).count();
+        assert_eq!((history, images), (0, 0), "switching back fetched history or images again");
     }
 
     fn numbered(id: u32) -> Message {
