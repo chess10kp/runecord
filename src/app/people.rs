@@ -33,6 +33,8 @@ pub struct People {
     friends_loaded: bool,
     friends_loading: bool,
     friends_error: Option<String>,
+    /// Only the answer to the latest friends list load is taken.
+    friends_request: u64,
     /// People we are opening a DM with.
     pending_dms: HashSet<String>,
     group_dm_selection: Vec<User>,
@@ -49,10 +51,10 @@ pub struct People {
 }
 
 impl People {
-    /// A blank slate for the next account; profile requests keep counting so a late answer
+    /// A blank slate for the next account; profile and friends list requests keep counting so a late answer
     /// for the last account can't land.
     pub(super) fn for_next_login(&self) -> People {
-        People { profile_request: self.profile_request, ..People::default() }
+        People { profile_request: self.profile_request, friends_request: self.friends_request, ..People::default() }
     }
 }
 

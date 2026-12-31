@@ -59,7 +59,12 @@ impl People {
     }
 
     /// The whole friends list, as loaded; a group DM keeps only people still friends.
-    pub(in crate::app) fn replace_friends(&mut self, relationships: Vec<Relationship>) {
+    /// An answer to a load other than the latest is stale and ignored; a list that came
+    /// with logging in (`None`) is always taken.
+    pub(in crate::app) fn replace_friends(&mut self, request: Option<u64>, relationships: Vec<Relationship>) {
+        if request.is_some_and(|r| r != self.friends_request) {
+            return;
+        }
         self.friends.clear();
         self.friend_requests.clear();
         for relationship in relationships {
@@ -72,22 +77,30 @@ impl People {
         self.group_dm_selection.retain(|user| friends.iter().any(|r| r.friend_id() == user.id));
     }
 
-    /// Starts loading the friends list; false while a load is already under way.
-    pub(in crate::app) fn start_friends_load(&mut self) -> bool {
+    /// Starts loading the friends list and returns the request id; `None` while a load is
+    /// already under way.
+    pub(in crate::app) fn start_friends_load(&mut self) -> Option<u64> {
         if self.friends_loading {
-            return false;
+            return None;
         }
+        self.friends_request = self.friends_request.wrapping_add(1);
         self.friends_loading = true;
         self.friends_error = None;
-        true
+        Some(self.friends_request)
     }
 
-    /// The friends list is on its way without being asked for (it comes with logging in).
+    /// The friends list is on its way without being asked for (it comes with logging in);
+    /// it outdates any load still under way.
     pub(in crate::app) fn expect_friends(&mut self) {
+        self.friends_request = self.friends_request.wrapping_add(1);
         self.friends_loading = true;
     }
 
-    pub(in crate::app) fn friends_failed(&mut self, error: String) {
+    /// Takes a failure unless it answers a load other than the latest.
+    pub(in crate::app) fn friends_failed(&mut self, request: Option<u64>, error: String) {
+        if request.is_some_and(|r| r != self.friends_request) {
+            return;
+        }
         self.friends_loading = false;
         self.friends_error = Some(error);
     }
@@ -521,5 +534,25 @@ mod tests {
         people.remove_relationship("8");
         assert!(people.friends().is_empty() && people.friend_requests().is_empty() && people.ignored.is_empty());
         assert!(people.group_dm_count() == 0 && !people.friend_update_pending("8"));
+    }
+
+    #[test]
+    fn only_the_latest_friends_load_is_taken() {
+        let mut people = People::default();
+        let old = people.start_friends_load().unwrap();
+        assert_eq!(people.start_friends_load(), None, "one load at a time");
+        people.friends_failed(Some(old), "offline".into());
+        let new = people.start_friends_load().unwrap();
+        people.replace_friends(Some(new), vec![rel("7", FRIEND)]);
+        people.replace_friends(Some(old), vec![rel("8", FRIEND)]);
+        people.friends_failed(Some(old), "late".into());
+        assert!(people.is_friend("7") && !people.is_friend("8") && people.friends_error().is_none());
+        let pending = people.start_friends_load().unwrap();
+        people.expect_friends();
+        people.replace_friends(Some(pending), vec![rel("8", FRIEND)]);
+        assert!(people.friends_loading() && !people.is_friend("8"), "logging in again outdates the load");
+        people.replace_friends(None, vec![rel("9", FRIEND)]);
+        assert!(people.is_friend("9") && !people.is_friend("7") && !people.friends_loading());
+        assert_eq!(people.for_next_login().friends_request, people.friends_request, "a new login keeps counting");
     }
 }

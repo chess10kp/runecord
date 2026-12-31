@@ -516,8 +516,8 @@ impl State {
 
     /// Unicode defaults plus custom emoji available in this guild, or visible in this DM history.
     pub fn load_friends(&mut self) {
-        if self.people.start_friends_load() {
-            self.cmd(Cmd::LoadFriends);
+        if let Some(request) = self.people.start_friends_load() {
+            self.cmd(Cmd::LoadFriends { request });
         }
     }
 
@@ -1980,8 +1980,8 @@ impl State {
             }
             Event::DmChannelUpsert(channel) => self.upsert_dm_channel(channel),
             Event::DmChannelDelete { id } => self.remove_dm_channel(&id),
-            Event::Friends(relationships) => self.people.replace_friends(relationships),
-            Event::FriendsFailed(error) => self.people.friends_failed(error),
+            Event::Friends(request, relationships) => self.people.replace_friends(request, relationships),
+            Event::FriendsFailed(request, error) => self.people.friends_failed(request, error),
             Event::RelationshipAdd(relationship) | Event::RelationshipUpdate(relationship) => {
                 self.people.apply_relationship(relationship);
             }
@@ -7897,7 +7897,7 @@ fn scene_friends(s: &mut State) {
     bob.avatar = Some("bobhash".into());
     let mut cleo = demo_user("8", "Cleo");
     cleo.bio = Some("Building little things with Rust and GPUs.".into());
-    s.people.replace_friends(vec![
+    s.people.replace_friends(None, vec![
         Relationship {
             id: bob.id.clone(),
             kind: 1,
@@ -7915,7 +7915,7 @@ fn scene_friends(s: &mut State) {
 
 fn scene_friends_empty(s: &mut State) {
     scene_friends(s);
-    s.people.replace_friends(Vec::new());
+    s.people.replace_friends(None, Vec::new());
 }
 
 fn scene_friends_loading(s: &mut State) {
@@ -9025,7 +9025,7 @@ mod tests {
             nickname: None,
         };
         s.apply(
-            Event::Friends(vec![friend("2", "Bob", 1), friend("3", "Cleo", 2)]),
+            Event::Friends(None, vec![friend("2", "Bob", 1), friend("3", "Cleo", 2)]),
             &mut tx,
         );
         assert!(s.people.friends_loaded() && !s.people.friends_loading());
@@ -9066,7 +9066,7 @@ mod tests {
             user: Some(demo_user("4", "Dee")),
             nickname: None,
         };
-        s.apply(Event::Friends(vec![request]), &mut tx);
+        s.apply(Event::Friends(None, vec![request]), &mut tx);
         assert_eq!(s.people.friend_requests().len(), 1);
         s.respond_friend_request("4", true);
         s.respond_friend_request("4", true);
@@ -9090,7 +9090,7 @@ mod tests {
         );
 
         s.apply(
-            Event::Friends(vec![Relationship {
+            Event::Friends(None, vec![Relationship {
                 id: "5".into(),
                 kind: 3,
                 user: Some(demo_user("5", "Eve")),

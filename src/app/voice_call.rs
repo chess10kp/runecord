@@ -20,8 +20,7 @@ const PREVIEW_EVERY: f64 = 60.0;
 #[derive(Clone, Debug, PartialEq)]
 pub struct Participant {
     pub channel: String,
-    /// Discord's voice session ID; nothing reads it yet.
-    #[allow(dead_code)]
+    /// Discord's voice session ID: a leave from any other session is stale.
     pub session: String,
     pub muted: bool,
     pub deafened: bool,
@@ -147,7 +146,9 @@ impl VoiceCall {
         }
     }
 
-    /// Takes over someone's voice state; `channel` is `None` once they left voice.
+    /// Takes over someone's voice state; `channel` is `None` once they left voice. Voice is
+    /// one session per user, so when they moved to another client, the old session's leave
+    /// arriving late doesn't take them out of voice.
     pub fn note_participant(&mut self, user: String, channel: Option<String>, session: String, muted: bool, deafened: bool, stream: bool) {
         match channel {
             Some(channel) => {
@@ -159,6 +160,9 @@ impl VoiceCall {
                 self.sessions.insert(user, Participant { channel, session, muted, deafened });
             }
             None => {
+                if self.sessions.get(&user).is_some_and(|p| !session.is_empty() && !p.session.is_empty() && p.session != session) {
+                    return;
+                }
                 self.live.remove(&user);
                 self.sessions.remove(&user);
             }
@@ -301,6 +305,19 @@ mod tests {
         v.note_participant("8".into(), Some("70".into()), "s".into(), false, false, true);
         v.call_ended("70");
         assert!(!v.is_live("8") && !v.in_voice("8"));
+    }
+
+    #[test]
+    fn a_late_leave_from_a_replaced_session_is_ignored() {
+        let mut v = in_call();
+        v.note_participant("9".into(), Some("12".into()), "phone".into(), false, false, true);
+        v.note_participant("9".into(), None, "s".into(), false, false, false);
+        assert!(v.in_voice("9") && v.is_live("9"), "the desktop's leave came after the phone took over");
+        v.note_participant("9".into(), None, "phone".into(), false, false, false);
+        assert!(!v.in_voice("9") && !v.is_live("9"));
+        v.note_participant("9".into(), Some("12".into()), "s".into(), false, false, false);
+        v.note_participant("9".into(), None, String::new(), false, false, false);
+        assert!(!v.in_voice("9"), "a leave without a session still counts");
     }
 
     #[test]
