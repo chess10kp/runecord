@@ -17,6 +17,7 @@ mod menu;
 mod message_toolbar;
 pub mod notify;
 pub mod people;
+mod login;
 mod pins;
 mod reactions;
 mod reading;
@@ -207,14 +208,8 @@ struct UploadInProgress {
 #[derive(Default)]
 pub struct State {
     pub screen: Screen,
-    pub login_mode: LoginMode,
-    pub email: TextEdit,
-    pub password: SecretInput,
-    pub mfa: Option<MfaPrompt>,
-    pub mfa_code: TextEdit,
-    pub token_input: TextEdit,
-    pub login_error: Option<String>,
-    pub logging_in: bool,
+    /// The login form and the answer to the last attempt.
+    login: login::Login,
     pub me: Option<User>,
     pub guilds: Vec<Guild>,
     /// Roles, our membership and ownership of each server.
@@ -347,54 +342,19 @@ impl State {
         if token.is_empty() {
             return;
         }
-        self.logging_in = true;
-        self.login_error = None;
+        self.login.begin();
         self.cmd(Cmd::Login(token));
     }
 
     /// Submits whichever login form is showing.
     pub fn submit_login(&mut self) {
-        if self.logging_in {
-            return;
-        }
-        if let Some(m) = &self.mfa {
-            let code = self.mfa_code.text.trim().to_owned();
-            if code.is_empty() {
-                return;
-            }
-            let kind = if m.use_backup { "backup" } else if m.use_sms { "sms" } else { "totp" }.to_owned();
-            let ticket = m.ticket.clone();
-            self.logging_in = true;
-            self.login_error = None;
-            self.cmd(Cmd::Mfa { kind, ticket, code });
-            return;
-        }
-        match self.login_mode {
-            LoginMode::Token => self.login(self.token_input.text.clone()),
-            LoginMode::Email => {
-                let email = self.email.text.trim().to_owned();
-                let password = self.password.expose_secret(|p| p.to_owned());
-                if email.is_empty() || password.is_empty() {
-                    return;
-                }
-                self.logging_in = true;
-                self.login_error = None;
-                self.cmd(Cmd::PasswordLogin { email, password });
-            }
+        if let Some(cmd) = self.login.submit() {
+            self.cmd(cmd);
         }
     }
 
     pub fn can_submit_login(&self) -> bool {
-        if self.logging_in {
-            return false;
-        }
-        if self.mfa.is_some() {
-            return !self.mfa_code.text.trim().is_empty();
-        }
-        match self.login_mode {
-            LoginMode::Token => !self.token_input.text.trim().is_empty(),
-            LoginMode::Email => !self.email.text.trim().is_empty() && !self.password.is_empty(),
-        }
+        self.login.can_submit()
     }
 
     pub fn open_guild(&mut self, id: &str) {
@@ -1922,12 +1882,7 @@ impl State {
                     self.load_history();
                 }
                 self.screen = Screen::Main;
-                self.logging_in = false;
-                self.token_input.clear();
-                self.email.clear();
-                self.password.clear();
-                self.mfa = None;
-                self.mfa_code.clear();
+                self.login.succeeded();
                 // A reload logs in again; stay where the user is.
                 self.guild.get_or_insert_with(|| DMS.into());
                 self.people.expect_friends();
@@ -1935,8 +1890,7 @@ impl State {
             }
             Event::LoginFailed(msg) => {
                 self.login_refused(&msg);
-                self.logging_in = false;
-                self.login_error = Some(msg);
+                self.login.failed(msg);
                 self.screen = Screen::Login;
             }
             Event::Unreachable(why) => self.login_unreachable(why),
@@ -1944,11 +1898,7 @@ impl State {
             Event::Qr(step) => self.note_qr(step),
             Event::SecurityKeySigned { ticket, result } => self.security_key_answered(ticket, result),
             Event::MfaRequired { ticket, totp, sms, backup, webauthn } => {
-                self.logging_in = false;
-                self.login_error = None;
-                self.password.clear();
-                self.mfa_code.clear();
-                self.mfa = Some(MfaPrompt {
+                self.login.mfa_required(MfaPrompt {
                     ticket,
                     totp,
                     sms,
@@ -1959,11 +1909,7 @@ impl State {
                     webauthn,
                 });
             }
-            Event::SmsSent => {
-                if let Some(m) = &mut self.mfa {
-                    m.sms_sent = true;
-                }
-            }
+            Event::SmsSent => self.login.sms_sent(),
             Event::Guilds(mut guilds) => {
                 folders::arrange(&mut guilds, &self.guild_folders);
                 self.guilds = guilds;
@@ -3126,7 +3072,7 @@ fn login_view(s: &State, dark: bool) -> El {
     let p = pal(crate::config::get().theme, dark);
     let submit = |s: &mut State| s.submit_login();
     let can = s.can_submit_login();
-    let busy = s.logging_in;
+    let busy = s.login.busy();
     let mut form = col().w_full().gap(sc(20.0));
     let (title, sub);
 
@@ -3137,7 +3083,7 @@ fn login_view(s: &State, dark: bool) -> El {
         title = tr("Log in with your phone");
         sub = tr("Scan this code with Discord's app.");
         form = form.child(account::login::qr_view(qr, &p)).child(link_button("qr-back", tr("Back to login"), &p, |s: &mut State| s.stop_qr()));
-    } else if let Some(m) = &s.mfa {
+    } else if let Some(m) = s.login.mfa() {
         title = tr("Two-factor authentication");
         let (what, hint) = if m.use_backup {
             (tr("Backup code"), tr("Enter one of the 8-character codes you saved."))
@@ -3162,12 +3108,12 @@ fn login_view(s: &State, dark: bool) -> El {
                 what,
                 &p,
                 boxed(
-                    text_input(&s.mfa_code, body_style())
+                    text_input(s.login.mfa_code(), body_style())
                         .key("mfa-code")
                         .label(what)
                         .placeholder(if m.use_backup { tr("8-character code") } else { tr("6-digit code") }, p.muted)
                         .color(p.text)
-                        .on_edit(|s: &mut State| &mut s.mfa_code)
+                        .on_edit(|s: &mut State| s.login.mfa_code_mut())
                         .on_submit(move |s: &mut State, _: &mut Tx| submit(s)),
                     &p,
                 ),
@@ -3186,11 +3132,10 @@ fn login_view(s: &State, dark: bool) -> El {
                 tr("Use SMS instead"),
                 &p,
                 |s: &mut State| {
-                    if let Some(m) = &mut s.mfa {
+                    if let Some(ticket) = s.login.change_mfa(|m| {
                         m.use_sms = true;
                         m.sms_sent = false;
-                        let ticket = m.ticket.clone();
-                        s.mfa_code.clear();
+                    }) {
                         s.cmd(Cmd::SendSms { ticket });
                     }
                 },
@@ -3202,7 +3147,7 @@ fn login_view(s: &State, dark: bool) -> El {
                 tr("Text me a code"),
                 &p,
                 |s: &mut State| {
-                    if let Some(m) = &s.mfa {
+                    if let Some(m) = s.login.mfa() {
                         let ticket = m.ticket.clone();
                         s.cmd(Cmd::SendSms { ticket });
                     }
@@ -3215,37 +3160,23 @@ fn login_view(s: &State, dark: bool) -> El {
                 tr("Use authenticator app"),
                 &p,
                 |s: &mut State| {
-                    if let Some(m) = &mut s.mfa {
-                        m.use_sms = false;
-                        s.mfa_code.clear();
-                    }
+                    s.login.change_mfa(|m| m.use_sms = false);
                 },
             ));
         }
         if m.backup && !m.use_backup {
             links = links.child(link_button("use-backup", tr("Use a backup code"), &p, |s: &mut State| {
-                if let Some(m) = &mut s.mfa {
-                    m.use_backup = true;
-                    s.mfa_code.clear();
-                }
+                s.login.change_mfa(|m| m.use_backup = true);
             }));
         }
         if m.use_backup && (m.totp || m.sms) {
             links = links.child(link_button("no-backup", tr("Use a code from your phone"), &p, |s: &mut State| {
-                if let Some(m) = &mut s.mfa {
-                    m.use_backup = false;
-                    s.mfa_code.clear();
-                }
+                s.login.change_mfa(|m| m.use_backup = false);
             }));
         }
         if m.webauthn.is_some() {
             links = links.child(link_button("use-key", tr("Use a security key (type its PIN above if it has one)"), &p, |s: &mut State| {
-                if let Some(m) = &s.mfa
-                    && let Some(challenge) = m.webauthn.clone()
-                {
-                    let (ticket, pin) = (m.ticket.clone(), s.mfa_code.text.trim().to_owned());
-                    s.mfa_code.clear();
-                    s.login_error = None;
+                if let Some((challenge, ticket, pin)) = s.login.take_security_key() {
                     s.use_security_key(&challenge, &ticket, &pin);
                 }
             }));
@@ -3254,32 +3185,28 @@ fn login_view(s: &State, dark: bool) -> El {
             "mfa-back",
             tr("Back to login"),
             &p,
-            |s: &mut State| {
-                s.mfa = None;
-                s.mfa_code.clear();
-                s.login_error = None;
-            },
+            |s: &mut State| s.login.leave_mfa(),
         ));
         form = form.child(links);
     } else {
         title = tr("Welcome back!");
-        sub = match s.login_mode {
+        sub = match s.login.mode() {
             LoginMode::Email => tr("We're so excited to see you again!"),
             LoginMode::Token => tr("Paste a token to continue."),
         };
-        match s.login_mode {
+        match s.login.mode() {
             LoginMode::Email => {
                 form = form
                     .child(labelled(
                         tr("Email or phone number"),
                         &p,
                         boxed(
-                            text_input(&s.email, body_style())
+                            text_input(s.login.email(), body_style())
                                 .key("email")
                                 .label(tr("Email"))
                                 .placeholder("you@example.com", p.muted)
                                 .color(p.text)
-                                .on_edit(|s: &mut State| &mut s.email)
+                                .on_edit(|s: &mut State| s.login.email_mut())
                                 .on_submit(move |s: &mut State, _: &mut Tx| submit(s)),
                             &p,
                         ),
@@ -3288,11 +3215,11 @@ fn login_view(s: &State, dark: bool) -> El {
                         tr("Password"),
                         &p,
                         boxed(
-                            secret_input(&s.password, body_style())
+                            secret_input(s.login.password(), body_style())
                                 .key("password")
                                 .label(tr("Password"))
                                 .color(p.text)
-                                .on_secret_edit(|s: &mut State| &mut s.password)
+                                .on_secret_edit(|s: &mut State| s.login.password_mut())
                                 .on_submit(move |s: &mut State, _: &mut Tx| submit(s)),
                             &p,
                         ),
@@ -3303,12 +3230,12 @@ fn login_view(s: &State, dark: bool) -> El {
                     tr("Discord token"),
                     &p,
                     boxed(
-                        text_input(&s.token_input, body_style())
+                        text_input(s.login.token(), body_style())
                             .key("token")
                             .label(tr("Discord token"))
                             .placeholder(tr("Paste your token"), p.muted)
                             .color(p.text)
-                            .on_edit(|s: &mut State| &mut s.token_input)
+                            .on_edit(|s: &mut State| s.login.token_mut())
                             .on_submit(move |s: &mut State, _: &mut Tx| submit(s)),
                         &p,
                     ),
@@ -3322,7 +3249,7 @@ fn login_view(s: &State, dark: bool) -> El {
             &p,
             submit,
         ));
-        let (label, next) = match s.login_mode {
+        let (label, next) = match s.login.mode() {
             LoginMode::Email => (tr("Have a token? Paste it instead"), LoginMode::Token),
             LoginMode::Token => (tr("Log in with email instead"), LoginMode::Email),
         };
@@ -3330,24 +3257,21 @@ fn login_view(s: &State, dark: bool) -> El {
             "switch-mode",
             label,
             &p,
-            move |s: &mut State| {
-                s.login_mode = next;
-                s.login_error = None;
-            },
+            move |s: &mut State| s.login.set_mode(next),
         ))
         .child(link_button("qr-login", tr("Log in with a QR code"), &p, |s: &mut State| s.start_qr()));
         if s.has_other_accounts() {
             form = form.child(link_button("account-back", tr("Back to your account"), &p, |s: &mut State| s.back_to_account(&mut Tx::default())));
         }
     }
-    if let Some(e) = &s.login_error {
+    if let Some(e) = s.login.error() {
         form = form.child(
             el().w_full()
                 .padding(sc(12.0))
                 .radius(sc(4.0))
                 .fill(p.danger.alpha(0.14))
                 .child(
-                    text(e.clone())
+                    text(e.to_owned())
                         .font(style(14.0, 500.0))
                         .color(p.danger)
                         .w_full()
@@ -7433,12 +7357,12 @@ fn scene_voice_dm(s: &mut State) {
 
 
 fn scene_login_error(s: &mut State) {
-    s.login_error = Some("Login or password is invalid.".into());
-    s.email = TextEdit::new("ann@example.com");
+    s.login.failed("Login or password is invalid.".into());
+    *s.login.email_mut() = TextEdit::new("ann@example.com");
 }
 
 fn scene_login_mfa(s: &mut State) {
-    s.mfa = Some(MfaPrompt {
+    s.login.mfa_required(MfaPrompt {
         ticket: "t".into(),
         totp: true,
         sms: true,
@@ -7448,7 +7372,7 @@ fn scene_login_mfa(s: &mut State) {
         webauthn: Some("{}".into()),
         ..Default::default()
     });
-    s.mfa_code = TextEdit::new("123");
+    *s.login.mfa_code_mut() = TextEdit::new("123");
 }
 
 fn scene_embed(s: &mut State) {
@@ -7838,7 +7762,7 @@ fn scene_upload_limit(s: &mut State) {
 }
 
 fn scene_login_token(s: &mut State) {
-    s.login_mode = LoginMode::Token;
+    s.login.set_mode(LoginMode::Token);
 }
 
 /// READY-seeded unread state: one unread guild channel and one unread DM, plus read channels.

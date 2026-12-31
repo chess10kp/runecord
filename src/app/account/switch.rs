@@ -163,7 +163,7 @@ impl State {
 
     /// Logged in, or stored and not refused.
     fn is_account(&self) -> bool {
-        self.me.is_some() || self.logging_in || self.account.stored.is_some()
+        self.me.is_some() || self.login.busy() || self.account.stored.is_some()
     }
 
     pub(in crate::app) fn is_behind(&self) -> bool {
@@ -304,7 +304,7 @@ mod tests {
         s.account.stored = Some(auth::Account { id: ann.id.clone(), name: "Ann".into() });
         s.login("t".into());
         s.apply(Event::Unreachable("network error".into()), &mut tx);
-        assert!(s.account.connecting.is_some() && s.login_error.is_none() && s.is_account());
+        assert!(s.account.connecting.is_some() && s.login.error().is_none() && s.is_account());
         // Logging in by hand meanwhile replaces the waiting login of the same account.
         s.add_account(&mut tx);
         assert!(s.account.connecting.is_none() && s.has_other_accounts());
@@ -317,7 +317,7 @@ mod tests {
         s.me = None;
         s.apply(Event::Unreachable("network error".into()), &mut tx);
         s.apply(Event::LoginFailed("Discord rejected that token.".into()), &mut tx);
-        assert!(s.account.connecting.is_none() && s.login_error.is_some() && s.screen == Screen::Login);
+        assert!(s.account.connecting.is_none() && s.login.error().is_some() && s.screen == Screen::Login);
     }
 
     #[test]

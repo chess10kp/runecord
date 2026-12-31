@@ -90,7 +90,7 @@ impl State {
     pub(in crate::app) fn settle_session(&mut self) {
         if self.account.ended && !self.account.renewing && !self.calls.renewing() {
             self.logout();
-            self.login_error = Some(tr("Your session ended. Log in again.").into());
+            self.login.failed(tr("Your session ended. Log in again.").into());
         }
     }
 
@@ -521,7 +521,7 @@ mod tests {
         let (id, _) = testing::next_call(&mut rx).unwrap();
         s.apply(Event::LoggedOut, &mut tx);
         s.answer_call(id, Err("no".into()), &mut tx);
-        assert!(s.me.is_none() && s.login_error.is_some());
+        assert!(s.me.is_none() && s.login.error().is_some());
     }
 
     #[test]
