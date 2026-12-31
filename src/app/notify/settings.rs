@@ -200,7 +200,7 @@ impl State {
 
     /// The settings key of a server, channel or DM.
     fn settings_place(&self, id: &str) -> String {
-        if self.guilds.iter().any(|g| g.id == id) {
+        if self.guilds.list().iter().any(|g| g.id == id) {
             id.to_owned()
         } else {
             self.channel_guild(id).unwrap_or(DMS).to_owned()
@@ -350,7 +350,7 @@ impl State {
             fields.push(Field::toggle("hide", tr("Hide muted channels"), settings.hide_muted));
         }
         let name = if server {
-            self.guilds.iter().find(|g| g.id == id).map_or(String::new(), |g| g.name.clone())
+            self.guilds.list().iter().find(|g| g.id == id).map_or(String::new(), |g| g.name.clone())
         } else {
             channel_label(self, id)
         };
@@ -493,7 +493,7 @@ mod tests {
     #[test]
     fn old_mutes_go_to_their_own_place_even_before_the_server_list_loads() {
         let (mut s, mut rx) = testing::state();
-        s.guilds.clear();
+        s.guilds.set_list(Vec::new());
         let ready = json!({"guilds": [{"id": "100"}], "private_channels": [{"id": "7"}]});
         let ids = ["100", "22", "7", "555"].map(str::to_owned);
         assert_eq!(s.move_mutes(&ids, &ready), ["555"], "another account's stays for it");

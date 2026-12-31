@@ -217,7 +217,7 @@ impl State {
         let Some(guild) = self.channel_guild(channel).map(str::to_owned) else { return };
         let set = |id: &str| c.permission_overwrites.iter().any(|o| o.id == id);
         let mark = |name: String, id: &str| if set(id) { tf!("{name} (changed here)", name = name) } else { name };
-        let mut roles: Vec<_> = self.guild_info.get(&guild).into_iter().flat_map(|i| &i.roles).collect();
+        let mut roles: Vec<_> = self.guilds.info(&guild).into_iter().flat_map(|i| &i.roles).collect();
         roles.sort_by_key(|r| -r.position);
         let mut who: Vec<(String, String)> = roles.iter().map(|r| (format!("0{}", r.id), mark(r.name.clone(), &r.id))).collect();
         for o in c.permission_overwrites.iter().filter(|o| o.kind == 1) {
@@ -234,7 +234,7 @@ impl State {
             let who = if typed.is_empty() {
                 v.text("who").to_owned()
             } else {
-                let listed = s.members.get(&guild).into_iter().flatten().filter_map(|i| match i {
+                let listed = s.guilds.members(&guild).into_iter().flatten().filter_map(|i| match i {
                     MemberItem::Member { user, .. } => Some(user),
                     MemberItem::Group { .. } => None,
                 });

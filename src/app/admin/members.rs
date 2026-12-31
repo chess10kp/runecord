@@ -105,7 +105,7 @@ impl State {
 
     fn member_menu(&self, guild: &str, user: &User) -> Vec<MenuItem> {
         let mut items = self.user_menu(user);
-        let owner = self.guild_info.get(guild).and_then(|i| i.owner_id.as_deref()).is_some_and(|o| self.is_me(o));
+        let owner = self.guilds.info(guild).and_then(|i| i.owner_id.as_deref()).is_some_and(|o| self.is_me(o));
         if owner && !self.is_me(&user.id) && !user.bot {
             let (g, u) = (guild.to_owned(), user.clone());
             items.push(MenuItem::Separator);
@@ -181,7 +181,7 @@ pub(super) fn members_view(s: &State, guild: &str, p: &Pal) -> El {
         let member = &m["member"];
         let user: User = serde_json::from_value(member["user"].clone()).unwrap_or_default();
         let ids: Vec<&str> = member["roles"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
-        let mut roles: Vec<_> = s.guild_info.get(guild).into_iter().flat_map(|i| &i.roles).filter(|r| ids.contains(&r.id.as_str())).collect();
+        let mut roles: Vec<_> = s.guilds.info(guild).into_iter().flat_map(|i| &i.roles).filter(|r| ids.contains(&r.id.as_str())).collect();
         roles.sort_by_key(|r| -r.position);
         let color = roles.iter().find(|r| r.color != 0).map_or(p.text, |r| rgb(r.color));
         let joined = member["joined_at"].as_str().and_then(crate::model::epoch_seconds).map_or(String::new(), since);

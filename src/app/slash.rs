@@ -194,7 +194,7 @@ impl State {
         let caller = guild.map(|guild| slash::Caller {
             guild,
             channel,
-            roles: self.guild_info.get(guild).map_or(&[], |i| i.my_roles.as_slice()),
+            roles: self.guilds.info(guild).map_or(&[], |i| i.my_roles.as_slice()),
             permissions: self.permissions(channel),
             adult_channel: self.current_channel().is_some_and(|c| c.nsfw),
         });
@@ -549,7 +549,7 @@ impl State {
             self.user_entities(&mut out);
         }
         if matches!(option.kind, slash::ROLE | slash::MENTIONABLE)
-            && let Some(info) = self.command_guild().and_then(|g| self.guild_info.get(g))
+            && let Some(info) = self.command_guild().and_then(|g| self.guilds.info(g))
         {
             out.extend(info.roles.iter().map(|r| Entity {
                 id: r.id.clone(),
@@ -573,7 +573,7 @@ impl State {
         let direct = self.current_channel().filter(|c| c.is_dm());
         let members = self
             .command_guild()
-            .and_then(|g| self.members.get(g))
+            .and_then(|g| self.guilds.members(g))
             .into_iter()
             .flatten()
             .filter_map(|item| match item {
@@ -920,7 +920,7 @@ impl State {
         }
         if matches!(spec.kind, slash::ROLE | slash::MENTIONABLE)
             && let Some(guild) = self.command_guild().map(str::to_owned)
-            && self.guild_info.get(&guild).is_none_or(|g| g.roles.is_empty())
+            && self.guilds.info(&guild).is_none_or(|g| g.roles.is_empty())
             && self.slash.roles_requested.insert(guild.clone())
         {
             self.cmd(Cmd::GuildRoles(guild));
@@ -1243,7 +1243,7 @@ impl State {
 
     pub(super) fn apply_roles(&mut self, guild: String, result: Result<Vec<GuildRole>, String>) {
         match result {
-            Ok(roles) => self.guild_info.entry(guild).or_default().roles = roles,
+            Ok(roles) => self.guilds.info_entry(guild).roles = roles,
             Err(e) => self.notice = Some(tf!("Couldn't load roles: {e}", e = e)),
         }
     }

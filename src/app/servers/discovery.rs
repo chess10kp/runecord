@@ -102,7 +102,7 @@ impl State {
             for (label, list) in [(tr("Emoji"), named("emojis")), (tr("Stickers"), named("stickers"))] {
                 fields.extend((!list.is_empty()).then(|| Field::note(format!("{label}: {list}"))));
             }
-            let joined = s.guilds.iter().any(|have| have.id == words("id"));
+            let joined = s.guilds.list().iter().any(|have| have.id == words("id"));
             let id = words("id");
             let action = if joined { tr("Open") } else { tr("Join") };
             s.open_dialog(Dialog::new(words("name"), action, fields, move |s, _, tx| s.join_public(&id, tx)), tx);
@@ -112,7 +112,7 @@ impl State {
     /// Joins a server found here, or opens it when we're in it.
     fn join_public(&mut self, id: &str, tx: &mut Tx) {
         self.close_dialog();
-        if self.guilds.iter().any(|g| g.id == id) {
+        if self.guilds.list().iter().any(|g| g.id == id) {
             self.close_page();
             return self.visit_guild(id, tx);
         }
@@ -159,7 +159,7 @@ fn page(s: &State, p: &Pal) -> El {
     let rows = d.found.iter().map(|g| {
         let of = |k: &str| g[k].as_str().unwrap_or_default().to_owned();
         let (id, name) = (of("id"), of("name"));
-        let joined = s.guilds.iter().any(|have| have.id == id);
+        let joined = s.guilds.list().iter().any(|have| have.id == id);
         let (a, b) = (id.clone(), id.clone());
         row()
             .key(format!("discovered-{id}"))

@@ -402,7 +402,7 @@ impl State {
             .as_ref()
             .map_or(String::new(), |p| p.query.text.trim().to_lowercase());
         let here = self.guild.as_deref();
-        let mut guilds: Vec<&Guild> = self.guilds.iter().collect();
+        let mut guilds: Vec<&Guild> = self.guilds.list().iter().collect();
         guilds.sort_by_key(|g| Some(g.id.as_str()) != here);
         let own = guilds
             .into_iter()
@@ -543,7 +543,7 @@ impl State {
     fn forward_targets(&self, query: &str) -> Vec<(&Channel, String)> {
         let query = query.trim().trim_start_matches(['#', '@']).to_lowercase();
         let dms = self.dms.iter().map(|c| (c, tr("Direct message").to_owned()));
-        let channels = self.guilds.iter().flat_map(|g| {
+        let channels = self.guilds.list().iter().flat_map(|g| {
             self.channels
                 .get(&g.id)
                 .into_iter()

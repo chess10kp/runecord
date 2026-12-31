@@ -256,7 +256,7 @@ impl State {
         let mut seen = HashSet::new();
         let guild = self.search_guild();
         let members = guild.into_iter().flat_map(|g| {
-            let listed = self.members.get(g).into_iter().flatten().filter_map(|m| match m {
+            let listed = self.guilds.members(g).into_iter().flatten().filter_map(|m| match m {
                 MemberItem::Member { user, .. } => Some(user),
                 MemberItem::Group { .. } => None,
             });

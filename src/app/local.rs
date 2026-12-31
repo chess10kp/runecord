@@ -31,8 +31,8 @@ pub struct Store {
 impl State {
     fn local_state(&self) -> Local {
         Local {
-            open_folders: self.open_folders.clone(),
-            collapsed: self.collapsed.clone(),
+            open_folders: self.guilds.open_folders().clone(),
+            collapsed: self.guilds.collapsed().clone(),
             ..self.local.clone()
         }
     }
@@ -50,8 +50,7 @@ impl State {
             .ok()
             .and_then(|b| serde_json::from_slice(&b).ok())
             .unwrap_or_default();
-        self.open_folders.clone_from(&local.open_folders);
-        self.collapsed.clone_from(&local.collapsed);
+        self.guilds.restore_view(&local.open_folders, &local.collapsed);
         self.local = local.clone();
         self.share_volumes();
         self.local_store = Store {
@@ -62,8 +61,8 @@ impl State {
 
     /// Writes what changed since the last save.
     pub(super) fn save_local(&mut self) {
-        let same = self.local_store.saved.open_folders == self.open_folders
-            && self.local_store.saved.collapsed == self.collapsed
+        let same = self.local_store.saved.open_folders == *self.guilds.open_folders()
+            && self.local_store.saved.collapsed == *self.guilds.collapsed()
             && self.local_store.saved.emoji == self.local.emoji
             && self.local_store.saved.tone == self.local.tone
             && self.local_store.saved.pinned_dms == self.local.pinned_dms
@@ -105,14 +104,14 @@ mod tests {
             s
         };
         let mut s = open("1");
-        s.collapsed.insert("c1".into());
-        s.open_folders.insert(9);
+        s.guilds.toggle_collapsed("c1");
+        s.guilds.toggle_folder(9);
         s.local.emoji.insert("👍".into(), 2);
         s.save_local();
         let s = open("1");
-        assert!(s.collapsed.contains("c1") && s.open_folders.contains(&9));
+        assert!(s.guilds.collapsed().contains("c1") && s.guilds.open_folders().contains(&9));
         assert_eq!(s.local.emoji["👍"], 2);
-        assert!(!open("2").collapsed.contains("c1"));
+        assert!(!open("2").guilds.collapsed().contains("c1"));
         std::fs::remove_dir_all(dir).unwrap();
     }
 }

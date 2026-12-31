@@ -609,9 +609,9 @@ mod tests {
             items.iter().map(|i| i.label().to_owned()).collect::<Vec<_>>()
         };
         let role = crate::model::GuildRole { id: "100".into(), permissions: perm::VIEW_CHANNEL, ..Default::default() };
-        s.guild_info.insert("100".into(), GuildInfo { roles: vec![role], ..Default::default() });
+        s.guilds.set_info("100".into(), GuildInfo { roles: vec![role], ..Default::default() });
         assert_eq!(labels(&s), ["Leave thread"]);
-        s.guild_info.get_mut("100").unwrap().roles[0].permissions |= perm::MANAGE_THREADS;
+        s.guilds.info_mut("100").unwrap().roles[0].permissions |= perm::MANAGE_THREADS;
         assert_eq!(labels(&s), ["Leave thread", "Edit thread", "Archive thread", "Lock thread", "Delete thread"]);
         s.membership_dispatch("THREAD_MEMBERS_UPDATE", &json!({"id": "61", "removed_member_ids": [me]}));
         assert_eq!(s.sidebar_threads("20").count(), 0);

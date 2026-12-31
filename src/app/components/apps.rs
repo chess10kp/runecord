@@ -52,7 +52,7 @@ mod tests {
         let names = |s: &State, kind| s.context_commands(kind).iter().map(|c| c.path.clone()).collect::<Vec<_>>();
         assert_eq!((names(&s, ON_USER), names(&s, ON_MESSAGE)), (vec!["Warn".to_owned()], vec!["Translate".to_owned()]));
         let role = crate::model::GuildRole { id: "100".into(), permissions: perm::VIEW_CHANNEL, ..Default::default() };
-        s.guild_info.insert("100".into(), GuildInfo { roles: vec![role], ..Default::default() });
+        s.guilds.set_info("100".into(), GuildInfo { roles: vec![role], ..Default::default() });
         assert!(names(&s, ON_USER).is_empty(), "kicking permission is missing");
         assert_eq!(s.context_commands(1).iter().map(|c| c.path.as_str()).collect::<Vec<_>>(), ["ping"]);
         let mut items = Vec::new();

@@ -44,7 +44,7 @@ impl State {
     }
 
     pub(super) fn total_badge(&self) -> u64 {
-        self.dms_badge() + self.guilds.iter().map(|g| self.guild_badge(&g.id)).sum::<u64>()
+        self.dms_badge() + self.guilds.list().iter().map(|g| self.guild_badge(&g.id)).sum::<u64>()
     }
 
     /// Whether a message that became unread adds to its channel's mention count.
@@ -215,7 +215,7 @@ mod tests {
     fn role_mentions_count_unless_suppressed() {
         let (mut s, _rx) = testing::state();
         let info = GuildInfo { my_roles: vec!["5".into()], ..Default::default() };
-        s.guild_info.insert("100".into(), info);
+        s.guilds.set_info("100".into(), info);
         live(&mut s, "22", "5000", json!({"mention_roles": ["5"]}));
         live(&mut s, "22", "5001", json!({"mention_roles": ["6"]}));
         assert_eq!(s.badge("22"), 1);

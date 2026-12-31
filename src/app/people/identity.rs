@@ -124,7 +124,7 @@ impl State {
     /// The colour of the person's highest coloured role in a server.
     pub(in crate::app) fn role_color(&self, guild: &str, user: &str) -> Option<Color> {
         let member = self.member(guild, user)?;
-        let roles = &self.guild_info.get(guild)?.roles;
+        let roles = &self.guilds.info(guild)?.roles;
         roles
             .iter()
             .filter(|r| r.color != 0 && member.roles.contains(&r.id))
@@ -136,7 +136,7 @@ impl State {
     pub(in crate::app) fn role_mark(&self, user: &str, p: &Pal) -> Option<El> {
         let guild = self.here()?;
         let member = self.member(guild, user)?;
-        let roles = self.guild_info.get(guild)?.roles.iter().filter(|r| member.roles.contains(&r.id));
+        let roles = self.guilds.info(guild)?.roles.iter().filter(|r| member.roles.contains(&r.id));
         let role = roles.filter(|r| r.icon.is_some() || r.unicode_emoji.is_some()).max_by_key(|r| r.position)?;
         let frame = el().label(role.name.clone()).help(role.name.clone());
         if let Some(emoji) = &role.unicode_emoji {
@@ -179,7 +179,7 @@ mod tests {
         for (id, color, position) in [("5", 0xff0000, 1), ("6", 0x00ff00, 3), ("7", 0, 9)] {
             info.roles.push(serde_json::from_value(json!({"id": id, "color": color, "position": position})).unwrap());
         }
-        s.guild_info.insert("100".into(), info);
+        s.guilds.set_info("100".into(), info);
         let bob = User { id: "9".into(), username: "bob".into(), ..Default::default() };
         let m = json!({"guild_id": "100", "author": {"id": "9"},
             "member": {"nick": "Bobby", "avatar": "abc", "roles": ["5", "6", "7"]}});

@@ -237,7 +237,7 @@ impl State {
             let typed = v.text("emoji").trim();
             let name = typed.trim_matches(':');
             let (emoji, emoji_id) = if typed.starts_with(':') {
-                let found = s.guild_emojis.values().flatten().find(|e| e.name.as_deref() == Some(name));
+                let found = s.guilds.all_emojis().find(|e| e.name.as_deref() == Some(name));
                 match (found, crate::emoji::by_name(name)) {
                     (Some(e), _) => (name.to_owned(), e.id.as_ref().and_then(|i| i.parse().ok())),
                     (None, Some(e)) => (e.glyph.to_owned(), None),
@@ -351,7 +351,7 @@ impl State {
 
 /// Gives the scene's members and friends a status.
 pub(in crate::app) fn scene_presences(s: &mut State) {
-    for item in s.members.values().flatten() {
+    for item in s.guilds.all_members() {
         if let MemberItem::Member { user, status } = item {
             let p = Presence { status: status.clone(), lines: Vec::new() };
             s.people.presences.insert(user.id.clone(), p);

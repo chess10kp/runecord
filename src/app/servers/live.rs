@@ -22,7 +22,7 @@ impl State {
             "GUILD_UPDATE" => {
                 // User sessions get these under `properties`, others at the top.
                 let p = if data["properties"].is_object() { &data["properties"] } else { data };
-                let Some(g) = self.guilds.iter_mut().find(|g| g.id == id) else { return false };
+                let Some(g) = self.guilds.get_mut(&id) else { return false };
                 if let Some(name) = p["name"].as_str() {
                     g.name = name.to_owned();
                 }
@@ -33,7 +33,7 @@ impl State {
             // An outage also sends this, marked unavailable; the server comes back by itself.
             "GUILD_DELETE" if data["unavailable"] != true => self.server_gone(&id, tx),
             "GUILD_EMOJIS_UPDATE" => {
-                self.guild_emojis.insert(guild, list(&data["emojis"]));
+                self.guilds.set_emojis(guild, list(&data["emojis"]));
             }
             "MESSAGE_DELETE_BULK" => {
                 for id in list::<String>(&data["ids"]) {
@@ -55,7 +55,7 @@ impl State {
             "GUILD_MEMBER_UPDATE" => {
                 let Ok(user) = serde_json::from_value::<User>(data["user"].clone()) else { return false };
                 let nick = data["nick"].as_str().filter(|n| !n.is_empty());
-                for item in self.members.get_mut(&guild).into_iter().flatten() {
+                for item in self.guilds.members_mut(&guild).into_iter().flatten() {
                     if let MemberItem::Member { user: known, .. } = item
                         && known.id == user.id
                     {
@@ -80,11 +80,7 @@ impl State {
             name: p["name"].as_str().unwrap_or_default().to_owned(),
             icon: p["icon"].as_str().map(str::to_owned),
         };
-        match self.guilds.iter_mut().find(|g| g.id == id) {
-            Some(known) => *known = guild,
-            None => self.guilds.push(guild),
-        }
-        folders::arrange(&mut self.guilds, &self.guild_folders);
+        self.guilds.upsert(guild);
         if data["channels"].is_array() {
             let channels: Vec<Channel> = list(&data["channels"]);
             self.observe_channels(&channels);
@@ -94,7 +90,7 @@ impl State {
             self.thread_tools.upsert(thread);
         }
         if data["emojis"].is_array() {
-            self.guild_emojis.insert(id.to_owned(), list(&data["emojis"]));
+            self.guilds.set_emojis(id.to_owned(), list(&data["emojis"]));
         }
         if self.servers.awaited.as_deref() == Some(id) {
             self.servers.awaited = None;
@@ -104,17 +100,13 @@ impl State {
     }
 
     fn server_gone(&mut self, id: &str, tx: &mut Tx) {
-        let Some(at) = self.guilds.iter().position(|g| g.id == id) else { return };
-        let name = self.guilds.remove(at).name;
+        let Some(name) = self.guilds.remove(id).map(|g| g.name) else { return };
         for channel in self.guild_channel_ids(id) {
             self.forget_channel(&channel);
             self.messages.remove(&channel);
             self.thread_tools.forget_active(&channel);
         }
         self.channels.remove(id);
-        self.members.remove(id);
-        self.guild_info.remove(id);
-        self.guild_emojis.remove(id);
         self.servers.pending.remove(id);
         if self.guild.as_deref() == Some(id) {
             self.visit_guild(DMS, tx);
@@ -149,18 +141,18 @@ mod tests {
         };
         send(&mut s, "GUILD_CREATE", json!({"id": "900", "properties": {"name": "New", "icon": "i"},
             "channels": [{"id": "901", "type": 0, "name": "lobby"}], "emojis": [{"id": "5", "name": "wave"}]}));
-        assert!(s.guilds.iter().any(|g| g.id == "900" && g.name == "New"));
+        assert!(s.guilds.list().iter().any(|g| g.id == "900" && g.name == "New"));
         assert_eq!(s.channels.get("900").unwrap()[0].title(), "lobby");
-        assert_eq!(s.guild_emojis["900"].len(), 1);
+        assert_eq!(s.guilds.emojis("900").unwrap().len(), 1);
         send(&mut s, "GUILD_UPDATE", json!({"id": "900", "name": "Renamed", "icon": null}));
-        assert!(s.guilds.iter().any(|g| g.name == "Renamed" && g.icon.is_none()));
+        assert!(s.guilds.list().iter().any(|g| g.name == "Renamed" && g.icon.is_none()));
         send(&mut s, "GUILD_EMOJIS_UPDATE", json!({"guild_id": "900", "emojis": []}));
-        assert!(s.guild_emojis["900"].is_empty());
+        assert!(s.guilds.emojis("900").unwrap().is_empty());
         send(&mut s, "GUILD_DELETE", json!({"id": "900", "unavailable": true}));
         assert!(s.channels.get("900").is_some(), "an outage keeps the server");
         s.guild = Some("900".into());
         send(&mut s, "GUILD_DELETE", json!({"id": "900"}));
-        assert!(!s.guilds.iter().any(|g| g.id == "900") && s.channels.get("900").is_none());
+        assert!(!s.guilds.list().iter().any(|g| g.id == "900") && s.channels.get("900").is_none());
         assert_eq!(s.guild.as_deref(), Some(DMS));
 
         let ids: Vec<String> = s.messages["20"].iter().take(2).map(|m| m.id.clone()).collect();
@@ -180,12 +172,12 @@ mod tests {
         send(&mut s, "USER_UPDATE", json!({"id": me.id, "username": "ann", "global_name": "Annie"}));
         assert_eq!(s.me.as_ref().unwrap().display(), "Annie");
 
-        let someone = s.members["100"].iter().find_map(|i| match i {
+        let someone = s.guilds.members("100").unwrap().iter().find_map(|i| match i {
             MemberItem::Member { user, .. } => Some(user.id.clone()),
             _ => None,
         }).unwrap();
         send(&mut s, "GUILD_MEMBER_UPDATE", json!({"guild_id": "100", "user": {"id": someone, "username": "x"}, "nick": "Nicky", "roles": ["5"]}));
-        assert!(s.members["100"].iter().any(|i| matches!(i, MemberItem::Member { user, .. } if user.display() == "Nicky")));
+        assert!(s.guilds.members("100").unwrap().iter().any(|i| matches!(i, MemberItem::Member { user, .. } if user.display() == "Nicky")));
         assert_eq!(s.member("100", &someone).unwrap().roles, ["5"]);
         let role = |color: u32| json!({"guild_id": "100", "role": {"id": "5", "name": "Red", "color": color, "position": 1}});
         for (kind, data, want) in [

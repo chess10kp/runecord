@@ -127,8 +127,7 @@ impl State {
     }
 
     pub(super) fn set_guild_folders(&mut self, folders: Vec<GuildFolder>) {
-        folders::arrange(&mut self.guilds, &folders);
-        self.guild_folders = folders;
+        self.guilds.set_folders(folders);
     }
 }
 

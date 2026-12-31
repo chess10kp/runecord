@@ -351,7 +351,7 @@ impl State {
     }
 
     pub(super) fn ask_transfer(&mut self, guild: &str, to: &User, tx: &mut Tx) {
-        let server = self.guilds.iter().find(|x| x.id == guild).map_or(String::new(), |x| x.name.clone());
+        let server = self.guilds.list().iter().find(|x| x.id == guild).map_or(String::new(), |x| x.name.clone());
         let (name, id, g) = (to.display().to_owned(), to.id.clone(), guild.to_owned());
         let fields = vec![
             Field::note(tf!("This will transfer ownership of {server} to {name}. This cannot be undone!", server = server, name = name)),
@@ -370,7 +370,7 @@ impl State {
     }
 
     fn ask_delete_server(&mut self, guild: &str, tx: &mut Tx) {
-        let name = self.guilds.iter().find(|x| x.id == guild).map_or(String::new(), |x| x.name.clone());
+        let name = self.guilds.list().iter().find(|x| x.id == guild).map_or(String::new(), |x| x.name.clone());
         let g = guild.to_owned();
         let fields = vec![Field::note(tf!("This deletes {name} and everything in it, for everyone.", name = name)), Field::text("name", tr("Type its name to confirm"), "")];
         self.open_dialog(Dialog::new(tr("Delete the server"), tr("Delete"), fields, move |s, v, _| {
@@ -597,7 +597,7 @@ fn frame(s: &State, guild: &str, p: &Pal) -> El {
     let powers = s.powers(guild);
     let server = a.lists.get(&format!("/guilds/{guild}")).and_then(|r| r.as_ref().ok());
     let community = server.is_some_and(|g| has_feature(g, "COMMUNITY"));
-    let name = s.guilds.iter().find(|g| g.id == guild).map_or("", |g| g.name.as_str());
+    let name = s.guilds.list().iter().find(|g| g.id == guild).map_or("", |g| g.name.as_str());
     let mut nav = col().w(sc(218.0)).pt(sc(60.0)).pb(sc(40.0)).pl(sc(20.0)).pr(sc(6.0)).gap(sc(2.0));
     let item = |key: String, label: &str, on: bool, color: Color| {
         row()
@@ -651,7 +651,7 @@ fn frame(s: &State, guild: &str, p: &Pal) -> El {
         }
     }
     nav = nav.child(line()).child(web("boost-status", tr("Server Boost Status"), format!("https://discord.com/channels/{guild}/boosts")));
-    if s.guild_info.get(guild).and_then(|i| i.owner_id.as_deref()).is_some_and(|o| s.is_me(o)) {
+    if s.guilds.info(guild).and_then(|i| i.owner_id.as_deref()).is_some_and(|o| s.is_me(o)) {
         let g = guild.to_owned();
         nav = nav.child(line()).child(
             item("server-delete".into(), tr("Delete Server"), false, p.danger)
@@ -1085,7 +1085,7 @@ fn scene_role(s: &mut State) {
     };
     let me = s.me.as_ref().map(|m| m.id.clone());
     let roles = vec![role("100", "@everyone", 0, 0, perm::VIEW_CHANNEL), role("5", "Moderator", 0x5865f2, 2, perm::KICK_MEMBERS), role("6", "Artist", 0xf0b232, 1, 0)];
-    s.guild_info.insert("100".into(), GuildInfo { roles, owner_id: me, ..Default::default() });
+    s.guilds.set_info("100".into(), GuildInfo { roles, owner_id: me, ..Default::default() });
 }
 
 fn scene_open(s: &mut State, tab: Tab) {

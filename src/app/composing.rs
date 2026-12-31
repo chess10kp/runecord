@@ -505,7 +505,7 @@ impl State {
             }
         }
         let everyone = guild.is_none() || self.can(channel, perm::MENTION_EVERYONE);
-        if let Some(info) = guild.and_then(|g| self.guild_info.get(g)) {
+        if let Some(info) = guild.and_then(|g| self.guilds.info(g)) {
             for role in &info.roles {
                 // The role with the server's own id is @everyone.
                 if (role.mentionable || everyone)
@@ -554,7 +554,7 @@ impl State {
         let open = self.current_channel();
         let recent = self.current_messages().iter().rev().map(|m| &m.author);
         let members = self.guild.as_ref().filter(|g| *g != DMS).into_iter().flat_map(|g| {
-            let listed = self.members.get(g).into_iter().flatten().filter_map(|m| match m {
+            let listed = self.guilds.members(g).into_iter().flatten().filter_map(|m| match m {
                 MemberItem::Member { user, .. } => Some(user),
                 MemberItem::Group { .. } => None,
             });
@@ -657,8 +657,7 @@ impl State {
         let mut take = |guild: &Value, emojis: &Value| {
             if let (Some(id), true) = (guild.as_str(), emojis.is_array()) {
                 let list = crate::model::lenient(emojis.clone()).unwrap_or_default();
-                self.guild_emoji_errors.remove(id);
-                self.guild_emojis.insert(id.to_owned(), list);
+                self.guilds.set_emojis(id.to_owned(), list);
             }
         };
         match kind {
@@ -940,13 +939,13 @@ mod tests {
         };
         let base = perm::VIEW_CHANNEL | perm::SEND_MESSAGES;
         let roles = vec![role("100", "@everyone", base, false), role("5", "Rangers", 0, false), role("6", "Runners", 0, true)];
-        s.guild_info.insert("100".into(), GuildInfo { roles, ..Default::default() });
+        s.guilds.set_info("100".into(), GuildInfo { roles, ..Default::default() });
         let tokens = |s: &State| s.hints().iter().map(|h| h.insert.clone()).collect::<Vec<_>>();
         typed(&mut s, "@r");
         assert_eq!(tokens(&s), ["<@&6>"]);
         typed(&mut s, "@every");
         assert!(tokens(&s).is_empty());
-        s.guild_info.get_mut("100").unwrap().roles[0].permissions |= perm::MENTION_EVERYONE;
+        s.guilds.info_mut("100").unwrap().roles[0].permissions |= perm::MENTION_EVERYONE;
         assert_eq!(tokens(&s), ["@everyone"]);
         typed(&mut s, "@r");
         assert_eq!(tokens(&s).len(), 2);
@@ -955,7 +954,7 @@ mod tests {
     #[test]
     fn typed_emoji_names_become_emoji_except_in_code_and_tokens() {
         let (mut s, _rx) = testing::state();
-        s.guild_emojis.insert(
+        s.guilds.set_emojis(
             "100".into(),
             vec![Emoji { id: Some("55".into()), name: Some("blob".into()), animated: false }],
         );

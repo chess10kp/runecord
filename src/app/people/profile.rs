@@ -194,7 +194,7 @@ impl State {
         if nitro {
             fields.push(Field::area("bio", tr("About me in this server"), p["bio"].as_str().unwrap_or_default()));
         }
-        let name = self.guilds.iter().find(|g| g.id == guild).map_or(tr("this server").into(), |g| g.name.clone());
+        let name = self.guilds.list().iter().find(|g| g.id == guild).map_or(tr("this server").into(), |g| g.name.clone());
         self.open_dialog(Dialog::new(tf!("Your profile in {name}", name = name), tr("Save"), fields, move |s, v, _| {
             let mut profile = json!({"pronouns": v.text("pronouns").trim()});
             if nitro {

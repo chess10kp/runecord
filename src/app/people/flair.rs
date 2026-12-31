@@ -79,7 +79,7 @@ pub(in crate::app) fn scene_flair(s: &mut State) {
     };
     let who = s.current_messages()[0].author.id.clone();
     s.messages.update_where(|m| m.author.id == who, |m| dress(&mut m.author));
-    for item in s.members.values_mut().flatten() {
+    for item in s.guilds.all_members_mut() {
         if let MemberItem::Member { user, .. } = item
             && user.id == who
         {

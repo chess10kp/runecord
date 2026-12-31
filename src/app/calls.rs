@@ -362,15 +362,13 @@ impl State {
                 items.push(MenuItem::danger(tr("End stage"), move |s, _| s.call_or_notice(tr("Ending the stage"), Request::delete(format!("/stage-instances/{id}")))));
             }
         } else if c.is_category() {
-            let shut = self.collapsed.contains(&c.id);
+            let shut = self.guilds.collapsed().contains(&c.id);
             let id = c.id.clone();
             items.push(MenuItem::new(if shut { tr("Expand") } else { tr("Collapse") }, move |s, _| {
-                if !s.collapsed.remove(&id) {
-                    s.collapsed.insert(id.clone());
-                }
+                s.guilds.toggle_collapsed(&id);
             }));
             let all: Vec<String> = self.channel_guild(&c.id).and_then(|g| self.channels.get(g)).into_iter().flatten().filter(|c| c.is_category()).map(|c| c.id.clone()).collect();
-            items.push(MenuItem::new(tr("Collapse all categories"), move |s, _| s.collapsed.extend(all.iter().cloned())));
+            items.push(MenuItem::new(tr("Collapse all categories"), move |s, _| s.guilds.collapse(all.iter().cloned())));
             items.push(MenuItem::Separator);
         }
     }
@@ -443,7 +441,7 @@ fn soundboard_page(s: &State, p: &Pal) -> El {
     let mut out = col().w_full().gap(sc(12.0)).child(setting_row(tr("Soundboard volume"), tr("For sounds anyone plays, on this computer."), p,
         stepper("soundboard-volume", percent, p, shift(-0.1), shift(0.1))));
     let guild = s.voice_call.guild().unwrap_or_default();
-    let name = s.guilds.iter().find(|g| g.id == guild).map(|g| g.name.clone()).unwrap_or_default();
+    let name = s.guilds.list().iter().find(|g| g.id == guild).map(|g| g.name.clone()).unwrap_or_default();
     for (key, title) in [(guild, name.as_str()), ("", tr("Discord's sounds"))] {
         out = out.child(text(title.to_uppercase()).font(style(12.0, 700.0)).color(p.muted));
         let note = |words: String| text(words).font(style(14.0, 400.0)).color(p.muted).wrap();
@@ -673,7 +671,7 @@ pub(super) fn voice_channel_view(s: &State, ch: &Channel, p: &Pal) -> Vec<El> {
 pub(super) fn scene_people(s: &mut State, kind: u8) {
     scene_main(s);
     s.me = Some(demo_user("1", "Ann"));
-    s.guild_info.clear();
+    s.guilds.clear_infos();
     s.voice_call.note_own_state(Some("100".into()), Some("12".into()), false, false, false, true);
     let mut c = s.channel("12").expect("scene voice channel").clone();
     c.kind = kind;

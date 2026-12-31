@@ -613,7 +613,7 @@ impl State {
         let Some(guild) = self.guild.clone().filter(|g| g != FRIENDS) else {
             return;
         };
-        let list = self.navigable(&guild, &self.collapsed);
+        let list = self.navigable(&guild, self.guilds.collapsed());
         if list.is_empty() {
             return;
         }
@@ -641,7 +641,7 @@ impl State {
         // Unread channels in collapsed categories still count.
         let everything = HashSet::new();
         let all: Vec<(&str, &Channel)> = std::iter::once(DMS)
-            .chain(self.guilds.iter().map(|g| g.id.as_str()))
+            .chain(self.guilds.list().iter().map(|g| g.id.as_str()))
             .flat_map(|g| {
                 self.navigable(g, &everything)
                     .into_iter()
@@ -689,7 +689,7 @@ impl State {
     /// Ctrl+Alt+Up/Down: the server above or below in the rail, with DMs on top.
     fn step_server(&mut self, step: i32, tx: &mut Tx) {
         let order: Vec<&str> = std::iter::once(DMS)
-            .chain(self.guilds.iter().map(|g| g.id.as_str()))
+            .chain(self.guilds.list().iter().map(|g| g.id.as_str()))
             .collect();
         let at = self
             .guild
@@ -705,7 +705,7 @@ impl State {
     fn jump_to_server(&mut self, n: usize, tx: &mut Tx) {
         let id = match n.checked_sub(1) {
             None => DMS.to_owned(),
-            Some(i) => match self.guilds.get(i) {
+            Some(i) => match self.guilds.list().get(i) {
                 Some(g) => g.id.clone(),
                 None => return,
             },
@@ -723,7 +723,7 @@ impl State {
                 .iter()
                 .map(|v| v.guild.as_str())
                 .find(|g| *g != DMS);
-            match last.or_else(|| self.guilds.first().map(|g| g.id.as_str())) {
+            match last.or_else(|| self.guilds.list().first().map(|g| g.id.as_str())) {
                 Some(g) => g.to_owned(),
                 None => return,
             }
@@ -993,12 +993,10 @@ impl State {
             return;
         };
         let categories = chans.iter().filter(|c| c.is_category()).map(|c| &c.id);
-        if categories.clone().all(|id| self.collapsed.contains(id)) {
-            for id in categories {
-                self.collapsed.remove(id);
-            }
+        if categories.clone().all(|id| self.guilds.collapsed().contains(id)) {
+            self.guilds.expand(categories);
         } else {
-            self.collapsed.extend(categories.cloned());
+            self.guilds.collapse(categories.cloned());
         }
     }
 
@@ -1028,10 +1026,8 @@ impl State {
         self.subscribed = None;
         self.ready_seen = false;
         self.stale_history = None;
-        self.members.clear();
-        self.guild_emojis.clear();
-        self.guild_emoji_errors.clear();
-        self.guild_emoji_requested.clear();
+        self.guilds.clear_members();
+        self.guilds.clear_emojis();
         self.forget_commands();
         // Failed image downloads get another try.
         self.images.forget_undelivered();
@@ -1466,9 +1462,9 @@ mod tests {
 
         let collapse = key(Key::Command('a'), "cs");
         s.on_key(&collapse, &mut tx);
-        assert!(s.collapsed.contains("10") && s.collapsed.contains("11"));
+        assert!(s.guilds.collapsed().contains("10") && s.guilds.collapsed().contains("11"));
         s.on_key(&collapse, &mut tx);
-        assert!(s.collapsed.is_empty());
+        assert!(s.guilds.collapsed().is_empty());
 
         sent(&mut rx);
         s.on_key(&ctrl('r'), &mut tx);
@@ -1517,7 +1513,8 @@ mod tests {
         s.apply(Event::Guilds(guilds), &mut Tx::default());
         s.request_images();
         assert!(sent(&mut rx).is_empty(), "nothing is on screen");
-        s.visible_guilds.extend(["100".to_owned(), "101".to_owned()]);
+        s.guilds.set_visible("100", true);
+        s.guilds.set_visible("101", true);
         s.request_images();
         assert!(matches!(sent(&mut rx).as_slice(), [Cmd::FetchImage { url }]
             if url == "https://cdn.discordapp.com/icons/100/a_1f.png?size=128"));
