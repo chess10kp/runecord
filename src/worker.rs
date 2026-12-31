@@ -128,7 +128,8 @@ pub enum Cmd {
     },
     /// Fetch everything again and reconnect the gateway.
     Reload,
-    LoadFriends,
+    /// Answered by `Event::Friends` or `Event::FriendsFailed` with this request id.
+    LoadFriends { request: u64 },
     Profile {
         user_id: String,
         guild_id: Option<String>,
@@ -322,8 +323,9 @@ pub enum Event {
     RelationshipAdd(Relationship),
     RelationshipUpdate(Relationship),
     RelationshipRemove(String),
-    Friends(Vec<Relationship>),
-    FriendsFailed(String),
+    /// The whole friends list: the answer to `Cmd::LoadFriends`, or `None` when it came with logging in.
+    Friends(Option<u64>, Vec<Relationship>),
+    FriendsFailed(Option<u64>, String),
     Profile {
         user_id: String,
         request: u64,
@@ -1084,8 +1086,8 @@ async fn login(
                             }
                             if no_friends {
                                 match rest.relationships().await {
-                                    Ok(r) => rest_out.send(Event::Friends(r)),
-                                    Err(e) => rest_out.send(Event::FriendsFailed(e.to_string())),
+                                    Ok(r) => rest_out.send(Event::Friends(None, r)),
+                                    Err(e) => rest_out.send(Event::FriendsFailed(None, e.to_string())),
                                 }
                             }
                         });
@@ -1097,7 +1099,7 @@ async fn login(
                         fwd.send(Event::Dms(private_channels.clone()));
                     }
                     if let Some(friends) = friends {
-                        fwd.send(Event::Friends(friends));
+                        fwd.send(Event::Friends(None, friends));
                     }
                     fwd.send(Event::Ready { private_channels, read_states, guild_channels })
                 }
@@ -1279,9 +1281,9 @@ async fn handle(api: Api, cmd: Cmd, out: Out) {
             let result = api.guild_emojis(&guild).await.map_err(|e| e.to_string());
             out.send(Event::GuildEmojis { guild, result });
         }
-        Cmd::LoadFriends => match api.relationships().await {
-            Ok(r) => out.send(Event::Friends(r)),
-            Err(e) => out.send(Event::FriendsFailed(e.to_string())),
+        Cmd::LoadFriends { request } => match api.relationships().await {
+            Ok(r) => out.send(Event::Friends(Some(request), r)),
+            Err(e) => out.send(Event::FriendsFailed(Some(request), e.to_string())),
         },
         Cmd::Profile {
             user_id,

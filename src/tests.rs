@@ -1319,10 +1319,10 @@ fn email_login_covers_plain_mfa_captcha_and_errors() {
 fn friends_profile_and_dm_endpoints_are_mocked_and_report_errors() {
     let (h, http_log, _) = setup();
     h.cmds.send(Cmd::Login("good-token".into())).unwrap();
-    let seen = recv_until(&h, |e| matches!(e, Event::Friends(_)));
+    let seen = recv_until(&h, |e| matches!(e, Event::Friends(..)));
     assert!(
         seen.iter()
-            .any(|e| matches!(e, Event::Friends(r) if r.len() == 3 && r[0].friend_id() == "2" && r.iter().any(|x| x.kind == 3 && x.friend_id() == "4")))
+            .any(|e| matches!(e, Event::Friends(_, r) if r.len() == 3 && r[0].friend_id() == "2" && r.iter().any(|x| x.kind == 3 && x.friend_id() == "4")))
     );
 
     h.cmds
@@ -1542,7 +1542,7 @@ fn login_takes_its_lists_from_ready() {
     let seen = recv_until(&h, |e| matches!(e, Event::Online(true)));
     assert!(seen.iter().any(|e| matches!(e, Event::Guilds(g) if g.len() == 1 && g[0].name == "From READY")));
     assert!(seen.iter().any(|e| matches!(e, Event::Dms(c) if c.len() == 1 && c[0].recipients[0].username == "bob")));
-    assert!(seen.iter().any(|e| matches!(e, Event::Friends(f) if f.len() == 1 && f[0].friend_id() == "2")));
+    assert!(seen.iter().any(|e| matches!(e, Event::Friends(_, f) if f.len() == 1 && f[0].friend_id() == "2")));
     std::thread::sleep(Duration::from_millis(200));
     let asked: Vec<String> = log.lock().unwrap().iter().filter(|l| l.starts_with("GET ")).cloned().collect();
     assert!(asked.len() == 1 && asked[0].starts_with("GET /users/@me "), "{asked:?}");
