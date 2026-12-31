@@ -115,6 +115,8 @@ enum OnEnter {
     Complete,
     /// Runs the command; Tab takes the suggestion.
     Run,
+    /// Opens the favourite GIFs; Tab writes `/gif` for a search.
+    OpenGifs,
 }
 
 #[derive(Clone)]
@@ -331,7 +333,10 @@ impl State {
                     insert,
                     choose,
                     pick: None,
-                    on_enter: OnEnter::Take,
+                    on_enter: match command {
+                        Command::Builtin(Builtin::Gif) => OnEnter::OpenGifs,
+                        _ => OnEnter::Take,
+                    },
                 }
             })
             .collect();
@@ -654,6 +659,14 @@ impl State {
         self.sync_commands(tx);
     }
 
+    /// Enter or a click on a suggestion.
+    fn choose_suggestion(&mut self, suggestion: Suggestion, tx: &mut Tx) {
+        match suggestion.on_enter {
+            OnEnter::OpenGifs => self.open_favorite_gifs(tx),
+            _ => self.accept_suggestion(suggestion, tx),
+        }
+    }
+
     /// The highlighted row or tile among `count`; an edit starts over at the first.
     fn selection(&self, count: usize) -> usize {
         if self.slash.seen == self.composing.draft().text {
@@ -721,7 +734,7 @@ impl State {
                 if count > 0
                     && (moved
                         || match popup.items[selected].on_enter {
-                            OnEnter::Take => true,
+                            OnEnter::Take | OnEnter::OpenGifs => true,
                             OnEnter::Complete => matches!(
                                 self.invoked(),
                                 Some((Command::App(c), start)) if self.fill(&c, start).is_err()
@@ -729,7 +742,7 @@ impl State {
                             OnEnter::Run => false,
                         }) =>
             {
-                self.accept_suggestion(popup.items.swap_remove(selected), tx)
+                self.choose_suggestion(popup.items.swap_remove(selected), tx)
             }
             _ => return false,
         }
@@ -763,7 +776,7 @@ impl State {
     fn gif_status(&self, start: usize) -> Option<String> {
         let query = &self.composing.draft().text[start..].trim();
         if query.is_empty() {
-            return Some(tr("Type a search after /gif.").into());
+            return Some(tr("Press Enter for your favorites, or type a search.").into());
         }
         match self.slash.gifs.as_ref().and_then(|g| g.found.as_ref()) {
             Some((answered, found)) if answered == query => match found {
@@ -843,8 +856,13 @@ impl State {
         }
     }
 
-    /// Posts the highlighted `/gif` result, or says why there's none to post yet.
+    /// Posts the highlighted `/gif` result, or says why there's none to post yet. Without a
+    /// search, opens the favourites.
     fn send_picked_gif(&mut self, start: usize, tx: &mut Tx) {
+        if self.composing.draft().text[start..].trim().is_empty() {
+            self.open_favorite_gifs(tx);
+            return;
+        }
         // Enter on a closed grid brings it back rather than sending something unseen.
         if self.slash.dismissed && self.slash.seen == self.composing.draft().text {
             self.slash.dismissed = false;
@@ -1305,7 +1323,7 @@ pub(super) fn popup_view(s: &State, p: &Pal) -> Option<El> {
                 )
                 .child(text(item.tag).font(style(12.0, 500.0)).color(p.muted))
                 .on_press(move |s: &mut State, tx: &mut Tx| {
-                    s.accept_suggestion(accept.clone(), tx)
+                    s.choose_suggestion(accept.clone(), tx)
                 }),
         );
     }
@@ -1688,8 +1706,8 @@ mod tests {
     fn gif_never_sends_results_of_another_search_or_from_a_closed_grid() {
         let (mut s, mut sent) = ready();
         type_text(&mut s, "/gif ");
-        press(&mut s, Key::Enter);
-        assert_eq!(s.notice.as_deref(), Some("Type a search after /gif."));
+        let status = s.slash_popup().and_then(|p| p.status);
+        assert_eq!(status.as_deref(), Some("Press Enter for your favorites, or type a search."));
         type_text(&mut s, "cat");
         s.tick(s.now + 1.0, &mut Tx::default());
         found(&mut s, "cat", 2);

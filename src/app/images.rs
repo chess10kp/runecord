@@ -130,6 +130,11 @@ impl Images {
         !self.requested.contains(url) && self.requested.insert(url.to_owned())
     }
 
+    /// Whether `url` was asked for and hasn't been evicted since.
+    pub fn requested(&self, url: &str) -> bool {
+        self.requested.contains(url)
+    }
+
     /// Requests that never delivered a picture (failed, or meant for an account no longer
     /// shown) may be asked for again.
     pub fn forget_undelivered(&mut self) {

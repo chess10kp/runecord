@@ -1,10 +1,12 @@
 //! The GIF picker: trending categories, search, and the account's favourites.
 
+use super::super::images::Images;
 use super::super::settings_proto::Kind;
 use super::*;
 use crate::gif::{self, Gif};
 use crate::model::percent_encode;
 use crate::proto::{Msg, Wire};
+use rune::{IntersectionEntry, IntersectionSpec};
 use std::time::Duration;
 
 /// FrecencyUserSettings.favorite_gifs
@@ -29,18 +31,25 @@ enum Results {
 pub(in crate::app) struct Picker {
     query: TextEdit,
     tab: Tab,
-    /// Trending searches: name and picture.
+    /// Trending searches: name and picture; fetched when first shown.
     categories: Vec<(String, String)>,
+    categories_asked: bool,
     results: Option<Results>,
     /// The search shown, and when a changed one runs.
     searched: String,
     due: Option<f64>,
-    previews: HashMap<String, Image>,
-    asked: HashSet<String>,
+    /// Kept to a budget: those out of view go first, and load again when scrolled back to.
+    previews: Images,
 }
 
-fn picture(v: &Value) -> Option<String> {
-    let url = v.as_str()?;
+/// The account's favourite GIFs, newest first.
+#[derive(Default)]
+pub(in crate::app) struct Favorites {
+    list: Vec<Gif>,
+    urls: HashSet<String>,
+}
+
+fn picture(url: &str) -> Option<String> {
     let url = match url.strip_prefix("//") {
         Some(rest) => format!("https://{rest}"),
         None => url.to_owned(),
@@ -54,20 +63,44 @@ impl State {
             tx.focus("composer", false);
             return;
         }
+        self.open_gif_picker(Tab::Browse, tx);
+    }
+
+    /// What `/gif` without a search opens, in place of the command in the box.
+    pub(in crate::app) fn open_favorite_gifs(&mut self, tx: &mut Tx) {
+        self.composing.draft_mut().clear();
+        self.sync_commands(tx);
+        self.notice = None;
+        self.open_gif_picker(Tab::Favorites, tx);
+    }
+
+    fn open_gif_picker(&mut self, tab: Tab, tx: &mut Tx) {
         self.close_emoji_picker(tx);
         self.close_sticker_picker();
         self.composing.gifs = Some(Picker {
             query: TextEdit::default(),
-            tab: Tab::Browse,
+            tab,
             categories: Vec::new(),
+            categories_asked: false,
             results: None,
             searched: String::new(),
             due: None,
-            previews: HashMap::new(),
-            asked: HashSet::new(),
+            previews: Images::default(),
         });
         tx.focus_when_shown("gif-search-input", false);
         self.load_frecency();
+        self.load_gif_categories();
+    }
+
+    /// Fetches the trending searches the first time they show.
+    fn load_gif_categories(&mut self) {
+        let Some(picker) = &mut self.composing.gifs else {
+            return;
+        };
+        if picker.tab != Tab::Browse || picker.categories_asked || !picker.query.text.trim().is_empty() {
+            return;
+        }
+        picker.categories_asked = true;
         self.call(
             Request::get("/gifs/trending?media_format=tinygif&provider=tenor&locale=en-US"),
             |s, result, _| {
@@ -76,7 +109,7 @@ impl State {
                 };
                 match result {
                     Ok(v) => {
-                        let named = |c: &Value| Some((c["name"].as_str()?.to_owned(), picture(&c["src"])?));
+                        let named = |c: &Value| Some((c["name"].as_str()?.to_owned(), picture(c["src"].as_str()?)?));
                         picker.categories = v["categories"].as_array().into_iter().flatten().filter_map(named).collect();
                     }
                     Err(e) => picker.results = Some(Results::Failed(e)),
@@ -119,6 +152,7 @@ impl State {
     }
 
     pub(super) fn gif_picker_tick(&mut self, tx: &mut Tx) -> bool {
+        self.load_gif_categories();
         let now = self.now;
         let Some(picker) = &mut self.composing.gifs else {
             return false;
@@ -155,27 +189,43 @@ impl State {
         let (Some(picker), Some(cache), Some(bytes)) = (&mut self.composing.gifs, &self.cache, bytes) else {
             return;
         };
-        if picker.asked.contains(url) {
+        if picker.previews.requested(url) {
             let image = cache.load_scaled_with_limits(bytes.clone(), 200.0, 1.0, GIF_DECODE_LIMITS);
             picker.previews.insert(url.to_owned(), image);
         }
     }
 
-    /// The account's favourite GIFs, newest first.
-    fn favorite_gifs(&self) -> Vec<Gif> {
-        let Some(all) = self.synced(Kind::Frecency) else {
-            return Vec::new();
+    /// A tile showing `url` came near the visible part of the list (`on`) or left it.
+    fn gif_preview_visible(&mut self, url: &str, on: bool) {
+        let Some(picker) = &mut self.composing.gifs else {
+            return;
         };
-        let mut found: Vec<(u64, Gif)> = all
-            .msg(FAVORITES)
-            .map_entries(1)
-            .filter_map(|(url, g)| {
-                let preview = picture(&json!(g.string(2)?))?;
-                Some((g.varint(5).unwrap_or(0), Gif { url, preview }))
-            })
-            .collect();
-        found.sort_by_key(|f| std::cmp::Reverse(f.0));
-        found.into_iter().map(|f| f.1).collect()
+        picker.previews.set_visible(url, on);
+        let visible: Vec<String> = picker.previews.visible().map(str::to_owned).collect();
+        picker.previews.trim(&visible);
+        if on && picker.previews.request(url) {
+            self.cmd(Cmd::GifPreview(url.to_owned()));
+        }
+    }
+
+    fn favorite_gifs(&self) -> &Favorites {
+        self.synced.favorite_gifs.get_or_init(|| {
+            let Some(all) = self.synced(Kind::Frecency) else {
+                return Favorites::default();
+            };
+            let mut found: Vec<(u64, Gif)> = all
+                .msg(FAVORITES)
+                .map_entries(1)
+                .filter_map(|(url, g)| {
+                    let preview = picture(&g.string(2)?)?;
+                    Some((g.varint(5).unwrap_or(0), Gif { url, preview }))
+                })
+                .collect();
+            found.sort_by_key(|f| std::cmp::Reverse(f.0));
+            let list: Vec<Gif> = found.into_iter().map(|f| f.1).collect();
+            let urls = list.iter().map(|g| g.url.clone()).collect();
+            Favorites { list, urls }
+        })
     }
 
     fn toggle_favorite_gif(&mut self, g: &Gif) {
@@ -213,18 +263,20 @@ impl State {
 }
 
 fn tile(picker: &Picker, url: &str, p: &Pal) -> El {
-    let frame = el().w_full().h(sc(TILE)).radius(sc(6.0)).fill(p.input);
+    let mut frame = el().w_full().h(sc(TILE)).radius(sc(6.0)).fill(p.input);
     if let Some(image) = picker.previews.get(url) {
-        return frame.pixels_fit(image.pixels(), SurfaceFit::Fill);
+        frame = frame.pixels_fit(image.pixels(), SurfaceFit::Fill);
     }
-    let url = url.to_owned();
-    frame.on_visible(move |s: &mut State, on, _: &mut Tx| {
-        if let Some(picker) = s.composing.gifs.as_mut().filter(|_| on)
-            && picker.asked.insert(url.clone())
-        {
-            s.cmd(Cmd::GifPreview(url.clone()));
-        }
-    })
+    // A row's margin, so a tile that shows only in part keeps its picture.
+    let near = IntersectionSpec::new().root("gif-list").root_margin_all(sc(TILE));
+    let (moved, gone) = (url.to_owned(), url.to_owned());
+    // Keyed by picture: another one in the same place has to report for itself.
+    frame
+        .key(format!("gif-preview-{url}"))
+        .on_intersection(near, move |s: &mut State, entry: IntersectionEntry, _: &mut Tx| {
+            s.gif_preview_visible(&moved, entry.is_intersecting)
+        })
+        .on_unmount(move |s: &mut State, _: &mut Tx| s.gif_preview_visible(&gone, false))
 }
 
 fn grid(cells: Vec<El>) -> El {
@@ -245,7 +297,8 @@ fn gif_cell(picker: &Picker, i: usize, g: &Gif, favorite: bool, p: &Pal) -> El {
     let (send, star) = (g.url.clone(), g.clone());
     el().w_full()
         .child(
-            tile(picker, &g.preview, p)
+            el().w_full()
+                .child(tile(picker, &g.preview, p))
                 .key(format!("gif-{i}"))
                 .role("button")
                 .label(tf!("Send GIF {i1}", i1 = i + 1))
@@ -301,17 +354,19 @@ pub(in crate::app) fn picker_view(s: &State, p: &Pal) -> Option<El> {
     let note = |t: String| text(t).font(style(13.0, 400.0)).color(p.muted).w_full().wrap();
     let favorites = s.favorite_gifs();
     let gifs = |list: &[Gif]| {
-        let cells = list.iter().enumerate().map(|(i, g)| {
-            let favorite = favorites.iter().any(|f| f.url == g.url);
-            gif_cell(picker, i, g, favorite, p)
-        });
+        let all = picker.tab == Tab::Favorites;
+        let cells = list
+            .iter()
+            .enumerate()
+            .map(|(i, g)| gif_cell(picker, i, g, all || favorites.urls.contains(&g.url), p));
         grid(cells.collect())
     };
     let body = match (picker.tab, &picker.results) {
-        (Tab::Favorites, _) if favorites.is_empty() => {
+        (Tab::Favorites, _) if s.frecency_loading() => note(tr("Loading GIFs…").into()),
+        (Tab::Favorites, _) if favorites.list.is_empty() => {
             note(tr("No favorites yet. Press the star on a GIF to keep it here.").into())
         }
-        (Tab::Favorites, _) => gifs(&favorites),
+        (Tab::Favorites, _) => gifs(&favorites.list),
         (_, Some(Results::Loading)) => note(tr("Loading GIFs…").into()),
         (_, Some(Results::Failed(e))) => note(tf!("GIFs are unavailable: {e}", e = e)),
         (_, Some(Results::Loaded(list))) if list.is_empty() => note(tr("No GIFs found.").into()),
@@ -449,10 +504,157 @@ mod tests {
         set_for_test(&mut s, Kind::Frecency, all);
         s.toggle_favorite_gif(&gif("a"));
         s.toggle_favorite_gif(&gif("b"));
-        assert_eq!(s.favorite_gifs(), [gif("b"), gif("a")]);
+        assert_eq!(s.favorite_gifs().list, [gif("b"), gif("a")]);
         s.toggle_favorite_gif(&gif("b"));
-        assert_eq!(s.favorite_gifs(), [gif("a")]);
+        assert_eq!(s.favorite_gifs().list, [gif("a")]);
         assert_eq!(s.synced(Kind::Frecency).unwrap().msg(FAVORITES).varint(2), Some(1));
-        assert_eq!(testing::next_call(&mut rx).unwrap().1.path, "/users/@me/settings-proto/2");
+        let mut last = None;
+        while let Some((id, request)) = testing::next_call(&mut rx) {
+            assert_eq!(request.path, "/users/@me/settings-proto/2");
+            last = Some(id);
+        }
+        // A save that fails puts the star back.
+        s.answer_call(last.unwrap(), Err("offline".into()), &mut Tx::default());
+        assert_eq!(s.favorite_gifs().list, [gif("b"), gif("a")]);
+        assert!(s.favorite_gifs().urls.contains(&gif("b").url));
+        // Another account starts without them.
+        s.synced_dispatch("READY", &json!({}));
+        assert!(s.favorite_gifs().list.is_empty() && s.favorite_gifs().urls.is_empty());
+    }
+
+    /// Favourites `0..n`, the highest number newest.
+    fn with_favorites(s: &mut State, n: usize) {
+        let mut all = Msg::default();
+        all.set_msg(FAVORITES, &Msg::default());
+        set_for_test(s, Kind::Frecency, all);
+        for i in 0..n {
+            s.toggle_favorite_gif(&gif(&i.to_string()));
+        }
+    }
+
+    #[test]
+    fn favorites_arriving_after_the_picker_opened_show() {
+        use base64::Engine;
+        let (mut s, mut rx) = testing::state();
+        with_favorites(&mut s, 2);
+        let saved = s.synced(Kind::Frecency).unwrap().encode();
+        s.synced_dispatch("READY", &json!({}));
+        while testing::next_call(&mut rx).is_some() {}
+        let mut tx = Tx::default();
+        s.open_favorite_gifs(&mut tx);
+        assert!(s.frecency_loading() && s.favorite_gifs().list.is_empty());
+        let (id, _) = testing::next_call(&mut rx).unwrap();
+        let settings = base64::engine::general_purpose::STANDARD.encode(saved);
+        s.answer_call(id, Ok(json!({"settings": settings})), &mut tx);
+        assert_eq!(s.favorite_gifs().list, [gif("1"), gif("0")]);
+    }
+
+    #[test]
+    fn trending_is_fetched_once_and_only_for_browse() {
+        let (mut s, mut rx) = testing::state();
+        with_favorites(&mut s, 1);
+        while testing::next_call(&mut rx).is_some() {}
+        let mut tx = Tx::default();
+        s.open_favorite_gifs(&mut tx);
+        s.gif_picker_tick(&mut tx);
+        assert!(testing::next_call(&mut rx).is_none());
+        for tab in [Tab::Browse, Tab::Favorites, Tab::Browse] {
+            s.composing.gifs.as_mut().unwrap().tab = tab;
+            s.gif_picker_tick(&mut tx);
+        }
+        assert!(testing::next_call(&mut rx).unwrap().1.path.starts_with("/gifs/trending?"));
+        assert!(testing::next_call(&mut rx).is_none());
+        s.close_gif_picker();
+        s.toggle_gif_picker(&mut tx);
+        assert!(testing::next_call(&mut rx).unwrap().1.path.starts_with("/gifs/trending?"));
+    }
+
+    fn previews_asked(rx: &mut tokio::sync::mpsc::UnboundedReceiver<Cmd>) -> Vec<String> {
+        std::iter::from_fn(|| rx.try_recv().ok())
+            .filter_map(|c| match c {
+                Cmd::GifPreview(url) => Some(url),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn previews_out_of_view_are_evicted_and_asked_for_again() {
+        let (mut s, mut rx) = testing::state();
+        s.toggle_gif_picker(&mut Tx::default());
+        let cache = ImageCache::new(Arc::new(|| {}));
+        let urls: Vec<String> = (0..5).map(|i| gif(&i.to_string()).preview).collect();
+        let has = |s: &State, i: usize| s.composing.gifs.as_ref().unwrap().previews.get(&urls[i]).is_some();
+        for url in &urls {
+            s.gif_preview_visible(url, true);
+            // 4 MiB each: the budget holds three.
+            let image = cache.rgba(1024, 1024, vec![255; 4 << 20]);
+            image.wait().unwrap();
+            s.composing.gifs.as_mut().unwrap().previews.insert(url.clone(), image);
+        }
+        assert_eq!(previews_asked(&mut rx), urls);
+        assert!((0..5).all(|i| has(&s, i)), "nothing in view goes, even over the budget");
+        for url in &urls[..3] {
+            s.gif_preview_visible(url, false);
+        }
+        assert!(!has(&s, 0) && !has(&s, 1), "the ones that left first go");
+        assert!((2..5).all(|i| has(&s, i)));
+        s.gif_preview_visible(&urls[2], true);
+        s.gif_preview_visible(&urls[0], true);
+        assert_eq!(previews_asked(&mut rx), urls[..1]);
+    }
+
+    #[test]
+    fn only_tiles_near_view_load_and_one_moved_into_place_loads_too() {
+        let (mut s, mut rx) = testing::state();
+        with_favorites(&mut s, 60);
+        s.open_favorite_gifs(&mut Tx::default());
+        let mut rt = rune::Runtime::new(s, view, (1040.0, 700.0), rune::Env::new(true, 1.0));
+        let settle = |rt: &mut rune::Runtime<State>| {
+            for _ in 0..3 {
+                rt.settle_all();
+                rt.frame(1.0 / 60.0);
+            }
+        };
+        settle(&mut rt);
+        let first = previews_asked(&mut rx);
+        assert!(first.contains(&gif("59").preview));
+        assert!((9..=18).contains(&first.len()), "{}", first.len());
+        rt.click("gif-star-0");
+        settle(&mut rt);
+        let next = previews_asked(&mut rx);
+        assert_eq!(next, [gif(&(59 - first.len()).to_string()).preview]);
+        let visible = |rt: &rune::Runtime<State>| {
+            rt.state.composing.gifs.as_ref().unwrap().previews.visible().count()
+        };
+        assert_eq!(visible(&rt), first.len());
+        rt.click(&format!("gif-tab-{}", tr("Browse")));
+        settle(&mut rt);
+        assert_eq!(visible(&rt), 0, "tiles of the other tab no longer count as in view");
+    }
+
+    #[test]
+    fn the_gif_command_without_a_search_opens_favorites() {
+        // Enter on the listed command, and sending it once completed or with its list closed.
+        for (typed, escape) in [("/gif", false), ("/gi", false), ("/gif ", false), ("/gif", true), ("/gif ", true)] {
+            let (mut s, _rx) = testing::state();
+            scene_slash(&mut s);
+            let mut tx = Tx::default();
+            s.composing.draft_mut().clear();
+            s.composing.draft_mut().focused = true;
+            s.composing.draft_mut().insert(typed);
+            s.sync_commands(&mut tx);
+            let press = |s: &mut State, key: Key, tx: &mut Tx| s.on_key(&KeyEvent { key, mods: rune::Mods::default() }, tx);
+            if escape {
+                press(&mut s, Key::Escape, &mut tx);
+            }
+            if !press(&mut s, Key::Enter, &mut tx) {
+                s.send_draft(&mut tx);
+            }
+            let picker = s.composing.gifs.as_ref().unwrap_or_else(|| panic!("{typed:?} {escape}"));
+            assert!(picker.tab == Tab::Favorites);
+            assert_eq!(s.composing.draft().text, "");
+            assert!(s.notice.is_none());
+        }
     }
 }

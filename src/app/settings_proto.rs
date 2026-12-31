@@ -1,11 +1,13 @@
 //! The account's synced settings: Discord stores them as protobufs, one for general settings
 //! (status, folders, privacy) and one for favourites and frequently used things.
 
+use super::composing::gifs::Favorites;
 use super::*;
 use crate::proto::Msg;
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use serde_json::{Value, json};
+use std::cell::OnceCell;
 
 /// Which settings message.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -19,6 +21,8 @@ pub struct Synced {
     general: Option<Msg>,
     frecency: Option<Msg>,
     frecency_asked: bool,
+    /// Read from `frecency` when first shown, and again once it changes.
+    pub(super) favorite_gifs: OnceCell<Favorites>,
 }
 
 fn decode(v: &Value) -> Option<Msg> {
@@ -29,7 +33,10 @@ impl State {
     fn synced_slot(&mut self, kind: Kind) -> &mut Option<Msg> {
         match kind {
             Kind::General => &mut self.synced.general,
-            Kind::Frecency => &mut self.synced.frecency,
+            Kind::Frecency => {
+                self.synced.favorite_gifs.take();
+                &mut self.synced.frecency
+            }
         }
     }
 
@@ -44,7 +51,7 @@ impl State {
         match kind {
             "READY" => {
                 self.synced.general = decode(&data["user_settings_proto"]);
-                self.synced.frecency = None;
+                *self.synced_slot(Kind::Frecency) = None;
                 self.synced.frecency_asked = false;
                 false
             }
@@ -77,12 +84,16 @@ impl State {
         }
         self.synced.frecency_asked = true;
         self.call(Request::get("/users/@me/settings-proto/2"), |s, result, _| match result {
-            Ok(v) => s.synced.frecency = decode(&v["settings"]),
+            Ok(v) => *s.synced_slot(Kind::Frecency) = decode(&v["settings"]),
             Err(e) => {
                 s.synced.frecency_asked = false;
                 s.notice = Some(tf!("Could not load your favourites: {e}", e = e));
             }
         });
+    }
+
+    pub(super) fn frecency_loading(&self) -> bool {
+        self.synced.frecency.is_none() && self.synced.frecency_asked
     }
 
     /// Changes one top-level field of the synced settings, here at once and then on the account;
