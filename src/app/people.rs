@@ -68,7 +68,7 @@ impl State {
     }
 
     pub(super) fn people_tick(&mut self, tx: &mut Tx) -> bool {
-        if self.media_waker.is_some() && self.activities_tick(self.now, tx) {
+        if self.players.has_waker() && self.activities_tick(self.now, tx) {
             self.announce();
         }
         self.status_tick(tx)

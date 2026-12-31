@@ -392,13 +392,7 @@ impl State {
             return;
         };
         let part = f64::from((at.x / at.w).clamp(0.0, 1.0));
-        let player = self.player(url, || Player::audio(url));
-        if let Some(length) = player.duration().or(length) {
-            player.seek(length * part);
-        }
-        if !player.is_playing() {
-            self.toggle_playback(url, true);
-        }
+        self.players.seek(url, length, part);
     }
 
     pub(super) fn media_dispatch(&mut self, _kind: &str, _data: &Value, _tx: &mut Tx) -> bool {
@@ -411,7 +405,7 @@ impl State {
             self.notice = Some(tf!("Recording failed: {e}", e = e));
             return true;
         }
-        let playing = self.players.values().any(|p| p.is_audio() && p.is_playing());
+        let playing = self.players.audio_playing();
         if self.media.recording.is_some() || playing {
             tx.wake_after(Duration::from_millis(100));
             return true;
