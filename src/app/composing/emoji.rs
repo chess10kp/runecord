@@ -75,11 +75,11 @@ impl State {
     /// Every server's own emoji, the open server's first.
     fn custom_emoji(&self) -> impl Iterator<Item = (&Guild, &Emoji)> {
         let here = self.guild.as_deref();
-        let mut guilds: Vec<&Guild> = self.guilds.iter().collect();
+        let mut guilds: Vec<&Guild> = self.guilds.list().iter().collect();
         guilds.sort_by_key(|g| Some(g.id.as_str()) != here);
         guilds
             .into_iter()
-            .flat_map(|g| self.guild_emojis.get(&g.id).into_iter().flatten().map(move |e| (g, e)))
+            .flat_map(|g| self.guilds.emojis(&g.id).into_iter().flatten().map(move |e| (g, e)))
     }
 
     /// The text for `:name:`: a usable custom emoji, else a Unicode one.
@@ -211,10 +211,10 @@ impl State {
         }
         section(tr("Frequently used").into(), self.frequent_emoji());
         let here = self.guild.as_deref();
-        let mut guilds: Vec<&Guild> = self.guilds.iter().collect();
+        let mut guilds: Vec<&Guild> = self.guilds.list().iter().collect();
         guilds.sort_by_key(|g| Some(g.id.as_str()) != here);
         for g in guilds {
-            let list = self.guild_emojis.get(&g.id).into_iter().flatten();
+            let list = self.guilds.emojis(&g.id).into_iter().flatten();
             section(g.name.clone(), list.map(|e| custom((g, e))).collect());
         }
         for (i, (title, _)) in GROUPS.iter().enumerate() {
@@ -365,7 +365,7 @@ pub(in crate::app) fn picker_view(s: &State, p: &Pal) -> El {
     if let Some((guild, error)) = s
         .guild
         .as_ref()
-        .and_then(|g| Some((g.clone(), s.guild_emoji_errors.get(g)?)))
+        .and_then(|g| Some((g.clone(), s.guilds.emoji_error(g)?)))
     {
         panel = panel.child(
             row()
@@ -457,7 +457,7 @@ pub(in crate::app) fn scene_emoji_picker(s: &mut State) {
         name: Some(name.into()),
         animated,
     };
-    s.guild_emojis.insert("100".into(), vec![custom("1", "blob", false), custom("2", "dance", true)]);
+    s.guilds.set_emojis("100".into(), vec![custom("1", "blob", false), custom("2", "dance", true)]);
     s.emoji_picker = Some(EmojiPicker::default());
 }
 
@@ -487,8 +487,8 @@ mod tests {
     #[test]
     fn sections_run_from_used_to_servers_to_categories() {
         let (mut s, _rx) = testing::state();
-        s.guild_emojis.insert("101".into(), vec![custom("9", "crab", false)]);
-        s.guild_emojis.insert("100".into(), vec![custom("1", "blob", false)]);
+        s.guilds.set_emojis("101".into(), vec![custom("9", "crab", false)]);
+        s.guilds.set_emojis("100".into(), vec![custom("1", "blob", false)]);
         s.note_emoji_used("🎉");
         s.note_emoji_used("<:gone:404>");
         s.emoji_picker = Some(EmojiPicker::default());

@@ -41,7 +41,7 @@ fn encode(m: &mut Msg, folders: &[GuildFolder]) {
 impl State {
     /// The layout with every server in it, as shown.
     fn full_layout(&self) -> Vec<GuildFolder> {
-        folders::rail_items(&self.guilds, &self.guild_folders)
+        folders::rail_items(self.guilds.list(), self.guilds.folders())
             .into_iter()
             .map(|item| match item {
                 RailItem::Server(g) => GuildFolder { guild_ids: vec![g.id.clone()], ..Default::default() },
@@ -81,7 +81,7 @@ impl State {
     }
 
     fn edit_folder(&mut self, id: Option<u64>, guild: Option<String>, tx: &mut Tx) {
-        let now = id.and_then(|id| self.guild_folders.iter().find(|f| f.id == Some(id))).cloned().unwrap_or_default();
+        let now = id.and_then(|id| self.guilds.folders().iter().find(|f| f.id == Some(id))).cloned().unwrap_or_default();
         let color = now.color.map(|c| format!("#{c:06x}")).unwrap_or_default();
         let fields = vec![
             Field::text("name", tr("Folder name"), now.name.as_deref().unwrap_or_default()),
@@ -113,10 +113,10 @@ impl State {
     }
 
     pub(super) fn layout_items(&self, guild: &str, items: &mut Vec<MenuItem>) {
-        let inside = self.guild_folders.iter().find(|f| f.id.is_some() && f.guild_ids.iter().any(|g| g == guild));
+        let inside = self.guilds.folders().iter().find(|f| f.id.is_some() && f.guild_ids.iter().any(|g| g == guild));
         let g = guild.to_owned();
         let mut sub = vec![MenuItem::new(tr("New folder"), move |s, tx| s.edit_folder(None, Some(g.clone()), tx))];
-        for f in self.guild_folders.iter().filter(|f| f.id.is_some() && inside.is_none_or(|i| i.id != f.id)) {
+        for f in self.guilds.folders().iter().filter(|f| f.id.is_some() && inside.is_none_or(|i| i.id != f.id)) {
             let (g, id) = (guild.to_owned(), f.id);
             let name = f.name.clone().unwrap_or_else(|| "Unnamed folder".into());
             sub.push(MenuItem::new(name, move |s, _| s.move_to_folder(&g, id)));
@@ -191,12 +191,12 @@ mod tests {
         let (mut s, mut rx) = testing::state();
         let mut tx = Tx::default();
         settings_proto::set_for_test(&mut s, Kind::General, Msg::default());
-        s.guild_folders.clear();
-        let ids: Vec<String> = s.guilds.iter().map(|g| g.id.clone()).collect();
+        s.set_guild_folders(Vec::new());
+        let ids: Vec<String> = s.guilds.list().iter().map(|g| g.id.clone()).collect();
         assert!(ids.len() >= 3);
         s.edit_folder(None, Some(ids[0].clone()), &mut tx);
         s.submit_dialog(&mut tx);
-        let id = s.guild_folders[0].id.unwrap();
+        let id = s.guilds.folders()[0].id.unwrap();
         s.drop_on_rail(&RailDrag::Server(ids[2].clone()), &RailDrag::Folder(id));
         assert_eq!(shape(&s)[0].1, [ids[0].clone(), ids[2].clone()]);
         // What was sent decodes to the same layout.
@@ -204,14 +204,14 @@ mod tests {
         while let Some((_, r)) = testing::next_call(&mut rx) {
             sent = r.body.unwrap()["settings"].as_str().map(str::to_owned);
         }
-        assert_eq!(folders::from_settings_proto(&sent.unwrap(), true).unwrap(), s.guild_folders);
+        assert_eq!(folders::from_settings_proto(&sent.unwrap(), true).unwrap(), s.guilds.folders());
         s.drop_on_rail(&RailDrag::Folder(id), &RailDrag::Server(ids[1].clone()));
         s.drop_on_rail(&RailDrag::Server(ids[1].clone()), &RailDrag::Server(ids[2].clone()));
         assert_eq!(shape(&s)[0].1, [ids[0].clone(), ids[1].clone(), ids[2].clone()]);
         s.move_to_folder(&ids[1], None);
         assert_eq!(shape(&s)[1].1, [ids[1].clone()]);
         s.folder_menu(id)[1].run(&mut s, &mut tx);
-        assert!(s.guild_folders.iter().all(|f| f.id.is_none()));
-        assert_eq!(shape(&s).len(), s.guilds.len());
+        assert!(s.guilds.folders().iter().all(|f| f.id.is_none()));
+        assert_eq!(shape(&s).len(), s.guilds.list().len());
     }
 }

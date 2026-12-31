@@ -231,7 +231,7 @@ impl State {
         };
         let place = |guild: &str, channel: &str| {
             let name = self.channel(channel).map(|c| c.title_ref().into_owned()).unwrap_or_default();
-            match self.guilds.iter().find(|g| g.id == guild) {
+            match self.guilds.list().iter().find(|g| g.id == guild) {
                 Some(g) if name.is_empty() => g.name.clone(),
                 Some(g) => format!("#{name} · {}", g.name),
                 None => tr("Direct Message").to_owned(),
@@ -319,7 +319,7 @@ impl State {
                 });
             }
         }
-        for g in &self.guilds {
+        for g in self.guilds.list() {
             if wanted('*') {
                 offer(Cow::Borrowed(&g.name), tr("Server"), "▣", usize::MAX, &|| {
                     Target::Guild(g.id.clone())
@@ -369,7 +369,7 @@ impl State {
             let hint = tr("Toggle notifications for the open conversation");
             offer(format!("{} {what} {name}", verb(&ch.id)), hint, hint, "⌀", Target::ToggleMute(ch.id.clone()));
         }
-        if let Some(g) = self.guild.as_deref().and_then(|id| self.guilds.iter().find(|g| g.id == id)) {
+        if let Some(g) = self.guild.as_deref().and_then(|id| self.guilds.list().iter().find(|g| g.id == id)) {
             let hint = tr("Toggle notifications for this server");
             offer(tf!("{id} server {name}", id = verb(&g.id), name = g.name), hint, hint, "⌀", Target::ToggleMute(g.id.clone()));
         }

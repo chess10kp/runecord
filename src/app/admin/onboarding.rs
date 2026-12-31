@@ -92,7 +92,7 @@ impl State {
     fn ask_answer(&mut self, guild: &str, question: usize, at: usize, tx: &mut Tx) {
         let old = prompts(self).get(question).and_then(|p| p["options"].get(at).cloned()).unwrap_or_else(|| json!({"id": new_id(), "title": "", "description": null, "emoji": null, "role_ids": [], "channel_ids": []}));
         let on = ids(&old["role_ids"]);
-        let info = self.guild_info.get(guild);
+        let info = self.guilds.info(guild);
         // Roles of apps and @everyone can't be given.
         let roles = info.into_iter().flat_map(|i| &i.roles).filter(|r| r.id != guild && !r.managed).map(|r| (r.id.clone(), r.name.clone(), on.contains(&r.id.as_str()))).collect();
         let emoji = match (old["emoji"]["id"].as_str(), old["emoji"]["name"].as_str()) {
@@ -120,7 +120,7 @@ impl State {
             } else if typed == emoji {
                 old["emoji"].clone()
             } else if let Some(name) = typed.strip_prefix(':').map(|t| t.trim_end_matches(':')) {
-                let own = s.guild_emojis.get(&guild).into_iter().flatten().find(|e| e.name.as_deref() == Some(name));
+                let own = s.guilds.emojis(&guild).into_iter().flatten().find(|e| e.name.as_deref() == Some(name));
                 match (own, crate::emoji::by_name(name)) {
                     (Some(e), _) => json!({"id": e.id, "name": e.name, "animated": e.animated}),
                     (None, Some(e)) => json!({"id": null, "name": e.glyph, "animated": false}),

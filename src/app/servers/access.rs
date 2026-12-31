@@ -44,7 +44,7 @@ impl State {
             return None;
         }
         let until = guild
-            .and_then(|g| self.guild_info.get(g))
+            .and_then(|g| self.guilds.info(g))
             .filter(|i| i.timed_out(now()))
             .and_then(|i| i.timeout_until.as_deref())
             .and_then(crate::model::epoch_seconds);
@@ -68,7 +68,7 @@ impl State {
 
     fn roles_known(&self, channel: &str) -> bool {
         self.channel_guild(channel)
-            .and_then(|g| self.guild_info.get(g))
+            .and_then(|g| self.guilds.info(g))
             .is_some_and(|i| !i.roles.is_empty())
     }
 
@@ -121,6 +121,7 @@ impl State {
         items.push(MenuItem::new(tr("Follow"), move |s, tx| {
             let choices: Vec<(String, String)> = s
                 .guilds
+                .list()
                 .iter()
                 .flat_map(|g| s.channels.get(&g.id).into_iter().flatten().map(move |c| (g, c)))
                 .filter(|(_, c)| c.kind == 0 && s.can(&c.id, perm::MANAGE_WEBHOOKS))
@@ -208,7 +209,7 @@ pub(in crate::app) fn scene_no_permission(s: &mut State) {
         permissions: perm::VIEW_CHANNEL,
         ..Default::default()
     };
-    s.guild_info.insert("100".into(), GuildInfo { roles: vec![everyone], ..Default::default() });
+    s.guilds.set_info("100".into(), GuildInfo { roles: vec![everyone], ..Default::default() });
 }
 
 #[cfg(test)]
@@ -219,7 +220,7 @@ mod tests {
 
     fn limit(s: &mut State, permissions: u64) {
         let role = GuildRole { id: "100".into(), permissions, ..Default::default() };
-        s.guild_info.insert("100".into(), GuildInfo { roles: vec![role], ..Default::default() });
+        s.guilds.set_info("100".into(), GuildInfo { roles: vec![role], ..Default::default() });
     }
 
     #[test]
@@ -254,7 +255,7 @@ mod tests {
         limit(&mut s, perm::VIEW_CHANNEL | perm::SEND_MESSAGES);
         assert!(s.closed_reason().is_none() && !s.can_react());
         let until = chrono::Utc::now() + chrono::Duration::hours(2);
-        s.guild_info.get_mut("100").unwrap().timeout_until = Some(until.to_rfc3339());
+        s.guilds.info_mut("100").unwrap().timeout_until = Some(until.to_rfc3339());
         assert!(s.closed_reason().unwrap().contains("timed out for another"));
     }
 

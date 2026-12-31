@@ -129,16 +129,16 @@ impl State {
     }
 
     pub(super) fn role(&self, id: &str) -> Option<&crate::model::GuildRole> {
-        let open = self.guild.as_ref().and_then(|g| self.guild_info.get(g));
+        let open = self.guild.as_ref().and_then(|g| self.guilds.info(g));
         open.into_iter()
-            .chain(self.guild_info.values())
+            .chain(self.guilds.infos())
             .flat_map(|g| g.roles.iter())
             .find(|r| r.id == id)
     }
 
     /// A user met in the open server, a DM, the friends list or a loaded message.
     pub(super) fn known_user(&self, id: &str) -> Option<&User> {
-        let members = self.guild.as_ref().and_then(|g| self.members.get(g));
+        let members = self.guild.as_ref().and_then(|g| self.guilds.members(g));
         members
             .into_iter()
             .flatten()
@@ -176,7 +176,7 @@ impl State {
         } else if url.starts_with("mention:") {
             // Roles have nothing to open.
         } else if let Some((guild, channel, message)) = parse_link(url) {
-            let known = self.channel(channel).is_some() || self.guilds.iter().any(|g| g.id == guild);
+            let known = self.channel(channel).is_some() || self.guilds.list().iter().any(|g| g.id == guild);
             if known {
                 self.go_to(Some(guild), channel, message, tx);
             } else {
@@ -723,7 +723,7 @@ pub(super) fn scene_markdown(s: &mut State) {
 pub(super) fn scene_mentions(s: &mut State) {
     scene_main(s);
     s.composing.take_reply();
-    s.guild_info.entry("100".into()).or_default().roles.push(crate::model::GuildRole {
+    s.guilds.info_entry("100".into()).roles.push(crate::model::GuildRole {
         id: "500".into(),
         name: "Designers".into(),
         color: 0xe9_1e63,

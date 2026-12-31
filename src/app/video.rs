@@ -56,7 +56,7 @@ impl State {
     }
 
     fn boost_tier(&self) -> u8 {
-        self.voice_call.guild().and_then(|g| self.guild_info.get(g)).map_or(0, |info| info.premium_tier)
+        self.voice_call.guild().and_then(|g| self.guilds.info(g)).map_or(0, |info| info.premium_tier)
     }
 
     fn share_choices(&self) -> Vec<Quality> {
@@ -338,7 +338,7 @@ mod tests {
         calls::scene_people(&mut s, 2);
         let best = |s: &State| s.share_choices().into_iter().max_by_key(|q| (q.height, q.fps)).unwrap();
         assert_eq!(best(&s), Quality { height: 720, fps: 30 });
-        s.guild_info.entry("100".into()).or_default().premium_tier = 2;
+        s.guilds.info_entry("100".into()).premium_tier = 2;
         assert_eq!(best(&s), Quality { height: 1080, fps: 60 });
         s.me.as_mut().unwrap().premium_type = 2;
         assert_eq!(best(&s), Quality { height: 2160, fps: 60 });

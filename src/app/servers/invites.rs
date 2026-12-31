@@ -81,7 +81,7 @@ impl State {
 
     fn join(&mut self, code: &str, tx: &mut Tx) {
         let known = match self.servers.invites.get(code) {
-            Some(Some(Ok(i))) if self.guilds.iter().any(|g| g.id == i.guild.id) => Some(i.guild.id.clone()),
+            Some(Some(Ok(i))) if self.guilds.list().iter().any(|g| g.id == i.guild.id) => Some(i.guild.id.clone()),
             _ => None,
         };
         if let Some(guild) = known {
@@ -192,12 +192,12 @@ impl State {
         }
         let g = guild.to_owned();
         items.push(MenuItem::new(tr("Channels and roles for me"), move |s, _| s.start_onboarding(&g, true)));
-        let owner = self.guild_info.get(guild).and_then(|i| i.owner_id.as_deref());
+        let owner = self.guilds.info(guild).and_then(|i| i.owner_id.as_deref());
         if owner.is_some_and(|o| self.is_me(o)) {
             return;
         }
         let g = guild.to_owned();
-        let name = self.guilds.iter().find(|x| x.id == guild).map_or(String::new(), |x| x.name.clone());
+        let name = self.guilds.list().iter().find(|x| x.id == guild).map_or(String::new(), |x| x.name.clone());
         items.push(MenuItem::danger(tr("Leave server"), move |s, tx| {
             let g = g.clone();
             let ask = tf!("Leave {name}? You need a new invite to come back.", name = name);
@@ -403,7 +403,7 @@ pub(in crate::app) fn cards(s: &State, m: &Message, p: &Pal) -> Vec<El> {
                 None => card.child(line(tr("Loading invite…").into(), 14.0, 400.0, p.muted)),
                 Some(Err(e)) => card.child(line(tf!("This invite doesn't work: {e}", e = e), 14.0, 400.0, p.muted).wrap().shrink()),
                 Some(Ok(i)) => {
-                    let joined = s.guilds.iter().any(|g| g.id == i.guild.id);
+                    let joined = s.guilds.list().iter().any(|g| g.id == i.guild.id);
                     let code = code.to_owned();
                     card.child(avatar(s, &i.guild.name, &i.guild.id, 44.0, i.guild.icon_url(), p))
                         .child(

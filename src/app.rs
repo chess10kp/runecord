@@ -9,6 +9,7 @@ mod content;
 mod dialog;
 mod directory;
 mod guild;
+mod guilds;
 mod icons;
 mod images;
 mod media;
@@ -216,9 +217,8 @@ pub struct State {
     pub login_error: Option<String>,
     pub logging_in: bool,
     pub me: Option<User>,
-    pub guilds: Vec<Guild>,
-    /// Roles, our membership and ownership of each server.
-    pub guild_info: HashMap<String, GuildInfo>,
+    /// The servers we are in, with their roles, members, emoji and layout.
+    guilds: guilds::Guilds,
     pub dms: Vec<Channel>,
     channels: directory::Directory,
     pub guild: Option<String>,
@@ -250,7 +250,6 @@ pub struct State {
     ready_seen: bool,
     /// The open channel, while its history is fetched again after missed events.
     stale_history: Option<String>,
-    pub members: HashMap<String, Vec<MemberItem>>,
     /// Channels whose full history is loaded.
     pub exhausted: HashSet<String>,
     pub loading_older: bool,
@@ -266,11 +265,6 @@ pub struct State {
     mentions: Vec<Message>,
     mentions_error: Option<String>,
     pub emoji_picker: Option<EmojiPicker>,
-    pub guild_emojis: HashMap<String, Vec<Emoji>>,
-    pub guild_emoji_errors: HashMap<String, String>,
-    pub guild_emoji_requested: HashSet<String>,
-    /// Category ids collapsed in the sidebar.
-    pub collapsed: HashSet<String>,
     /// Clock from `poll` (seconds), used to expire typing indicators.
     pub now: f64,
     /// channel -> (user id, display name, expires at)
@@ -278,10 +272,9 @@ pub struct State {
     pub cache: Option<ImageCache>,
     /// Decoded pictures by URL, what was asked for and is on screen, and their byte budgets.
     pub images: images::Images,
-    /// Messages and servers on screen. A row that left without saying so may linger; its images
-    /// were asked for already.
+    /// Messages on screen. A row that left without saying so may linger; its images were asked
+    /// for already.
     visible_messages: HashSet<String>,
-    visible_guilds: HashSet<String>,
     /// Players for embedded video and audio, by media-proxy URL. Dropping one stops it.
     players: HashMap<String, Player>,
     /// The message each playing GIF is in, by the GIF's URL.
@@ -290,9 +283,6 @@ pub struct State {
     playing: usize,
     /// Set by the running app, never headless: players wake the UI.
     media_waker: Option<Waker>,
-    /// The server list layout from the account's settings, and the folders expanded here.
-    pub guild_folders: Vec<GuildFolder>,
-    pub open_folders: HashSet<u64>,
     /// Visited channels, most recent first.
     pub recents: Vec<Visit>,
     /// Where `recents` persists; `None` in tests, headless scenes and mock runs.
@@ -438,19 +428,16 @@ impl State {
     }
 
     fn request_guild_emojis(&mut self, guild: &str) {
-        if self.guild_emojis.contains_key(guild)
-            || !self.guild_emoji_requested.insert(guild.to_owned())
-        {
+        if !self.guilds.ask_emojis(guild) {
             return;
         }
-        self.guild_emoji_errors.remove(guild);
         self.cmd(Cmd::FetchGuildEmojis {
             guild: guild.to_owned(),
         });
     }
 
     pub fn retry_guild_emojis(&mut self, guild: &str) {
-        self.guild_emoji_requested.remove(guild);
+        self.guilds.forget_ask(guild);
         self.request_guild_emojis(guild);
     }
 
@@ -570,7 +557,7 @@ impl State {
         let guild_id = self
             .guild
             .as_deref()
-            .filter(|id| self.guilds.iter().any(|guild| guild.id == *id))
+            .filter(|id| self.guilds.list().iter().any(|guild| guild.id == *id))
             .map(str::to_owned);
         self.cmd(Cmd::Profile {
             user_id,
@@ -609,7 +596,7 @@ impl State {
         let guild = m.guild_id.as_deref().or_else(|| self.channel_guild(&m.channel_id));
         let settings = guild.and_then(|g| self.notify.settings.get(g));
         let role = |id: &String| {
-            guild.and_then(|g| self.guild_info.get(g)).is_some_and(|info| info.my_roles.contains(id))
+            guild.and_then(|g| self.guilds.info(g)).is_some_and(|info| info.my_roles.contains(id))
         };
         m.mention_everyone && !settings.is_some_and(|s| s.suppress_everyone)
             || self
@@ -828,7 +815,7 @@ impl State {
     /// Asks for a server's member list and live events around `channel`, unless they come already.
     fn subscribe(&mut self, guild: String, channel: String) {
         let wanted = (guild, channel);
-        if self.subscribed.as_ref() == Some(&wanted) && self.members.contains_key(&wanted.0) {
+        if self.subscribed.as_ref() == Some(&wanted) && self.guilds.has_members(&wanted.0) {
             return;
         }
         self.subscribed = Some(wanted.clone());
@@ -1325,7 +1312,7 @@ impl State {
             1 | 3 => 50,
             _ => 10,
         };
-        let server = self.channel.as_deref().and_then(|c| self.channel_guild(c)).and_then(|g| self.guild_info.get(g)).map_or(0, |g| match g.premium_tier {
+        let server = self.channel.as_deref().and_then(|c| self.channel_guild(c)).and_then(|g| self.guilds.info(g)).map_or(0, |g| match g.premium_tier {
             0 | 1 => 0,
             2 => 50,
             _ => 100,
@@ -1580,7 +1567,7 @@ impl State {
 
     /// Blocks (or allows) notifications for every joined server. Channel and DM entries are untouched.
     pub fn set_all_servers_muted(&mut self, mute: bool) {
-        let ids: Vec<String> = self.guilds.iter().map(|g| g.id.clone()).collect();
+        let ids: Vec<String> = self.guilds.list().iter().map(|g| g.id.clone()).collect();
         let changing: Vec<String> = ids.into_iter().filter(|id| self.is_muted(id) != mute).collect();
         for id in &changing {
             self.set_muted(id, mute, None);
@@ -1964,14 +1951,8 @@ impl State {
                     m.sms_sent = true;
                 }
             }
-            Event::Guilds(mut guilds) => {
-                folders::arrange(&mut guilds, &self.guild_folders);
-                self.guilds = guilds;
-            }
-            Event::GuildFolders(layout) => {
-                folders::arrange(&mut self.guilds, &layout);
-                self.guild_folders = layout;
-            }
+            Event::Guilds(guilds) => self.guilds.set_list(guilds),
+            Event::GuildFolders(layout) => self.guilds.set_folders(layout),
             Event::Guild(update) => self.apply_guild_update(update),
             Event::Dms(c) => {
                 self.observe_channels(&c);
@@ -2071,18 +2052,7 @@ impl State {
                     self.forget_channel(&id);
                 }
             }
-            Event::GuildEmojis { guild, result } => {
-                self.guild_emoji_requested.remove(&guild);
-                match result {
-                    Ok(emojis) => {
-                        self.guild_emoji_errors.remove(&guild);
-                        self.guild_emojis.insert(guild, emojis);
-                    }
-                    Err(error) => {
-                        self.guild_emoji_errors.insert(guild, error);
-                    }
-                }
-            }
+            Event::GuildEmojis { guild, result } => self.guilds.answer_emojis(guild, result),
             Event::ForumThreads { forum, threads } => {
                 self.thread_tools.load_forum(&forum, threads);
             }
@@ -2288,7 +2258,7 @@ impl State {
                 }
             }
             Event::Members { guild, items } => {
-                self.members.insert(guild, items);
+                self.guilds.set_members(guild, items);
             }
             Event::FilesInspected(files) => {
                 for inspected in files {
@@ -2721,8 +2691,7 @@ impl State {
         let mut urls: Vec<String> = self.images.visible().map(str::to_owned).collect();
         urls.extend(
             self.guilds
-                .iter()
-                .filter(|g| self.visible_guilds.contains(&g.id))
+                .visible()
                 .filter_map(Guild::icon_url),
         );
         for m in self.visible_history() {
@@ -2824,9 +2793,7 @@ impl State {
     }
 
     pub fn toggle_folder(&mut self, id: u64) {
-        if !self.open_folders.remove(&id) {
-            self.open_folders.insert(id);
-        }
+        self.guilds.toggle_folder(id);
     }
 }
 
@@ -3523,10 +3490,10 @@ fn wanting_icon(tile: El, guild: &str) -> El {
     let guild = guild.to_owned();
     tile.on_visible(move |s: &mut State, on, _: &mut Tx| {
         if on {
-            s.visible_guilds.insert(guild.clone());
+            s.guilds.set_visible(&guild, true);
             s.request_images();
         } else {
-            s.visible_guilds.remove(&guild);
+            s.guilds.set_visible(&guild, false);
         }
     })
 }
@@ -3555,7 +3522,7 @@ fn folder_view(
     members: &[&Guild],
     server: impl Fn(&Guild) -> El,
 ) -> El {
-    let open = s.open_folders.contains(&id);
+    let open = s.guilds.open_folders().contains(&id);
     let color = folder.color.map_or(p.blurple, rgb);
     let name = match &folder.name {
         Some(name) => name.clone(),
@@ -3712,7 +3679,7 @@ fn rail_view(s: &State, p: &Pal, width: f32) -> El {
             .center()
             .child(el().w(sc(32.0)).h(sc(2.0)).radius(sc(1.0)).fill(p.hover)),
     );
-    for item in folders::rail_items(&s.guilds, &s.guild_folders) {
+    for item in folders::rail_items(s.guilds.list(), s.guilds.folders()) {
         rail = rail.child(match item {
             RailItem::Server(g) => server(g),
             RailItem::Folder {
@@ -3749,9 +3716,8 @@ fn voice_display_name(s: &State, id: &str) -> String {
         return user.display().to_owned();
     }
     if let Some(user) = s
-        .members
-        .values()
-        .flatten()
+        .guilds
+        .all_members()
         .find_map(|item| match item {
             crate::model::MemberItem::Member { user, .. } if user.id == id => Some(user),
             _ => None,
@@ -3778,8 +3744,7 @@ fn sidebar_view(s: &State, p: &Pal, width: f32) -> El {
         Some(DMS) | None => (tr("Direct Messages").into(), &s.dms[..]),
         Some(id) => (
             s.guilds
-                .iter()
-                .find(|g| g.id == id)
+                .get(id)
                 .map(|g| g.name.clone())
                 .unwrap_or_default(),
             s.channels.get(id).unwrap_or_default(),
@@ -4028,9 +3993,9 @@ fn sidebar_view(s: &State, p: &Pal, width: f32) -> El {
     let ordered: Vec<&Channel> = if dm_page || friends_page {
         Vec::new()
     } else {
-        sidebar_order(chans, &s.collapsed)
+        sidebar_order(chans, s.guilds.collapsed())
     };
-    if let Some(g) = s.guild.as_deref().filter(|g| s.guilds.iter().any(|x| x.id == *g)) {
+    if let Some(g) = s.guild.as_deref().filter(|g| s.guilds.list().iter().any(|x| x.id == *g)) {
         let count = s.upcoming(g).len();
         if count > 0 {
             let g = g.to_owned();
@@ -4073,7 +4038,7 @@ fn sidebar_view(s: &State, p: &Pal, width: f32) -> El {
         }
         let id = ch.id.clone();
         if ch.is_category() {
-            let shut = s.collapsed.contains(&ch.id);
+            let shut = s.guilds.collapsed().contains(&ch.id);
             list = list.child(arrange(
                 row()
                     .key(format!("cat-{}", ch.id))
@@ -4098,9 +4063,7 @@ fn sidebar_view(s: &State, p: &Pal, width: f32) -> El {
                             .grow(1.0),
                     )
                     .on_press(move |s: &mut State| {
-                        if !s.collapsed.remove(&id) {
-                            s.collapsed.insert(id.clone());
-                        }
+                        s.guilds.toggle_collapsed(&id);
                     })
                     .on_secondary_press({
                         let id = ch.id.clone();
@@ -5740,7 +5703,7 @@ fn thread_author(s: &State, thread: &Channel) -> String {
         if let Some(name) = s
             .guild
             .as_ref()
-            .and_then(|g| s.members.get(g))
+            .and_then(|g| s.guilds.members(g))
             .into_iter()
             .flatten()
             .find_map(|item| match item {
@@ -6595,8 +6558,7 @@ fn profile_view(s: &State, dark: bool, viewport_height: f32) -> El {
             .iter()
             .map(|id| {
                 s.guilds
-                    .iter()
-                    .find(|g| g.id == *id)
+                    .get(id)
                     .map(|g| g.name.as_str())
                     .unwrap_or(id)
             })
@@ -6729,7 +6691,7 @@ fn members_view(s: &State, p: &Pal, width: f32) -> Option<El> {
     if s.channel.is_none() || !crate::config::get().show_members {
         return None;
     }
-    let list = match s.members.get(guild) {
+    let list = match s.guilds.members(guild) {
         None => col().w_full().padding(sc(8.0)).child(
             text(tr("Loading members…"))
                 .font(style(13.0, 500.0))
@@ -6753,12 +6715,12 @@ fn members_view(s: &State, p: &Pal, width: f32) -> Option<El> {
                 .virtual_rows(
                     shown,
                     sc(44.0),
-                    move |s: &State, i| match s.members.get(&keys).and_then(|items| items.get(i)) {
+                    move |s: &State, i| match s.guilds.members(&keys).and_then(|items| items.get(i)) {
                         Some(MemberItem::Member { user, .. }) => user.id.as_str().into(),
                         Some(MemberItem::Group { id, .. }) => format!("group-{id}").into(),
                         None => format!("gone-{i}").into(),
                     },
-                    move |s: &State, i| match s.members.get(&rows).and_then(|items| items.get(i)) {
+                    move |s: &State, i| match s.guilds.members(&rows).and_then(|items| items.get(i)) {
                         Some(item) => member_row(s, &rows, item, &colors),
                         None => el(),
                     },
@@ -7232,7 +7194,7 @@ fn scene_main(s: &mut State) {
     s.screen = Screen::Main;
     s.online = true;
     s.me = Some(demo_user("1", "Ann"));
-    s.guilds = vec![
+    s.guilds.set_list(vec![
         Guild {
             id: "100".into(),
             name: "Rune Club".into(),
@@ -7248,7 +7210,7 @@ fn scene_main(s: &mut State) {
             name: "Game Night".into(),
             icon: None,
         },
-    ];
+    ]);
     let mut cat = chan("10", "Text Channels");
     cat.kind = 4;
     let mut voice = chan("12", "Lounge");
@@ -7272,7 +7234,7 @@ fn scene_main(s: &mut State) {
     s.channels
         .replace("100", vec![cat, general, random, tell, cat2, voice]);
     s.unread.set_unread("22");
-    s.members.insert(
+    s.guilds.set_members(
         "100".into(),
         vec![
             MemberItem::Group {
@@ -7522,8 +7484,8 @@ fn scene_emoji(s: &mut State) {
     target.content =
         "Inline image <:wave:500>, text fallback <a:party:501>, and ordinary :wave:.".into();
     s.messages.replace("20".into(), vec![target]);
-    s.guild_emojis
-        .insert("100".into(), vec![wave.clone(), party]);
+    s.guilds
+        .set_emojis("100".into(), vec![wave.clone(), party]);
     let cache = s.cache.as_ref().expect("scene image cache");
     s.images.insert(
         wave.image_url().expect("wave URL"),
@@ -7537,7 +7499,7 @@ fn scene_emoji(s: &mut State) {
 
 fn scene_emoji_empty(s: &mut State) {
     scene_emoji_target(s);
-    s.guild_emojis.insert("100".into(), Vec::new());
+    s.guilds.set_emojis("100".into(), Vec::new());
     s.emoji_picker = Some(EmojiPicker {
         message: Some("13".into()),
         ..EmojiPicker::default()
@@ -7547,8 +7509,8 @@ fn scene_emoji_empty(s: &mut State) {
 
 fn scene_emoji_error(s: &mut State) {
     scene_emoji_target(s);
-    s.guild_emoji_errors
-        .insert("100".into(), "mock request failed".into());
+    s.guilds
+        .answer_emojis("100".into(), Err("mock request failed".into()));
     s.emoji_picker = Some(EmojiPicker {
         message: Some("13".into()),
         ..EmojiPicker::default()
@@ -7713,7 +7675,7 @@ fn scene_switcher(s: &mut State) {
         recipients: vec![demo_user("9", "Bob")],
         ..Default::default()
     }];
-    s.guilds.truncate(2);
+    s.guilds.set_list(s.guilds.list()[..2].to_vec());
     let mut sw = Switcher::default();
     sw.query.text = "r".into();
     s.switcher = Some(sw);
@@ -7961,13 +7923,13 @@ fn scene_profile_minimal(s: &mut State) {
 
 fn scene_server_icons(s: &mut State) {
     scene_main(s);
-    s.guilds[0].icon = Some("abc".into());
+    s.guilds.get_mut("100").expect("scene server").icon = Some("abc".into());
     let img = s
         .cache
         .as_ref()
         .expect("scene image cache")
         .load(demo_png(128, 128, [80, 160, 90]));
-    s.images.insert(s.guilds[0].icon_url().expect("icon"), img);
+    s.images.insert(s.guilds.list()[0].icon_url().expect("icon"), img);
 }
 
 fn scene_shortcuts(s: &mut State) {
@@ -8095,7 +8057,7 @@ fn scene_bench(s: &mut State) {
         user: demo_user(&(2000 + i).to_string(), &format!("Member {i}")),
         status: ["online", "idle", "dnd"][i % 3].into(),
     }));
-    s.members.insert("100".into(), members);
+    s.guilds.set_members("100".into(), members);
 }
 
 /// The DM page of a long-time user for `benches/view_instructions.rs`: 400 conversations,
@@ -9144,7 +9106,7 @@ mod tests {
                 id: "100".into(),
                 name: "Rune Club".into(),
                 icon: None,
-            }],
+            }].into(),
             ..State::default()
         };
         let mut tx = Tx::default();
@@ -9568,7 +9530,7 @@ mod tests {
         };
         let says = |s: &State, words: &str| s.attachment_error(&file).is_some_and(|e| e.contains(words));
         assert!(says(&s, "10 MiB your account"));
-        s.guild_info.entry("100".into()).or_default().premium_tier = 3;
+        s.guilds.info_entry("100".into()).premium_tier = 3;
         assert!(says(&s, "100 MiB this server"));
         s.me.as_mut().unwrap().premium_type = 2;
         assert_eq!(s.attachment_error(&file), None);
@@ -9697,16 +9659,16 @@ mod tests {
             channel: Some("20".into()),
             guild: Some("100".into()),
             messages: [("20", vec![first, target])].into_iter().collect(),
-            guild_emojis: HashMap::from([(
-                "100".into(),
+            ..State::default()
+        };
+        s.guilds.set_emojis(
+            "100".into(),
                 vec![Emoji {
                     id: Some("5".into()),
                     name: Some("wave".into()),
                     animated: false,
                 }],
-            )]),
-            ..State::default()
-        };
+        );
         let mut tx = Tx::default();
         s.toggle_emoji_picker("2", &mut tx);
         assert_eq!(
@@ -9991,7 +9953,7 @@ mod tests {
                 id: "100".into(),
                 name: "Rune Club".into(),
                 icon: None,
-            }],
+            }].into(),
             channels: HashMap::from([(
                 "100".into(),
                 vec![Channel {
@@ -10230,7 +10192,7 @@ mod tests {
         let (mut s, mut rx) = rest::testing::state();
         let mut tx = Tx::default();
         s.recents.clear();
-        s.members.clear();
+        s.guilds.clear_members();
         s.channels.remove("100");
         s.open_guild(DMS);
         s.visit_guild("100", &mut tx);
@@ -11135,15 +11097,15 @@ mod tests {
                     ..Default::default()
                 }],
             )]).into(),
-            members: HashMap::from([(
-                "100".into(),
+            ..State::default()
+        };
+        s.guilds.set_members(
+            "100".into(),
                 vec![MemberItem::Member {
                     user: demo_user("9", "Owner fallback"),
                     status: "online".into(),
                 }],
-            )]),
-            ..State::default()
-        };
+        );
         let mut tx = Tx::default();
         s.open_archived_threads(&mut tx);
         assert_eq!(s.panel, Some(ChannelPanel::ArchivedThreads));
@@ -11546,7 +11508,7 @@ mod tests {
     fn server_folders_group_the_rail_and_open_on_press() {
         let mut s = State::default();
         scene_main(&mut s);
-        let guilds = s.guilds.clone();
+        let guilds = s.guilds.list().to_vec();
         let mut tx = Tx::default();
         s.apply(
             Event::GuildFolders(vec![GuildFolder {
@@ -11559,7 +11521,7 @@ mod tests {
         );
         // The REST list arriving after the settings is arranged too.
         s.apply(Event::Guilds(guilds), &mut tx);
-        let ids: Vec<&str> = s.guilds.iter().map(|g| g.id.as_str()).collect();
+        let ids: Vec<&str> = s.guilds.list().iter().map(|g| g.id.as_str()).collect();
         assert_eq!(ids, ["100", "102", "101"]);
 
         let mut rt = rune::Runtime::new(s, view, (1040.0, 700.0), rune::Env::new(true, 1.0));

@@ -168,6 +168,6 @@ pub(super) mod testing {
             ..Default::default()
         };
         let roles = vec![role("100", 0, perm::VIEW_CHANNEL | perm::SEND_MESSAGES), role("5", 5, bits), role("9", 9, 0), role("2", 2, 0)];
-        s.guild_info.insert("100".into(), GuildInfo { roles, my_roles: vec!["5".into()], owner_id: Some("1000".into()), ..Default::default() });
+        s.guilds.set_info("100".into(), GuildInfo { roles, my_roles: vec!["5".into()], owner_id: Some("1000".into()), ..Default::default() });
     }
 }

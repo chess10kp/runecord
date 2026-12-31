@@ -5,19 +5,19 @@ use super::*;
 impl State {
     pub(super) fn apply_guild_update(&mut self, update: GuildUpdate) {
         match update {
-            GuildUpdate::Ready(guilds) => self.guild_info = guilds.into_iter().collect(),
+            GuildUpdate::Ready(guilds) => self.guilds.replace_infos(guilds),
             GuildUpdate::Joined { guild, info } => {
-                self.guild_info.insert(guild, info);
+                self.guilds.set_info(guild, info);
             }
             GuildUpdate::RoleUpsert { guild, role } => {
-                let roles = &mut self.guild_info.entry(guild).or_default().roles;
+                let roles = &mut self.guilds.info_entry(guild).roles;
                 match roles.iter_mut().find(|r| r.id == role.id) {
                     Some(known) => *known = role,
                     None => roles.push(role),
                 }
             }
             GuildUpdate::RoleDelete { guild, role } => {
-                if let Some(info) = self.guild_info.get_mut(&guild) {
+                if let Some(info) = self.guilds.info_mut(&guild) {
                     info.roles.retain(|r| r.id != role);
                     info.my_roles.retain(|r| *r != role);
                 }
@@ -28,13 +28,13 @@ impl State {
                 nick,
                 timeout_until,
             } => {
-                let info = self.guild_info.entry(guild).or_default();
+                let info = self.guilds.info_entry(guild);
                 info.my_roles = roles;
                 info.my_nick = nick;
                 info.timeout_until = timeout_until;
             }
             GuildUpdate::Changed { guild, owner_id, premium_tier } => {
-                let info = self.guild_info.entry(guild).or_default();
+                let info = self.guilds.info_entry(guild);
                 info.owner_id = Some(owner_id);
                 info.premium_tier = premium_tier;
             }
@@ -57,7 +57,7 @@ impl State {
         let Some(guild) = self.channel_guild(channel) else {
             return perm::ALL;
         };
-        let Some(info) = self.guild_info.get(guild).filter(|g| !g.roles.is_empty()) else {
+        let Some(info) = self.guilds.info(guild).filter(|g| !g.roles.is_empty()) else {
             return perm::ALL;
         };
         let parent = c
@@ -87,7 +87,7 @@ impl State {
 
     /// Our server-wide permissions; everything where roles haven't arrived.
     pub fn server_permissions(&self, guild: &str) -> u64 {
-        match (self.me.as_ref(), self.guild_info.get(guild)) {
+        match (self.me.as_ref(), self.guilds.info(guild)) {
             (Some(me), Some(info)) if !info.roles.is_empty() => info.server_permissions(guild, &me.id),
             _ => perm::ALL,
         }

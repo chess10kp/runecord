@@ -286,7 +286,7 @@ mod tests {
         s.apply(Event::LoggedIn { user: demo_user("500", "Second"), token: "t".into() }, &mut tx);
         let (send, events) = std::sync::mpsc::channel();
         s.worker.as_mut().unwrap().events = events;
-        let names = |s: &State| s.guilds.iter().map(|g| g.id.clone()).collect::<Vec<_>>();
+        let names = |s: &State| s.guilds.list().iter().map(|g| g.id.clone()).collect::<Vec<_>>();
         let before = names(&s.account.others[0]);
         send.send(Event::LoggedOut).unwrap();
         send.send(Event::Guilds(vec![Guild { id: "stale".into(), ..Default::default() }])).unwrap();

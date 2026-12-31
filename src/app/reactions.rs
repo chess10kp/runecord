@@ -410,7 +410,7 @@ mod tests {
             permissions: perm::VIEW_CHANNEL | perm::SEND_MESSAGES,
             ..Default::default()
         };
-        s.guild_info.insert("100".into(), GuildInfo { roles: vec![everyone], ..Default::default() });
+        s.guilds.set_info("100".into(), GuildInfo { roles: vec![everyone], ..Default::default() });
         assert_eq!(s.reaction_menu(&m, &key).len(), 1);
         s.remove_reactions(&m, &format!("/{key}/9"));
         let (_, request) = testing::next_call(&mut rx).unwrap();

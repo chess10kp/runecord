@@ -7,12 +7,12 @@ const BULK_MOST: usize = 100;
 
 impl State {
     fn top_role(&self, guild: &str, roles: &[String]) -> i32 {
-        let known = self.guild_info.get(guild).into_iter().flat_map(|i| &i.roles);
+        let known = self.guilds.info(guild).into_iter().flat_map(|i| &i.roles);
         known.filter(|r| roles.contains(&r.id)).map(|r| r.position).max().unwrap_or(0)
     }
 
     fn owns(&self, guild: &str, user: &str) -> bool {
-        self.guild_info.get(guild).is_some_and(|i| i.owner_id.as_deref() == Some(user))
+        self.guilds.info(guild).is_some_and(|i| i.owner_id.as_deref() == Some(user))
     }
 
     /// Whether our highest role is above theirs, which moderating them needs.
@@ -25,20 +25,20 @@ impl State {
             return true;
         }
         let theirs = self.member(guild, user).map_or(0, |m| self.top_role(guild, &m.roles));
-        let mine = self.guild_info.get(guild).map_or(0, |i| self.top_role(guild, &i.my_roles));
+        let mine = self.guilds.info(guild).map_or(0, |i| self.top_role(guild, &i.my_roles));
         mine > theirs
     }
 
     /// Our permissions in the open server, none until its roles are known.
     pub(super) fn powers(&self, guild: &str) -> u64 {
-        match self.guild_info.get(guild) {
+        match self.guilds.info(guild) {
             Some(i) if !i.roles.is_empty() => self.server_permissions(guild),
             _ => 0,
         }
     }
 
     pub(super) fn moderation_items(&self, user: &User, items: &mut Vec<MenuItem>) {
-        let Some(guild) = self.guild.clone().filter(|g| self.guilds.iter().any(|x| x.id == *g)) else { return };
+        let Some(guild) = self.guild.clone().filter(|g| self.guilds.list().iter().any(|x| x.id == *g)) else { return };
         let powers = self.powers(&guild);
         let has = |bit: u64| powers & bit != 0;
         let above = self.outranks(&guild, &user.id);
@@ -85,7 +85,7 @@ impl State {
             }
         }
         let gone = |s: &mut State, guild: &str, user: &str| {
-            if let Some(list) = s.members.get_mut(guild) {
+            if let Some(list) = s.guilds.members_mut(guild) {
                 list.retain(|i| !matches!(i, MemberItem::Member { user: u, .. } if u.id == user));
             }
         };
@@ -137,7 +137,7 @@ impl State {
 
     /// Roles below ours, which are the ones we may give.
     pub(super) fn grantable_roles(&self, guild: &str) -> Vec<&crate::model::GuildRole> {
-        let Some(info) = self.guild_info.get(guild) else { return Vec::new() };
+        let Some(info) = self.guilds.info(guild) else { return Vec::new() };
         let owner = self.me.as_ref().is_some_and(|m| self.owns(guild, &m.id));
         let top = self.top_role(guild, &info.my_roles);
         let mut list: Vec<_> = info.roles.iter().filter(|r| r.id != guild && (owner || r.position < top)).collect();
@@ -148,7 +148,7 @@ impl State {
     fn ask_roles(&mut self, guild: &str, user: &User, tx: &mut Tx) {
         let mut has: Vec<String> = self.member(guild, &user.id).map(|m| m.roles.clone()).unwrap_or_default();
         if self.is_me(&user.id)
-            && let Some(info) = self.guild_info.get(guild)
+            && let Some(info) = self.guilds.info(guild)
         {
             has.clone_from(&info.my_roles);
         }

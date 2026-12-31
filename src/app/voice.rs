@@ -146,7 +146,7 @@ impl State {
 
     /// Someone in a call, who may be known by id only.
     pub(super) fn voice_user(&self, id: &str) -> User {
-        let members = self.members.values().flatten().filter_map(|item| match item {
+        let members = self.guilds.all_members().filter_map(|item| match item {
             MemberItem::Member { user, .. } => Some(user),
             MemberItem::Group { .. } => None,
         });

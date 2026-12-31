@@ -151,7 +151,7 @@ pub(super) fn role_body(mut changes: serde_json::Map<String, Value>) -> Result<s
 
 impl State {
     fn role_of(&self, guild: &str, id: &str) -> Option<&crate::model::GuildRole> {
-        self.guild_info.get(guild)?.roles.iter().find(|r| r.id == id)
+        self.guilds.info(guild)?.roles.iter().find(|r| r.id == id)
     }
 
     /// Whether we may change this role: those below ours, and what everyone may do.
@@ -357,7 +357,7 @@ fn menu_button(guild: &str, id: &str, p: &Pal) -> El {
 }
 
 pub(super) fn roles_view(s: &State, guild: &str, p: &Pal) -> El {
-    let mut roles: Vec<_> = s.guild_info.get(guild).into_iter().flat_map(|i| &i.roles).collect();
+    let mut roles: Vec<_> = s.guilds.info(guild).into_iter().flat_map(|i| &i.roles).collect();
     roles.sort_by_key(|r| -r.position);
     if let Some(open) = s.admin.role.as_deref().and_then(|id| s.role_of(guild, id)) {
         return role_page(s, guild, open, &roles, p);
@@ -704,7 +704,7 @@ mod tests {
     fn a_role_saves_only_its_changes_and_keeps_permissions_we_cannot_grant() {
         let (mut s, mut rx) = calls::state();
         with_role(&mut s, perm::MANAGE_ROLES | perm::KICK_MEMBERS);
-        for r in s.guild_info.get_mut("100").unwrap().roles.iter_mut().filter(|r| r.id == "2") {
+        for r in s.guilds.info_mut("100").unwrap().roles.iter_mut().filter(|r| r.id == "2") {
             r.permissions = perm::BAN_MEMBERS;
         }
         s.admin.guild = "100".into();

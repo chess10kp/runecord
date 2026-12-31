@@ -186,7 +186,7 @@ impl State {
         let mut out = Vec::new();
         let guild = self.guild.as_deref();
         if matches!(kind, kind::USER_SELECT | kind::MENTIONABLE_SELECT) {
-            let listed = guild.and_then(|g| self.members.get(g)).into_iter().flatten().filter_map(|i| match i {
+            let listed = guild.and_then(|g| self.guilds.members(g)).into_iter().flatten().filter_map(|i| match i {
                 MemberItem::Member { user, .. } => Some(user),
                 MemberItem::Group { .. } => None,
             });
@@ -201,7 +201,7 @@ impl State {
             }
         }
         if matches!(kind, kind::ROLE_SELECT | kind::MENTIONABLE_SELECT) {
-            let roles = guild.and_then(|g| self.guild_info.get(g)).into_iter().flat_map(|i| &i.roles);
+            let roles = guild.and_then(|g| self.guilds.info(g)).into_iter().flat_map(|i| &i.roles);
             out.extend(roles.filter(|r| Some(r.id.as_str()) != guild).map(|r| (r.id.clone(), format!("@{}", r.name))));
         }
         if kind == kind::CHANNEL_SELECT {
