@@ -36,7 +36,7 @@ impl State {
 
     pub(in crate::app) fn start_qr(&mut self) {
         self.account.qr = Some(Qr::default());
-        self.login_error = None;
+        self.login.clear_error();
         self.cmd(Cmd::QrLogin);
     }
 
@@ -62,17 +62,14 @@ impl State {
     }
 
     pub(in crate::app) fn security_key_answered(&mut self, ticket: String, result: Result<String, String>) {
-        let login = self.mfa.as_ref().is_some_and(|m| m.ticket == ticket);
+        let login = self.login.is_mfa_ticket(&ticket);
         match result {
             Ok(proof) if login => {
-                self.logging_in = true;
+                self.login.begin();
                 self.cmd(Cmd::Mfa { kind: "webauthn".into(), ticket, code: proof });
             }
             Ok(proof) => self.finish_mfa(&ticket, "webauthn", &proof),
-            Err(e) if login => {
-                self.logging_in = false;
-                self.login_error = Some(e);
-            }
+            Err(e) if login => self.login.failed(e),
             Err(e) => self.dialog_error(e),
         }
     }
@@ -147,10 +144,10 @@ mod tests {
     #[test]
     fn a_key_answers_the_login_or_the_change_that_asked() {
         let (mut s, mut rx) = testing::state();
-        s.mfa = Some(MfaPrompt { ticket: "L".into(), webauthn: Some("{}".into()), ..Default::default() });
+        s.login.mfa_required(MfaPrompt { ticket: "L".into(), webauthn: Some("{}".into()), ..Default::default() });
         s.security_key_answered("L".into(), Ok("proof".into()));
         assert!(matches!(rx.try_recv(), Ok(Cmd::Mfa { kind, ticket, code }) if kind == "webauthn" && ticket == "L" && code == "proof"));
-        s.mfa = None;
+        s.login.leave_mfa();
         s.security_key_answered("H".into(), Ok("proof".into()));
         let (_, r) = testing::next_call(&mut rx).unwrap();
         assert_eq!(r.body.unwrap(), json!({"ticket": "H", "mfa_type": "webauthn", "data": "proof"}));
