@@ -455,7 +455,7 @@ impl State {
             .map_or(0, |i| i + text[i..].chars().next().map_or(1, char::len_utf8));
         let sign = text[start..caret].chars().next().filter(|c| matches!(c, '@' | '#' | ':'))?;
         let typed = &text[start + 1..caret];
-        let enough = sign != ':' || typed.chars().count() >= 2 && !typed.contains(':');
+        let enough = sign != ':' || !typed.contains(':');
         (enough && !in_code(text, start)).then_some((sign, start..caret))
     }
 
@@ -614,6 +614,7 @@ impl State {
         };
         self.composing.open.text.set_selection(range.start, range.end);
         self.composing.open.text.insert(&format!("{} ", hint.insert));
+        self.composing.seen.clear();
         if sign == ':' {
             self.note_emoji_used(&hint.insert);
         }
@@ -629,6 +630,16 @@ impl State {
         let hints = self.hints();
         let count = hints.len();
         if count == 0 {
+            return false;
+        }
+        // `:D` or a closing `:` is more likely text than a search: Enter sends it unless the
+        // user moved to a suggestion.
+        if ev.key == Key::Enter
+            && self.composing.seen != self.composing.open.text.text
+            && self.trigger().is_some_and(|(sign, range)| {
+                sign == ':' && self.composing.open.text.text[range].chars().count() <= 2
+            })
+        {
             return false;
         }
         let at = self.hint_selection(count);
@@ -916,7 +927,7 @@ mod tests {
         assert_eq!(labels(&s), ["<#22>"]);
         typed(&mut s, "x :smil");
         assert!(!labels(&s).is_empty());
-        for plain in ["`@bo", "```\n@bo", "mail@bo", "/me @bo", ":s", "12:30"] {
+        for plain in ["`@bo", "```\n@bo", "mail@bo", "/me @bo", "::", "note:", "12:30"] {
             typed(&mut s, plain);
             assert!(labels(&s).is_empty(), "{plain}");
         }
@@ -925,6 +936,45 @@ mod tests {
         assert!(labels(&s).is_empty());
         typed(&mut s, "@bob");
         assert!(!labels(&s).is_empty(), "typing on brings them back");
+    }
+
+    #[test]
+    fn a_colon_opens_emoji_suggestions_but_enter_still_sends_emoticons() {
+        let (mut s, _rx) = testing::state();
+        let mut tx = Tx::default();
+        let key = |key| KeyEvent { key, mods: Default::default() };
+        let custom = |id: &str, name: &str| Emoji { id: Some(id.into()), name: Some(name.into()), animated: false };
+        s.guilds.set_emojis("100".into(), vec![custom("1", "blob")]);
+        s.guilds.set_emojis("101".into(), vec![custom("9", "crab")]);
+        for used in ["👍🏽", "👍🏽", "👍🏽", "<:crab:9>", "<:crab:9>", "🎉"] {
+            s.note_emoji_used(used);
+        }
+        typed(&mut s, "hey :");
+        let hints = s.hints();
+        assert_eq!(hints.len(), 10);
+        let first: Vec<_> = hints.iter().take(3).map(|h| (h.label.as_str(), h.insert.as_str())).collect();
+        assert_eq!(first[0].1, "👍🏽");
+        assert!(first[0].0.starts_with(':'), "a toned emoji shows its name");
+        assert_eq!((first[1].1, first[2]), ("🎉", (":blob:", "<:blob:1>")), "another server's emoji is left out");
+        let unique: HashSet<_> = hints.iter().map(|h| &h.insert).collect();
+        assert_eq!(unique.len(), hints.len());
+
+        for text in ["hey :", ":D", ":p"] {
+            typed(&mut s, text);
+            assert!(!s.hints().is_empty(), "{text}");
+            assert!(!s.hint_key(&key(Key::Enter), &mut tx), "{text} is sent");
+            assert_eq!(s.composing.open.text.text, text);
+        }
+        typed(&mut s, "hey :");
+        assert!(s.hint_key(&key(Key::Tab), &mut tx));
+        assert_eq!(s.composing.open.text.text, "hey 👍🏽 ");
+        typed(&mut s, "hey :");
+        assert!(s.hint_key(&key(Key::Down), &mut tx) && s.hint_key(&key(Key::Enter), &mut tx));
+        assert_eq!(s.composing.open.text.text, "hey 🎉 ");
+        typed(&mut s, "hey :");
+        assert!(!s.hint_key(&key(Key::Enter), &mut tx), "an earlier choice doesn't linger");
+        typed(&mut s, ":smil");
+        assert!(s.hint_key(&key(Key::Enter), &mut tx), "a longer name is a search");
     }
 
     #[test]

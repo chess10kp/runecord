@@ -90,39 +90,76 @@ impl State {
             .or_else(|| emoji::by_name(name).map(|i| i.toned(self.local.tone).into_owned()))
     }
 
+    fn custom_hint(g: &Guild, e: &Emoji) -> Hint {
+        Hint {
+            label: format!(":{}:", e.name.as_deref().unwrap_or("_")),
+            detail: g.name.clone(),
+            insert: emoji_markup(e),
+            image: e.image_url(),
+        }
+    }
+
+    fn unicode_hint(&self, info: &Info, name: &str) -> Hint {
+        Hint {
+            label: format!(":{name}:"),
+            detail: String::new(),
+            insert: info.toned(self.local.tone).into_owned(),
+            image: None,
+        }
+    }
+
     pub(super) fn emoji_hints(&self, typed: &str) -> Vec<Hint> {
-        let mut found: Vec<(u8, Hint)> = self
-            .custom_emoji()
-            .filter(|(g, e)| self.emoji_blocked(e, Some(&g.id)).is_none())
+        let usable = self.custom_emoji().filter(|(g, e)| self.emoji_blocked(e, Some(&g.id)).is_none());
+        if typed.is_empty() {
+            let frequent = self.frequent_emoji().into_iter().filter_map(|c| self.frequent_hint(&c));
+            let rest = usable
+                .map(|(g, e)| Self::custom_hint(g, e))
+                .chain(emoji::all().iter().map(|i| self.unicode_hint(i, i.names[0])));
+            let mut found: Vec<Hint> = Vec::with_capacity(10);
+            for hint in frequent.chain(rest) {
+                if found.len() == 10 {
+                    break;
+                }
+                if found.iter().all(|h| h.insert != hint.insert) {
+                    found.push(hint);
+                }
+            }
+            return found;
+        }
+        let mut found: Vec<(u8, Hint)> = usable
             .filter_map(|(g, e)| {
-                let name = e.name.as_deref()?;
-                let lower = name.to_lowercase();
+                let lower = e.name.as_deref()?.to_lowercase();
                 let rank = u8::from(!lower.starts_with(typed));
-                lower.contains(typed).then(|| {
-                    let hint = Hint {
-                        label: format!(":{name}:"),
-                        detail: g.name.clone(),
-                        insert: emoji_markup(e),
-                        image: e.image_url(),
-                    };
-                    (rank, hint)
-                })
+                lower.contains(typed).then(|| (rank, Self::custom_hint(g, e)))
             })
             .collect();
         found.extend(emoji::all().iter().filter_map(|i| {
             let rank = i.rank(typed)?;
             // The name that matched, so typing it and picking it agree.
             let name = i.names.iter().find(|n| n.starts_with(typed)).unwrap_or(&i.names[0]);
-            let hint = Hint {
-                label: format!(":{name}:"),
-                detail: String::new(),
-                insert: i.toned(self.local.tone).into_owned(),
-                image: None,
-            };
-            Some((rank, hint))
+            Some((rank, self.unicode_hint(i, name)))
         }));
         found.sort_by_key(|f| f.0);
         found.into_iter().take(10).map(|f| f.1).collect()
+    }
+
+    /// A most used emoji as a suggestion, in the skin tone it was used in; none if it can't be
+    /// used here.
+    fn frequent_hint(&self, c: &Choice) -> Option<Hint> {
+        if let Some(guild) = c.guild.as_deref() {
+            let g = self.guilds.list().iter().find(|g| g.id == guild)?;
+            return self.emoji_blocked(&c.emoji, Some(guild)).is_none().then(|| Self::custom_hint(g, &c.emoji));
+        }
+        let glyph = c.emoji.name.as_deref()?;
+        let info = emoji::all().iter().find(|i| {
+            i.glyph.chars().next() == glyph.chars().next() && (0..=TONES.len()).any(|t| i.toned(t) == glyph)
+        });
+        Some(Hint {
+            label: info.map_or_else(|| glyph.to_owned(), |i| format!(":{}:", i.names[0])),
+            detail: String::new(),
+            insert: glyph.to_owned(),
+            image: None,
+        })
     }
 
     pub(in crate::app) fn note_emoji_used(&mut self, markup: &str) {
