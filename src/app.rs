@@ -18,6 +18,7 @@ mod message_toolbar;
 pub mod notify;
 pub mod people;
 mod pins;
+mod players;
 mod reactions;
 mod reading;
 mod local;
@@ -282,14 +283,8 @@ pub struct State {
     /// were asked for already.
     visible_messages: HashSet<String>,
     visible_guilds: HashSet<String>,
-    /// Players for embedded video and audio, by media-proxy URL. Dropping one stops it.
-    players: HashMap<String, Player>,
-    /// The message each playing GIF is in, by the GIF's URL.
-    playing_gifs: HashMap<String, String>,
-    /// How many `players` were playing at the last tick, to redraw when one ends.
-    playing: usize,
-    /// Set by the running app, never headless: players wake the UI.
-    media_waker: Option<Waker>,
+    /// Embedded video, audio and GIF playback.
+    players: players::Players,
     /// The server list layout from the account's settings, and the folders expanded here.
     pub guild_folders: Vec<GuildFolder>,
     pub open_folders: HashSet<u64>,
@@ -1853,14 +1848,14 @@ impl State {
         let notification_mode = crate::config::get().notification_mode;
         let system_notifications = self.system_notifications;
         let people = self.people.for_next_login();
-        let media_waker = self.media_waker.take();
+        let players = self.players.for_next_login();
         *self = State {
             worker,
             history_path,
             notification_mode,
             system_notifications,
             people,
-            media_waker,
+            players,
             persist_token,
             cache,
             ..State::default()
@@ -2614,9 +2609,7 @@ impl State {
                 tx.wake_after(std::time::Duration::from_secs_f64(until - now));
             }
         }
-        let playing = self.players.values().filter(|p| p.is_playing()).count();
-        changed |= playing != self.playing;
-        self.playing = playing;
+        changed |= self.players.tick();
         if let Some(n) = &self.notification {
             tx.wake_after(std::time::Duration::from_secs_f64(
                 (n.expires_at - now).max(0.05),
@@ -2765,62 +2758,22 @@ impl State {
     /// Plays or pauses an embedded video (`audio` false) or sound, creating its player on the
     /// first press.
     pub fn toggle_playback(&mut self, url: &str, audio: bool) {
-        let player = self.player(url, || {
-            if audio {
-                Player::audio(url)
-            } else {
-                Player::url(url)
-            }
-        });
-        if player.is_playing() {
-            player.pause();
-        } else {
-            player.set_muted(false);
-            player.play();
-        }
+        self.players.toggle_playback(url, audio);
     }
 
     /// Plays a GIF embed in `message` silently in a loop, or puts its still back. Video needs the
     /// GPU, which a window never gives back, so a GIF doesn't start by itself.
     pub fn toggle_gif(&mut self, message: &str, url: &str) {
-        if self.players.remove(url).is_some() {
-            self.playing_gifs.remove(url);
-            return;
-        }
-        self.playing_gifs.insert(url.to_owned(), message.to_owned());
-        self.player(url, || {
-            let player = Player::video_only(url);
-            player.set_looping(true);
-            player
-        })
-        .play();
+        self.players.toggle_gif(message, url);
     }
 
     /// The messages on screen changed. Returns whether the view shows it.
     fn note_visible(&mut self, messages: HashSet<String>, divider: bool) -> bool {
         self.visible_messages = messages;
         let mut changed = std::mem::replace(&mut self.reading.divider_visible, divider) != divider;
-        let (visible, players) = (&self.visible_messages, &mut self.players);
-        self.playing_gifs.retain(|url, message| {
-            let on = visible.contains(message);
-            if !on {
-                changed |= players.remove(url).is_some();
-            }
-            on
-        });
+        changed |= self.players.keep_visible(&self.visible_messages);
         self.request_images();
         changed
-    }
-
-    fn player(&mut self, url: &str, create: impl FnOnce() -> Player) -> &Player {
-        let waker = &self.media_waker;
-        self.players.entry(url.to_owned()).or_insert_with(|| {
-            let player = create();
-            if let Some(waker) = waker {
-                player.set_waker(waker.clone());
-            }
-            player
-        })
     }
 
     pub fn toggle_folder(&mut self, id: u64) {
@@ -8267,7 +8220,7 @@ pub fn spec() -> AppSpec<State> {
             s.cache = Some(ImageCache::new(waker.clone()));
             // Headless scene snapshots show stills and never start playback.
             if !headless {
-                s.media_waker = Some(waker.clone());
+                s.players.set_waker(waker.clone());
                 worker::picture::on_picture(waker.clone());
                 crate::presence::on_change(waker.clone());
             }
@@ -11470,25 +11423,25 @@ mod tests {
         let (video, audio, gif) = (proxied("a.mp4"), proxied("a.mp3"), proxied("c.mp4"));
         s.toggle_playback(&video, false);
         s.toggle_playback(&audio, true);
-        assert!(s.players[&video].is_playing() && !s.players[&video].muted());
-        assert!(s.players[&audio].is_playing());
+        assert!(s.players.get(&video).unwrap().is_playing() && !s.players.get(&video).unwrap().muted());
+        assert!(s.players.get(&audio).unwrap().is_playing());
         s.toggle_playback(&video, false);
-        assert!(!s.players[&video].is_playing());
+        assert!(!s.players.get(&video).unwrap().is_playing());
 
         s.toggle_gif("1", &gif);
-        let player = &s.players[&gif];
+        let player = &s.players.get(&gif).unwrap();
         assert!(player.is_playing() && player.looping() && player.muted());
         s.toggle_gif("1", &gif);
-        assert!(!s.players.contains_key(&gif), "a second press puts the still back");
+        assert!(!s.players.get(&gif).is_some(), "a second press puts the still back");
         s.toggle_gif("1", &gif);
         s.note_visible(HashSet::from(["1".into()]), false);
-        assert!(s.players.contains_key(&gif));
+        assert!(s.players.get(&gif).is_some());
         s.note_visible(HashSet::from(["2".into()]), false);
-        assert!(!s.players.contains_key(&gif), "scrolled away");
-        assert!(s.players.contains_key(&audio), "sound goes on");
+        assert!(!s.players.get(&gif).is_some(), "scrolled away");
+        assert!(s.players.get(&audio).is_some(), "sound goes on");
 
         s.open_channel("22", &mut tx);
-        assert!(s.players.is_empty());
+        assert!([&video, &audio].iter().all(|u| s.players.get(u).is_none()));
     }
 
     #[test]

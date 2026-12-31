@@ -36,7 +36,7 @@ impl State {
             persist_token: self.persist_token,
             system_notifications: self.system_notifications,
             notification_mode: self.notification_mode,
-            media_waker: self.media_waker.clone(),
+            players: self.players.for_another(),
             history_path: self.history_path.clone(),
             ..State::default()
         })
