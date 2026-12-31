@@ -98,6 +98,23 @@ impl Trail {
         self.at += 1;
         Some(next)
     }
+
+    /// Drops the visits `gone` matches. When the current entry goes, the one before it becomes
+    /// current, so back and forward still step to the neighbours that remain.
+    pub fn forget(&mut self, gone: impl Fn(&Visit) -> bool) {
+        let current = self.at;
+        let mut i = 0;
+        let mut at = None;
+        self.items.retain(|v| {
+            let keep = !gone(v);
+            if keep && i <= current {
+                at = Some(at.map_or(0, |a| a + 1));
+            }
+            i += 1;
+            keep
+        });
+        self.at = at.unwrap_or(0);
+    }
 }
 
 #[cfg(test)]

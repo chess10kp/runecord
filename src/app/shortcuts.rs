@@ -570,9 +570,9 @@ impl State {
     /// Alt+Left/Right through this session's visits, skipping channels no longer known.
     fn travel(&mut self, forward: bool, tx: &mut Tx) {
         while let Some(visit) = if forward {
-            self.trail.forward()
+            self.navigation.forward()
         } else {
-            self.trail.back()
+            self.navigation.back()
         } {
             if self.channel(&visit.channel).is_some() {
                 self.open_visit(visit, tx);
@@ -583,7 +583,8 @@ impl State {
 
     fn return_to_previous_channel(&mut self, tx: &mut Tx) {
         let previous = self
-            .recents
+            .navigation
+            .recents()
             .iter()
             .find(|v| {
                 Some(v.channel.as_str()) != self.channel.as_deref()
@@ -719,7 +720,8 @@ impl State {
             DMS.to_owned()
         } else {
             let last = self
-                .recents
+                .navigation
+                .recents()
                 .iter()
                 .map(|v| v.guild.as_str())
                 .find(|g| *g != DMS);
