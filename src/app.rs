@@ -29,6 +29,7 @@ mod shortcuts;
 mod slash;
 mod theme;
 mod threads;
+mod typing;
 #[path = "app/history.rs"]
 pub mod timeline_history;
 mod timeline_rows;
@@ -273,8 +274,7 @@ pub struct State {
     pub collapsed: HashSet<String>,
     /// Clock from `poll` (seconds), used to expire typing indicators.
     pub now: f64,
-    /// channel -> (user id, display name, expires at)
-    pub typing: HashMap<String, Vec<(String, String, f64)>>,
+    typing: typing::Typing,
     pub cache: Option<ImageCache>,
     /// Decoded pictures by URL, what was asked for and is on screen, and their byte budgets.
     pub images: images::Images,
@@ -726,7 +726,7 @@ impl State {
     /// Drops the state of a deleted channel, closing it if it is open.
     fn forget_channel(&mut self, id: &str) {
         self.unread.forget(id);
-        self.typing.remove(id);
+        self.typing.forget_channel(id);
         if self.channel.as_deref() == Some(id) {
             self.set_channel(None);
             self.drop_draft(id);
@@ -2309,9 +2309,7 @@ impl State {
                 }
             }
             Event::Message(m) => {
-                if let Some(l) = self.typing.get_mut(&m.channel_id) {
-                    l.retain(|t| t.0 != m.author.id);
-                }
+                self.typing.stop(&m.channel_id, &m.author.id);
                 let channel_id = m.channel_id.clone();
                 let guild_id = m.guild_id.clone();
                 let message_id = m.id.clone();
@@ -2461,11 +2459,8 @@ impl State {
                     })
                     .unwrap_or_else(|| "Someone".into());
                 let until = self.now + 8.0;
-                let list = self.typing.entry(channel).or_default();
-                match list.iter_mut().find(|t| t.0 == user) {
-                    Some(t) => t.2 = until,
-                    None => list.push((user, name, until)),
-                }
+                let me = self.me.as_ref().map(|u| u.id.as_str());
+                self.typing.start(me, channel, user, name, until);
             }
             Event::VoiceState {
                 guild,
@@ -2586,18 +2581,11 @@ impl State {
         let mut changed = self.drain(tx);
         self.ack_tick(tx);
         self.refresh_stream_previews(now, tx);
-        let open = self.channel.as_ref();
-        self.typing.retain(|channel, list| {
-            let before = list.len();
-            list.retain(|t| t.2 > now);
-            if Some(channel) == open {
-                changed |= list.len() != before;
-                if let Some(until) = list.iter().map(|t| t.2).reduce(f64::min) {
-                    tx.wake_after(std::time::Duration::from_secs_f64(until - now));
-                }
-            }
-            !list.is_empty()
-        });
+        let (typing_changed, next) = self.typing.expire(now, self.channel.as_deref());
+        changed |= typing_changed;
+        if let Some(until) = next {
+            tx.wake_after(std::time::Duration::from_secs_f64(until - now));
+        }
         if self
             .notification
             .as_ref()
@@ -2640,15 +2628,11 @@ impl State {
 
     /// "Bob is typing…" for the open channel.
     pub fn typing_line(&self) -> String {
-        let names: Vec<&str> = self
+        let names = self
             .channel
-            .as_ref()
-            .and_then(|c| self.typing.get(c))
-            .into_iter()
-            .flatten()
-            .filter(|t| t.2 > self.now)
-            .map(|t| t.1.as_str())
-            .collect();
+            .as_deref()
+            .map(|c| self.typing.names(c, self.now))
+            .unwrap_or_default();
         match names.as_slice() {
             [] => String::new(),
             [a] => tf!("{a} is typing…", a = a),
