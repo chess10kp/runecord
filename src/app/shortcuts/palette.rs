@@ -287,7 +287,8 @@ impl State {
         found: &mut Vec<((u8, usize), Entry)>,
     ) {
         let recency: HashMap<&str, usize> = self
-            .recents
+            .navigation
+            .recents()
             .iter()
             .enumerate()
             .map(|(i, v)| (v.channel.as_str(), i))

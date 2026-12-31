@@ -557,7 +557,7 @@ impl State {
             .filter(|(c, _)| c.title().to_lowercase().contains(&query) && self.can(&c.id, perm::SEND_MESSAGES))
             .collect();
         found.sort_by_key(|(c, _)| {
-            self.recents.iter().position(|v| v.channel == c.id).unwrap_or(usize::MAX)
+            self.navigation.recents().iter().position(|v| v.channel == c.id).unwrap_or(usize::MAX)
         });
         found.truncate(50);
         found

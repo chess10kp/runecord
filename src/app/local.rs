@@ -39,7 +39,7 @@ impl State {
 
     /// Restores what was remembered for the account that just logged in.
     pub(super) fn load_local(&mut self) {
-        let (Some(history), Some(me)) = (&self.history_path, &self.me) else {
+        let (Some(history), Some(me)) = (self.navigation.path(), &self.me) else {
             return;
         };
         let path = history.with_file_name(format!("account-{}.json", me.id));
@@ -99,7 +99,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("runecord-local-{}", std::process::id()));
         let open = |id: &str| {
             let (mut s, _rx) = testing::state();
-            s.history_path = Some(dir.join("recent.json"));
+            s.navigation = super::navigation::Navigation::saved_to(Some(dir.join("recent.json")));
             s.me = Some(demo_user(id, "Ann"));
             s.load_local();
             s

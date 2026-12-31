@@ -106,6 +106,9 @@ impl State {
     fn server_gone(&mut self, id: &str, tx: &mut Tx) {
         let Some(at) = self.guilds.iter().position(|g| g.id == id) else { return };
         let name = self.guilds.remove(at).name;
+        if let Err(e) = self.navigation.forget_guild(id) {
+            self.notice = Some(tf!("Could not save history: {e}", e = e));
+        }
         for channel in self.guild_channel_ids(id) {
             self.forget_channel(&channel);
             self.messages.remove(&channel);

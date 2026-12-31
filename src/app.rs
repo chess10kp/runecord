@@ -15,6 +15,7 @@ mod media;
 mod mfa;
 mod menu;
 mod message_toolbar;
+mod navigation;
 pub mod notify;
 pub mod people;
 mod pins;
@@ -293,11 +294,8 @@ pub struct State {
     /// The server list layout from the account's settings, and the folders expanded here.
     pub guild_folders: Vec<GuildFolder>,
     pub open_folders: HashSet<u64>,
-    /// Visited channels, most recent first.
-    pub recents: Vec<Visit>,
-    /// Where `recents` persists; `None` in tests, headless scenes and mock runs.
-    pub history_path: Option<PathBuf>,
-    trail: Trail,
+    /// Recent channels and back/forward.
+    navigation: navigation::Navigation,
     /// Message the keyboard acts on (E, R, P…), entered with Shift+Tab from the message box.
     selected_message: Option<String>,
     /// Read marker of the open channel when it was opened unread: Shift+PageUp's target.
@@ -419,7 +417,8 @@ impl State {
         }
         self.open_guild(id);
         let last = self
-            .recents
+            .navigation
+            .recents()
             .iter()
             .find(|v| v.guild == id && self.channel(&v.channel).is_some())
             .map(|v| v.channel.clone())
@@ -725,6 +724,9 @@ impl State {
 
     /// Drops the state of a deleted channel, closing it if it is open.
     fn forget_channel(&mut self, id: &str) {
+        if let Err(e) = self.navigation.forget_channel(id) {
+            self.notice = Some(tf!("Could not save history: {e}", e = e));
+        }
         self.unread.forget(id);
         self.typing.remove(id);
         if self.channel.as_deref() == Some(id) {
@@ -840,7 +842,7 @@ impl State {
     /// gateway traffic over a channel the user actually visited.
     fn reserve_history(&mut self, channel: &str) {
         let open = self.channel.as_deref();
-        let rank = |id: &str| self.recents.iter().take(HISTORY_CHANNELS)
+        let rank = |id: &str| self.navigation.recents().iter().take(HISTORY_CHANNELS)
             .position(|v| v.channel == id).unwrap_or(HISTORY_CHANNELS);
         if let Some(id) = self.messages.reserve(channel, open, rank) {
             self.forget_history(&id);
@@ -1077,11 +1079,7 @@ impl State {
             guild: guild.clone(),
             channel: channel.clone(),
         };
-        self.trail.visit(&visit);
-        if history::remember(&mut self.recents, visit)
-            && let Some(path) = &self.history_path
-            && let Err(e) = history::save(path, &self.recents)
-        {
+        if let Err(e) = self.navigation.visit(visit) {
             self.notice = Some(tf!("Could not save history: {e}", e = e));
         }
     }
@@ -1824,15 +1822,9 @@ impl State {
 
     /// Visits are remembered for each account apart.
     fn load_history(&mut self) {
-        let (Some(path), Some(me)) = (&self.history_path, &self.me) else { return };
-        let own = path.with_file_name(format!("recent-{}.json", me.id));
-        // The file of versions with one account belongs to the first that logs in.
-        let single = path.with_file_name("recent.json");
-        if !own.exists() && single.exists() {
-            let _ = std::fs::rename(&single, &own);
+        if let Some(me) = &self.me {
+            self.navigation.load_account(&me.id);
         }
-        self.recents = history::load(&own);
-        self.history_path = Some(own);
     }
 
     pub fn logout(&mut self) {
@@ -1849,14 +1841,14 @@ impl State {
             Some(spawn) => Some(spawn()),
             None => self.worker.take(),
         };
-        let history_path = self.history_path.take();
+        let navigation = self.navigation.fresh();
         let notification_mode = crate::config::get().notification_mode;
         let system_notifications = self.system_notifications;
         let people = self.people.for_next_login();
         let media_waker = self.media_waker.take();
         *self = State {
             worker,
-            history_path,
+            navigation,
             notification_mode,
             system_notifications,
             people,
@@ -1865,9 +1857,7 @@ impl State {
             cache,
             ..State::default()
         };
-        if let Some(path) = &self.history_path
-            && let Err(e) = history::forget(path)
-        {
+        if let Err(e) = self.navigation.forget_saved() {
             self.notice = Some(tf!("Could not clear history: {e}", e = e));
         }
         self.fall_back(others, spawn);
@@ -8262,7 +8252,7 @@ pub fn spec() -> AppSpec<State> {
             if s.persist_token
                 && let Some(path) = history::path()
             {
-                s.history_path = Some(path);
+                s.navigation = navigation::Navigation::saved_to(Some(path));
             }
             s.cache = Some(ImageCache::new(waker.clone()));
             // Headless scene snapshots show stills and never start playback.
@@ -10229,7 +10219,7 @@ mod tests {
     fn a_server_never_visited_opens_its_first_channel_and_asks_for_members() {
         let (mut s, mut rx) = rest::testing::state();
         let mut tx = Tx::default();
-        s.recents.clear();
+        s.navigation.clear_recents();
         s.members.clear();
         s.channels.remove("100");
         s.open_guild(DMS);

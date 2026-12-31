@@ -37,7 +37,7 @@ impl State {
             system_notifications: self.system_notifications,
             notification_mode: self.notification_mode,
             media_waker: self.media_waker.clone(),
-            history_path: self.history_path.clone(),
+            navigation: self.navigation.fresh(),
             ..State::default()
         })
     }
