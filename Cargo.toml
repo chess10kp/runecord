@@ -45,3 +45,12 @@ bench = ["rune/tooling"]
 name = "view_instructions"
 harness = false
 required-features = ["bench"]
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = "symbols"
+
+# The instruction counts look functions up by name.
+[profile.bench]
+strip = "none"
