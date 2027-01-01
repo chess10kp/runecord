@@ -1,0 +1,59 @@
+name: Binary footprint
+
+on:
+  pull_request:
+  push:
+    branches: [master]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  footprint:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          path: current
+      - uses: actions/checkout@v4
+        if: github.event_name == 'pull_request'
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.repository.default_branch }}
+          path: base
+      - name: Install build and display dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libudev-dev libasound2-dev libpulse-dev libdbus-1-dev libxkbcommon-x11-dev libvulkan1 mesa-vulkan-drivers nasm xvfb xauth xdotool
+      - name: Measure release binaries
+        shell: bash
+        env:
+          CARGO_TARGET_DIR: ${{ runner.temp }}/target
+          CARGO_PROFILE_RELEASE_STRIP: none
+        run: |
+          mkdir reports
+          measure() {
+            local tree=$1
+            shift
+            git -C "$tree" rev-parse HEAD > "reports/$tree.sha"
+            (cd "$tree" && cargo build --locked --release --bins --message-format=json-render-diagnostics) |
+              jq -r 'select(.reason == "compiler-artifact" and .target.kind == ["bin"] and .executable) | .executable' > binaries
+            mapfile -t paths < binaries
+            xvfb-run -a python3 current/scripts/footprint.py "reports/$tree.json" "${paths[@]}" "$@"
+          }
+          args=()
+          if [[ -d base ]]; then
+            measure base > /dev/null
+            # Reuse dependencies, never the baseline executable.
+            (cd base && cargo clean --release -p runecord)
+            args=(--base reports/base.json)
+          fi
+          measure current "${args[@]}" | tee reports/summary.md >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: footprint-${{ github.sha }}
+          path: reports/
+          retention-days: 90
