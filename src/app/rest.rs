@@ -103,7 +103,7 @@ impl State {
     pub fn call_or_notice(&mut self, what: &'static str, request: Request) {
         self.call(request, move |s, result, _| {
             if let Err(e) = result {
-                s.notice = Some(tf!("{what} failed: {e}", what = what, e = e));
+                s.overlays.notice = Some(tf!("{what} failed: {e}", what = what, e = e));
             }
         });
     }
@@ -139,7 +139,7 @@ impl State {
         changed |= self.admin_dispatch(kind, data, tx);
         changed |= self.account_dispatch(kind, data, tx);
         changed |= self.calls_dispatch(kind, data, tx);
-        if changed && let Some(sw) = &mut self.switcher {
+        if changed && let Some(sw) = &mut self.palette.switcher {
             sw.invalidate();
         }
         changed
@@ -164,7 +164,7 @@ impl State {
 
     /// A short confirmation at the bottom of the window.
     pub fn toast(&mut self, message: impl Into<String>) {
-        self.toast = Some((message.into(), self.now + 4.0));
+        self.overlays.toast = Some((message.into(), self.now + 4.0));
     }
 }
 
@@ -195,7 +195,7 @@ pub(super) mod testing {
         let (cmds, rx) = tokio::sync::mpsc::unbounded_channel();
         let (_, events) = std::sync::mpsc::channel();
         let mut s = State {
-            worker: Some(Handle { cmds, events }),
+            session: SessionState { worker: Some(Handle { cmds, events }), ..Default::default() },
             ..State::default()
         };
         scene_main(&mut s);
@@ -229,11 +229,11 @@ mod tests {
         assert_eq!(request.reason.as_deref(), Some("spam"));
 
         s.answer_call(b, Err("missing permission".into()), &mut tx);
-        assert_eq!(s.notice.as_deref(), Some("Kick failed: missing permission"));
+        assert_eq!(s.overlays.notice.as_deref(), Some("Kick failed: missing permission"));
         s.answer_call(a, Ok(json!(1)), &mut tx);
-        assert_eq!(s.toast.as_ref().unwrap().0, "a 1");
-        s.toast = None;
+        assert_eq!(s.overlays.toast.as_ref().unwrap().0, "a 1");
+        s.overlays.toast = None;
         s.answer_call(a, Ok(json!(2)), &mut tx);
-        assert!(s.toast.is_none());
+        assert!(s.overlays.toast.is_none());
     }
 }

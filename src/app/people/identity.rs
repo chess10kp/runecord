@@ -108,7 +108,7 @@ impl State {
 
     /// The open channel's server.
     fn here(&self) -> Option<&str> {
-        self.channel.as_deref().and_then(|c| self.channel_guild(c))
+        self.location.channel.as_deref().and_then(|c| self.channel_guild(c))
     }
 
     /// The person's name in the open server.
@@ -144,7 +144,7 @@ impl State {
         }
         let url = role.icon_url()?;
         let frame = frame.size(sc(18.0), sc(18.0)).key(format!("role-icon-{user}"));
-        let frame = match self.images.get(&url) {
+        let frame = match self.assets.images.get(&url) {
             Some(img) => frame.pixels_fit(img.pixels(), SurfaceFit::Fit),
             None => frame,
         };

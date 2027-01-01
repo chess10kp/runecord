@@ -228,7 +228,7 @@ mod tests {
         assert!(!s.admin.draft.dirty());
         s.ask_question(1, &mut tx);
         s.submit_dialog(&mut tx);
-        assert!(s.dialog.is_some(), "a question needs words");
+        assert!(s.overlays.dialog.is_some(), "a question needs words");
         s.close_dialog();
         s.put_prompts(|list| list.push(json!({"id": new_id(), "title": "New", "options": []})));
         s.save_draft();

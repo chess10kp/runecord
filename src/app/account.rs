@@ -1,5 +1,7 @@
 //! Login methods, switching accounts, and account and privacy settings.
 
+pub(super) mod session;
+
 pub(super) mod login;
 pub(super) mod settings;
 pub(super) mod switch;

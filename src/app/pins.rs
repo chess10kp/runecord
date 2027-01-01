@@ -1,3 +1,5 @@
+pub(super) mod panel;
+
 use super::*;
 
 /// The open channel's pinned messages, and which messages are known to be pinned.

@@ -60,7 +60,7 @@ impl State {
     }
 
     pub(super) fn admin_tick(&mut self, tx: &mut Tx) -> bool {
-        if self.pages.is_empty() {
+        if self.overlays.pages.is_empty() {
             return false;
         }
         if self.admin.tab == settings::Tab::Members {
@@ -79,7 +79,7 @@ impl State {
 
     /// Closes the page on top as the user asks, unless it holds unsaved changes.
     pub(super) fn leave_page(&mut self) {
-        if self.pages.last().is_some_and(|p| p.bare) && self.keeps_draft() {
+        if self.overlays.pages.last().is_some_and(|p| p.bare) && self.keeps_draft() {
             return;
         }
         self.close_page();
@@ -120,7 +120,7 @@ impl State {
         let list = list.to_owned();
         self.call(request, move |s, result, _| match result {
             Ok(_) => s.load_list(list),
-            Err(e) => s.notice = Some(e),
+            Err(e) => s.overlays.notice = Some(e),
         });
     }
 

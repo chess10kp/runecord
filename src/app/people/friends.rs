@@ -249,7 +249,7 @@ impl State {
                 }
                 s.toast(done);
             }
-            Err(e) => s.notice = Some(e),
+            Err(e) => s.overlays.notice = Some(e),
         });
     }
 
@@ -309,7 +309,7 @@ impl State {
                 s.toast(tr("Ignored: their messages are hidden and silent"));
             }
             Ok(_) => _ = s.people.ignored.remove(&id),
-            Err(e) => s.notice = Some(e),
+            Err(e) => s.overlays.notice = Some(e),
         });
     }
 
@@ -459,8 +459,8 @@ pub(in crate::app) fn scene_pending(s: &mut State) {
 pub(in crate::app) fn scene_blocked(s: &mut State) {
     scene_main(s);
     s.composing.take_reply();
-    s.messages.edit("20", |l| l.truncate(4)).expect("scene channel");
-    let user = s.messages["20"][0].author.clone();
+    s.timeline.messages.edit("20", |l| l.truncate(4)).expect("scene channel");
+    let user = s.timeline.messages["20"][0].author.clone();
     s.people.apply_relationship(Relationship { id: user.id.clone(), kind: BLOCKED, user: Some(user), nickname: None });
 }
 
@@ -483,7 +483,7 @@ mod tests {
             "mention_everyone": true, "timestamp": "2026-12-20T05:59:03+00:00"});
         s.unread.clear_unread();
         s.apply(Event::Message(serde_json::from_value(m).unwrap()), &mut tx);
-        assert!(!s.channel_unread("22") && s.badge("22") == 0 && s.notification.is_none());
+        assert!(!s.channel_unread("22") && s.badge("22") == 0 && s.notify.current.is_none());
         s.relation_call("DELETE", &bob, None, "Unblocked");
         let (id, _) = testing::next_call(&mut rx).unwrap();
         s.answer_call(id, Ok(Value::Null), &mut tx);

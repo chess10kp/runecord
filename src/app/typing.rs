@@ -1,3 +1,5 @@
+mod indicator;
+
 use super::*;
 
 /// Who is typing where, each until a deadline on the tick clock.

@@ -56,7 +56,7 @@ impl State {
                 s.note_me(&v);
                 s.account.data.me = v;
             }
-            Err(e) => s.notice = Some(tf!("Could not load your account: {e}", e = e)),
+            Err(e) => s.overlays.notice = Some(tf!("Could not load your account: {e}", e = e)),
         });
         self.load_account("/auth/sessions", |d| &mut d.sessions);
         self.load_account("/users/@me/connections", |d| &mut d.connections);
@@ -95,7 +95,7 @@ impl State {
     }
 
     fn ask_username(&mut self, tx: &mut Tx) {
-        let now = self.me.as_ref().map(|m| m.username.clone()).unwrap_or_default();
+        let now = self.session.me.as_ref().map(|m| m.username.clone()).unwrap_or_default();
         let fields = vec![Field::text("name", tr("Username"), &now), Field::secret("password", tr("Current password"))];
         self.open_dialog(Dialog::new(tr("Change username"), tr("Save"), fields, |s, v, _| {
             let body = json!({"username": v.text("name").trim(), "password": v.text("password")});
@@ -132,7 +132,7 @@ impl State {
         }
         self.call(Request::put("/users/@me/email", json!({})), |s, result, tx| {
             if let Err(e) = result {
-                return s.notice = Some(tf!("Could not start changing the email: {e}", e = e));
+                return s.overlays.notice = Some(tf!("Could not start changing the email: {e}", e = e));
             }
             let fields = vec![Field::note(tr("Discord sent a code to your current address.")), Field::text("code", tr("Code"), "")];
             s.open_dialog(Dialog::new(tr("Change email"), tr("Next"), fields, |s, v, _| {
@@ -246,14 +246,14 @@ impl State {
                 s.toast(tr("Logged out there"));
                 s.load_account("/auth/sessions", |d| &mut d.sessions);
             }
-            Err(e) => s.notice = Some(tf!("Could not log it out: {e}", e = e)),
+            Err(e) => s.overlays.notice = Some(tf!("Could not log it out: {e}", e = e)),
         });
     }
 
     fn change_connection(&mut self, request: Request) {
         self.call(request, |s, result, _| match result {
             Ok(_) => s.load_account("/users/@me/connections", |d| &mut d.connections),
-            Err(e) => s.notice = Some(tf!("Could not change the connection: {e}", e = e)),
+            Err(e) => s.overlays.notice = Some(tf!("Could not change the connection: {e}", e = e)),
         });
     }
 
@@ -264,12 +264,12 @@ impl State {
                     if tx.open_url(url).is_ok() {
                         s.toast(tr("Finish in your browser, then open this page again"));
                     } else {
-                        s.notice = Some(tr("No browser could be opened.").into());
+                        s.overlays.notice = Some(tr("No browser could be opened.").into());
                     }
                 }
-                None => s.notice = Some(tr("Discord sent no link for that service.").into()),
+                None => s.overlays.notice = Some(tr("Discord sent no link for that service.").into()),
             },
-            Err(e) => s.notice = Some(tf!("Could not start connecting: {e}", e = e)),
+            Err(e) => s.overlays.notice = Some(tf!("Could not start connecting: {e}", e = e)),
         });
     }
 
@@ -289,7 +289,7 @@ impl State {
         self.call(Request::patch("/users/@me/settings", change), move |s, result, _| {
             if let Err(e) = result {
                 show(&mut s.account.data, &Value::Object(before));
-                s.notice = Some(tf!("Could not save that: {e}", e = e));
+                s.overlays.notice = Some(tf!("Could not save that: {e}", e = e));
             }
         });
     }
@@ -302,7 +302,7 @@ impl State {
             s.call(Request::get("/users/@me/settings"), move |s, result, tx| {
                 let v = match result {
                     Ok(v) => v,
-                    Err(e) => return s.notice = Some(tf!("Could not load your privacy settings: {e}", e = e)),
+                    Err(e) => return s.overlays.notice = Some(tf!("Could not load your privacy settings: {e}", e = e)),
                 };
                 let blocked: Vec<String> = v["restricted_guilds"].as_array().into_iter().flatten().filter_map(|x| x.as_str().map(str::to_owned)).collect();
                 let fields = vec![Field::toggle("allow", tr("People in this server can message you"), !blocked.contains(&g))];
@@ -492,16 +492,16 @@ mod tests {
     #[test]
     fn a_changed_password_logs_in_with_the_new_token() {
         let (mut s, mut rx) = testing::state();
-        s.account_changed(&json!({"id": s.me.as_ref().unwrap().id, "username": "ann2", "token": "new"}));
+        s.account_changed(&json!({"id": s.session.me.as_ref().unwrap().id, "username": "ann2", "token": "new"}));
         assert!(matches!(rx.try_recv(), Ok(Cmd::Login(t)) if t == "new"));
-        assert_eq!(s.me.as_ref().unwrap().username, "ann2");
+        assert_eq!(s.session.me.as_ref().unwrap().username, "ann2");
     }
 
     #[test]
     fn the_old_session_ending_during_a_password_change_does_not_log_out() {
         let (mut s, mut rx) = testing::state();
         let mut tx = Tx::default();
-        let me = s.me.clone().unwrap();
+        let me = s.session.me.clone().unwrap();
         let change = |s: &mut State| s.call(Request::patch("/users/@me", json!({"new_password": "x"})), |s, r, _| {
             if let Ok(v) = r {
                 s.account_changed(&v);
@@ -510,18 +510,18 @@ mod tests {
         change(&mut s);
         let (id, _) = testing::next_call(&mut rx).unwrap();
         s.apply(Event::LoggedOut, &mut tx);
-        assert!(s.me.is_some(), "the answer with the new token is still coming");
+        assert!(s.session.me.is_some(), "the answer with the new token is still coming");
         s.answer_call(id, Ok(json!({"token": "new"})), &mut tx);
         assert!(matches!(rx.try_recv(), Ok(Cmd::Login(t)) if t == "new"));
         s.apply(Event::LoggedOut, &mut tx);
-        assert!(s.me.is_some());
+        assert!(s.session.me.is_some());
         s.apply(Event::LoggedIn { user: me, token: "new".into() }, &mut tx);
         // A refused change leaves a session that really ended.
         change(&mut s);
         let (id, _) = testing::next_call(&mut rx).unwrap();
         s.apply(Event::LoggedOut, &mut tx);
         s.answer_call(id, Err("no".into()), &mut tx);
-        assert!(s.me.is_none() && s.login.error().is_some());
+        assert!(s.session.me.is_none() && s.login.error().is_some());
     }
 
     #[test]
@@ -533,7 +533,7 @@ mod tests {
         let (id, r) = testing::next_call(&mut rx).unwrap();
         assert_eq!(r.body.unwrap(), json!({"password": ""}));
         s.answer_call(id, Err("Password does not match".into()), &mut tx);
-        assert!(s.dialog.as_ref().unwrap().error.is_some());
+        assert!(s.overlays.dialog.as_ref().unwrap().error.is_some());
         s.submit_dialog(&mut tx);
         let (id, _) = testing::next_call(&mut rx).unwrap();
         s.answer_call(id, Err("Invalid two-factor secret".into()), &mut tx);

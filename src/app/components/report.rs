@@ -29,8 +29,8 @@ impl State {
     pub(super) fn start_report(&mut self, kind: &'static str, target: Value) {
         self.call(Request::get(format!("/reporting/menu/{kind}")), move |s, result, _| match result {
             Ok(menu) if menu["root_node_id"].is_u64() => s.show_report(kind, target, menu),
-            Ok(_) => s.notice = Some(tr("Discord sent a report form runecord can't read.").into()),
-            Err(e) => s.notice = Some(tf!("Could not start a report: {e}", e = e)),
+            Ok(_) => s.overlays.notice = Some(tr("Discord sent a report form runecord can't read.").into()),
+            Err(e) => s.overlays.notice = Some(tf!("Could not start a report: {e}", e = e)),
         });
     }
 
@@ -86,7 +86,7 @@ impl State {
             }
             match result {
                 Ok(_) => s.toast(tr("Report sent")),
-                Err(e) => s.notice = Some(tf!("The report wasn't sent: {e}", e = e)),
+                Err(e) => s.overlays.notice = Some(tf!("The report wasn't sent: {e}", e = e)),
             }
         });
     }
@@ -222,7 +222,7 @@ fn element(r: &Report, e: &Value, p: &Pal) -> Vec<El> {
                 .fill(p.composer)
                 .on_edit(move |s: &mut State| match &mut s.components.report {
                     Some(r) => r.typed.entry(name.clone()).or_default(),
-                    None => &mut s.scratch,
+                    None => &mut s.overlays.scratch,
                 });
             vec![line(title), input]
         }
@@ -278,6 +278,6 @@ mod tests {
         s.answer_call(id, Ok(json!({"report_id": "5"})), &mut tx);
         assert_eq!(s.components.report.as_ref().unwrap().path, [9]);
         s.report_next();
-        assert!(s.components.report.is_none() && s.pages.is_empty());
+        assert!(s.components.report.is_none() && s.overlays.pages.is_empty());
     }
 }

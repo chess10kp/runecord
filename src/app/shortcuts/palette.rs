@@ -84,11 +84,11 @@ fn always(_: &State) -> bool {
 }
 
 fn in_channel(s: &State) -> bool {
-    s.channel.is_some()
+    s.location.channel.is_some()
 }
 
 fn in_server(s: &State) -> bool {
-    s.guild.as_deref().is_some_and(|g| g != DMS && g != FRIENDS)
+    s.location.guild.as_deref().is_some_and(|g| g != DMS && g != FRIENDS)
 }
 
 fn in_voice(s: &State) -> bool {
@@ -99,7 +99,7 @@ const COMMANDS: &[Command] = &[
     command("Upload a file", "attach image picture photo send", "Ctrl+O", State::can_attach, State::pick_attachments),
     command("Recent mentions", "pings inbox", "!", always, |s, tx| {
         s.open_switcher(tx);
-        if let Some(sw) = &mut s.switcher {
+        if let Some(sw) = &mut s.palette.switcher {
             sw.query.insert("!");
         }
     }),
@@ -135,9 +135,9 @@ const COMMANDS: &[Command] = &[
     command("Set status to invisible", "presence offline", "", always, |s, _| s.set_status("invisible")),
     command("Set a custom status", "presence", "", always, State::edit_custom_status),
     command("Choose a theme", "colour color scheme catppuccin dracula nord gruvbox tokyo night solarized", "", always, |s, _| s.choose_theme()),
-    command("Settings", "preferences options", "Ctrl+,", always, |s, _| s.screen = Screen::Settings),
+    command("Settings", "preferences options", "Ctrl+,", always, |s, _| s.location.screen = Screen::Settings),
     command("My account", "password email", "", always, |s, _| s.open_account()),
-    command("Keyboard shortcuts", "keys keybindings", "Ctrl+/", always, |s, _| s.shortcuts_open = true),
+    command("Keyboard shortcuts", "keys keybindings", "Ctrl+/", always, |s, _| s.palette.shortcuts_open = true),
     command("Reload", "refresh reconnect", "Ctrl+R", always, State::reload),
     command("Help", "github", "F1", always, State::open_help),
 ];
@@ -147,7 +147,7 @@ impl State {
     /// every command. Typing searches them all, the best matching section first. A leading `>`,
     /// `!`, `@`, `#` or `*` narrows to commands, recent mentions, DMs, channels or servers.
     pub fn switcher_entries(&self) -> Rc<[Entry]> {
-        let Some(sw) = &self.switcher else {
+        let Some(sw) = &self.palette.switcher else {
             return Rc::default();
         };
         let raw = sw.query.text.trim();
@@ -174,7 +174,7 @@ impl State {
         // Before anything is typed, neither the open channel nor one listed above is offered again.
         let mut skipped: HashSet<&str> = HashSet::new();
         if untouched {
-            skipped.extend(self.channel.as_deref());
+            skipped.extend(self.location.channel.as_deref());
             skipped.extend(mentions.iter().filter_map(|e| match &e.target {
                 Target::Channel { id, .. } | Target::Message { channel: id, .. } => Some(id.as_str()),
                 _ => None,
@@ -239,7 +239,7 @@ impl State {
         };
         let mut listed: Vec<(&str, Entry)> = Vec::new();
         let mut seen: HashSet<&str> = HashSet::new();
-        for m in self.mentions.iter().filter(|m| !self.is_hidden(&m.author.id) && (all || unread(m))) {
+        for m in self.palette.mentions.iter().filter(|m| !self.is_hidden(&m.author.id) && (all || unread(m))) {
             let Some(guild) = m.guild_id.clone().or_else(|| self.home_of(&m.channel_id)) else {
                 continue;
             };
@@ -272,7 +272,7 @@ impl State {
 
     /// The server a channel or thread is in, or [`DMS`].
     fn home_of(&self, id: &str) -> Option<String> {
-        if self.dms.iter().any(|c| c.id == id) {
+        if self.location.dms.iter().any(|c| c.id == id) {
             return Some(DMS.to_owned());
         }
         self.channel_guild(id).map(str::to_owned)
@@ -311,7 +311,7 @@ impl State {
             }
         };
         if wanted('@') {
-            for c in self.dms.iter().filter(|c| !skipped.contains(c.id.as_str())) {
+            for c in self.location.dms.iter().filter(|c| !skipped.contains(c.id.as_str())) {
                 offer(c.title_ref(), tr("Direct Message"), "@", visited(&c.id), &|| {
                     Target::Channel {
                         guild: DMS.into(),
@@ -370,7 +370,7 @@ impl State {
             let hint = tr("Toggle notifications for the open conversation");
             offer(format!("{} {what} {name}", verb(&ch.id)), hint, hint, "⌀", Target::ToggleMute(ch.id.clone()));
         }
-        if let Some(g) = self.guild.as_deref().and_then(|id| self.guilds.list().iter().find(|g| g.id == id)) {
+        if let Some(g) = self.location.guild.as_deref().and_then(|id| self.guilds.list().iter().find(|g| g.id == id)) {
             let hint = tr("Toggle notifications for this server");
             offer(tf!("{id} server {name}", id = verb(&g.id), name = g.name), hint, hint, "⌀", Target::ToggleMute(g.id.clone()));
         }
@@ -381,12 +381,12 @@ impl State {
     }
 
     pub fn open_switcher(&mut self, tx: &mut Tx) {
-        if self.screen != Screen::Main {
+        if self.location.screen != Screen::Main {
             return;
         }
-        self.switcher = Some(Switcher::default());
+        self.palette.switcher = Some(Switcher::default());
         let first = self.switcher_entries().first().map(|e| e.target.clone());
-        if let Some(sw) = &mut self.switcher {
+        if let Some(sw) = &mut self.palette.switcher {
             sw.select(first);
         }
         tx.focus_when_shown("switcher-input", false);
@@ -397,18 +397,18 @@ impl State {
     fn show_mentions(&mut self, result: Result<serde_json::Value, String>) {
         match result {
             Ok(list) => {
-                self.mentions_error = None;
+                self.palette.mentions_error = None;
                 let list = list.as_array().into_iter().flatten();
-                self.mentions = list.filter_map(|m| <Message as serde::Deserialize>::deserialize(m).ok()).collect();
+                self.palette.mentions = list.filter_map(|m| <Message as serde::Deserialize>::deserialize(m).ok()).collect();
             }
-            Err(e) => self.mentions_error = Some(tf!("Could not load mentions: {e}", e = e)),
+            Err(e) => self.palette.mentions_error = Some(tf!("Could not load mentions: {e}", e = e)),
         }
         // A highlighted unread channel is now listed as its newest unread mention.
-        if let Some(sw) = &mut self.switcher {
+        if let Some(sw) = &mut self.palette.switcher {
             sw.invalidate();
         }
         let entries = self.switcher_entries();
-        if let Some(sw) = &mut self.switcher
+        if let Some(sw) = &mut self.palette.switcher
             && let Some(Target::Channel { id, .. }) = &sw.on
             && !entries.iter().any(|e| Some(&e.target) == sw.on.as_ref())
             && let Some(e) = entries.iter().find(|e| matches!(&e.target, Target::Message { channel, .. } if channel == id))
@@ -418,7 +418,7 @@ impl State {
     }
 
     pub fn pick(&mut self, target: Target, tx: &mut Tx) {
-        self.switcher = None;
+        self.palette.switcher = None;
         match target {
             Target::Command(i) => return (COMMANDS[i].run)(self, tx),
             Target::MuteAllServers => return self.set_all_servers_muted(true),
@@ -430,7 +430,7 @@ impl State {
             }
             Target::Guild(id) => self.visit_guild(&id, tx),
             Target::Message { guild, channel, id } => {
-                if self.guild.as_deref() != Some(guild.as_str()) {
+                if self.location.guild.as_deref() != Some(guild.as_str()) {
                     self.open_guild(&guild);
                 }
                 self.jump_to_message(&channel, &id, Some(&guild));
@@ -445,7 +445,7 @@ impl State {
                         self.join_voice_channel(Some(guild), id);
                     }
                 } else {
-                    if self.guild.as_deref() != Some(guild.as_str()) {
+                    if self.location.guild.as_deref() != Some(guild.as_str()) {
                         self.open_guild(&guild);
                     }
                     self.open_channel(&id, tx);
@@ -457,7 +457,7 @@ impl State {
 
     pub(super) fn switcher_key(&mut self, ev: &KeyEvent, tx: &mut Tx) -> bool {
         if ev.is_command('k') || (ev.is_command('t') && !ev.mods.shift) {
-            self.switcher = None;
+            self.palette.switcher = None;
             tx.focus("composer", false);
             return true;
         }
@@ -465,14 +465,14 @@ impl State {
             return false;
         }
         let entries = self.switcher_entries();
-        let sel = self.switcher.as_ref().map_or(0, |s| s.selection(&entries));
+        let sel = self.palette.switcher.as_ref().map_or(0, |s| s.selection(&entries));
         match &ev.key {
             Key::Escape => {
-                self.switcher = None;
+                self.palette.switcher = None;
                 tx.focus("composer", false);
             }
             Key::Down | Key::Up => {
-                if let Some(sw) = &mut self.switcher {
+                if let Some(sw) = &mut self.palette.switcher {
                     let n = entries.len().max(1);
                     let next = if ev.key == Key::Down { (sel + 1) % n } else { (sel + n - 1) % n };
                     sw.select(entries.get(next).map(|e| e.target.clone()));
@@ -481,7 +481,7 @@ impl State {
             }
             Key::Enter => match entries.get(sel) {
                 Some(e) => self.pick(e.target.clone(), tx),
-                None => self.switcher = None,
+                None => self.palette.switcher = None,
             },
             _ => return false,
         }
@@ -491,13 +491,13 @@ impl State {
 
 pub(in crate::app) fn view(s: &State, dark: bool, viewport_height: f32) -> El {
     let p = pal(crate::config::get().theme, dark);
-    let Some(sw) = &s.switcher else { return el() };
+    let Some(sw) = &s.palette.switcher else { return el() };
     let entries = s.switcher_entries();
     let sel = sw.selection(&entries);
     let recent = sw.query.text.trim_start().starts_with('!');
     let note = |words: String| text(words).font(style(14.0, 400.0)).color(p.muted).padding(sc(8.0));
     let mut list = col().w_full().gap(sc(2.0)).padding(sc(8.0));
-    if let Some(error) = s.mentions_error.clone().filter(|_| recent) {
+    if let Some(error) = s.palette.mentions_error.clone().filter(|_| recent) {
         list = list.child(note(error));
     } else if entries.is_empty() {
         list = list.child(note(tr("No matches").to_owned()));
@@ -551,7 +551,7 @@ pub(in crate::app) fn view(s: &State, dark: bool, viewport_height: f32) -> El {
         .w_full()
         .h(sc(48.0))
         .padding(sc(14.0))
-        .on_edit(|s: &mut State| &mut s.switcher.get_or_insert_with(Switcher::default).query);
+        .on_edit(|s: &mut State| &mut s.palette.switcher.get_or_insert_with(Switcher::default).query);
     let panel = col()
         .w_full()
         .max_w(sc(600.0))
@@ -576,7 +576,7 @@ pub(in crate::app) fn view(s: &State, dark: bool, viewport_height: f32) -> El {
         .pt(sc(80.0))
         .px(sc(16.0))
         .child(panel)
-        .on_press(|s: &mut State| s.switcher = None)
+        .on_press(|s: &mut State| s.palette.switcher = None)
 }
 
 #[cfg(test)]
@@ -586,7 +586,7 @@ mod tests {
     use serde_json::json;
 
     fn typed(s: &mut State, q: &str) -> Vec<(Section, String)> {
-        s.switcher.as_mut().expect("palette open").query.text = q.into();
+        s.palette.switcher.as_mut().expect("palette open").query.text = q.into();
         s.switcher_entries().iter().map(|e| (e.section, e.label.clone())).collect()
     }
 
@@ -640,7 +640,7 @@ mod tests {
         s.on_key(&key(Key::Down, ""), &mut tx);
         let on = |s: &State| {
             let entries = s.switcher_entries();
-            let i = s.switcher.as_ref().unwrap().selection(&entries);
+            let i = s.palette.switcher.as_ref().unwrap().selection(&entries);
             entries[i].target.clone()
         };
         let before = on(&s);
@@ -664,6 +664,6 @@ mod tests {
         assert!(!typed(&mut s, ">deafen").iter().any(|(_, l)| l == "Toggle deafen"), "not in a call");
         assert_eq!(typed(&mut s, ">settings")[0].1, "Settings");
         s.on_key(&key(Key::Enter, ""), &mut tx);
-        assert!(s.switcher.is_none() && s.screen == Screen::Settings);
+        assert!(s.palette.switcher.is_none() && s.location.screen == Screen::Settings);
     }
 }

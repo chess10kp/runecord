@@ -58,12 +58,12 @@ impl State {
         let state = (presence::revision(), self.is_behind());
         if state.1 {
             self.people.activities.told.clear();
-        } else if let Some(me) = self.me.as_ref().filter(|me| self.people.activities.told != me.id) {
+        } else if let Some(me) = self.session.me.as_ref().filter(|me| self.people.activities.told != me.id) {
             presence::set_user(json!({"id": me.id, "username": me.username, "global_name": me.global_name, "discriminator": "0", "avatar": me.avatar, "bot": false, "flags": 0, "premium_type": me.premium_type}));
             self.people.activities.told = me.id.clone();
         }
         let shared = &mut self.people.activities;
-        if (shared.seen == Some(state) && !shared.stale) || !self.online {
+        if (shared.seen == Some(state) && !shared.stale) || !self.session.online {
             return false;
         }
         if now - shared.sent_at < EVERY {

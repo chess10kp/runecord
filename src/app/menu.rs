@@ -79,7 +79,7 @@ impl State {
         if matches!(items.last(), Some(MenuItem::Separator)) {
             items.pop();
         }
-        self.menu = (!items.is_empty()).then_some(Menu {
+        self.overlays.menu = (!items.is_empty()).then_some(Menu {
             at: [at.x, at.y],
             items,
             selected: None,
@@ -87,10 +87,10 @@ impl State {
     }
 
     fn choose_menu_item(&mut self, i: usize, tx: &mut Tx) {
-        let Some(menu) = &mut self.menu else { return };
+        let Some(menu) = &mut self.overlays.menu else { return };
         match menu.items.get(i).cloned() {
             Some(MenuItem::Action { run, .. }) => {
-                self.menu = None;
+                self.overlays.menu = None;
                 run(self, tx);
             }
             Some(MenuItem::Sub { items, .. }) => {
@@ -102,13 +102,13 @@ impl State {
     }
 
     pub(super) fn menu_key(&mut self, ev: &KeyEvent, tx: &mut Tx) {
-        let Some(menu) = &mut self.menu else { return };
+        let Some(menu) = &mut self.overlays.menu else { return };
         let stops: Vec<usize> = (0..menu.items.len())
             .filter(|&i| !matches!(menu.items[i], MenuItem::Separator))
             .collect();
         let at = menu.selected.and_then(|i| stops.iter().position(|&s| s == i));
         match ev.key {
-            Key::Escape => self.menu = None,
+            Key::Escape => self.overlays.menu = None,
             Key::Down => menu.selected = at.map_or(stops.first(), |a| stops.get((a + 1) % stops.len())).copied(),
             Key::Up => {
                 menu.selected = stops
@@ -179,7 +179,7 @@ impl State {
         let mut items = Vec::new();
         let u = user.clone();
         items.push(MenuItem::new(tr("Profile"), move |s, _| s.show_profile(u.clone())));
-        if self.me.as_ref().is_none_or(|me| me.id != user.id) {
+        if self.session.me.as_ref().is_none_or(|me| me.id != user.id) {
             let u = user.clone();
             items.push(MenuItem::new(tr("Message"), move |s, tx| s.open_dm_for(&u, tx)));
         }
@@ -338,8 +338,8 @@ pub(super) fn view(menu: &Menu, p: &Pal) -> El {
     let [x, y] = menu.at;
     el().key("menu")
         .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-        .on_press(|s: &mut State| s.menu = None)
-        .on_secondary_press(|s: &mut State, _, _: &mut Tx| s.menu = None)
+        .on_press(|s: &mut State| s.overlays.menu = None)
+        .on_secondary_press(|s: &mut State, _, _: &mut Tx| s.overlays.menu = None)
         // Pages and dialogs make everything else inert.
         .modal_exempt(true)
         .child(
@@ -371,9 +371,9 @@ mod tests {
     #[test]
     fn only_my_messages_offer_edit_and_delete() {
         let (mut s, _rx) = testing::state();
-        let me = s.me.clone().unwrap().id;
-        let channel = s.channel.clone().unwrap();
-        let list = &s.messages[channel.as_str()];
+        let me = s.session.me.clone().unwrap().id;
+        let channel = s.location.channel.clone().unwrap();
+        let list = &s.timeline.messages[channel.as_str()];
         let mine = list.iter().find(|m| m.author.id == me).map(|m| m.id.clone());
         let other = list.iter().find(|m| m.author.id != me).unwrap().id.clone();
         let theirs = s.message_menu(&other);
@@ -383,7 +383,7 @@ mod tests {
             assert!(labels(&s.message_menu(&mine)).contains(&"Delete message"));
         }
         s.open_menu(PointerPress { x: 5.0, y: 5.0 }, vec![MenuItem::Separator]);
-        assert!(s.menu.is_none(), "a menu needs an item");
+        assert!(s.overlays.menu.is_none(), "a menu needs an item");
     }
 
     #[test]
@@ -403,11 +403,11 @@ mod tests {
                 MenuItem::Separator,
             ],
         );
-        assert_eq!(s.menu.as_ref().unwrap().items.len(), 3);
+        assert_eq!(s.overlays.menu.as_ref().unwrap().items.len(), 3);
         for key in [Key::Down, Key::Down, Key::Enter, Key::Up, Key::Enter] {
             s.menu_key(&press(key), &mut tx);
         }
-        assert_eq!(s.toast.as_ref().unwrap().0, "c");
-        assert!(s.menu.is_none());
+        assert_eq!(s.overlays.toast.as_ref().unwrap().0, "c");
+        assert!(s.overlays.menu.is_none());
     }
 }

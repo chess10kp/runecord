@@ -87,7 +87,7 @@ impl State {
             Ok(v) => *s.synced_slot(Kind::Frecency) = decode(&v["settings"]),
             Err(e) => {
                 s.synced.frecency_asked = false;
-                s.notice = Some(tf!("Could not load your favourites: {e}", e = e));
+                s.overlays.notice = Some(tf!("Could not load your favourites: {e}", e = e));
             }
         });
     }
@@ -121,7 +121,7 @@ impl State {
                     all.merge(before);
                 }
                 s.settings_reverted();
-                s.notice = Some(tf!("Could not save your settings: {e}", e = e));
+                s.overlays.notice = Some(tf!("Could not save your settings: {e}", e = e));
             }
         });
         true

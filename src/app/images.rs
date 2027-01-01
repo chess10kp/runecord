@@ -7,6 +7,8 @@
 //! Over a budget, the pictures of that class least recently wanted go first; whatever the last
 //! sweep wanted (everything on screen) never does. An evicted URL may be asked for again.
 
+pub(super) mod loading;
+
 use super::is_gif_media_url;
 use rune::{AnimationControl, Image, Pixels};
 use std::collections::{HashMap, HashSet};

@@ -28,7 +28,7 @@ impl Connecting {
 impl State {
     /// Keeps the login and says why it is taking long. A reload stays where the user is.
     pub(in crate::app) fn login_unreachable(&mut self, why: String) {
-        if self.me.is_none() {
+        if self.session.me.is_none() {
             self.account.qr = None;
             self.account.connecting = Some(Connecting { error: Some(why) });
         }
@@ -90,7 +90,7 @@ pub(in crate::app) fn connecting_view(link: &Connecting, p: &Pal) -> El {
 }
 
 pub(in crate::app) fn scene_offline(s: &mut State) {
-    s.screen = Screen::Login;
+    s.location.screen = Screen::Login;
     s.account.connecting = Some(Connecting { error: Some("network error: error sending request for url (https://discord.com/api/v9/users/@me)".into()) });
 }
 

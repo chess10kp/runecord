@@ -144,7 +144,7 @@ impl State {
                         }
                     }
                 }
-                (Some(_), Err(e)) => s.notice = Some(e),
+                (Some(_), Err(e)) => s.overlays.notice = Some(e),
                 (_, result) => _ = s.admin.lists.insert(key, result),
             }
         });

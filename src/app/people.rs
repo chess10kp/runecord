@@ -1,5 +1,8 @@
 //! Presence, status, relationships, group DMs, profiles and server identity.
 
+pub(super) mod contacts;
+pub(super) mod members;
+
 pub(super) mod activity;
 pub(super) mod flair;
 pub(super) mod friends;
@@ -68,7 +71,7 @@ impl State {
     }
 
     pub(super) fn people_tick(&mut self, tx: &mut Tx) -> bool {
-        if self.players.has_waker() && self.activities_tick(self.now, tx) {
+        if self.assets.players.has_waker() && self.activities_tick(self.now, tx) {
             self.announce();
         }
         self.status_tick(tx)
@@ -96,7 +99,7 @@ impl State {
     }
 
     pub(super) fn is_me(&self, id: &str) -> bool {
-        self.me.as_ref().is_some_and(|me| me.id == id)
+        self.session.me.as_ref().is_some_and(|me| me.id == id)
     }
 
     /// Asks for an image file and hands it over as the data URI Discord takes.
@@ -112,7 +115,7 @@ impl State {
                 Ok(Some(paths)) => paths.into_iter().next(),
                 Ok(None) => None,
                 Err(e) => {
-                    s.notice = Some(tf!("File picker failed: {e}", e = e));
+                    s.overlays.notice = Some(tf!("File picker failed: {e}", e = e));
                     None
                 }
             };
@@ -124,7 +127,7 @@ impl State {
                     let data = base64::engine::general_purpose::STANDARD.encode(b);
                     then(s, format!("data:{mime};base64,{data}"), tx);
                 }
-                Err(e) => s.notice = Some(tf!("Can't use {display}: {e}", display = path.display(), e = e)),
+                Err(e) => s.overlays.notice = Some(tf!("Can't use {display}: {e}", display = path.display(), e = e)),
             }
         });
     }

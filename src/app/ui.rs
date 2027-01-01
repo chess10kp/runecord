@@ -1,0 +1,151 @@
+use super::*;
+
+pub(super) fn initials(name: &str) -> String {
+    name.split_whitespace()
+        .filter_map(|w| w.chars().next())
+        .take(2)
+        .collect::<String>()
+        .to_uppercase()
+}
+
+fn name_hash(id: &str) -> usize {
+    id.bytes()
+        .fold(7usize, |a, b| a.wrapping_mul(31).wrapping_add(b as usize))
+}
+
+/// Discord's own palette (dark and light).
+#[derive(Clone)]
+pub struct Pal {
+    pub(super) rail: Color,
+    pub(super) side: Color,
+    pub(super) chat: Color,
+    pub(super) panel: Color,
+    pub(super) input: Color,
+    pub(super) composer: Color,
+    pub(super) hover: Color,
+    pub(super) selected: Color,
+    pub(super) text: Color,
+    pub(super) body: Color,
+    pub(super) muted: Color,
+    pub(super) edge: Color,
+    pub(super) blurple: Color,
+    pub(super) blurple_hover: Color,
+    pub(super) green: Color,
+    pub(super) danger: Color,
+    pub(super) link: Color,
+    pub(super) avatars: [Color; 6],
+}
+
+pub(super) fn c(h: &str) -> Color {
+    rune::hex(h).unwrap_or(Color::TRANSPARENT)
+}
+
+/// Scales a pixel size by the configured `scale`.
+pub(super) fn sc(x: f32) -> f32 {
+    x * crate::config::get().scale
+}
+
+pub(super) fn style(size: f32, weight: f32) -> TextStyle {
+    TextStyle::new(sc(size), weight)
+}
+
+pub(super) fn body_style() -> TextStyle {
+    let cfg = crate::config::get();
+    let size = cfg.font_size * cfg.scale;
+    let mut s = TextStyle::new(size, 400.0);
+    s.line_height = size * 1.375;
+    s
+}
+
+/// A round avatar with initials, coloured by the user's id.
+/// `url`'s picture is fetched once the avatar comes into view; until then its initials show.
+pub(super) fn avatar(s: &State, name: &str, id: &str, size: f32, url: Option<String>, p: &Pal) -> El {
+    let size = sc(size);
+    let round = el().size(size, size).radius(size / 2.0);
+    let face = match url.as_ref().and_then(|url| s.assets.images.get(url)) {
+        Some(img) => round.fill(p.hover).pixels_fit(img.pixels(), SurfaceFit::Fill),
+        None => round.center().fill(p.avatars[name_hash(id) % 6]).child(
+            text(initials(name))
+                .font(style(size * 0.4, 600.0))
+                .color(Color::WHITE),
+        ),
+    };
+    match url {
+        // Keyed by address, so a new picture reports coming into view too.
+        Some(url) => composing::emoji::wanting(face.key(format!("avatar-{url}")), url),
+        None => face,
+    }
+}
+
+pub(super) fn divider(c: Color) -> El {
+    el().w_full().h(sc(1.0)).fill(c)
+}
+
+pub(super) fn divider_v(c: Color) -> El {
+    el().w(sc(1.0)).h_full().fill(c)
+}
+
+pub(super) fn field_label(label: &str, p: &Pal) -> El {
+    text(label.to_uppercase())
+        .font(style(12.0, 700.0))
+        .color(p.muted)
+}
+
+pub(super) fn boxed(e: El, p: &Pal) -> El {
+    e.w_full()
+        .h(sc(42.0))
+        .padding(sc(12.0))
+        .radius(sc(crate::config::get().radius))
+        .fill(p.input)
+}
+
+pub(super) fn labelled(label: &str, p: &Pal, e: El) -> El {
+    col()
+        .w_full()
+        .gap(sc(8.0))
+        .child(field_label(label, p))
+        .child(e)
+}
+
+pub(super) fn primary_button(
+    key: &str,
+    label: &str,
+    disabled: bool,
+    p: &Pal,
+    on: impl Fn(&mut State) + 'static,
+) -> El {
+    let fill = if disabled {
+        p.blurple.alpha(0.5)
+    } else {
+        p.blurple
+    };
+    el().key(key.to_owned())
+        .role("button")
+        .disabled(disabled)
+        .w_full()
+        .h(sc(44.0))
+        .center()
+        .radius(sc(crate::config::get().radius))
+        .fill(fill)
+        .hover(if disabled { fill } else { p.blurple_hover })
+        .child(
+            text(label.to_owned())
+                .font(style(16.0, 600.0))
+                .color(Color::WHITE),
+        )
+        .on_press(on)
+}
+
+pub(super) fn link_button(key: &str, label: &str, p: &Pal, on: impl Fn(&mut State) + 'static) -> El {
+    el().key(key.to_owned())
+        .role("button")
+        .h(sc(28.0))
+        .center()
+        .radius(sc(4.0))
+        .child(
+            text(label.to_owned())
+                .font(style(14.0, 500.0))
+                .color(p.link),
+        )
+        .on_press(on)
+}

@@ -104,7 +104,7 @@ impl State {
             }
             if v.on("private") {
                 // Hidden from @everyone, but not from ourselves.
-                let me = s.me.as_ref().map(|m| m.id.clone()).unwrap_or_default();
+                let me = s.session.me.as_ref().map(|m| m.id.clone()).unwrap_or_default();
                 let view = perm::VIEW_CHANNEL.to_string();
                 body["permission_overwrites"] = json!([
                     {"id": g, "type": 0, "deny": view, "allow": "0"}, {"id": me, "type": 1, "allow": view, "deny": "0"}]);
@@ -182,7 +182,7 @@ impl State {
 
     /// Puts a dragged channel where `target` is, or into it when that's a category.
     pub(in crate::app) fn drop_channel(&mut self, dragged: &str, target: &str) {
-        let Some(guild) = self.guild.clone() else { return };
+        let Some(guild) = self.location.guild.clone() else { return };
         let all = self.channels.get(&guild).unwrap_or_default();
         let find = |id: &str| all.iter().find(|c| c.id == id);
         let (Some(c), Some(t)) = (find(dragged), find(target)) else { return };
@@ -318,7 +318,7 @@ mod tests {
     fn a_dragged_channel_lands_before_the_one_it_is_dropped_on_or_in_the_category() {
         let (mut s, mut rx) = calls::state();
         with_role(&mut s, perm::ADMINISTRATOR);
-        s.guild = Some("100".into());
+        s.location.guild = Some("100".into());
         let channel = |id: &str, kind: u8, position: i32, parent: Option<&str>| Channel { id: id.into(), kind, position, parent_id: parent.map(Into::into), ..Default::default() };
         s.channels.replace("100", vec![channel("1", 0, 0, None), channel("2", 0, 1, None), channel("3", 0, 2, None), channel("8", 4, 0, None), channel("9", 0, 0, Some("8"))]);
         let mut sent = |s: &mut State, dragged: &str, target: &str| {

@@ -45,7 +45,7 @@ impl State {
     }
 
     pub(super) fn camera_failed(&mut self, why: &str) {
-        self.notice = Some(tf!("Could not use the camera: {why}", why = why));
+        self.overlays.notice = Some(tf!("Could not use the camera: {why}", why = why));
         if self.voice_call.camera() {
             self.toggle_camera();
         }
@@ -60,7 +60,7 @@ impl State {
     }
 
     fn share_choices(&self) -> Vec<Quality> {
-        let premium = self.me.as_ref().map_or(0, |me| me.premium_type);
+        let premium = self.session.me.as_ref().map_or(0, |me| me.premium_type);
         let all = HEIGHTS.iter().flat_map(|h| RATES.iter().map(|f| Quality { height: *h, fps: *f }));
         all.filter(|q| may_share(*q, premium, self.boost_tier())).collect()
     }
@@ -124,7 +124,7 @@ impl State {
             self.leave_picture(tx);
             self.show_call(false);
         }
-        if self.video.preview.is_some() && self.pages.is_empty() {
+        if self.video.preview.is_some() && self.overlays.pages.is_empty() {
             self.video.preview = None;
         }
     }
@@ -137,7 +137,7 @@ impl State {
             if let Some(app) = notify::tray::APP.get() {
                 app.update(move |s: &mut State, _| {
                     s.video.preview = None;
-                    s.notice = Some(tf!("Could not use the camera: {why}", why = error));
+                    s.overlays.notice = Some(tf!("Could not use the camera: {why}", why = error));
                 });
             }
         }));
@@ -146,7 +146,7 @@ impl State {
 
 fn tile_view(s: &State, tile: &Tile, large: bool, p: &Pal) -> El {
     let person = s.voice_user(&tile.user);
-    let mine = s.me.as_ref().is_some_and(|me| me.id == tile.user);
+    let mine = s.session.me.as_ref().is_some_and(|me| me.id == tile.user);
     let name = voice_display_name(s, &tile.user);
     let label = if tile.screen { tf!("{name}'s screen", name = name) } else { name };
     let picture = picture::picture(&tile.key);
@@ -326,7 +326,7 @@ mod tests {
         assert_eq!(sent(), [true], "muting leaves the camera on");
         s.apply(Event::VoiceStatus(VoiceStatus::CameraFailed("busy".into())), &mut tx);
         assert_eq!(sent(), [false]);
-        assert!(!s.voice_call.camera() && s.notice.is_some() && s.voice_call.is_connected());
+        assert!(!s.voice_call.camera() && s.overlays.notice.is_some() && s.voice_call.is_connected());
         s.toggle_camera();
         s.join_voice_channel(Some("100".into()), "13".into());
         assert_eq!(sent(), [true, false], "a new call starts without it");
@@ -340,7 +340,7 @@ mod tests {
         assert_eq!(best(&s), Quality { height: 720, fps: 30 });
         s.guilds.info_entry("100".into()).premium_tier = 2;
         assert_eq!(best(&s), Quality { height: 1080, fps: 60 });
-        s.me.as_mut().unwrap().premium_type = 2;
+        s.session.me.as_mut().unwrap().premium_type = 2;
         assert_eq!(best(&s), Quality { height: 2160, fps: 60 });
     }
 

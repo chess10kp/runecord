@@ -39,7 +39,7 @@ impl State {
 
     /// Restores what was remembered for the account that just logged in.
     pub(super) fn load_local(&mut self) {
-        let (Some(history), Some(me)) = (self.navigation.path(), &self.me) else {
+        let (Some(history), Some(me)) = (self.navigation.path(), &self.session.me) else {
             return;
         };
         let path = history.with_file_name(format!("account-{}.json", me.id));
@@ -81,7 +81,7 @@ impl State {
             .map_or(Ok(()), std::fs::create_dir_all)
             .and_then(|()| std::fs::write(&path, serde_json::to_vec(&local).unwrap_or_default()));
         if let Err(e) = written {
-            self.notice = Some(tf!("Could not save {display}: {e}", display = path.display(), e = e));
+            self.overlays.notice = Some(tf!("Could not save {display}: {e}", display = path.display(), e = e));
         }
         // Also after a failure, which would otherwise repeat on every frame.
         self.local_store.saved = local;
@@ -99,7 +99,7 @@ mod tests {
         let open = |id: &str| {
             let (mut s, _rx) = testing::state();
             s.navigation = super::navigation::Navigation::saved_to(Some(dir.join("recent.json")));
-            s.me = Some(demo_user(id, "Ann"));
+            s.session.me = Some(demo_user(id, "Ann"));
             s.load_local();
             s
         };

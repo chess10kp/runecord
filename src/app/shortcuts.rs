@@ -1,5 +1,7 @@
 //! Discord's native keyboard shortcuts, for everything runecord can do.
 
+pub(super) mod matching;
+
 use super::*;
 use crate::worker::sounds::{self, Sound};
 
@@ -150,46 +152,46 @@ impl State {
                     (c.scale * factor * 100.0).round() / 100.0
                 }
             });
-            self.notice = res.err();
+            self.overlays.notice = res.err();
             return true;
         }
-        if ev.key == Key::Escape && self.dialog.is_none() && self.pages.is_empty() && self.menu.is_none() && self.leave_picture(tx) {
+        if ev.key == Key::Escape && self.overlays.dialog.is_none() && self.overlays.pages.is_empty() && self.overlays.menu.is_none() && self.leave_picture(tx) {
             return true;
         }
         if self.viewer_key(ev, tx) {
             return true;
         }
-        if self.menu.is_some() {
+        if self.overlays.menu.is_some() {
             self.menu_key(ev, tx);
             return true;
         }
-        if self.switcher.is_none() && (self.dialog.is_some() || !self.pages.is_empty()) {
+        if self.palette.switcher.is_none() && (self.overlays.dialog.is_some() || !self.overlays.pages.is_empty()) {
             if ev.key != Key::Escape {
                 return false;
             }
-            if self.dialog.is_some() {
+            if self.overlays.dialog.is_some() {
                 self.dismiss_dialog(tx);
             } else {
                 self.leave_page();
             }
             return true;
         }
-        if self.screen == Screen::Settings {
+        if self.location.screen == Screen::Settings {
             let close = ev.key == Key::Escape || ev.is_command(',');
             if close {
-                self.screen = Screen::Main;
+                self.location.screen = Screen::Main;
             }
             return close;
         }
-        if self.switcher.is_some() {
+        if self.palette.switcher.is_some() {
             return self.switcher_key(ev, tx);
         }
-        if self.shortcuts_open {
+        if self.palette.shortcuts_open {
             match ev.key {
                 Key::PageUp => tx.scroll_page("shortcuts-list", -1),
                 Key::PageDown => tx.scroll_page("shortcuts-list", 1),
                 _ if ev.key == Key::Escape || is_help_key(ev) => {
-                    self.shortcuts_open = false;
+                    self.palette.shortcuts_open = false;
                     tx.focus("composer", false);
                 }
                 _ => return false,
@@ -198,7 +200,7 @@ impl State {
         }
         // Typing in a field ends message selection.
         if tx.text_focused() {
-            self.selected_message = None;
+            self.timeline.selected_message = None;
         }
         if ev.key == Key::Tab && !ev.mods.shift && self.search_tab(tx) {
             return true;
@@ -210,7 +212,7 @@ impl State {
             return self.escape_key(ev.mods.shift, tx);
         }
         // A profile card is modal, but the quick switcher still opens over it.
-        if self.screen != Screen::Main || (self.people.profile().is_some() && !ev.is_command('k')) {
+        if self.location.screen != Screen::Main || (self.people.profile().is_some() && !ev.is_command('k')) {
             return false;
         }
         if let Key::Command(c) = ev.key {
@@ -229,7 +231,7 @@ impl State {
             tx.focus("composer", false);
             return true;
         }
-        if self.emoji_picker.is_some() {
+        if self.composing.emoji_picker.is_some() {
             self.close_emoji_picker(tx);
             return true;
         }
@@ -240,11 +242,11 @@ impl State {
         if self.composing.dismiss_reply_or_delete() {
             return true;
         }
-        if self.selected_message.take().is_some() {
+        if self.timeline.selected_message.take().is_some() {
             tx.focus("composer", false);
             return true;
         }
-        if self.panel.is_some() {
+        if self.location.panel.is_some() {
             self.close_panel();
             tx.focus("composer", false);
             return true;
@@ -272,10 +274,10 @@ impl State {
             ('k', _, false) | ('t', false, false) => self.open_switcher(tx),
             ('t', true, false) => self.new_group_dm(tx),
             ('/' | '?', _, false) => {
-                self.shortcuts_open = true;
+                self.palette.shortcuts_open = true;
                 tx.blur();
             }
-            (',', false, false) => self.screen = Screen::Settings,
+            (',', false, false) => self.location.screen = Screen::Settings,
             ('h', true, false) => self.open_help(tx),
             ('r', false, false) => self.reload(tx),
             ('p', false, false) => self.toggle_pins(tx),
@@ -309,7 +311,7 @@ impl State {
 
     /// Keys acting on the keyboard-selected message.
     fn selection_key(&mut self, ev: &KeyEvent, tx: &mut Tx) -> bool {
-        let Some(id) = self.selected_message.clone() else {
+        let Some(id) = self.timeline.selected_message.clone() else {
             return false;
         };
         let plain = !ev.mods.cmd && !ev.mods.alt;
@@ -329,12 +331,12 @@ impl State {
             "e" | "E" => {
                 self.start_edit(id, tx);
                 if self.composing.editing().is_some() {
-                    self.selected_message = None;
+                    self.timeline.selected_message = None;
                 }
             }
             "r" | "R" => {
                 if !self.is_read_only_channel() {
-                    self.selected_message = None;
+                    self.timeline.selected_message = None;
                     self.start_reply(id, tx);
                 }
             }
@@ -364,8 +366,8 @@ impl State {
             (Key::PageUp, false, false, true) => self.jump_to_oldest_unread(tx),
             (Key::PageDown, false, false, true) => self.jump_to_present(tx),
             (Key::PageUp | Key::PageDown, false, false, false)
-                if self.panel.is_none()
-                    && self.channel.is_some()
+                if self.location.panel.is_none()
+                    && self.location.channel.is_some()
                     && !self.current_channel().is_some_and(Channel::is_forum) =>
             {
                 tx.scroll_page(self.list_key(), step)
@@ -404,7 +406,7 @@ impl State {
                     && tx.focused().is_none()
                     && self.composer_available() =>
             {
-                self.selected_message = None;
+                self.timeline.selected_message = None;
                 tx.focus("composer", false);
                 true
             }
@@ -414,7 +416,7 @@ impl State {
                     && self.composer_available()
                     && !t.chars().any(char::is_control) =>
             {
-                self.selected_message = None;
+                self.timeline.selected_message = None;
                 self.composing.draft_mut().insert(t);
                 tx.focus("composer", false);
                 true
@@ -444,29 +446,29 @@ impl State {
     }
 
     pub(super) fn composer_available(&self) -> bool {
-        self.screen == Screen::Main
-            && self.panel.is_none()
+        self.location.screen == Screen::Main
+            && self.location.panel.is_none()
             && self.current_channel().is_some_and(|c| !c.is_forum())
             && !self.is_read_only_channel()
     }
 
     pub(super) fn current_messages(&self) -> &[Message] {
-        self.channel
+        self.location.channel
             .as_ref()
-            .and_then(|c| self.messages.get(c))
+            .and_then(|c| self.timeline.messages.get(c))
             .unwrap_or_default()
     }
 
     fn select_message(&mut self, id: String, tx: &mut Tx) {
         tx.scroll_into_view(format!("msg-{id}"));
-        self.selected_message = Some(id);
+        self.timeline.selected_message = Some(id);
     }
 
     /// Up/Down over messages; Down past the newest returns to the message box.
     fn step_selection(&mut self, step: i32, tx: &mut Tx) {
         let list = self.current_messages();
         let at = self
-            .selected_message
+            .timeline.selected_message
             .as_ref()
             .and_then(|id| list.iter().position(|m| &m.id == id));
         let next = match at {
@@ -479,7 +481,7 @@ impl State {
         match next {
             Some(id) => self.select_message(id, tx),
             None => {
-                self.selected_message = None;
+                self.timeline.selected_message = None;
                 tx.focus("composer", false);
             }
         }
@@ -513,7 +515,7 @@ impl State {
     }
 
     fn copy_selected_message(&mut self, tx: &mut Tx) -> bool {
-        match &self.selected_message {
+        match &self.timeline.selected_message {
             Some(id) => self.copy_message_text(id, tx),
             None => false,
         }
@@ -530,7 +532,7 @@ impl State {
 
     /// Alt+Enter: the channel is unread from this message on.
     pub(super) fn mark_unread_from(&mut self, id: &str) {
-        let Some(channel) = self.channel.clone() else {
+        let Some(channel) = self.location.channel.clone() else {
             return;
         };
         let list = self.current_messages();
@@ -544,13 +546,13 @@ impl State {
                 .parse::<u64>()
                 .map_or_else(|_| "0".into(), |n| n.saturating_sub(1).to_string()),
         };
-        let dm = self.guild.as_deref() == Some(DMS);
+        let dm = self.location.guild.as_deref() == Some(DMS);
         let mentions = list[at..]
             .iter()
             .filter(|m| !self.is_mine(m) && (dm || self.mentions_me(m)))
             .count() as u64;
         self.unread.mark_unread_by_hand(&channel, &before, mentions);
-        self.unread_from = Some(before.clone());
+        self.timeline.unread_from = Some(before.clone());
         self.cmd(Cmd::MarkUnread {
             channel,
             message: before,
@@ -560,7 +562,7 @@ impl State {
 
     /// Opens a visited channel, switching server if needed.
     fn open_visit(&mut self, visit: Visit, tx: &mut Tx) {
-        if self.guild.as_deref() != Some(&visit.guild) {
+        if self.location.guild.as_deref() != Some(&visit.guild) {
             self.open_guild(&visit.guild);
         }
         self.open_channel(&visit.channel, tx);
@@ -587,7 +589,7 @@ impl State {
             .recents()
             .iter()
             .find(|v| {
-                Some(v.channel.as_str()) != self.channel.as_deref()
+                Some(v.channel.as_str()) != self.location.channel.as_deref()
                     && self.channel(&v.channel).is_some()
             })
             .cloned();
@@ -599,7 +601,7 @@ impl State {
     /// `guild`'s openable channels in sidebar order, hiding those in `collapsed` categories.
     pub(super) fn navigable<'a>(&'a self, guild: &str, collapsed: &HashSet<String>) -> Vec<&'a Channel> {
         if guild == DMS {
-            self.dms.iter().collect()
+            self.location.dms.iter().collect()
         } else {
             let chans = self.channels.get(guild).unwrap_or_default();
             sidebar_order(chans, collapsed)
@@ -611,7 +613,7 @@ impl State {
 
     /// Alt+Up/Down: the previous or next channel in the sidebar, wrapping.
     fn step_channel(&mut self, step: i32, tx: &mut Tx) {
-        let Some(guild) = self.guild.clone().filter(|g| g != FRIENDS) else {
+        let Some(guild) = self.location.guild.clone().filter(|g| g != FRIENDS) else {
             return;
         };
         let list = self.navigable(&guild, self.guilds.collapsed());
@@ -619,7 +621,7 @@ impl State {
             return;
         }
         // A thread counts as its parent channel.
-        let at = self.channel.as_deref().and_then(|id| {
+        let at = self.location.channel.as_deref().and_then(|id| {
             let id = self
                 .channel(id)
                 .filter(|c| c.is_thread())
@@ -655,14 +657,14 @@ impl State {
         let len = all.len() as i32;
         let start = match all
             .iter()
-            .position(|(_, c)| Some(c.id.as_str()) == self.channel.as_deref())
+            .position(|(_, c)| Some(c.id.as_str()) == self.location.channel.as_deref())
         {
             Some(i) => i as i32,
             // Nothing open: begin at the current server.
             None => {
                 let here = all
                     .iter()
-                    .position(|(g, _)| Some(*g) == self.guild.as_deref())
+                    .position(|(g, _)| Some(*g) == self.location.guild.as_deref())
                     .unwrap_or(0);
                 here as i32 - step.max(0)
             }
@@ -670,7 +672,7 @@ impl State {
         let visit = (1..=len)
             .map(|n| all[(start + n * step).rem_euclid(len) as usize])
             .find(|(_, c)| {
-                Some(c.id.as_str()) != self.channel.as_deref()
+                Some(c.id.as_str()) != self.location.channel.as_deref()
                     && !self.is_muted_channel(c)
                     && if mentions_only {
                         self.has_mention(c) || c.is_dm() && self.has_unread(c)
@@ -693,7 +695,7 @@ impl State {
             .chain(self.guilds.list().iter().map(|g| g.id.as_str()))
             .collect();
         let at = self
-            .guild
+            .location.guild
             .as_deref()
             .and_then(|g| order.iter().position(|x| *x == g))
             .unwrap_or(0);
@@ -716,7 +718,7 @@ impl State {
     }
 
     fn toggle_server_and_dms(&mut self, tx: &mut Tx) {
-        let target = if self.guild.as_deref().is_some_and(|g| g != DMS && g != FRIENDS) {
+        let target = if self.location.guild.as_deref().is_some_and(|g| g != DMS && g != FRIENDS) {
             DMS.to_owned()
         } else {
             let last = self
@@ -747,11 +749,11 @@ impl State {
 
     /// Esc: show the newest messages and mark the channel read.
     pub(super) fn mark_channel_read(&mut self, tx: &mut Tx) -> bool {
-        let Some(channel) = self.channel.clone() else {
+        let Some(channel) = self.location.channel.clone() else {
             return false;
         };
         self.unread.clear_manual();
-        self.unread_from = None;
+        self.timeline.unread_from = None;
         self.jump_to_present(tx);
         for (channel, message) in self.unread_reads([channel]) {
             self.cmd(Cmd::Ack { channel, message });
@@ -761,7 +763,7 @@ impl State {
 
     /// Shift+Esc: mark every channel and post of the server (or every DM) read.
     fn mark_server_read(&mut self) -> bool {
-        let Some(guild) = self.guild.clone().filter(|g| g != FRIENDS) else {
+        let Some(guild) = self.location.guild.clone().filter(|g| g != FRIENDS) else {
             return false;
         };
         let ids = self.guild_channel_ids(&guild);
@@ -773,7 +775,7 @@ impl State {
     /// Every channel and loaded thread of a server, or every DM.
     pub(super) fn guild_channel_ids(&self, guild: &str) -> Vec<String> {
         if guild == DMS {
-            return self.dms.iter().map(|c| c.id.clone()).collect();
+            return self.location.dms.iter().map(|c| c.id.clone()).collect();
         }
         self.channels
             .get(guild)
@@ -796,11 +798,11 @@ impl State {
 
     /// Shift+PageUp: the first message that was unread when the channel was opened.
     pub(super) fn jump_to_oldest_unread(&mut self, tx: &mut Tx) {
-        let (Some(channel), Some(marker)) = (self.channel.clone(), self.unread_from.clone()) else {
+        let (Some(channel), Some(marker)) = (self.location.channel.clone(), self.timeline.unread_from.clone()) else {
             return;
         };
         let list = self.current_messages();
-        let boundary_loaded = self.exhausted.contains(&channel)
+        let boundary_loaded = self.timeline.exhausted.contains(&channel)
             || list
                 .first()
                 .is_some_and(|m| !snowflake_cmp(&m.id, &marker).is_gt());
@@ -809,20 +811,20 @@ impl State {
                 tx.scroll_into_view(format!("msg-{}", m.id));
             }
         } else {
-            let guild = self.guild.clone();
+            let guild = self.location.guild.clone();
             self.jump_to_message(&channel, &marker, guild.as_deref());
         }
     }
 
     /// Shift+PageDown: the newest messages, reloading if the view was around an older one.
     pub(super) fn jump_to_present(&mut self, tx: &mut Tx) {
-        let Some(channel) = self.channel.clone() else {
+        let Some(channel) = self.location.channel.clone() else {
             return;
         };
-        if self.viewing_around {
-            self.messages.remove(&channel);
-            self.history_loaded.remove(&channel);
-            self.exhausted.remove(&channel);
+        if self.timeline.viewing_around {
+            self.timeline.messages.remove(&channel);
+            self.timeline.history_loaded.remove(&channel);
+            self.timeline.exhausted.remove(&channel);
             self.open_channel(&channel, tx);
         } else {
             self.scroll_to_newest(tx);
@@ -830,7 +832,7 @@ impl State {
     }
 
     fn toggle_pins(&mut self, tx: &mut Tx) {
-        if self.panel == Some(ChannelPanel::Pins) {
+        if self.location.panel == Some(ChannelPanel::Pins) {
             self.close_panel();
             tx.focus("composer", false);
         } else {
@@ -840,14 +842,14 @@ impl State {
 
     /// Ctrl+F: search only the open channel. (Ctrl+Shift+F searches the whole server.)
     fn search_channel(&mut self, tx: &mut Tx) {
-        if self.channel.is_some() {
+        if self.location.channel.is_some() {
             self.open_search(tx);
             self.search.limit_to_channel();
         }
     }
 
     pub(super) fn toggle_composer_emoji_picker(&mut self, tx: &mut Tx) {
-        if self.emoji_picker.as_ref().is_some_and(|p| p.message.is_none()) {
+        if self.composing.emoji_picker.as_ref().is_some_and(|p| p.message.is_none()) {
             self.close_emoji_picker(tx);
         } else if self.composer_available() {
             self.show_emoji_picker(None, tx);
@@ -878,7 +880,7 @@ impl State {
     }
     pub(super) fn voice_state(&self, guild: Option<String>, channel: Option<String>, mute: bool, deaf: bool) -> bool {
         let self_video = self.voice_call.camera_for(channel.as_deref());
-        self.worker.as_ref().is_some_and(|worker| worker.cmds.send(Cmd::VoiceStateUpdate {
+        self.session.worker.as_ref().is_some_and(|worker| worker.cmds.send(Cmd::VoiceStateUpdate {
             guild,
             channel,
             self_mute: mute,
@@ -929,10 +931,10 @@ impl State {
     }
 
     pub(super) fn join_open_dm_call(&mut self) {
-        if self.guild.as_deref() != Some(DMS) {
+        if self.location.guild.as_deref() != Some(DMS) {
             return;
         }
-        let Some(channel) = self.channel.clone() else { return; };
+        let Some(channel) = self.location.channel.clone() else { return; };
         let available = self.voice_call.is_in(&channel) || self.voice_call.anyone_in(&channel);
         if available {
             self.join_voice_channel(None, channel);
@@ -940,9 +942,9 @@ impl State {
     }
 
     pub(super) fn toggle_screen_share(&self) {
-        let ((Some(guild), Some(channel)), Some(worker)) = (self.voice_place(), self.worker.as_ref()) else { return; };
+        let ((Some(guild), Some(channel)), Some(worker)) = (self.voice_place(), self.session.worker.as_ref()) else { return; };
         let command = if self.voice_call.sharing() {
-            let user = self.me.as_ref().map_or("", |me| me.id.as_str());
+            let user = self.session.me.as_ref().map_or("", |me| me.id.as_str());
             Cmd::StopBroadcast { stream_key: format!("guild:{guild}:{channel}:{user}") }
         } else {
             Cmd::StartBroadcast { guild, channel }
@@ -951,7 +953,7 @@ impl State {
     }
 
     pub(super) fn toggle_watch_key(&mut self, key: &str) {
-        let Some(worker) = self.worker.as_ref() else { return; };
+        let Some(worker) = self.session.worker.as_ref() else { return; };
         if self.voice_call.watching() == Some(key) {
             self.voice_call.watch(None);
             let _ = worker.cmds.send(Cmd::StopWatching { stream_key: key.to_owned() });
@@ -965,14 +967,14 @@ impl State {
         let (Some(channel), Some(guild)) = (self.voice_call.channel(), self.voice_call.guild()) else {
             return;
         };
-        let me = self.me.as_ref().map(|me| me.id.as_str());
+        let me = self.session.me.as_ref().map(|me| me.id.as_str());
         let Some(user) = self.voice_call.sharers_in(channel).find(|user| Some(user.as_str()) != me) else { return; };
         let key = format!("guild:{guild}:{channel}:{user}");
         self.toggle_watch_key(&key);
     }
 
     fn channel_link(&self) -> Option<String> {
-        let (guild, channel) = (self.guild.as_deref()?, self.channel.as_deref()?);
+        let (guild, channel) = (self.location.guild.as_deref()?, self.location.channel.as_deref()?);
         let guild = if guild == DMS { "@me" } else { guild };
         Some(format!("https://discord.com/channels/{guild}/{channel}"))
     }
@@ -991,7 +993,7 @@ impl State {
 
     /// Ctrl+Shift+A: collapse every category of the server, or expand them all.
     fn toggle_all_categories(&mut self) {
-        let Some(chans) = self.guild.as_ref().and_then(|g| self.channels.get(g)) else {
+        let Some(chans) = self.location.guild.as_ref().and_then(|g| self.channels.get(g)) else {
             return;
         };
         let categories = chans.iter().filter(|c| c.is_category()).map(|c| &c.id);
@@ -1004,40 +1006,40 @@ impl State {
 
     fn open_help(&mut self, tx: &mut Tx) {
         if let Err(e) = tx.open_url(env!("CARGO_PKG_REPOSITORY")) {
-            self.notice = Some(tf!("Could not open help: {e}", e = e));
+            self.overlays.notice = Some(tf!("Could not open help: {e}", e = e));
         }
     }
 
     /// Ctrl+R: fetch everything again and reconnect, as reloading Discord does.
     fn reload(&mut self, tx: &mut Tx) {
-        if self.me.is_none() {
+        if self.session.me.is_none() {
             return;
         }
         self.cmd(Cmd::Reload);
         // The old gateway session goes away, and any call here with it.
         self.end_call();
         self.apply(Event::Online(false), tx);
-        self.notice = None;
-        self.messages.clear();
-        self.history_loaded.clear();
+        self.overlays.notice = None;
+        self.timeline.messages.clear();
+        self.timeline.history_loaded.clear();
         self.reading.fetching.clear();
-        self.exhausted.clear();
-        self.loading_older = false;
+        self.timeline.exhausted.clear();
+        self.timeline.loading_older = false;
         self.thread_tools.forget_lists();
         self.unread.abandon_acks();
-        self.subscribed = None;
-        self.ready_seen = false;
-        self.stale_history = None;
+        self.session.subscribed = None;
+        self.session.ready_seen = false;
+        self.timeline.stale_history = None;
         self.guilds.clear_members();
         self.guilds.clear_emojis();
         self.forget_commands();
         // Failed image downloads get another try.
-        self.images.forget_undelivered();
-        if let Some(guild) = self.guild.clone().filter(|g| g != DMS && g != FRIENDS) {
+        self.assets.images.forget_undelivered();
+        if let Some(guild) = self.location.guild.clone().filter(|g| g != DMS && g != FRIENDS) {
             self.cmd(Cmd::OpenGuild(guild.clone()));
             self.request_guild_emojis(&guild);
         }
-        if let Some(channel) = self.channel.clone() {
+        if let Some(channel) = self.location.channel.clone() {
             self.open_channel(&channel, tx);
         }
     }
@@ -1087,7 +1089,7 @@ pub(super) fn help_view(dark: bool, viewport_height: f32) -> El {
         .pt(sc(40.0))
         .px(sc(16.0))
         .child(panel)
-        .on_press(|s: &mut State| s.shortcuts_open = false)
+        .on_press(|s: &mut State| s.palette.shortcuts_open = false)
 }
 
 #[cfg(test)]
@@ -1131,9 +1133,9 @@ mod tests {
         let (_, events) = std::sync::mpsc::channel();
         let mut s = State::default();
         scene_main(&mut s);
-        s.worker = Some(Handle { cmds, events });
+        s.session.worker = Some(Handle { cmds, events });
         s.composing.take_reply();
-        s.dms = vec![Channel {
+        s.location.dms = vec![Channel {
             id: "7".into(),
             kind: 1,
             recipients: vec![demo_user("9", "Bob")],
@@ -1152,8 +1154,8 @@ mod tests {
 
     pub(super) fn at(s: &State) -> (&str, &str) {
         (
-            s.guild.as_deref().unwrap_or(""),
-            s.channel.as_deref().unwrap_or(""),
+            s.location.guild.as_deref().unwrap_or(""),
+            s.location.channel.as_deref().unwrap_or(""),
         )
     }
 
@@ -1172,7 +1174,7 @@ mod tests {
         );
         s.open_channel("20", &mut tx);
         let find = |s: &mut State, q: &str| {
-            s.switcher.as_mut().expect("switcher open").query.text = q.into();
+            s.palette.switcher.as_mut().expect("switcher open").query.text = q.into();
             s.switcher_entries()
                 .iter()
                 .map(|e| (e.label.clone(), e.hint.clone()))
@@ -1234,14 +1236,14 @@ mod tests {
 
         // Ctrl+1..9 and Ctrl+Alt+Up/Down move through the rail, with DMs on top.
         press(&mut s, ctrl('3'));
-        assert_eq!(s.guild.as_deref(), Some("101"));
+        assert_eq!(s.location.guild.as_deref(), Some("101"));
         for (arrow, expected) in [(Key::Down, "102"), (Key::Down, DMS), (Key::Up, "102")] {
             press(&mut s, key(arrow, "ca"));
-            assert_eq!(s.guild.as_deref(), Some(expected));
+            assert_eq!(s.location.guild.as_deref(), Some(expected));
         }
         // Ctrl+Alt+Right flips between DMs and the last server, restoring its channel.
         press(&mut s, key(Key::Right, "ca"));
-        assert_eq!(s.guild.as_deref(), Some(DMS));
+        assert_eq!(s.location.guild.as_deref(), Some(DMS));
         press(&mut s, key(Key::Right, "ca"));
         assert_eq!(at(&s), ("101", "40"));
 
@@ -1295,7 +1297,7 @@ mod tests {
         let up = key(Key::Up, "");
 
         select_newest(&mut s, &mut tx);
-        assert_eq!(s.selected_message.as_deref(), Some("15"));
+        assert_eq!(s.timeline.selected_message.as_deref(), Some("15"));
         s.on_key(&typed("p"), &mut tx);
         assert!(matches!(sent(&mut rx).as_slice(),
             [Cmd::SetPin { message, pinned: true, .. }] if message == "15"));
@@ -1306,7 +1308,7 @@ mod tests {
             [Cmd::DeleteMessage { id, .. }] if id == "15"));
         s.on_key(&typed("e"), &mut tx);
         assert_eq!(s.composing.editing().map(|e| e.id.as_str()), Some("15"));
-        assert!(s.selected_message.is_none());
+        assert!(s.timeline.selected_message.is_none());
 
         s.composing.cancel_edit();
         select_newest(&mut s, &mut tx);
@@ -1314,7 +1316,7 @@ mod tests {
         s.on_key(&up, &mut tx);
         s.on_key(&typed("e"), &mut tx);
         assert!(s.composing.editing().is_none(), "someone else's message can't be edited");
-        assert_eq!(s.selected_message.as_deref(), Some("13"));
+        assert_eq!(s.timeline.selected_message.as_deref(), Some("13"));
 
         // Alt+Enter: unread from here, and a late ack of the newest message doesn't re-read it.
         sent(&mut rx);
@@ -1334,7 +1336,7 @@ mod tests {
 
         s.on_key(&typed("r"), &mut tx);
         assert_eq!(s.composing.replying(), Some("13"));
-        assert!(s.selected_message.is_none());
+        assert!(s.timeline.selected_message.is_none());
     }
 
     #[test]
@@ -1343,7 +1345,7 @@ mod tests {
         let mut tx = Tx::default();
         let backspace = key(Key::Backspace, "");
         let file = |id: &str| crate::model::Attachment { id: id.into(), ..Default::default() };
-        s.messages.update("20", "15", |mine| mine.attachments = vec![file("1"), file("2")]).unwrap();
+        s.timeline.messages.update("20", "15", |mine| mine.attachments = vec![file("1"), file("2")]).unwrap();
         s.composing.draft_mut().focused = true;
         s.on_key(&key(Key::Up, ""), &mut tx);
         s.composing.draft_mut().focused = false;
@@ -1418,7 +1420,7 @@ mod tests {
         };
         s.select_picker_emoji(&wave, &mut tx);
         assert_eq!(s.composing.draft().text, "y<a:wave:5>");
-        assert!(s.emoji_picker.is_none());
+        assert!(s.composing.emoji_picker.is_none());
     }
 
     #[test]
@@ -1440,26 +1442,26 @@ mod tests {
             Some(worker::SearchTarget::Guild("100".into()))
         );
         s.on_key(&esc, &mut tx);
-        assert!(s.panel.is_none());
+        assert!(s.location.panel.is_none());
         s.on_key(&ctrl('p'), &mut tx);
-        assert_eq!(s.panel, Some(ChannelPanel::Pins));
+        assert_eq!(s.location.panel, Some(ChannelPanel::Pins));
         s.on_key(&ctrl('p'), &mut tx);
-        assert!(s.panel.is_none());
+        assert!(s.location.panel.is_none());
 
         s.on_key(&ctrl('/'), &mut tx);
-        assert!(s.shortcuts_open);
+        assert!(s.palette.shortcuts_open);
         s.on_key(&esc, &mut tx);
-        assert!(!s.shortcuts_open);
+        assert!(!s.palette.shortcuts_open);
         s.on_key(&ctrl(','), &mut tx);
-        assert_eq!(s.screen, Screen::Settings);
+        assert_eq!(s.location.screen, Screen::Settings);
         s.on_key(&esc, &mut tx);
-        assert_eq!(s.screen, Screen::Main);
+        assert_eq!(s.location.screen, Screen::Main);
 
         s.people.open_profile(demo_user("9", "Bob"));
         s.on_key(&ctrl('k'), &mut tx);
-        assert!(s.switcher.is_some(), "the switcher opens over a profile card");
+        assert!(s.palette.switcher.is_some(), "the switcher opens over a profile card");
         s.on_key(&esc, &mut tx);
-        assert!(s.switcher.is_none() && s.people.profile().is_some());
+        assert!(s.palette.switcher.is_none() && s.people.profile().is_some());
         s.people.close_profile();
 
         let collapse = key(Key::Command('a'), "cs");
@@ -1473,17 +1475,17 @@ mod tests {
         let cmds = sent(&mut rx);
         assert!(matches!(cmds.first(), Some(Cmd::Reload)));
         assert!(cmds.iter().any(|c| matches!(c, Cmd::OpenChannel(id) if id == "20")));
-        assert!(!s.messages.contains("20"));
+        assert!(!s.timeline.messages.contains("20"));
 
         s.on_key(&key(Key::Command('t'), "cs"), &mut tx);
-        assert_eq!(s.guild.as_deref(), Some(FRIENDS));
+        assert_eq!(s.location.guild.as_deref(), Some(FRIENDS));
     }
 
     #[test]
     fn shift_page_keys_jump_to_the_oldest_unread_and_back_to_the_present() {
         let (mut s, mut rx) = state();
         let mut tx = Tx::default();
-        s.channel = None;
+        s.location.channel = None;
         s.unread.set_unread("20");
         s.unread.set_read("20", "5");
         s.open_channel("20", &mut tx);
@@ -1497,7 +1499,7 @@ mod tests {
         assert!(sent(&mut rx)
             .iter()
             .any(|c| matches!(c, Cmd::OpenChannel(id) if id == "20")));
-        assert!(!s.messages.contains("20"), "the old window is dropped");
+        assert!(!s.timeline.messages.contains("20"), "the old window is dropped");
     }
 
     #[test]
@@ -1509,7 +1511,7 @@ mod tests {
         let (cmds, mut rx) = tokio::sync::mpsc::unbounded_channel();
         let (_, events) = std::sync::mpsc::channel();
         let mut s = State {
-            worker: Some(Handle { cmds, events }),
+            session: SessionState { worker: Some(Handle { cmds, events }), ..Default::default() },
             ..State::default()
         };
         s.apply(Event::Guilds(guilds), &mut Tx::default());
@@ -1527,7 +1529,7 @@ mod tests {
         let (mut s, _rx) = state();
         let mut tx = Tx::default();
         s.on_key(&ctrl('k'), &mut tx);
-        s.switcher.as_mut().unwrap().query.text = "#announce".into();
+        s.palette.switcher.as_mut().unwrap().query.text = "#announce".into();
         assert!(s.switcher_entries().is_empty());
         s.apply(
             Event::GuildChannelUpsert {
@@ -1545,7 +1547,7 @@ mod tests {
             },
             &mut tx,
         );
-        assert_eq!(s.channel, None);
+        assert_eq!(s.location.channel, None);
     }
 
     #[test]
@@ -1563,7 +1565,7 @@ mod tests {
         for c in ['m', 'd', 'g', 'w', 'w', 'e'] {
             s.on_key(&chord(c), &mut tx);
             if c == 'g' {
-                assert!(s.dialog.is_some(), "asks what to share");
+                assert!(s.overlays.dialog.is_some(), "asks what to share");
                 s.submit_dialog(&mut tx);
             }
         }

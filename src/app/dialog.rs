@@ -229,7 +229,7 @@ pub struct Page {
 
 impl State {
     pub fn open_dialog(&mut self, dialog: Dialog, tx: &mut Tx) {
-        self.menu = None;
+        self.overlays.menu = None;
         if let Some(i) = dialog
             .fields
             .iter()
@@ -237,7 +237,7 @@ impl State {
         {
             tx.focus(format!("dialog-{i}"), false);
         }
-        self.dialog = Some(dialog);
+        self.overlays.dialog = Some(dialog);
     }
 
     /// Closes the dialog as the user asks, giving up what it was confirming.
@@ -248,11 +248,11 @@ impl State {
     }
 
     pub fn close_dialog(&mut self) {
-        self.dialog = None;
+        self.overlays.dialog = None;
     }
 
     pub fn submit_dialog(&mut self, tx: &mut Tx) {
-        let Some(d) = self.dialog.as_mut().filter(|d| !d.busy) else {
+        let Some(d) = self.overlays.dialog.as_mut().filter(|d| !d.busy) else {
             return;
         };
         d.error = None;
@@ -262,7 +262,7 @@ impl State {
 
     /// Shows `error` in the open dialog.
     pub fn dialog_error(&mut self, error: impl Into<String>) {
-        if let Some(d) = &mut self.dialog {
+        if let Some(d) = &mut self.overlays.dialog {
             d.error = Some(error.into());
             d.busy = false;
         }
@@ -275,21 +275,21 @@ impl State {
         request: Request,
         then: impl FnOnce(&mut State, Value, &mut Tx) + 'static,
     ) {
-        let id = self.dialog.as_mut().map(|d| {
+        let id = self.overlays.dialog.as_mut().map(|d| {
             d.busy = true;
             d.id
         });
         self.call(request, move |s, result, tx| {
-            let open = s.dialog.as_ref().map(|d| d.id) == id;
+            let open = s.overlays.dialog.as_ref().map(|d| d.id) == id;
             match result {
                 Ok(v) => {
                     if open {
-                        s.dialog = None;
+                        s.overlays.dialog = None;
                     }
                     then(s, v, tx);
                 }
                 Err(e) if open && id.is_some() => s.dialog_error(e),
-                Err(e) => s.notice = Some(e),
+                Err(e) => s.overlays.notice = Some(e),
             }
         });
     }
@@ -309,16 +309,16 @@ impl State {
     }
 
     fn push_page(&mut self, title: String, bare: bool, view: Rc<dyn Fn(&State, &Pal) -> El>) {
-        self.menu = None;
-        self.pages.push(Page { title, bare, view });
+        self.overlays.menu = None;
+        self.overlays.pages.push(Page { title, bare, view });
     }
 
     pub fn close_page(&mut self) {
-        self.pages.pop();
+        self.overlays.pages.pop();
     }
 
     fn dialog_field(&mut self, i: usize) -> Option<&mut FieldKind> {
-        Some(&mut self.dialog.as_mut()?.fields.get_mut(i)?.kind)
+        Some(&mut self.overlays.dialog.as_mut()?.fields.get_mut(i)?.kind)
     }
 
     pub(super) fn choose_files(&mut self, i: usize, paths: Vec<std::path::PathBuf>) {
@@ -333,7 +333,7 @@ impl State {
 
     fn dialog_edit(&mut self, i: usize) -> &mut TextEdit {
         // The fallback only takes keys typed in the frame the dialog closed.
-        let State { dialog, scratch, .. } = self;
+        let OverlaysState { dialog, scratch, .. } = &mut self.overlays;
         match dialog.as_mut().and_then(|d| d.fields.get_mut(i)).map(|f| &mut f.kind) {
             Some(FieldKind::Text(e) | FieldKind::Area(e)) => e,
             _ => scratch,
@@ -341,7 +341,7 @@ impl State {
     }
 
     fn dialog_secret(&mut self, i: usize) -> &mut SecretInput {
-        let State { dialog, scratch_secret, .. } = self;
+        let OverlaysState { dialog, scratch_secret, .. } = &mut self.overlays;
         match dialog.as_mut().and_then(|d| d.fields.get_mut(i)).map(|f| &mut f.kind) {
             Some(FieldKind::Secret(e)) => e,
             _ => scratch_secret,
@@ -447,11 +447,11 @@ fn field_view(i: usize, f: &Field, p: &Pal) -> El {
                     }).label(tf!("Remove {name}", name = name)))
             });
             let pick = button(format!("{key}-pick"), tr("Choose files"), Tone::Plain, p, move |s, tx| {
-                let Some(dialog) = s.dialog.as_ref().map(|d| d.id) else { return };
+                let Some(dialog) = s.overlays.dialog.as_ref().map(|d| d.id) else { return };
                 let options = FileDialogOptions { title: tr("Choose files").into(), ..Default::default() };
                 tx.open_files(options, move |s: &mut State, result, _| match result {
                     // Another form may have taken its place meanwhile.
-                    Ok(Some(paths)) if s.dialog.as_ref().is_some_and(|d| d.id == dialog) => s.choose_files(i, paths),
+                    Ok(Some(paths)) if s.overlays.dialog.as_ref().is_some_and(|d| d.id == dialog) => s.choose_files(i, paths),
                     Ok(_) => {}
                     Err(e) => s.dialog_error(tf!("File picker failed: {e}", e = e)),
                 });
@@ -625,13 +625,13 @@ mod tests {
         assert_eq!(request.body, Some(json!({"name": "new", "nsfw": true, "type": "2"})));
         assert!(testing::next_call(&mut rx).is_none(), "a busy form submits once");
         s.answer_call(id, Err("Name too long".into()), &mut tx);
-        assert_eq!(s.dialog.as_ref().unwrap().error.as_deref(), Some("Name too long"));
+        assert_eq!(s.overlays.dialog.as_ref().unwrap().error.as_deref(), Some("Name too long"));
 
         s.submit_dialog(&mut tx);
         let (id, _) = testing::next_call(&mut rx).unwrap();
         s.open_dialog(dialog(), &mut tx);
         s.answer_call(id, Ok(Value::Null), &mut tx);
-        assert!(s.dialog.is_some());
-        assert_eq!(s.toast.as_ref().unwrap().0, "Saved");
+        assert!(s.overlays.dialog.is_some());
+        assert_eq!(s.overlays.toast.as_ref().unwrap().0, "Saved");
     }
 }

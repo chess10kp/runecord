@@ -40,7 +40,7 @@ pub struct Calling {
 
 impl State {
     fn my_id(&self) -> &str {
-        self.me.as_ref().map_or("", |me| me.id.as_str())
+        self.session.me.as_ref().map_or("", |me| me.id.as_str())
     }
 
     fn standing(&self, user: &str) -> Standing {
@@ -162,8 +162,8 @@ impl State {
 
     /// Asks once what a server's voice channels are about.
     pub(super) fn ask_statuses(&mut self) {
-        let Some(guild) = self.guild.as_ref().filter(|g| *g != DMS && *g != FRIENDS) else { return };
-        if !self.online || self.calling.statuses_asked.contains(guild) || !self.channels.get(guild).is_some_and(|l| l.iter().any(Channel::is_voice)) {
+        let Some(guild) = self.location.guild.as_ref().filter(|g| *g != DMS && *g != FRIENDS) else { return };
+        if !self.session.online || self.calling.statuses_asked.contains(guild) || !self.channels.get(guild).is_some_and(|l| l.iter().any(Channel::is_voice)) {
             return;
         }
         let guild = guild.clone();
@@ -234,9 +234,9 @@ impl State {
         // Someone who isn't a friend may not be called.
         if self.channel(channel).is_some_and(|c| c.kind == 1) {
             self.call(Request::get(format!("/channels/{id}/call")), move |s, result, _| match result {
-                Ok(v) if v["ringable"] == false => s.notice = Some(tr("You can't call this person.").to_owned()),
+                Ok(v) if v["ringable"] == false => s.overlays.notice = Some(tr("You can't call this person.").to_owned()),
                 Ok(_) => start(s, id),
-                Err(e) => s.notice = Some(tf!("{what} failed: {e}", what = tr("Calling"), e = e)),
+                Err(e) => s.overlays.notice = Some(tf!("{what} failed: {e}", what = tr("Calling"), e = e)),
             });
         } else {
             start(self, id);
@@ -385,7 +385,7 @@ impl State {
     }
 
     pub(super) fn has_nitro(&self) -> bool {
-        self.me.as_ref().is_some_and(|me| me.premium_type == 2)
+        self.session.me.as_ref().is_some_and(|me| me.premium_type == 2)
     }
 
     pub(super) fn open_soundboard(&mut self) {
@@ -570,7 +570,7 @@ fn participant(s: &State, channel: &str, user: &str, muted: bool, deafened: bool
 /// A voice or stage channel in the sidebar, with the people in it and what we can do there.
 pub(super) fn voice_channel_view(s: &State, ch: &Channel, p: &Pal) -> Vec<El> {
     let id = ch.id.clone();
-    let guild = s.guild.clone();
+    let guild = s.location.guild.clone();
     let active = s.voice_call.is_in(&id);
     let stage = ch.kind == STAGE;
     let about = if stage { s.calling.stages.get(&id) } else { s.calling.statuses.get(&id) };
@@ -621,7 +621,7 @@ pub(super) fn voice_channel_view(s: &State, ch: &Channel, p: &Pal) -> Vec<El> {
             }
         }
     }
-    if !active || s.worker.is_none() {
+    if !active || s.session.worker.is_none() {
         return out;
     }
     if stage {
@@ -670,7 +670,7 @@ pub(super) fn voice_channel_view(s: &State, ch: &Channel, p: &Pal) -> Vec<El> {
 
 pub(super) fn scene_people(s: &mut State, kind: u8) {
     scene_main(s);
-    s.me = Some(demo_user("1", "Ann"));
+    s.session.me = Some(demo_user("1", "Ann"));
     s.guilds.clear_infos();
     s.voice_call.note_own_state(Some("100".into()), Some("12".into()), false, false, false, true);
     let mut c = s.channel("12").expect("scene voice channel").clone();
@@ -689,8 +689,8 @@ fn bobs_dm() -> Channel {
 
 pub(super) fn scene_incoming(s: &mut State) {
     scene_main(s);
-    s.me = Some(demo_user("1", "Ann"));
-    s.dms = vec![bobs_dm()];
+    s.session.me = Some(demo_user("1", "Ann"));
+    s.location.dms = vec![bobs_dm()];
     s.calling.calls.insert("70".into(), vec!["1".into()]);
 }
 
@@ -719,8 +719,8 @@ mod tests {
 
     fn dm() -> (State, tokio::sync::mpsc::UnboundedReceiver<Cmd>, String) {
         let (mut s, rx) = testing::state();
-        s.me = Some(demo_user("1", "Ann"));
-        s.dms = vec![bobs_dm()];
+        s.session.me = Some(demo_user("1", "Ann"));
+        s.location.dms = vec![bobs_dm()];
         (s, rx, "70".to_owned())
     }
 
@@ -747,8 +747,8 @@ mod tests {
         assert!(!s.voice_call.in_voice("9"));
         // That one is set to do not disturb.
         people::status::scene_status(&mut s);
-        s.me = Some(demo_user("1", "Ann"));
-        s.dms = vec![bobs_dm()];
+        s.session.me = Some(demo_user("1", "Ann"));
+        s.location.dms = vec![bobs_dm()];
         s.calls_dispatch("CALL_CREATE", &call(json!(["1"])), &mut tx);
         assert_eq!((s.incoming_call().is_some(), s.calling.ring), (true, None), "shown, but silent");
     }
@@ -790,7 +790,7 @@ mod tests {
         s.start_call(&id);
         let (call, _) = testing::next_call(&mut rx).unwrap();
         s.answer_call(call, Ok(json!({"ringable": false})), &mut tx);
-        assert!(joins(&mut rx).is_empty() && s.notice.is_some());
+        assert!(joins(&mut rx).is_empty() && s.overlays.notice.is_some());
     }
 
     fn labels(s: &State, user: &str) -> Vec<String> {

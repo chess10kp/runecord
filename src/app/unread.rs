@@ -5,11 +5,17 @@
 //! change that moves a marker, a newest id or a count re-derives them for that channel. Any change
 //! bumps [`Unread::revision`], so views can key caches on it.
 
+mod markers;
+
 use crate::model::snowflake_cmp;
 use std::collections::{HashMap, HashSet};
 
 #[derive(Default)]
 pub struct Unread {
+    /// When the open channel's newest live message gets acknowledged, on the tick clock.
+    pub(super) ack_due: Option<f64>,
+    /// Another window has the focus, or ours is closed: nothing counts as read.
+    pub(super) window_unfocused: bool,
     /// Channels with messages past their read marker.
     unread: HashSet<String>,
     /// Unread channels where at least one pending message mentions this account.

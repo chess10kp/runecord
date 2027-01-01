@@ -1,5 +1,7 @@
 //! Threads, forum posts and scheduled events.
 
+pub(super) mod posts;
+
 pub(super) mod archive;
 pub(super) mod events;
 pub(super) mod forum;
@@ -325,7 +327,7 @@ impl State {
     }
 
     fn membership_dispatch(&mut self, kind: &str, data: &Value) -> bool {
-        let me = self.me.as_ref().map(|m| m.id.clone()).unwrap_or_default();
+        let me = self.session.me.as_ref().map(|m| m.id.clone()).unwrap_or_default();
         let id = data["id"].as_str().unwrap_or_default().to_owned();
         match kind {
             // Every thread sent at login is one we're in.
@@ -373,7 +375,7 @@ impl State {
     /// Threads listed under a channel in the sidebar: ours, and the open one.
     pub(super) fn sidebar_threads(&self, channel: &str) -> impl Iterator<Item = &Channel> {
         self.thread_tools.active(channel).iter().filter(|t| {
-            self.thread_tools.joined.contains(&t.id) || self.channel.as_deref() == Some(t.id.as_str())
+            self.thread_tools.joined.contains(&t.id) || self.location.channel.as_deref() == Some(t.id.as_str())
         })
     }
 
@@ -466,15 +468,15 @@ impl State {
         self.call(request, move |s, result, _| match result {
             Ok(_) if on => _ = s.thread_tools.joined.insert(id),
             Ok(_) => _ = s.thread_tools.joined.remove(&id),
-            Err(e) if on => s.notice = Some(tf!("Could not join the thread: {e}", e = e)),
-            Err(e) => s.notice = Some(tf!("Could not leave the thread: {e}", e = e)),
+            Err(e) if on => s.overlays.notice = Some(tf!("Could not join the thread: {e}", e = e)),
+            Err(e) => s.overlays.notice = Some(tf!("Could not leave the thread: {e}", e = e)),
         });
     }
 
     fn patch_thread(&mut self, id: &str, change: Value) {
         self.call(Request::patch(format!("/channels/{id}"), change), |s, result, _| match result {
             Ok(v) => s.note_thread(&v),
-            Err(e) => s.notice = Some(tf!("Could not change the thread: {e}", e = e)),
+            Err(e) => s.overlays.notice = Some(tf!("Could not change the thread: {e}", e = e)),
         });
     }
 
@@ -578,7 +580,7 @@ mod tests {
     fn a_thread_from_a_message_opens_and_is_joined() {
         let (mut s, mut rx) = testing::state();
         let mut tx = Tx::default();
-        let m = s.messages["20"][0].clone();
+        let m = s.timeline.messages["20"][0].clone();
         let mut items = Vec::new();
         s.threads_message_items(&m, &mut items);
         items[0].run(&mut s, &mut tx);
@@ -598,7 +600,7 @@ mod tests {
     #[test]
     fn membership_follows_the_gateway_and_managing_needs_rights() {
         let (mut s, _rx) = testing::state();
-        let me = s.me.as_ref().unwrap().id.clone();
+        let me = s.session.me.as_ref().unwrap().id.clone();
         s.note_thread(&json!({"id": "61", "type": 11, "name": "t", "parent_id": "20", "owner_id": "9"}));
         s.membership_dispatch("THREAD_MEMBERS_UPDATE", &json!({"id": "61", "member_count": 4, "added_members": [{"user_id": me}]}));
         assert_eq!(s.channel("61").unwrap().member_count, Some(4));

@@ -1,5 +1,10 @@
 //! Drafts, mention autocomplete and send options.
 
+pub(super) mod attachments;
+mod editing;
+pub(super) mod picker;
+pub(super) mod send;
+
 pub(super) mod emoji;
 pub(super) mod gifs;
 pub(super) mod spelling;
@@ -60,6 +65,7 @@ impl Draft {
 /// upload, the message being edited and the delete waiting for its second click.
 #[derive(Default)]
 pub struct Composing {
+    pub(super) emoji_picker: Option<EmojiPicker>,
     /// The open channel's draft.
     open: Draft,
     /// Other channels' drafts, never empty ones.
@@ -363,24 +369,24 @@ impl State {
     /// Opens a channel's composer in place of the open one's. Every change of channel goes
     /// through here, so nothing written in one can be sent to another.
     pub(super) fn set_channel(&mut self, id: Option<String>) {
-        if self.channel == id {
+        if self.location.channel == id {
             return;
         }
-        if self.ack_due.is_some() {
+        if self.unread.ack_due.is_some() {
             self.settle_ack();
         }
         // Around an older message the rest is missing; live messages would hide the gap.
-        if self.viewing_around
-            && let Some(left) = self.channel.clone()
+        if self.timeline.viewing_around
+            && let Some(left) = self.location.channel.clone()
         {
             self.forget_history(&left);
-        } else if let Some(old) = &self.channel
-            && self.messages.shrink(old, BACKGROUND_KEEP)
+        } else if let Some(old) = &self.location.channel
+            && self.timeline.messages.shrink(old, BACKGROUND_KEEP)
         {
-            self.exhausted.remove(old);
+            self.timeline.exhausted.remove(old);
         }
-        self.composing.switch(self.channel.take(), id.as_deref());
-        self.channel = id;
+        self.composing.switch(self.location.channel.take(), id.as_deref());
+        self.location.channel = id;
     }
 
     pub(super) fn drop_draft(&mut self, channel: &str) {
@@ -477,7 +483,7 @@ impl State {
     }
 
     fn people_hints(&self, typed: &str) -> Vec<Hint> {
-        let channel = self.channel.as_deref().unwrap_or("");
+        let channel = self.location.channel.as_deref().unwrap_or("");
         let guild = self.channel_guild(channel);
         let rank = |names: &[&str]| {
             names
@@ -553,7 +559,7 @@ impl State {
         let mut seen = HashSet::new();
         let open = self.current_channel();
         let recent = self.current_messages().iter().rev().map(|m| &m.author);
-        let members = self.guild.as_ref().filter(|g| *g != DMS).into_iter().flat_map(|g| {
+        let members = self.location.guild.as_ref().filter(|g| *g != DMS).into_iter().flat_map(|g| {
             let listed = self.guilds.members(g).into_iter().flatten().filter_map(|m| match m {
                 MemberItem::Member { user, .. } => Some(user),
                 MemberItem::Group { .. } => None,
@@ -569,7 +575,7 @@ impl State {
     }
 
     fn channel_hints(&self, typed: &str) -> Vec<Hint> {
-        let Some(guild) = self.guild.as_deref().filter(|g| *g != DMS) else {
+        let Some(guild) = self.location.guild.as_deref().filter(|g| *g != DMS) else {
             return Vec::new();
         };
         let channels = self.channels.get(guild).into_iter().flatten().filter(|c| !c.is_category());
@@ -680,11 +686,11 @@ impl State {
             }
             "GUILD_CREATE" => {
                 take(&data["id"], &data["emojis"]);
-                self.emoji_picker.is_some()
+                self.composing.emoji_picker.is_some()
             }
             "GUILD_EMOJIS_UPDATE" => {
                 take(&data["guild_id"], &data["emojis"]);
-                self.emoji_picker.is_some()
+                self.composing.emoji_picker.is_some()
             }
             _ => false,
         }
@@ -724,7 +730,7 @@ pub(super) fn hints_view(s: &State, p: &Pal) -> Option<El> {
     for (i, h) in hints.into_iter().enumerate() {
         let picture = h.image.as_ref().map(|url| {
             let frame = el().size(sc(20.0), sc(20.0)).radius(sc(4.0));
-            match s.images.get(url) {
+            match s.assets.images.get(url) {
                 Some(img) => frame.pixels_fit(img.pixels(), SurfaceFit::Fit),
                 None => emoji::wanting(frame, url.clone()),
             }

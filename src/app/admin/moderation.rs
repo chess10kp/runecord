@@ -17,7 +17,7 @@ impl State {
 
     /// Whether our highest role is above theirs, which moderating them needs.
     fn outranks(&self, guild: &str, user: &str) -> bool {
-        let Some(me) = self.me.as_ref() else { return false };
+        let Some(me) = self.session.me.as_ref() else { return false };
         if self.owns(guild, user) || me.id == user {
             return false;
         }
@@ -38,7 +38,7 @@ impl State {
     }
 
     pub(super) fn moderation_items(&self, user: &User, items: &mut Vec<MenuItem>) {
-        let Some(guild) = self.guild.clone().filter(|g| self.guilds.list().iter().any(|x| x.id == *g)) else { return };
+        let Some(guild) = self.location.guild.clone().filter(|g| self.guilds.list().iter().any(|x| x.id == *g)) else { return };
         let powers = self.powers(&guild);
         let has = |bit: u64| powers & bit != 0;
         let above = self.outranks(&guild, &user.id);
@@ -131,14 +131,14 @@ impl State {
                 s.member_mut(&g, &u).timeout = until.clone();
                 s.toast(if until.is_some() { tr("Timed out") } else { tr("Timeout ended") });
             }
-            Err(e) => s.notice = Some(tf!("Could not change the timeout: {e}", e = e)),
+            Err(e) => s.overlays.notice = Some(tf!("Could not change the timeout: {e}", e = e)),
         });
     }
 
     /// Roles below ours, which are the ones we may give.
     pub(super) fn grantable_roles(&self, guild: &str) -> Vec<&crate::model::GuildRole> {
         let Some(info) = self.guilds.info(guild) else { return Vec::new() };
-        let owner = self.me.as_ref().is_some_and(|m| self.owns(guild, &m.id));
+        let owner = self.session.me.as_ref().is_some_and(|m| self.owns(guild, &m.id));
         let top = self.top_role(guild, &info.my_roles);
         let mut list: Vec<_> = info.roles.iter().filter(|r| r.id != guild && (owner || r.position < top)).collect();
         list.sort_by_key(|r| -r.position);
@@ -185,17 +185,17 @@ impl State {
                 .map(|m| m.id.clone())
                 .take(BULK_MOST)
                 .collect();
-            s.admin.selected_in = s.channel.clone().unwrap_or_default();
+            s.admin.selected_in = s.location.channel.clone().unwrap_or_default();
             s.admin.selected = from;
         }));
     }
 
     pub(in crate::app) fn is_selected(&self, message: &str) -> bool {
-        self.channel.as_ref() == Some(&self.admin.selected_in) && self.admin.selected.iter().any(|s| s == message)
+        self.location.channel.as_ref() == Some(&self.admin.selected_in) && self.admin.selected.iter().any(|s| s == message)
     }
 
     fn toggle_selected(&mut self, message: &str) {
-        let channel = self.channel.clone().unwrap_or_default();
+        let channel = self.location.channel.clone().unwrap_or_default();
         if self.admin.selected_in != channel {
             self.admin.selected_in = channel;
             self.admin.selected.clear();
@@ -219,7 +219,7 @@ impl State {
         let Some(id) = ids.pop() else { return };
         self.call(Request::delete(format!("/channels/{channel}/messages/{id}")), move |s, result, _| match result {
             // Someone else may have deleted it already.
-            Err(e) if !e.starts_with("HTTP 404") => s.notice = Some(tf!("{what} failed: {e}", what = tr("Deleting"), e = e)),
+            Err(e) if !e.starts_with("HTTP 404") => s.overlays.notice = Some(tf!("{what} failed: {e}", what = tr("Deleting"), e = e)),
             _ => s.delete_each(channel, ids),
         });
     }
@@ -228,7 +228,7 @@ impl State {
 /// What to do with the picked messages, above the message box.
 pub(in crate::app) fn selection_bar(s: &State, p: &Pal) -> Option<El> {
     let n = s.admin.selected.len();
-    if n == 0 || s.channel.as_ref() != Some(&s.admin.selected_in) {
+    if n == 0 || s.location.channel.as_ref() != Some(&s.admin.selected_in) {
         return None;
     }
     let label = if n == 1 { tr("1 message selected").to_owned() } else { tf!("{n} messages selected", n = n) };
@@ -277,7 +277,7 @@ mod tests {
         s.member_mut("100", "77").timeout = Some("2099-01-01T00:00:00+00:00".into());
         assert!(labels(&s, &bob).contains(&"End timeout".to_owned()));
         assert!(labels(&s, &demo_user("1000", "Owner")).is_empty());
-        let me = s.me.clone().unwrap();
+        let me = s.session.me.clone().unwrap();
         assert_eq!(labels(&s, &me), ["Change roles"]);
         with_role(&mut s, 0);
         assert!(labels(&s, &bob).is_empty());
@@ -309,6 +309,6 @@ mod tests {
             assert!(calls::next_call(&mut rx).is_none(), "the next waits for this one");
             s.answer_call(call, answer.map_err(str::to_owned), &mut tx);
         }
-        assert!(calls::next_call(&mut rx).is_none() && s.notice.is_some());
+        assert!(calls::next_call(&mut rx).is_none() && s.overlays.notice.is_some());
     }
 }

@@ -75,7 +75,7 @@ fn on_event(event: TrayEvent) {
         TrayEvent::Menu(id) => match id.as_str() {
             "open" => app.activate(String::new()),
             "quiet" => app.update(|s, _| {
-                let mode = match s.notification_mode {
+                let mode = match s.notify.mode {
                     NotificationMode::Off => NotificationMode::All,
                     _ => NotificationMode::Off,
                 };
@@ -115,7 +115,7 @@ impl super::super::State {
         let unread = self.dms_unread()
             || self.channels.all().any(|c| self.has_unread(c));
         let state = if self.total_badge() + self.others_badge() > 0 { 2 } else { u8::from(unread) };
-        let look = (state, self.notification_mode == NotificationMode::Off);
+        let look = (state, self.notify.mode == NotificationMode::Off);
         if self.notify.tray.drawn == Some(look) {
             return;
         }
@@ -174,7 +174,7 @@ pub(in crate::app) fn settings_rows(p: &Pal) -> Vec<El> {
             p,
             toggle("set-login", login, |s, on| {
                 if let Err(e) = rune::login_item::set_enabled_with(on, &login_item()) {
-                    s.notice = Some(tf!("Could not change what starts at login: {e}", e = e));
+                    s.overlays.notice = Some(tf!("Could not change what starts at login: {e}", e = e));
                 }
             }),
         ),

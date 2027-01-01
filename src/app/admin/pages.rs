@@ -36,7 +36,7 @@ fn level_note(level: u64, p: &Pal) -> El {
 fn picture(s: &State, url: Option<String>, size: f32, p: &Pal) -> El {
     let frame = el().size(sc(size), sc(size)).radius(sc(4.0));
     let Some(url) = url else { return frame.fill(p.hover) };
-    let frame = match s.images.get(&url) {
+    let frame = match s.assets.images.get(&url) {
         Some(img) => frame.pixels_fit(img.pixels(), SurfaceFit::Fit),
         None => frame.fill(p.hover),
     };
@@ -55,7 +55,7 @@ fn preview(s: &State, guild: &str, p: &Pal) -> El {
     let changed = d.changes().get("icon").cloned();
     let hash = d.value("icon_hash").as_str().filter(|_| changed != Some(Value::Null));
     let url = hash.map(|h| format!("https://cdn.discordapp.com/icons/{guild}/{h}.png?size=128"));
-    let shown = s.images.get(NEW_ICON).filter(|_| changed.is_some()).or_else(|| s.images.get(url.as_deref()?));
+    let shown = s.assets.images.get(NEW_ICON).filter(|_| changed.is_some()).or_else(|| s.assets.images.get(url.as_deref()?));
     let tile = match shown {
         Some(img) => tile.pixels_fit(img.pixels(), SurfaceFit::Fill),
         None => tile.center().fill(p.side).child(text(initials(name)).font(style(20.0, 600.0)).color(Color::WHITE)),
@@ -115,7 +115,7 @@ pub(super) fn profile(s: &State, guild: &str, p: &Pal) -> El {
         .child(primary("profile-icon", tr("Change Server Icon"), p, |s, tx| s.pick_server_icon(tx)))
         .children(has_icon.then(|| {
             link("profile-icon-remove", tr("Remove Icon"), p.danger, |s, _| {
-                s.images.remove(NEW_ICON);
+                s.assets.images.remove(NEW_ICON);
                 s.admin.draft.replace("icon", Value::Null);
             })
         }));
@@ -197,8 +197,8 @@ impl State {
         self.pick_image(tr("Choose a server icon"), tx, |s, data, _| {
             use base64::Engine;
             let bytes = data.split_once(',').and_then(|d| base64::engine::general_purpose::STANDARD.decode(d.1).ok());
-            if let (Some(bytes), Some(cache)) = (bytes, &s.cache) {
-                s.images.insert_local(NEW_ICON, cache.load_scaled(bytes, 128.0, 1.0));
+            if let (Some(bytes), Some(cache)) = (bytes, &s.assets.cache) {
+                s.assets.images.insert_local(NEW_ICON, cache.load_scaled(bytes, 128.0, 1.0));
             }
             s.admin.draft.replace("icon", data.into());
         });
@@ -540,11 +540,11 @@ impl State {
             use base64::Engine;
             let file = match result {
                 Ok(paths) => paths.and_then(|p| p.into_iter().next()),
-                Err(e) => return s.notice = Some(tf!("File picker failed: {e}", e = e)),
+                Err(e) => return s.overlays.notice = Some(tf!("File picker failed: {e}", e = e)),
             };
             let Some(file) = file else { return };
             if std::fs::metadata(&file).is_ok_and(|m| m.len() > 512 << 10) {
-                return s.notice = Some(tr("Sounds must be under 512 KB.").into());
+                return s.overlays.notice = Some(tr("Sounds must be under 512 KB.").into());
             }
             let kind = if file.extension().is_some_and(|e| e.eq_ignore_ascii_case("ogg")) { "ogg" } else { "mpeg" };
             match std::fs::read(&file) {
@@ -552,7 +552,7 @@ impl State {
                     let sound = format!("data:audio/{kind};base64,{}", base64::engine::general_purpose::STANDARD.encode(b));
                     s.edit_sound(&g, None, Some(sound), tx);
                 }
-                Err(e) => s.notice = Some(tf!("Can't use {display}: {e}", display = file.display(), e = e)),
+                Err(e) => s.overlays.notice = Some(tf!("Can't use {display}: {e}", display = file.display(), e = e)),
             }
         });
     }

@@ -130,7 +130,7 @@ impl State {
     // Viewer
 
     pub(super) fn open_viewer(&mut self, pictures: Vec<Picture>, at: usize) {
-        self.menu = None;
+        self.overlays.menu = None;
         self.media.viewer = Some(Viewer {
             pictures,
             at,
@@ -172,7 +172,7 @@ impl State {
         if !self.media.wanted.contains(url) {
             return false;
         }
-        match (bytes, &self.cache) {
+        match (bytes, &self.assets.cache) {
             (Some(bytes), Some(cache)) => {
                 let image = if is_gif_media_url(url) {
                     cache.load_scaled_with_limits(bytes.clone(), 1600.0, 1.0, GIF_DECODE_LIMITS)
@@ -207,7 +207,7 @@ impl State {
 
     /// Keys while the viewer is open: all of them are its own.
     pub(super) fn viewer_key(&mut self, ev: &KeyEvent, tx: &mut Tx) -> bool {
-        if self.media.viewer.is_none() || self.menu.is_some() {
+        if self.media.viewer.is_none() || self.overlays.menu.is_some() {
             return false;
         }
         match ev.key {
@@ -245,7 +245,7 @@ impl State {
             move |s: &mut State, result, _| match result {
                 Ok(Some(path)) => s.download(url, path),
                 Ok(None) => {}
-                Err(e) => s.notice = Some(tf!("The save dialog failed: {e}", e = e)),
+                Err(e) => s.overlays.notice = Some(tf!("The save dialog failed: {e}", e = e)),
             },
         );
     }
@@ -269,7 +269,7 @@ impl State {
             }
             worker::Download::Progress { .. } => {}
             worker::Download::Done(path) => self.toast(tf!("Saved to {display}", display = path.display())),
-            worker::Download::Failed(e) => self.notice = Some(tf!("Saving failed: {e}", e = e)),
+            worker::Download::Failed(e) => self.overlays.notice = Some(tf!("Saving failed: {e}", e = e)),
         }
     }
 
@@ -350,13 +350,13 @@ impl State {
     // Voice messages
 
     pub(super) fn can_record(&self) -> bool {
-        self.channel.as_deref().is_some_and(|c| {
+        self.location.channel.as_deref().is_some_and(|c| {
             self.can(c, perm::SEND_MESSAGES | perm::ATTACH_FILES | perm::SEND_VOICE_MESSAGES)
         })
     }
 
     pub(super) fn start_recording(&mut self, _tx: &mut Tx) {
-        let Some(channel) = self.channel.clone().filter(|_| self.media.recording.is_none()) else {
+        let Some(channel) = self.location.channel.clone().filter(|_| self.media.recording.is_none()) else {
             return;
         };
         self.media.recording = Some(Recording::start());
@@ -376,13 +376,13 @@ impl State {
             return;
         }
         let channel = std::mem::take(&mut self.media.recording_channel);
-        let reply_to = if self.channel.as_ref() == Some(&channel) { self.composing.take_reply() } else { None };
-        self.next_nonce += 1;
+        let reply_to = if self.location.channel.as_ref() == Some(&channel) { self.composing.take_reply() } else { None };
+        self.session.next_nonce += 1;
         self.cmd(Cmd::SendVoiceMessage {
             channel,
             pcm: recording.finish(),
             reply_to,
-            nonce: format!("{}", 1_000_000_000_000_000_000u64 + self.next_nonce),
+            nonce: format!("{}", 1_000_000_000_000_000_000u64 + self.session.next_nonce),
         });
         self.toast(tr("Sending voice message…"));
     }
@@ -392,7 +392,7 @@ impl State {
             return;
         };
         let part = f64::from((at.x / at.w).clamp(0.0, 1.0));
-        self.players.seek(url, length, part);
+        self.assets.players.seek(url, length, part);
     }
 
     pub(super) fn media_dispatch(&mut self, _kind: &str, _data: &Value, _tx: &mut Tx) -> bool {
@@ -402,10 +402,10 @@ impl State {
     pub(super) fn media_tick(&mut self, tx: &mut Tx) -> bool {
         if let Some(e) = self.media.recording.as_ref().and_then(Recording::error) {
             self.media.recording = None;
-            self.notice = Some(tf!("Recording failed: {e}", e = e));
+            self.overlays.notice = Some(tf!("Recording failed: {e}", e = e));
             return true;
         }
-        let playing = self.players.audio_playing();
+        let playing = self.assets.players.audio_playing();
         if self.media.recording.is_some() || playing {
             tx.wake_after(Duration::from_millis(100));
             return true;
@@ -448,7 +448,7 @@ pub(super) fn viewable(frame: El, message: &str, preview: String, label: &str) -
 
 /// A play button, a seekable bar and the time. `waveform` draws the bar as loudness.
 fn sound_view(s: &State, url: &str, name: &str, length: Option<f64>, waveform: &[u8], p: &Pal) -> El {
-    let player = s.players.get(url);
+    let player = s.assets.players.get(url);
     if let Some(failed) = playback_failed(player, url, p) {
         return failed;
     }
@@ -614,7 +614,7 @@ pub(super) fn attachment_view(s: &State, m: &Message, a: &Attachment, p: &Pal) -
             // Blurring would still show the colours, so nothing of it is drawn.
             return frame.fill(p.rail).center().child(reading::cover(key, p));
         }
-        let still = s.images.pixels(&a.still_url());
+        let still = s.assets.images.pixels(&a.still_url());
         let frame = match still {
             Some(pixels) => frame.pixels_fit(&pixels, SurfaceFit::Fit),
             None => frame,
@@ -666,7 +666,7 @@ pub(super) fn attachment_view(s: &State, m: &Message, a: &Attachment, p: &Pal) -
 /// An attachment in the edit box: a small still of a picture or video, else its usual view.
 pub(super) fn edit_preview(s: &State, m: &Message, a: &Attachment, p: &Pal) -> El {
     let covered = a.is_spoiler() && s.is_covered(State::cover_key(&m.id, &a.url));
-    let Some(pixels) = s.images.pixels(&a.still_url()).filter(|_| a.width.is_some() && !covered) else {
+    let Some(pixels) = s.assets.images.pixels(&a.still_url()).filter(|_| a.width.is_some() && !covered) else {
         return attachment_view(s, m, a, p);
     };
     let [w, h] = a.fit(240.0, 180.0);
@@ -703,7 +703,7 @@ pub(super) fn pending_buttons(s: &State, id: u64, p: &Pal) -> El {
 /// Replaces the message box while recording.
 pub(super) fn recording_view(s: &State, p: &Pal) -> Option<El> {
     let r = s.media.recording.as_ref()?;
-    let place = (s.channel.as_ref() != Some(&s.media.recording_channel))
+    let place = (s.location.channel.as_ref() != Some(&s.media.recording_channel))
         .then(|| tf!(" for {recording_channel}", recording_channel = channel_label(s, &s.media.recording_channel)));
     Some(
         row()
@@ -740,7 +740,7 @@ pub(super) fn viewer_view(s: &State, p: &Pal, window: [f32; 2]) -> Option<El> {
     let image = s.media.full.get(&picture.url).filter(|i| i.is_ready());
     let pixels = match image {
         Some(i) => Some(i.pixels().clone()),
-        None => s.images.pixels(&picture.preview),
+        None => s.assets.images.pixels(&picture.preview),
     };
     let room = [(window[0] - sc(160.0)).max(200.0), (window[1] - sc(130.0)).max(150.0)];
     let [w, h] = picture.size;
@@ -841,7 +841,7 @@ pub(super) fn scene_attachments(s: &mut State) {
         ..Default::default()
     };
     let wave: Vec<u8> = (0..60).map(|i| ((i as f32 * 0.35).sin().abs() * 255.0) as u8).collect();
-    let mut list = s.messages.take("20");
+    let mut list = s.timeline.messages.take("20");
     list.truncate(1);
     let base = Message {
         author: list[0].author.clone(),
@@ -880,9 +880,9 @@ pub(super) fn scene_attachments(s: &mut State) {
         }],
         ..base
     });
-    s.messages.replace("20", list);
+    s.timeline.messages.replace("20", list);
     let art = ImageCache::new(Arc::new(|| {})).load(demo_png(260, 120, [88, 101, 242]));
-    s.images.insert(s.messages["20"][0].attachments[0].thumb_url(), art);
+    s.assets.images.insert(s.timeline.messages["20"][0].attachments[0].thumb_url(), art);
     s.media.texts.insert(
         cdn("main.rs"),
         (true, TextFile::Loaded("fn main() {\n    println!(\"hi\");\n}".into())),
@@ -891,7 +891,7 @@ pub(super) fn scene_attachments(s: &mut State) {
 
 pub(super) fn scene_image_viewer(s: &mut State) {
     scene_attachments(s);
-    let m = s.messages["20"][0].clone();
+    let m = s.timeline.messages["20"][0].clone();
     let mut second = m.attachments[0].picture();
     second.name = "sea.png".into();
     let first = Picture {
@@ -923,8 +923,8 @@ mod tests {
     fn the_viewer_pages_through_pictures_but_not_covered_ones() {
         let (mut s, mut rx) = testing::state();
         scene_attachments(&mut s);
-        let first = s.messages["20"][0].attachments[0].clone();
-        let second = s.messages["20"][0].attachments[1].clone();
+        let first = s.timeline.messages["20"][0].attachments[0].clone();
+        let second = s.timeline.messages["20"][0].attachments[1].clone();
         while rx.try_recv().is_ok() {}
         s.view_picture("901", &first.thumb_url());
         assert_eq!(s.media.viewer.as_ref().unwrap().pictures.len(), 1);
@@ -987,6 +987,6 @@ mod tests {
     fn only_discords_files_are_saved() {
         let (mut s, _rx) = testing::state();
         s.save_attachment("https://evil.example/x", "x", &mut Tx::default());
-        assert!(s.toast.is_some());
+        assert!(s.overlays.toast.is_some());
     }
 }

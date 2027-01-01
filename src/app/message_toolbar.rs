@@ -32,7 +32,7 @@ pub(super) fn view(s: &State, m: &Message, p: &Pal) -> Option<El> {
     let writable = !s.is_read_only_channel();
     let mine = s.is_mine(m);
     let armed = s.composing.armed_delete() == Some(m.id.as_str());
-    let selected = s.selected_message.as_deref() == Some(m.id.as_str());
+    let selected = s.timeline.selected_message.as_deref() == Some(m.id.as_str());
 
     let mut bar = row()
         .gap(sc(1.0))
@@ -144,7 +144,7 @@ mod tests {
         setup(&mut s);
         let (cmds, sent) = tokio::sync::mpsc::unbounded_channel();
         let (_ev_tx, events) = std::sync::mpsc::channel();
-        s.worker = Some(Handle { cmds, events });
+        s.session.worker = Some(Handle { cmds, events });
         let mut rt = rune::Runtime::new(s, app_view, (1040.0, 700.0), rune::Env::new(true, 1.0));
         settle(&mut rt);
         (rt, sent)
@@ -192,7 +192,7 @@ mod tests {
 
         press(&mut rt, "15", "copy-15");
         let copied = rt.take_copy_request().expect("copied");
-        assert_eq!(copied.content().text(), rt.state.messages["20"][4].content);
+        assert_eq!(copied.content().text(), rt.state.timeline.messages["20"][4].content);
         press(&mut rt, "15", "link-15");
         let copied = rt.take_copy_request().expect("copied");
         assert_eq!(copied.content().text(), "https://discord.com/channels/100/20/15");
@@ -252,7 +252,7 @@ mod tests {
         edit(&mut rt);
         click(&mut rt, "edit-remove-1");
         assert!(rect(&rt, "edit-file-1").is_none() && rect(&rt, "edit-file-2").is_some());
-        let text = rt.state.messages["20"][4].content.clone();
+        let text = rt.state.timeline.messages["20"][4].content.clone();
         rt.state.commit_edit(&mut tx);
         assert_eq!(edits(), [(text, Some(vec!["2".to_owned()]))]);
 
@@ -262,15 +262,15 @@ mod tests {
         click(&mut rt, "edit-remove-2");
         rt.state.composing.edit_box().clear();
         rt.state.commit_edit(&mut tx);
-        assert!(rt.state.dialog.is_some() && edits().is_empty());
+        assert!(rt.state.overlays.dialog.is_some() && edits().is_empty());
         rt.state.dismiss_dialog(&mut tx);
         assert!(rt.state.composing.editing().is_some());
         settle(&mut rt);
         click(&mut rt, "edit-delete");
-        assert!(rt.state.dialog.is_some() && edits().is_empty());
+        assert!(rt.state.overlays.dialog.is_some() && edits().is_empty());
         rt.state.submit_dialog(&mut tx);
         assert_eq!(edits(), [("deleted 15".to_owned(), None)]);
-        assert!(rt.state.composing.editing().is_none() && rt.state.dialog.is_none());
+        assert!(rt.state.composing.editing().is_none() && rt.state.overlays.dialog.is_none());
     }
 
     #[test]
@@ -288,7 +288,7 @@ mod tests {
     #[test]
     fn a_message_cut_off_at_the_top_keeps_its_toolbar_in_view() {
         let (mut rt, _sent) = window(|s| {
-            let template = s.messages["20"][4].clone();
+            let template = s.timeline.messages["20"][4].clone();
             let long = (0..30)
                 .map(|i| Message {
                     id: (100 + i).to_string(),
@@ -297,7 +297,7 @@ mod tests {
                     ..template.clone()
                 })
                 .collect();
-            s.messages.replace("20".into(), long);
+            s.timeline.messages.replace("20".into(), long);
         });
         let list = rect(&rt, "messages-20").expect("list");
         // The row the top edge of the list runs through, with room left to point at.

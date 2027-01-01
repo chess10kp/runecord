@@ -89,7 +89,7 @@ impl State {
         }
         self.call(Request::post(format!("/invites/{code}"), json!({})), |s, result, tx| match result {
             Ok(v) => s.await_guild(&v["guild"], tx),
-            Err(e) => s.notice = Some(tf!("Could not join: {e}", e = e)),
+            Err(e) => s.overlays.notice = Some(tf!("Could not join: {e}", e = e)),
         });
     }
 
@@ -118,8 +118,8 @@ impl State {
                     s.join(&code, tx)
                 }), tx);
             }
-            Ok(None) => s.notice = Some(tr("That invite isn't for a server.").into()),
-            Err(e) => s.notice = Some(tf!("That invite doesn't work: {e}", e = e)),
+            Ok(None) => s.overlays.notice = Some(tr("That invite isn't for a server.").into()),
+            Err(e) => s.overlays.notice = Some(tf!("That invite doesn't work: {e}", e = e)),
         });
     }
 
@@ -147,7 +147,7 @@ impl State {
     }
 
     pub(in crate::app) fn ask_create_server(&mut self, tx: &mut Tx) {
-        let name = self.me.as_ref().map_or(String::new(), |m| tf!("{display}'s server", display = m.display()));
+        let name = self.session.me.as_ref().map_or(String::new(), |m| tf!("{display}'s server", display = m.display()));
         let fields = vec![Field::text("name", tr("Server name"), &name)];
         self.open_dialog(Dialog::new(tr("Create a server"), tr("Create"), fields, |s, v, _| {
             let name = v.text("name").trim().to_owned();
@@ -209,7 +209,7 @@ impl State {
     }
 
     pub(super) fn pending_dispatch(&mut self, kind: &str, data: &Value) -> bool {
-        let me = self.me.as_ref().map(|m| m.id.clone()).unwrap_or_default();
+        let me = self.session.me.as_ref().map(|m| m.id.clone()).unwrap_or_default();
         let mut note = |guild: &Value, member: &Value| {
             if let Some(g) = guild.as_str() {
                 match member["pending"].as_bool() {
@@ -242,7 +242,7 @@ impl State {
 
     /// The server whose rules we still have to accept, if it's open.
     pub(in crate::app) fn rules_wanted(&self) -> Option<&str> {
-        self.guild.as_deref().filter(|g| self.servers.pending.contains(*g))
+        self.location.guild.as_deref().filter(|g| self.servers.pending.contains(*g))
     }
 
     pub(in crate::app) fn open_rules(&mut self, guild: &str) {
@@ -250,7 +250,7 @@ impl State {
         self.call(Request::get(format!("/guilds/{guild}/member-verification?with_guild=false")), move |s, result, tx| {
             match result {
                 Ok(form) => s.show_rules(guild, form, tx),
-                Err(e) => s.notice = Some(tf!("Could not load the server's rules: {e}", e = e)),
+                Err(e) => s.overlays.notice = Some(tf!("Could not load the server's rules: {e}", e = e)),
             }
         });
     }
@@ -312,7 +312,7 @@ impl State {
         self.call(Request::get(format!("/guilds/{g}/onboarding")), move |s, result, tx| {
             let v = match result {
                 Ok(v) => v,
-                Err(e) if asked => return s.notice = Some(tf!("Could not load the server's questions: {e}", e = e)),
+                Err(e) if asked => return s.overlays.notice = Some(tf!("Could not load the server's questions: {e}", e = e)),
                 Err(_) => Value::Null,
             };
             let prompts: Vec<Value> = v["prompts"]
@@ -430,11 +430,11 @@ pub(in crate::app) fn cards(s: &State, m: &Message, p: &Pal) -> Vec<El> {
 pub(in crate::app) fn scene_invite(s: &mut State) {
     scene_main(s);
     s.composing.take_reply();
-    let mut list = s.messages.take("20");
+    let mut list = s.timeline.messages.take("20");
     list.truncate(3);
     list[1].content = "Come over: https://discord.gg/shaders".into();
     list[2].content = "This one is old: discord.gg/expired".into();
-    s.messages.replace("20", list);
+    s.timeline.messages.replace("20", list);
     let guild = Guild { id: "777".into(), name: "Shader Garden".into(), icon: None };
     let invite = Invite { code: "shaders".into(), guild, members: 1280, online: 214 };
     s.servers.invites.insert("shaders".into(), Some(Ok(invite)));
@@ -483,11 +483,11 @@ mod tests {
     fn joining_waits_for_the_server_then_asks_its_questions_and_rules() {
         let (mut s, mut rx) = testing::state();
         let mut tx = Tx::default();
-        s.messages.edit("20", |l| l[0].content = "discord.gg/new".into());
+        s.timeline.messages.edit("20", |l| l[0].content = "discord.gg/new".into());
         s.request_invites();
         assert!(testing::next_call(&mut rx).is_none(), "the message is off screen");
-        let id = s.messages["20"][0].id.clone();
-        s.visible_messages.insert(id);
+        let id = s.timeline.messages["20"][0].id.clone();
+        s.timeline.visible_messages.insert(id);
         s.request_invites();
         s.request_invites();
         let (id, r) = testing::next_call(&mut rx).unwrap();
@@ -498,11 +498,11 @@ mod tests {
         let (id, r) = testing::next_call(&mut rx).unwrap();
         assert_eq!((r.method, r.path.as_str()), ("POST", "/invites/new"));
         s.answer_call(id, Ok(json!({"guild": {"id": "900"}})), &mut tx);
-        let me = s.me.as_ref().unwrap().id.clone();
+        let me = s.session.me.as_ref().unwrap().id.clone();
         let data = json!({"id": "900", "name": "New", "channels": [{"id": "901", "type": 0, "name": "hi"}],
             "members": [{"user": {"id": me}, "roles": [], "pending": true}]});
         s.apply(Event::Dispatch { kind: "GUILD_CREATE".into(), data }, &mut tx);
-        assert_eq!(s.guild.as_deref(), Some("900"));
+        assert_eq!(s.location.guild.as_deref(), Some("900"));
         assert_eq!(s.rules_wanted(), Some("900"));
         let find = |rx: &mut _, path: &str| loop {
             let (id, r) = testing::next_call(rx).unwrap_or_else(|| panic!("no {path}"));

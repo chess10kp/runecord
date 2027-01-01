@@ -43,7 +43,7 @@ impl State {
             let e = tr("Discord wants a confirmation runecord can't give.").to_owned();
             return self.answer_call(call, Err(e), tx);
         }
-        let under = self.dialog.take();
+        let under = self.overlays.dialog.take();
         self.mfa_confirm.token = None;
         self.mfa_confirm.held = Some((call, request, under));
         let mut fields = vec![Field::note(tr("Discord wants to be sure it's you before making this change."))];
@@ -84,7 +84,7 @@ impl State {
                 Ok(token) => {
                     s.mfa_confirm.token = Some((token.clone(), s.now + VALID));
                     let Some((id, mut request, under)) = s.mfa_confirm.held.take() else { return };
-                    s.dialog = under;
+                    s.overlays.dialog = under;
                     request.mfa = Some(token);
                     s.cmd(Cmd::Call { id, request });
                 }
@@ -96,7 +96,7 @@ impl State {
     /// The confirmation was closed: the request it held fails, back in its own dialog.
     pub(super) fn drop_confirmation(&mut self, tx: &mut Tx) -> bool {
         let Some((id, _, under)) = self.mfa_confirm.held.take() else { return false };
-        self.dialog = under;
+        self.overlays.dialog = under;
         self.answer_call(id, Err(tr("Cancelled: Discord needs you to confirm this.").into()), tx);
         true
     }
@@ -126,15 +126,15 @@ mod tests {
         s.answer_call(finish, Ok(json!({"token": "JWT"})), &mut tx);
         let (again, r) = testing::next_call(&mut rx).unwrap();
         assert_eq!((again, r.path.as_str(), r.mfa.as_deref()), (id, "/guilds/1", Some("JWT")));
-        assert!(s.dialog.is_some(), "the form is back until the answer");
+        assert!(s.overlays.dialog.is_some(), "the form is back until the answer");
         s.answer_call(id, Ok(Value::Null), &mut tx);
-        assert!(s.dialog.is_none());
+        assert!(s.overlays.dialog.is_none());
         // The confirmation carries over to the next change, and closing one fails its request.
-        s.call(Request::delete("/guilds/2"), |s, r, _| s.notice = r.err());
+        s.call(Request::delete("/guilds/2"), |s, r, _| s.overlays.notice = r.err());
         let (id, r) = testing::next_call(&mut rx).unwrap();
         assert_eq!(r.mfa.as_deref(), Some("JWT"));
         s.apply(Event::MfaNeeded { id, request: r, mfa }, &mut tx);
         s.dismiss_dialog(&mut tx);
-        assert!(s.dialog.is_none() && s.notice.as_deref().unwrap().contains("Cancelled"));
+        assert!(s.overlays.dialog.is_none() && s.overlays.notice.as_deref().unwrap().contains("Cancelled"));
     }
 }

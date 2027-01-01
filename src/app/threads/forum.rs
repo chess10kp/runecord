@@ -88,7 +88,7 @@ impl State {
             .take(100)
             .cloned()
             .collect();
-        if new.is_empty() || self.me.is_none() {
+        if new.is_empty() || self.session.me.is_none() {
             return;
         }
         self.thread_tools.starters_asked.extend(new.iter().cloned());
@@ -124,7 +124,7 @@ impl State {
         tx.open_files(options, |s: &mut State, result, _| match result {
             Ok(Some(paths)) => s.add_attachment_paths(paths),
             Ok(None) => {}
-            Err(e) => s.notice = Some(tf!("File picker failed: {e}", e = e)),
+            Err(e) => s.overlays.notice = Some(tf!("File picker failed: {e}", e = e)),
         });
     }
 }
@@ -218,7 +218,7 @@ pub(in crate::app) fn wanting_preview(post: El, id: &str) -> El {
 pub(in crate::app) fn gallery(s: &State, forum: &Channel, p: &Pal) -> El {
     let cards = s.listed_posts(forum).into_iter().map(|t| {
         let id = t.id.clone();
-        let picture = match s.post_picture(&t.id).and_then(|u| s.images.get(&u)) {
+        let picture = match s.post_picture(&t.id).and_then(|u| s.assets.images.get(&u)) {
             Some(img) => el().w_full().h(sc(130.0)).radius(sc(8.0)).pixels_fit(img.pixels(), SurfaceFit::Fill),
             None => el().w_full().h(sc(130.0)).radius(sc(8.0)).fill(p.panel).center().child(text("▤").font(style(28.0, 500.0)).color(p.muted)),
         };
@@ -294,7 +294,7 @@ pub(in crate::app) fn scene_forum(s: &mut State) {
     );
     s.thread_tools.forum_loaded.insert("30".into());
     s.unread.set_unread("32");
-    s.channel = Some("30".into());
+    s.location.channel = Some("30".into());
     s.composing.take_reply();
 }
 
@@ -323,7 +323,7 @@ mod tests {
         assert_eq!(ids(&s), ["43", "42", "41"]);
         s.thread_tools.forums.entry("30".into()).or_default().tags.insert("a".into());
         assert_eq!(ids(&s), ["43", "41"]);
-        s.channel = Some("30".into());
+        s.location.channel = Some("30".into());
         assert!(s.tag_error().is_some(), "this forum requires a tag");
         s.thread_tools.post.tags.insert("a".into());
         assert!(s.tag_error().is_none());

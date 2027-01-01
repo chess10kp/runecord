@@ -82,7 +82,7 @@ impl State {
                 }
             }
             "GUILD_SCHEDULED_EVENT_USER_ADD" | "GUILD_SCHEDULED_EVENT_USER_REMOVE" => {
-                let me = self.me.as_ref().is_some_and(|m| data["user_id"] == m.id.as_str());
+                let me = self.session.me.as_ref().is_some_and(|m| data["user_id"] == m.id.as_str());
                 let on = kind.ends_with("ADD");
                 let list = data["guild_id"].as_str().and_then(|g| events.get_mut(g));
                 let id = &data["guild_scheduled_event_id"];
@@ -115,7 +115,7 @@ impl State {
                 s.thread_tools.events.insert(g.clone(), v.as_array().into_iter().flatten().filter_map(parse).collect());
                 s.load_interest(g);
             }
-            Err(e) => s.notice = Some(tf!("Could not load the server's events: {e}", e = e)),
+            Err(e) => s.overlays.notice = Some(tf!("Could not load the server's events: {e}", e = e)),
         });
         let g = guild.to_owned();
         self.open_page(tr("Events"), move |s, p| page(s, &g, p));
@@ -147,7 +147,7 @@ impl State {
                     e.interested = if on { e.interested + 1 } else { e.interested.saturating_sub(1) };
                 }
             }
-            Err(e) => s.notice = Some(tf!("Could not save that: {e}", e = e)),
+            Err(e) => s.overlays.notice = Some(tf!("Could not save that: {e}", e = e)),
         });
     }
 
@@ -225,7 +225,7 @@ impl State {
             MenuItem::new(label, move |s, _| {
                 s.call(Request::patch(path.clone(), json!({"status": to})), |s, result, _| match result {
                     Ok(v) => _ = s.events_dispatch("GUILD_SCHEDULED_EVENT_UPDATE", &v),
-                    Err(e) => s.notice = Some(tf!("Could not change the event: {e}", e = e)),
+                    Err(e) => s.overlays.notice = Some(tf!("Could not change the event: {e}", e = e)),
                 })
             })
         };
@@ -322,7 +322,7 @@ mod tests {
     #[test]
     fn events_stay_in_order_and_count_interest_once() {
         let (mut s, mut rx) = testing::state();
-        let me = s.me.as_ref().unwrap().id.clone();
+        let me = s.session.me.as_ref().unwrap().id.clone();
         s.events_dispatch("GUILD_SCHEDULED_EVENT_CREATE", &event("b", "2027-02-01T00:00:00Z"));
         s.events_dispatch("GUILD_SCHEDULED_EVENT_CREATE", &event("a", "2027-01-01T00:00:00Z"));
         assert_eq!(s.upcoming("100").iter().map(|e| e.id.as_str()).collect::<Vec<_>>(), ["a", "b"]);

@@ -1,4 +1,8 @@
 use super::*;
+use std::time::{Duration, Instant};
+
+/// How long a playing video may show no new picture before nothing more is asked for.
+const STALLED: Duration = Duration::from_millis(500);
 
 /// Players for embedded video, audio and GIFs. Every playing GIF has a player, and a GIF's player
 /// goes when its message leaves the screen.
@@ -12,6 +16,10 @@ pub struct Players {
     playing: usize,
     /// Set by the running app, never headless: players wake the UI.
     waker: Option<Waker>,
+    /// When the next picture of a playing video is due; `waker` is called then.
+    due: Option<Instant>,
+    /// The positions of the pictures shown, added up, and when that last changed.
+    shown: (f64, Option<Instant>),
 }
 
 impl Players {
@@ -48,10 +56,39 @@ impl Players {
         self.players.values().any(|p| p.is_audio() && p.is_playing())
     }
 
-    /// Counts what plays; returns whether that changed, so an ended one is redrawn.
+    /// Counts what plays; returns whether that changed, so an ended one is redrawn. Called after
+    /// every drawn frame, which is what keeps `pace` going.
     pub fn tick(&mut self) -> bool {
+        self.pace();
         let playing = self.players.values().filter(|p| p.is_playing()).count();
         std::mem::replace(&mut self.playing, playing) != playing
+    }
+
+    /// Asks for the next picture of the playing videos at their own rate: the player's wakes wait
+    /// for the window's frame caps, and `waker` doesn't. Ends once no new picture is drawn, as
+    /// when the video is out of view.
+    fn pace(&mut self) {
+        let (mut frame, mut shown) = (None, 0.0);
+        for player in self.players.values().filter(|p| !p.is_audio() && p.is_playing()) {
+            shown += player.presented_time().unwrap_or(0.0);
+            if let Some(length) = player.frame_duration() {
+                frame = Some(frame.map_or(length, |f: f64| f.min(length)));
+            }
+        }
+        let (Some(frame), Some(waker)) = (frame, &self.waker) else { return };
+        let now = Instant::now();
+        if shown != self.shown.0 {
+            self.shown = (shown, Some(now));
+        }
+        if self.due.is_some_and(|due| now < due) || self.shown.1.is_none_or(|at| now - at > STALLED) {
+            return;
+        }
+        let frame = Duration::from_secs_f64(frame.clamp(1.0 / 240.0, 1.0));
+        let due = self.due.map(|due| due + frame).filter(|due| *due > now).unwrap_or(now + frame);
+        self.due = Some(due);
+        let waker = waker.clone();
+        // Without a timer thread the player's own wakes still draw it, at the capped rate.
+        let _ = rune::task::spawn_after("video frame", due - now, move || waker());
     }
 
     /// Plays or pauses a video, or a sound when `audio`, with sound on.

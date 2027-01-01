@@ -8,9 +8,9 @@ pub(in crate::app) type Spawn = Rc<dyn Fn() -> Handle>;
 impl State {
     /// Logs in to every stored account; the first is shown.
     pub(in crate::app) fn start_accounts(&mut self, spawn: Spawn) {
-        self.worker = Some(spawn());
+        self.session.worker = Some(spawn());
         self.account.spawn = Some(spawn);
-        if !self.persist_token {
+        if !self.session.persist_token {
             return;
         }
         for (i, (account, token)) in auth::accounts().into_iter().enumerate() {
@@ -32,11 +32,13 @@ impl State {
     /// A fresh state with its own connection, for another account.
     fn another(&self) -> Option<State> {
         Some(State {
-            worker: Some((self.account.spawn.as_ref()?)()),
-            persist_token: self.persist_token,
-            system_notifications: self.system_notifications,
-            notification_mode: self.notification_mode,
-            players: self.players.for_another(),
+            session: SessionState {
+                worker: Some((self.account.spawn.as_ref()?)()),
+                persist_token: self.session.persist_token,
+                ..Default::default()
+            },
+            notify: notify::Notify::new(self.notify.mode, self.notify.system_enabled),
+            assets: AssetsState { players: self.assets.players.for_another(), ..Default::default() },
             navigation: self.navigation.fresh(),
             ..State::default()
         })
@@ -51,19 +53,19 @@ impl State {
         let mut others = std::mem::take(&mut self.account.others);
         let spawn = self.account.spawn.clone();
         // With no channel open, new messages there count as unread and aren't marked read.
-        self.account.was_open = self.channel.clone();
+        self.account.was_open = self.location.channel.clone();
         self.set_channel(None);
         self.account.behind = true;
-        self.notification = None;
+        self.notify.current = None;
         other.account.behind = false;
         // Pictures decode for the shown account only; the ones on their way here are asked for
         // again when it is.
-        other.cache = self.cache.take();
+        other.assets.cache = self.assets.cache.take();
         other.take_talk_key(self);
-        self.images.forget_undelivered();
+        self.assets.images.forget_undelivered();
         other.account.spawn = spawn;
-        other.notification_mode = self.notification_mode;
-        other.window_unfocused = self.window_unfocused;
+        other.notify.mode = self.notify.mode;
+        other.unread.window_unfocused = self.unread.window_unfocused;
         std::mem::swap(self, &mut other);
         // A login that was abandoned isn't an account.
         if other.is_account() {
@@ -81,7 +83,7 @@ impl State {
 
     pub fn switch_to(&mut self, id: &str, tx: &mut Tx) -> bool {
         let others = &self.account.others;
-        let Some(at) = others.iter().position(|o| o.me.as_ref().is_some_and(|m| m.id == id)) else {
+        let Some(at) = others.iter().position(|o| o.session.me.as_ref().is_some_and(|m| m.id == id)) else {
             return self.is_me(id);
         };
         let other = self.account.others.remove(at);
@@ -109,10 +111,10 @@ impl State {
 
     /// Records the accounts, the shown one first.
     pub(in crate::app) fn save_accounts(&mut self) {
-        if !self.persist_token || self.account.behind {
+        if !self.session.persist_token || self.account.behind {
             return;
         }
-        let of = |s: &State| match &s.me {
+        let of = |s: &State| match &s.session.me {
             Some(u) => Some(auth::Account { id: u.id.clone(), name: u.display().to_owned() }),
             // Not logged in yet, or offline: it's still an account.
             None => s.account.stored.clone(),
@@ -121,15 +123,15 @@ impl State {
         if !list.is_empty()
             && let Err(e) = auth::save_list(&list)
         {
-            self.notice = Some(tf!("Could not save the account list: {e}", e = e));
+            self.overlays.notice = Some(tf!("Could not save the account list: {e}", e = e));
         }
     }
 
     /// We just logged in: an older login of the same account ends.
     pub(in crate::app) fn drop_duplicates(&mut self) {
-        let Some(me) = self.me.as_ref().map(|m| m.id.clone()) else { return };
+        let Some(me) = self.session.me.as_ref().map(|m| m.id.clone()) else { return };
         self.account.others.retain(|o| {
-            let id = o.me.as_ref().map(|m| &m.id).or(o.account.stored.as_ref().map(|a| &a.id));
+            let id = o.session.me.as_ref().map(|m| &m.id).or(o.account.stored.as_ref().map(|a| &a.id));
             id != Some(&me)
         });
     }
@@ -142,8 +144,8 @@ impl State {
         for other in &mut self.account.others {
             // Its focus, scrolling and title changes aren't for this window.
             changed |= other.tick(now, &mut Tx::default());
-            if let Some(mut n) = other.notification.take()
-                && let Some(me) = &other.me
+            if let Some(mut n) = other.notify.current.take()
+                && let Some(me) = &other.session.me
             {
                 n.account = Some((me.id.clone(), me.display().to_owned()));
                 alert = Some(n);
@@ -156,14 +158,14 @@ impl State {
             self.save_accounts();
         }
         if alert.is_some() {
-            self.notification = alert;
+            self.notify.current = alert;
         }
         changed
     }
 
     /// Logged in, or stored and not refused.
     fn is_account(&self) -> bool {
-        self.me.is_some() || self.login.busy() || self.account.stored.is_some()
+        self.session.me.is_some() || self.login.busy() || self.account.stored.is_some()
     }
 
     pub(in crate::app) fn is_behind(&self) -> bool {
@@ -177,7 +179,7 @@ impl State {
 
     /// "(name)" after alert titles once there are several accounts.
     pub(in crate::app) fn account_tag(&self) -> Option<&str> {
-        (self.account.behind || self.has_other_accounts()).then(|| self.me.as_ref().map(User::display)).flatten()
+        (self.account.behind || self.has_other_accounts()).then(|| self.session.me.as_ref().map(User::display)).flatten()
     }
 
     /// A refused login isn't tried again.
@@ -195,7 +197,7 @@ impl State {
             .others
             .iter()
             .filter_map(|o| {
-                let me = o.me.as_ref()?;
+                let me = o.session.me.as_ref()?;
                 let id = me.id.clone();
                 let label = match o.total_badge() {
                     0 => me.display().to_owned(),
@@ -258,7 +260,7 @@ mod tests {
     fn accounts_keep_their_own_state_and_the_hidden_one_still_alerts() {
         let mut tx = Tx::default();
         let (mut s, mut first, _made) = two_accounts();
-        assert!(s.me.is_none() && s.channels.all().next().is_none() && s.screen == Screen::Login);
+        assert!(s.session.me.is_none() && s.channels.all().next().is_none() && s.location.screen == Screen::Login);
         s.apply(Event::LoggedIn { user: demo_user("500", "Second"), token: "t2".into() }, &mut tx);
         assert_eq!(s.account.others.len(), 1);
         while first.try_recv().is_ok() {}
@@ -267,7 +269,7 @@ mod tests {
         s.account.others[0].apply(message("20"), &mut tx);
         assert!(first.try_recv().is_err(), "nothing is acknowledged unseen");
         s.tick(1.0, &mut tx);
-        let n = s.notification.clone().unwrap();
+        let n = s.notify.current.clone().unwrap();
         assert_eq!(n.account.as_ref().unwrap().1, "Ann");
         assert!(!s.unread.is_unread("20"), "the shown account has nothing to do with it");
         assert_eq!(s.others_badge(), 1);
@@ -275,8 +277,8 @@ mod tests {
         assert!(first.try_recv().is_err(), "requests go out as the shown account");
         let ann = n.account.unwrap().0;
         assert!(s.switch_to(&ann, &mut tx));
-        assert_eq!((s.me.as_ref().unwrap().id.as_str(), s.channel.as_deref()), (ann.as_str(), Some("20")));
-        assert_eq!(s.account.others[0].me.as_ref().unwrap().id, "500");
+        assert_eq!((s.session.me.as_ref().unwrap().id.as_str(), s.location.channel.as_deref()), (ann.as_str(), Some("20")));
+        assert_eq!(s.account.others[0].session.me.as_ref().unwrap().id, "500");
     }
 
     #[test]
@@ -285,13 +287,13 @@ mod tests {
         let (mut s, _first, _made) = two_accounts();
         s.apply(Event::LoggedIn { user: demo_user("500", "Second"), token: "t".into() }, &mut tx);
         let (send, events) = std::sync::mpsc::channel();
-        s.worker.as_mut().unwrap().events = events;
+        s.session.worker.as_mut().unwrap().events = events;
         let names = |s: &State| s.guilds.list().iter().map(|g| g.id.clone()).collect::<Vec<_>>();
         let before = names(&s.account.others[0]);
         send.send(Event::LoggedOut).unwrap();
         send.send(Event::Guilds(vec![Guild { id: "stale".into(), ..Default::default() }])).unwrap();
         s.drain(&mut tx);
-        assert_ne!(s.me.as_ref().unwrap().id, "500");
+        assert_ne!(s.session.me.as_ref().unwrap().id, "500");
         assert_eq!(names(&s), before);
     }
 
@@ -299,7 +301,7 @@ mod tests {
     fn an_unreachable_discord_keeps_the_login() {
         let mut tx = Tx::default();
         let (mut s, _first, made) = two_accounts();
-        let ann = s.account.others[0].me.clone().unwrap();
+        let ann = s.account.others[0].session.me.clone().unwrap();
         s.account.others.clear();
         s.account.stored = Some(auth::Account { id: ann.id.clone(), name: "Ann".into() });
         s.login("t".into());
@@ -313,28 +315,28 @@ mod tests {
         assert!(made.borrow()[0].is_closed(), "the waiting login ended");
         // A reload that can't get through stays where the user is.
         s.apply(Event::Unreachable("network error".into()), &mut tx);
-        assert!(s.screen == Screen::Main && s.account.connecting.is_none());
-        s.me = None;
+        assert!(s.location.screen == Screen::Main && s.account.connecting.is_none());
+        s.session.me = None;
         s.apply(Event::Unreachable("network error".into()), &mut tx);
         s.apply(Event::LoginFailed("Discord rejected that token.".into()), &mut tx);
-        assert!(s.account.connecting.is_none() && s.login.error().is_some() && s.screen == Screen::Login);
+        assert!(s.account.connecting.is_none() && s.login.error().is_some() && s.location.screen == Screen::Login);
     }
 
     #[test]
     fn logging_in_twice_or_out_leaves_one_of_each() {
         let mut tx = Tx::default();
         let (mut s, _first, made) = two_accounts();
-        let ann = s.account.others[0].me.clone().unwrap();
+        let ann = s.account.others[0].session.me.clone().unwrap();
         s.apply(Event::LoggedIn { user: ann.clone(), token: "again".into() }, &mut tx);
         assert!(s.account.others.is_empty(), "the same account isn't listed twice");
         s.add_account(&mut tx);
         s.apply(Event::LoggedIn { user: demo_user("500", "Second"), token: "t".into() }, &mut tx);
         s.logout();
         assert!(made.borrow()[1].is_closed(), "its connection ended with it");
-        assert_eq!(s.me.as_ref().unwrap().id, ann.id);
+        assert_eq!(s.session.me.as_ref().unwrap().id, ann.id);
         assert!(!s.has_other_accounts() && !s.is_behind());
         s.add_account(&mut tx);
         s.back_to_account(&mut tx);
-        assert!(s.me.is_some() && !s.has_other_accounts(), "an abandoned login isn't kept");
+        assert!(s.session.me.is_some() && !s.has_other_accounts(), "an abandoned login isn't kept");
     }
 }

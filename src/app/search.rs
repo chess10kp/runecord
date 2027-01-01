@@ -1,5 +1,7 @@
 //! Message search: Discord's filters, sorting, paging and the filter suggestions.
 
+pub(super) mod panel;
+
 use super::*;
 use crate::model::percent_encode;
 use chrono::{Datelike, Days, Local, Months, NaiveDate, TimeZone};
@@ -248,7 +250,7 @@ fn day_snowflake(day: NaiveDate) -> u64 {
 
 impl State {
     fn search_guild(&self) -> Option<&str> {
-        self.guild.as_deref().filter(|g| *g != DMS && *g != FRIENDS)
+        self.location.guild.as_deref().filter(|g| *g != DMS && *g != FRIENDS)
     }
 
     /// People a filter can name: us, DM recipients or loaded members and authors.
@@ -267,14 +269,14 @@ impl State {
             .into_iter()
             .flat_map(|c| c.recipients.iter());
         let authors = self
-            .messages
+            .timeline.messages
             .iter()
             .filter(|(c, _)| match guild {
                 Some(g) => self.channel_guild(c) == Some(g),
-                None => self.channel.as_deref() == Some(*c),
+                None => self.location.channel.as_deref() == Some(*c),
             })
             .flat_map(|(_, l)| l.iter().map(|m| &m.author));
-        self.me
+        self.session.me
             .iter()
             .chain(members)
             .chain(recipients)
@@ -286,7 +288,7 @@ impl State {
     fn search_user(&self, value: &str) -> Result<String, String> {
         let value = value.trim_start_matches('@');
         if value.eq_ignore_ascii_case("me")
-            && let Some(me) = &self.me
+            && let Some(me) = &self.session.me
         {
             return Ok(me.id.clone());
         }
@@ -563,7 +565,7 @@ impl State {
 
     /// Tab in the search box takes the first suggestion.
     pub(super) fn search_tab(&mut self, tx: &mut Tx) -> bool {
-        if self.panel != Some(ChannelPanel::Search)
+        if self.location.panel != Some(ChannelPanel::Search)
             || self.search.query.text.is_empty()
             || !tx.focused().is_some_and(|k| k.ends_with("search-input"))
         {
@@ -699,7 +701,7 @@ pub(super) fn input_changed(s: &mut State) {
 
 pub(super) fn scene_search_filters(s: &mut State) {
     scene_main(s);
-    s.panel = Some(ChannelPanel::Search);
+    s.location.panel = Some(ChannelPanel::Search);
     s.search.set_query("renderer has:");
 }
 
@@ -805,7 +807,7 @@ mod tests {
     fn suggestions_complete_filters_names_and_channels() {
         let (mut s, _rx) = testing::state();
         let mut tx = Tx::default();
-        s.panel = Some(ChannelPanel::Search);
+        s.location.panel = Some(ChannelPanel::Search);
         let first = |s: &State| s.search_suggestions().first().map(|c| c.0.clone());
         s.search.set_query("hello fr");
         assert_eq!(first(&s).as_deref(), Some("from:"));
@@ -816,7 +818,7 @@ mod tests {
         assert_eq!(first(&s).as_deref(), Some("in:random "));
         s.search.set_query("from:zed");
         assert!(first(&s).is_none());
-        let chunk = json!({"guild_id": s.guild, "members": [{"user": {"id": "55", "username": "zeddy"}}]});
+        let chunk = json!({"guild_id": s.location.guild, "members": [{"user": {"id": "55", "username": "zeddy"}}]});
         assert!(s.search_dispatch("GUILD_MEMBERS_CHUNK", &chunk));
         assert_eq!(first(&s).as_deref(), Some("from:zeddy "));
     }

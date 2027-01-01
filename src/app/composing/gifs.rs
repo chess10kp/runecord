@@ -70,7 +70,7 @@ impl State {
     pub(in crate::app) fn open_favorite_gifs(&mut self, tx: &mut Tx) {
         self.composing.draft_mut().clear();
         self.sync_commands(tx);
-        self.notice = None;
+        self.overlays.notice = None;
         self.open_gif_picker(Tab::Favorites, tx);
     }
 
@@ -186,7 +186,7 @@ impl State {
     }
 
     pub(in crate::app) fn take_gif_picker_preview(&mut self, url: &str, bytes: Option<&Arc<[u8]>>) {
-        let (Some(picker), Some(cache), Some(bytes)) = (&mut self.composing.gifs, &self.cache, bytes) else {
+        let (Some(picker), Some(cache), Some(bytes)) = (&mut self.composing.gifs, &self.assets.cache, bytes) else {
             return;
         };
         if picker.previews.requested(url) {
@@ -342,7 +342,7 @@ pub(in crate::app) fn picker_view(s: &State, p: &Pal) -> Option<El> {
                 picker.tab = Tab::Browse;
                 &mut picker.query
             }
-            None => &mut s.scratch,
+            None => &mut s.overlays.scratch,
         });
     let tab = |tab: Tab, label: &'static str| {
         segment(&format!("gif-tab-{label}"), label, picker.tab == tab, p, move |s: &mut State| {
@@ -654,7 +654,7 @@ mod tests {
             let picker = s.composing.gifs.as_ref().unwrap_or_else(|| panic!("{typed:?} {escape}"));
             assert!(picker.tab == Tab::Favorites);
             assert_eq!(s.composing.draft().text, "");
-            assert!(s.notice.is_none());
+            assert!(s.overlays.notice.is_none());
         }
     }
 }

@@ -88,7 +88,7 @@ impl State {
                 s.pick_image(tr("Choose an avatar"), tx, |s, data, _| s.patch_me(json!({"avatar": data})))
             }),
         ];
-        let me = self.me.as_ref();
+        let me = self.session.me.as_ref();
         if me.is_some_and(|m| m.avatar.is_some()) {
             items.push(MenuItem::new(tr("Remove avatar"), |s, _| s.patch_me(json!({"avatar": null}))));
         }
@@ -103,7 +103,7 @@ impl State {
     pub(super) fn server_profile_items(&self, guild: &str, items: &mut Vec<MenuItem>) {
         let g = guild.to_owned();
         items.push(MenuItem::new(tr("Edit server profile"), move |s, _| s.edit_profile(Some(g.clone()))));
-        if self.me.as_ref().is_some_and(|m| m.premium_type == 2) {
+        if self.session.me.as_ref().is_some_and(|m| m.premium_type == 2) {
             let g = guild.to_owned();
             items.push(MenuItem::new(tr("Change server avatar"), move |s, tx| {
                 let path = format!("/guilds/{g}/members/@me");
@@ -121,12 +121,12 @@ impl State {
                 s.note_me(&v);
                 s.toast(tr("Profile saved"));
             }
-            Err(e) => s.notice = Some(tf!("Could not save your profile: {e}", e = e)),
+            Err(e) => s.overlays.notice = Some(tf!("Could not save your profile: {e}", e = e)),
         });
     }
 
     pub(in crate::app) fn note_me(&mut self, v: &Value) {
-        if let (Some(me), Ok(new)) = (&mut self.me, serde_json::from_value::<User>(v.clone()))
+        if let (Some(me), Ok(new)) = (&mut self.session.me, serde_json::from_value::<User>(v.clone()))
             && me.id == new.id
         {
             *me = User { premium_type: me.premium_type.max(new.premium_type), ..new };
@@ -135,12 +135,12 @@ impl State {
 
     /// Opens the editor once the current profile is known, so saving can't blank a field.
     fn edit_profile(&mut self, guild: Option<String>) {
-        let Some(me) = self.me.clone() else { return };
+        let Some(me) = self.session.me.clone() else { return };
         let query = guild.as_ref().map(|g| format!("?guild_id={g}")).unwrap_or_default();
         self.call(Request::get(format!("/users/{}/profile{query}", me.id)), move |s, result, tx| {
             let v = match result {
                 Ok(v) => v,
-                Err(e) => return s.notice = Some(tf!("Could not load your profile: {e}", e = e)),
+                Err(e) => return s.overlays.notice = Some(tf!("Could not load your profile: {e}", e = e)),
             };
             match guild {
                 Some(g) => s.open_server_editor(g, &v, tx),
@@ -186,7 +186,7 @@ impl State {
     fn open_server_editor(&mut self, guild: String, v: &Value, tx: &mut Tx) {
         let p = &v["guild_member_profile"];
         let nick = v["guild_member"]["nick"].as_str().unwrap_or_default().to_owned();
-        let nitro = self.me.as_ref().is_some_and(|m| m.premium_type == 2);
+        let nitro = self.session.me.as_ref().is_some_and(|m| m.premium_type == 2);
         let mut fields = vec![
             Field::text("nick", tr("Server nickname"), &nick),
             Field::text("pronouns", tr("Server pronouns"), p["pronouns"].as_str().unwrap_or_default()),
@@ -210,12 +210,12 @@ impl State {
                 let request = Request::patch(format!("/guilds/{g}/members/@me"), json!({"nick": nick}));
                 s.call(request, move |s, result, _| match result {
                     Ok(_) => {
-                        if let Some(me) = s.me.as_ref().map(|m| m.id.clone()) {
+                        if let Some(me) = s.session.me.as_ref().map(|m| m.id.clone()) {
                             s.member_mut(&g, &me).nick = nick;
                         }
                         s.toast(tr("Profile saved"));
                     }
-                    Err(e) => s.notice = Some(tf!("Could not change your nickname: {e}", e = e)),
+                    Err(e) => s.overlays.notice = Some(tf!("Could not change your nickname: {e}", e = e)),
                 });
             });
         }), tx);
@@ -306,7 +306,7 @@ mod tests {
     fn saving_a_profile_sends_the_name_apart_and_updates_me() {
         let (mut s, mut rx) = testing::state();
         let mut tx = Tx::default();
-        let me = s.me.clone().unwrap();
+        let me = s.session.me.clone().unwrap();
         s.edit_profile(None);
         let (id, r) = testing::next_call(&mut rx).unwrap();
         assert_eq!(r.path, format!("/users/{}/profile", me.id));
@@ -319,7 +319,7 @@ mod tests {
         s.patch_me(json!({"global_name": "New"}));
         let (id, _) = testing::next_call(&mut rx).unwrap();
         s.answer_call(id, Ok(json!({"id": me.id, "username": "ann", "global_name": "New"})), &mut tx);
-        assert_eq!(s.me.as_ref().unwrap().display(), "New");
+        assert_eq!(s.session.me.as_ref().unwrap().display(), "New");
     }
 
     #[test]

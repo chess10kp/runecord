@@ -51,7 +51,7 @@ impl State {
     /// posting in it. Everything in DMs, and where roles haven't arrived (Discord still
     /// enforces them).
     pub fn permissions(&self, channel: &str) -> u64 {
-        let (Some(me), Some(c)) = (self.me.as_ref(), self.channel(channel)) else {
+        let (Some(me), Some(c)) = (self.session.me.as_ref(), self.channel(channel)) else {
             return perm::ALL;
         };
         let Some(guild) = self.channel_guild(channel) else {
@@ -87,7 +87,7 @@ impl State {
 
     /// Our server-wide permissions; everything where roles haven't arrived.
     pub fn server_permissions(&self, guild: &str) -> u64 {
-        match (self.me.as_ref(), self.guilds.info(guild)) {
+        match (self.session.me.as_ref(), self.guilds.info(guild)) {
             (Some(me), Some(info)) if !info.roles.is_empty() => info.server_permissions(guild, &me.id),
             _ => perm::ALL,
         }
@@ -107,10 +107,13 @@ mod tests {
             ..GuildRole::default()
         };
         let mut s = State {
-            me: Some(User {
-                id: "me".into(),
-                ..User::default()
-            }),
+            session: SessionState {
+                me: Some(User {
+                    id: "me".into(),
+                    ..User::default()
+                }),
+                ..Default::default()
+            },
             ..State::default()
         };
         s.channels.replace(

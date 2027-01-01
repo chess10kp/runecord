@@ -20,7 +20,7 @@ pub(in crate::app) fn decorated(s: &State, u: &User, size: f32, picture: El) -> 
     let Some(url) = decoration_url(u).filter(|_| crate::config::get().decorations) else { return picture };
     let over = -sc(size) * 0.1;
     let frame = el().pin(Some(over), Some(over), Some(over), Some(over)).a11y_hidden();
-    let frame = match s.images.get(&url) {
+    let frame = match s.assets.images.get(&url) {
         Some(img) => frame.pixels_fit(img.pixels(), SurfaceFit::Fit),
         None => frame,
     };
@@ -31,7 +31,7 @@ pub(in crate::app) fn decorated(s: &State, u: &User, size: f32, picture: El) -> 
 pub(in crate::app) fn nameplate(s: &State, u: &User) -> Option<El> {
     let url = nameplate_url(u).filter(|_| crate::config::get().decorations)?;
     let plate = el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).radius(sc(4.0)).a11y_hidden();
-    let plate = match s.images.get(&url) {
+    let plate = match s.assets.images.get(&url) {
         // Dimmed, so that the name stays readable on any picture.
         Some(img) => plate.pixels_fit(img.pixels(), SurfaceFit::Fill).group_opacity(0.5, 0.5),
         None => plate,
@@ -46,7 +46,7 @@ pub(in crate::app) fn tag(s: &State, u: &User, p: &Pal) -> Option<El> {
     let badge = home.identity_guild_id.as_deref().zip(home.badge.as_deref()).map(|(guild, badge)| {
         let url = format!("{CDN}/guild-tag-badges/{guild}/{badge}.png?size=16");
         let mark = el().size(sc(12.0), sc(12.0));
-        let mark = match s.images.get(&url) {
+        let mark = match s.assets.images.get(&url) {
             Some(img) => mark.pixels_fit(img.pixels(), SurfaceFit::Fit),
             None => mark,
         };
@@ -78,7 +78,7 @@ pub(in crate::app) fn scene_flair(s: &mut State) {
         }
     };
     let who = s.current_messages()[0].author.id.clone();
-    s.messages.update_where(|m| m.author.id == who, |m| dress(&mut m.author));
+    s.timeline.messages.update_where(|m| m.author.id == who, |m| dress(&mut m.author));
     for item in s.guilds.all_members_mut() {
         if let MemberItem::Member { user, .. } = item
             && user.id == who
@@ -89,7 +89,7 @@ pub(in crate::app) fn scene_flair(s: &mut State) {
     let worn = s.current_messages()[0].author.clone();
     let cache = ImageCache::new(Arc::new(|| {}));
     for (url, w, h, color) in [(decoration_url(&worn), 96, 96, [240, 180, 60]), (nameplate_url(&worn), 224, 42, [90, 60, 140])] {
-        s.images.insert(url.unwrap(), cache.load(demo_png(w, h, color)));
+        s.assets.images.insert(url.unwrap(), cache.load(demo_png(w, h, color)));
     }
 }
 

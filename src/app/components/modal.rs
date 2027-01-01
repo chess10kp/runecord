@@ -200,7 +200,7 @@ mod tests {
         s.slash.session = Some("sess".into());
         s.components_dispatch("INTERACTION_MODAL_CREATE", &sample(), &mut tx);
         s.submit_dialog(&mut tx);
-        assert!(testing::next_call(&mut rx).is_none() && s.dialog.is_some(), "the name is required");
+        assert!(testing::next_call(&mut rx).is_none() && s.overlays.dialog.is_some(), "the name is required");
         let mut filled = sample();
         filled["components"][1]["components"][0]["value"] = json!("Ann");
         s.show_modal(&filled, &mut tx);
@@ -213,7 +213,7 @@ mod tests {
             {"type": 18, "component": {"type": 3, "custom_id": "size", "values": ["l"]}},
             {"type": 18, "component": {"type": 4, "custom_id": "notes", "value": ""}},
             {"type": 18, "component": {"type": 19, "custom_id": "pics", "values": []}}]));
-        assert!(s.dialog.is_none() && r.files.is_empty());
+        assert!(s.overlays.dialog.is_none() && r.files.is_empty());
 
         filled["components"][4]["component"]["min_values"] = json!(1);
         s.show_modal(&filled, &mut tx);

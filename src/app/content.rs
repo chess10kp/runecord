@@ -237,8 +237,8 @@ impl State {
                 ) else {
                     return false;
                 };
-                let mine = self.me.as_ref().is_some_and(|me| me.id == user);
-                self.messages
+                let mine = self.session.me.as_ref().is_some_and(|me| me.id == user);
+                self.timeline.messages
                     .update(channel, message, |m| m.poll.as_mut().map(|poll| poll.apply_vote(answer as u32, mine, kind.ends_with("ADD"))).is_some())
                     .unwrap_or(false)
             }
@@ -246,7 +246,7 @@ impl State {
                 let (Some(channel), Some(message)) = (data["channel_id"].as_str(), data["id"].as_str()) else {
                     return false;
                 };
-                self.messages.update(channel, message, |m| {
+                self.timeline.messages.update(channel, message, |m| {
                     if !data["poll"].is_null() {
                         m.poll = lenient(data["poll"].clone()).unwrap_or_default();
                     }
@@ -339,7 +339,7 @@ impl State {
         self.content.picker = Some(StickerPicker::default());
         tx.focus_when_shown("sticker-search", false);
         self.load_sticker_packs();
-        if let Some(guild) = self.guild.clone().filter(|g| g != DMS && g != FRIENDS)
+        if let Some(guild) = self.location.guild.clone().filter(|g| g != DMS && g != FRIENDS)
             && !self.content.stickers.contains_key(&guild)
         {
             self.call(Request::get(format!("/guilds/{guild}/stickers")), move |s, result, _| {
@@ -348,7 +348,7 @@ impl State {
                         let list = lenient(v).unwrap_or_default();
                         s.content.stickers.insert(guild, list);
                     }
-                    Err(e) => s.notice = Some(tf!("Could not load this server's stickers: {e}", e = e)),
+                    Err(e) => s.overlays.notice = Some(tf!("Could not load this server's stickers: {e}", e = e)),
                 }
             });
         }
@@ -382,14 +382,14 @@ impl State {
         if sticker.available == Some(false) {
             return Some(tr("This server lost the boosts this sticker needs."));
         }
-        if self.guild.as_deref() == Some(guild) {
+        if self.location.guild.as_deref() == Some(guild) {
             return None;
         }
-        let nitro = self.me.as_ref().is_some_and(|me| matches!(me.premium_type, 2 | 3));
+        let nitro = self.session.me.as_ref().is_some_and(|me| matches!(me.premium_type, 2 | 3));
         if !nitro {
             return Some(tr("Stickers from other servers need Discord Nitro."));
         }
-        let channel = self.channel.as_deref()?;
+        let channel = self.location.channel.as_deref()?;
         (!self.can(channel, perm::USE_EXTERNAL_STICKERS))
             .then_some(tr("Stickers from other servers aren't allowed in this channel."))
     }
@@ -401,7 +401,7 @@ impl State {
             .picker
             .as_ref()
             .map_or(String::new(), |p| p.query.text.trim().to_lowercase());
-        let here = self.guild.as_deref();
+        let here = self.location.guild.as_deref();
         let mut guilds: Vec<&Guild> = self.guilds.list().iter().collect();
         guilds.sort_by_key(|g| Some(g.id.as_str()) != here);
         let own = guilds
@@ -438,7 +438,7 @@ impl State {
     /// Posts a message made of something other than the draft, as a reply if one is set up. It
     /// appears when the gateway echoes it.
     pub(super) fn send_special(&mut self, mut message: Value, what: &'static str, tx: &mut Tx) {
-        let Some(channel) = self.channel.clone() else {
+        let Some(channel) = self.location.channel.clone() else {
             return;
         };
         if let Some(id) = self.composing.take_reply() {
@@ -487,7 +487,7 @@ impl State {
                 if let Some(long) = answers.iter().find(|a| a.chars().count() > 55) {
                     return s.dialog_error(tf!("“{long}” is longer than 55 characters.", long = long));
                 }
-                let Some(channel) = s.channel.clone() else {
+                let Some(channel) = s.location.channel.clone() else {
                     return s.close_dialog();
                 };
                 let poll = json!({
@@ -542,7 +542,7 @@ impl State {
     /// Channels and DMs we can post in, most recently visited first, matching the search.
     fn forward_targets(&self, query: &str) -> Vec<(&Channel, String)> {
         let query = query.trim().trim_start_matches(['#', '@']).to_lowercase();
-        let dms = self.dms.iter().map(|c| (c, tr("Direct message").to_owned()));
+        let dms = self.location.dms.iter().map(|c| (c, tr("Direct message").to_owned()));
         let channels = self.guilds.list().iter().flat_map(|g| {
             self.channels
                 .get(&g.id)
@@ -602,7 +602,7 @@ impl State {
                                 f.sending = f.sending.saturating_sub(1);
                             }
                             let name = channel_label(s, &channel);
-                            s.notice = Some(tf!("Forwarding to {name} failed: {e}", name = name, e = e));
+                            s.overlays.notice = Some(tf!("Forwarding to {name} failed: {e}", name = name, e = e));
                             s.toast(tf!("Forwarding to {name} failed: {e}", name = name, e = e));
                         }
                     }
@@ -729,7 +729,7 @@ fn sticker_view(s: &State, sticker: &Sticker, message: Option<&str>, size: f32, 
             }
         });
     }
-    match s.images.pixels(&url) {
+    match s.assets.images.pixels(&url) {
         Some(pixels) => frame.pixels_fit(&pixels, SurfaceFit::Fit),
         None => frame.radius(sc(8.0)).fill(p.hover).padding(sc(6.0)).child(
             text(sticker.name.clone())
@@ -832,7 +832,7 @@ fn poll_view(s: &State, m: &Message, poll: &Poll, p: &Pal) -> El {
             .gap(sc(8.0))
             .center_y();
         if let Some(emoji) = &a.poll_media.emoji {
-            line = line.child(match emoji.image_url().and_then(|u| s.images.get(&u)) {
+            line = line.child(match emoji.image_url().and_then(|u| s.assets.images.get(&u)) {
                 Some(img) => el().size(sc(20.0), sc(20.0)).pixels_fit(img.pixels(), SurfaceFit::Fit),
                 None => text(emoji.label()).font(style(16.0, 500.0)).color(p.text),
             });
@@ -1017,7 +1017,7 @@ fn forward_page(s: &State, p: &Pal) -> El {
         .placeholder(tr("Search channels and people"), p.muted)
         .on_edit(|s: &mut State| match &mut s.content.forward {
             Some(f) => &mut f.query,
-            None => &mut s.scratch,
+            None => &mut s.overlays.scratch,
         });
     let comment = field(text_input(&f.comment, body_style()))
         .key("forward-comment")
@@ -1025,7 +1025,7 @@ fn forward_page(s: &State, p: &Pal) -> El {
         .placeholder(tr("Add a message (optional)"), p.muted)
         .on_edit(|s: &mut State| match &mut s.content.forward {
             Some(f) => &mut f.comment,
-            None => &mut s.scratch,
+            None => &mut s.overlays.scratch,
         });
     let mut list = col().w_full().gap(sc(2.0));
     for (c, place) in s.forward_targets(&f.query.text) {
@@ -1079,7 +1079,7 @@ fn forward_page(s: &State, p: &Pal) -> El {
 
 pub(super) fn scene_system_messages(s: &mut State) {
     scene_main(s);
-    let mut list = s.messages.take("20");
+    let mut list = s.timeline.messages.take("20");
     let base = list[0].clone();
     list.clear();
     for (i, (kind, content)) in [
@@ -1112,7 +1112,7 @@ pub(super) fn scene_system_messages(s: &mut State) {
             ..base.clone()
         });
     }
-    s.messages.replace("20", list);
+    s.timeline.messages.replace("20", list);
 }
 
 fn demo_poll() -> Poll {
@@ -1131,7 +1131,7 @@ fn demo_poll() -> Poll {
 
 pub(super) fn scene_poll(s: &mut State) {
     scene_main(s);
-    let mut list = s.messages.take("20");
+    let mut list = s.timeline.messages.take("20");
     list.truncate(2);
     for m in list.iter_mut() {
         m.content.clear();
@@ -1140,13 +1140,13 @@ pub(super) fn scene_poll(s: &mut State) {
     }
     list[1].poll.as_mut().expect("poll").results.answer_counts[0].me_voted = false;
     let id = list[1].id.clone();
-    s.messages.replace("20", list);
+    s.timeline.messages.replace("20", list);
     s.tick_answer(&id, 2, true);
 }
 
 pub(super) fn scene_forward(s: &mut State) {
     scene_main(s);
-    let mut list = s.messages.take("20");
+    let mut list = s.timeline.messages.take("20");
     let source = list[1].clone();
     list.truncate(3);
     let last = list.last_mut().expect("message");
@@ -1164,7 +1164,7 @@ pub(super) fn scene_forward(s: &mut State) {
             ..Default::default()
         },
     }];
-    s.messages.replace("20", list);
+    s.timeline.messages.replace("20", list);
 }
 
 pub(super) fn scene_forward_to(s: &mut State) {
@@ -1184,7 +1184,7 @@ pub(super) fn scene_stickers(s: &mut State) {
         format_type: 1,
         ..Default::default()
     };
-    s.messages.edit("20", |list| if let Some(m) = list.last_mut() {
+    s.timeline.messages.edit("20", |list| if let Some(m) = list.last_mut() {
         m.attachments.clear();
         m.content.clear();
         m.sticker_items = vec![sticker("1", "Wave")];
@@ -1195,7 +1195,7 @@ pub(super) fn scene_stickers(s: &mut State) {
     );
     let art = ImageCache::new(Arc::new(|| {})).load(demo_png(160, 160, [88, 101, 242]));
     for n in ["1", "Wave", "Party"] {
-        s.images.insert(sticker(n, n).url(), art.clone());
+        s.assets.images.insert(sticker(n, n).url(), art.clone());
     }
     s.content.packs = Packs::Loaded(Vec::new());
     s.content.picker = Some(StickerPicker::default());
@@ -1245,14 +1245,14 @@ mod tests {
     fn votes_from_the_gateway_update_counts_and_ours() {
         let (mut s, _rx) = testing::state();
         let mut tx = Tx::default();
-        let me = s.me.clone().unwrap().id;
+        let me = s.session.me.clone().unwrap().id;
         let mut m = message(json!({}));
         m.poll = Some(Box::new(demo_poll()));
-        s.messages.edit("20", |l| l.push(m));
+        s.timeline.messages.edit("20", |l| l.push(m));
         let vote = |user: &str, answer: u32| json!({"channel_id": "20", "message_id": "900", "user_id": user, "answer_id": answer});
         s.content_dispatch("MESSAGE_POLL_VOTE_ADD", &vote("9", 3), &mut tx);
         s.content_dispatch("MESSAGE_POLL_VOTE_REMOVE", &vote(&me, 1), &mut tx);
-        let poll = s.messages.message("20", "900").unwrap().poll.clone().unwrap();
+        let poll = s.timeline.messages.message("20", "900").unwrap().poll.clone().unwrap();
         assert_eq!((poll.votes(3), poll.votes(1)), ((1, false), (4, false)));
         assert!(!poll.voted());
     }
@@ -1291,7 +1291,7 @@ mod tests {
         assert_eq!(testing::next_call(&mut rx).unwrap().1.body, Some(json!({"content": "look"})));
         s.answer_call(b, Err("no access".into()), &mut tx);
         assert_eq!(s.content.forward.as_ref().unwrap().to, ["22"]);
-        assert_eq!(s.pages.len(), 1);
+        assert_eq!(s.overlays.pages.len(), 1);
     }
 
     #[test]
@@ -1322,10 +1322,10 @@ mod tests {
         let mut tx = Tx::default();
         let sticker = |guild: &str| Sticker { id: "5".into(), guild_id: Some(guild.into()), ..Default::default() };
         s.send_sticker(&sticker("999"), &mut tx);
-        assert!(testing::next_call(&mut rx).is_none() && s.toast.is_some());
+        assert!(testing::next_call(&mut rx).is_none() && s.overlays.toast.is_some());
         s.send_sticker(&sticker("100"), &mut tx);
         assert_eq!(testing::next_call(&mut rx).unwrap().1.body.unwrap()["sticker_ids"], json!(["5"]));
-        s.me.as_mut().unwrap().premium_type = 2;
+        s.session.me.as_mut().unwrap().premium_type = 2;
         assert!(s.sticker_blocked(&sticker("999")).is_none());
     }
 }

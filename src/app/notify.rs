@@ -1,5 +1,7 @@
 //! Read-state sync, mention badges, notification settings and the tray.
 
+pub(super) mod alerts;
+
 pub(super) mod settings;
 pub mod tray;
 
@@ -9,6 +11,12 @@ use serde_json::Value;
 
 #[derive(Default)]
 pub struct Notify {
+    /// Latest eligible in-app alert, cleared after a few seconds or when opened.
+    pub(super) current: Option<IncomingNotification>,
+    /// Mirrors the persisted local preference, and makes reducer behavior deterministic in tests.
+    pub(super) mode: NotificationMode,
+    /// OS notifications are disabled in reducer tests and headless scenes.
+    pub(super) system_enabled: bool,
     /// By server id, or `@me` for DMs.
     pub(super) settings: HashMap<String, settings::Settings>,
     /// Servers whose default is "only mentions".
@@ -17,10 +25,16 @@ pub struct Notify {
     pub(super) tray: tray::State,
 }
 
+impl Notify {
+    pub(super) fn new(mode: NotificationMode, system_enabled: bool) -> Self {
+        Self { mode, system_enabled, ..Self::default() }
+    }
+}
+
 impl State {
     /// How many unread mentions a channel has; every message counts in a DM.
     pub(super) fn badge(&self, channel: &str) -> u64 {
-        if self.channel.as_deref() == Some(channel) && !self.unread.is_manual(channel) {
+        if self.location.channel.as_deref() == Some(channel) && !self.unread.is_manual(channel) {
             return 0;
         }
         self.unread.mention_count(channel)
@@ -40,7 +54,7 @@ impl State {
     }
 
     pub(super) fn dms_badge(&self) -> u64 {
-        self.dms.iter().filter(|c| !self.is_muted_channel(c)).map(|c| self.badge(&c.id)).sum()
+        self.location.dms.iter().filter(|c| !self.is_muted_channel(c)).map(|c| self.badge(&c.id)).sum()
     }
 
     pub(super) fn total_badge(&self) -> u64 {
@@ -59,12 +73,12 @@ impl State {
         };
         let manual = (data["manual"] == true).then(|| data["mention_count"].as_u64().unwrap_or(0));
         // Reading it here again would undo what was asked for there.
-        let open = self.channel.as_deref() == Some(channel);
+        let open = self.location.channel.as_deref() == Some(channel);
         if !self.unread.sync(channel, message, manual, open) {
             return false;
         }
         if manual.is_some() && open {
-            self.unread_from = Some(message.to_owned());
+            self.timeline.unread_from = Some(message.to_owned());
         }
         true
     }
@@ -151,7 +165,7 @@ pub(super) fn scene_badges(s: &mut State) {
         s.unread.set_unread(channel);
         s.unread.set_mentioned(channel);
     }
-    s.dms = vec![Channel {
+    s.location.dms = vec![Channel {
         id: "7".into(),
         kind: 1,
         recipients: vec![demo_user("9", "Bob")],
@@ -163,12 +177,12 @@ pub(super) fn scene_badges(s: &mut State) {
 pub(super) fn scene_mention_highlight(s: &mut State) {
     scene_main(s);
     s.composing.take_reply();
-    let me = s.me.clone().expect("account");
-    let mut list = s.messages.take("20");
+    let me = s.session.me.clone().expect("account");
+    let mut list = s.timeline.messages.take("20");
     list.truncate(2);
     list[1].content = format!("<@{}> can you look at this?", me.id);
     list[1].mentions = vec![me];
-    s.messages.replace("20", list);
+    s.timeline.messages.replace("20", list);
 }
 
 #[cfg(test)]
@@ -187,7 +201,7 @@ mod tests {
     }
 
     fn mention(s: &State) -> Value {
-        json!({"mentions": [{"id": s.me.as_ref().unwrap().id, "username": "ann"}]})
+        json!({"mentions": [{"id": s.session.me.as_ref().unwrap().id, "username": "ann"}]})
     }
 
     #[test]

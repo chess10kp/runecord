@@ -44,6 +44,10 @@ fn main() {
     }
     let app = rune::App::new(app::spec())
         .cpu_first(app::RENDERER)
+        // Animated pictures and stickers need no more; input lifts both caps at once, and video
+        // asks for its own frames (see the wakers in `app::spec`).
+        .ambient_fps(30.0)
+        .unfocused_fps(15.0)
         .on_key_capture(|s: &mut app::State, ev: &rune::KeyEvent, tx: &mut rune::Tx| s.on_key(ev, tx))
         .on_window_pointer(|_| app::people::status::note_input())
         .keep_running()

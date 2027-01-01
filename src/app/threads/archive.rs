@@ -128,7 +128,7 @@ pub(in crate::app) fn scene_archived_threads(s: &mut State) {
     };
     s.thread_tools.archived.insert("30".into(), vec![thread]);
     s.thread_tools.archives.insert("30".into(), Default::default());
-    s.panel = Some(ChannelPanel::ArchivedThreads);
+    s.location.panel = Some(ChannelPanel::ArchivedThreads);
 }
 
 #[cfg(test)]

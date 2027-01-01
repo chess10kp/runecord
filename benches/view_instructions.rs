@@ -13,11 +13,11 @@ use std::process::Command;
 /// server (2000 messages, 300 online members); `bench-dms` the DM page with 400 conversations.
 /// Virtual rows build during layout, after `view` returns, so their builders are measured alone.
 const MEASURED: &[(&str, &str)] = &[
-    ("bench", "runecord::app::view"),
-    ("bench", "runecord::app::members_view"),
-    ("bench", "runecord::app::member_row"),
-    ("bench-dms", "runecord::app::view"),
-    ("bench-dms", "runecord::app::channel_line"),
+    ("bench", "runecord::app::shell::view"),
+    ("bench", "runecord::app::people::members::members_view"),
+    ("bench", "runecord::app::people::members::member_row"),
+    ("bench-dms", "runecord::app::shell::view"),
+    ("bench-dms", "runecord::app::navigation::sidebar::channel_line"),
 ];
 const TOLERANCE: f64 = 0.02;
 const BASELINE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/benches/view_instructions.baseline");

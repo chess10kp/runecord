@@ -1,0 +1,3345 @@
+use super::*;
+
+fn msg(channel: &str, author: &str) -> Message {
+    Message {
+        id: "1".into(),
+        channel_id: channel.into(),
+        content: "x".into(),
+        author: demo_user(author, "X"),
+        timestamp: "2026-12-20T05:59:03.000000+00:00".into(),
+        attachments: vec![],
+        mentions: vec![],
+        ..Default::default()
+    }
+}
+
+#[test]
+fn gif_preflight_accepts_small_animations_and_caps_frames() {
+    assert_eq!(gif_frame_count(&demo_gif(2)), Some(2));
+    assert_eq!(
+        gif_frame_count(&demo_gif(MAX_ANIMATED_GIF_FRAMES + 1)),
+        Some(MAX_ANIMATED_GIF_FRAMES + 1)
+    );
+    assert_eq!(gif_frame_count(b"GIF89a"), None);
+    assert!(!is_gif_media_url(
+        "https://cdn.discordapp.com/a.png?format=png"
+    ));
+    assert!(is_gif_media_url(
+        "https://cdn.discordapp.com/a.webp?format=gif"
+    ));
+}
+
+#[test]
+fn voice_state_reducer_tracks_self_leave_and_clears_sessions_on_disconnect() {
+    let mut s = State {
+        session: SessionState { me: Some(demo_user("1", "Ann")), ..Default::default() },
+        ..State::default()
+    };
+    let mut tx = Tx::default();
+    s.apply(
+        Event::VoiceState {
+            guild: Some("100".into()),
+            channel: Some("12".into()),
+            user: "1".into(),
+            session: "self-session".into(),
+            self_mute: true,
+            self_deaf: false,
+            self_stream: true,
+            local: true,
+        },
+        &mut tx,
+    );
+    s.apply(
+        Event::VoiceState {
+            guild: Some("100".into()),
+            channel: Some("12".into()),
+            user: "9".into(),
+            session: "remote-session".into(),
+            self_mute: true,
+            self_deaf: false,
+            self_stream: false,
+            local: false,
+        },
+        &mut tx,
+    );
+    assert_eq!(s.voice_call.channel(), Some("12"));
+    assert_eq!(s.voice_call.guild(), Some("100"));
+    assert!(s.voice_call.muted());
+    assert!(s.voice_call.sharing());
+    assert_eq!(
+        s.voice_call.participant("9"),
+        Some(&voice_call::Participant { channel: "12".into(), session: "remote-session".into(), muted: true, deafened: false })
+    );
+    s.apply(
+        Event::VoiceState {
+            guild: Some("100".into()),
+            channel: None,
+            user: "9".into(),
+            session: "remote-session".into(),
+            self_mute: false,
+            self_deaf: false,
+            self_stream: false,
+            local: false,
+        },
+        &mut tx,
+    );
+    assert!(!s.voice_call.in_voice("9"));
+    s.apply(
+        Event::VoiceState {
+            guild: Some("100".into()),
+            channel: None,
+            user: "1".into(),
+            session: "self-session".into(),
+            self_mute: false,
+            self_deaf: false,
+            self_stream: false,
+            local: true,
+        },
+        &mut tx,
+    );
+    assert_eq!(s.voice_call.channel(), None);
+    assert!(!s.voice_call.muted());
+    assert!(!s.voice_call.deafened());
+    assert!(!s.voice_call.sharing());
+    s.apply(
+        Event::VoiceState {
+            guild: Some("100".into()),
+            channel: Some("12".into()),
+            user: "8".into(),
+            session: "late-session".into(),
+            self_mute: false,
+            self_deaf: false,
+            self_stream: false,
+            local: false,
+        },
+        &mut tx,
+    );
+    s.end_call();
+    assert!(!s.voice_call.in_voice("1") && !s.voice_call.in_voice("8"));
+    assert_eq!(s.voice_call.guild(), None);
+}
+
+#[test]
+fn voice_on_another_device_does_not_look_connected_here() {
+    let mut s = State {
+        session: SessionState { me: Some(demo_user("1", "Ann")), ..Default::default() },
+        ..State::default()
+    };
+    let mut tx = Tx::default();
+    s.apply(
+        Event::VoiceState {
+            guild: Some("100".into()),
+            channel: Some("12".into()),
+            user: "1".into(),
+            session: "phone".into(),
+            self_mute: false,
+            self_deaf: false,
+            self_stream: false,
+            local: false,
+        },
+        &mut tx,
+    );
+    // The mute button would otherwise pull the call onto this client.
+    assert_eq!(s.voice_call.channel(), None);
+    assert!(s.voice_call.in_voice("1"));
+}
+#[test]
+fn a_participant_going_live_is_offered_until_they_stop() {
+    let mut s = State::default();
+    let mut tx = Tx::default();
+    let state = |self_stream| Event::VoiceState {
+        guild: Some("1".into()),
+        channel: Some("voice".into()),
+        user: "3".into(),
+        session: "friend".into(),
+        self_mute: false,
+        self_deaf: false,
+        self_stream,
+        local: false,
+    };
+    s.apply(state(true), &mut tx);
+    assert!(s.voice_call.is_live("3"));
+    s.apply(state(false), &mut tx);
+    assert!(!s.voice_call.is_live("3"));
+}
+
+#[test]
+fn watch_failure_clears_the_selection() {
+    let mut s = State::default();
+    s.voice_call.watch(Some("guild:1:voice:owner".into()));
+    let mut tx = Tx::default();
+    s.apply(Event::StreamWatchEnded {
+        stream_key: "guild:1:voice:owner".into(),
+        error: Some("connection refused".into()),
+    }, &mut tx);
+    assert_eq!(s.voice_call.watching(), None);
+    assert_eq!(s.overlays.notice.as_deref(), Some("Screen-share watch failed: connection refused"));
+}
+
+#[test]
+fn gif_image_event_keeps_a_first_frame_fallback_and_animation_control() {
+    let url = "https://media.discordapp.net/attachments/1/2/loop.gif?format=gif";
+    let mut s = State {
+        assets: AssetsState { cache: Some(ImageCache::new(Arc::new(|| {}))), ..Default::default() },
+        ..State::default()
+    };
+    s.apply(
+        Event::Image {
+            url: url.into(),
+            bytes: Some(demo_gif(2).into()),
+        },
+        &mut Tx::default(),
+    );
+    assert!(s.assets.images.get(url).is_some());
+    assert!(s.assets.images.has_fallback(url));
+    assert!(s.assets.images.has_control(url));
+    let image = s.assets.images.get(url).unwrap();
+    assert_eq!(image.wait(), Ok([1, 1]));
+    assert!(image.is_animated());
+    assert_eq!(image.frame_count(), 2);
+    let fallback = s.assets.images.fallback(url).unwrap();
+    assert_eq!(fallback.wait(), Ok([1, 1]));
+    assert!(!fallback.is_animated());
+    assert!(s.assets.images.pixels(url).is_some());
+}
+
+#[test]
+fn gif_headless_scene_uses_only_synthetic_media() {
+    let mut s = State::default();
+    scene_gif(&mut s);
+    let list = &s.timeline.messages["20"];
+    assert!(list[4].attachments.iter().any(|a| a.is_animated_gif()));
+    assert!(list[2].embeds[0].image_preview_url().is_some());
+    assert_eq!(s.assets.images.len(), 4); // screenshot, avatar, emoji, and synthetic GIF
+    assert_eq!(s.assets.images.animations(), 1);
+}
+
+#[test]
+fn non_own_message_can_show_pin_action_without_own_message_actions() {
+    let mut s = State::default();
+    scene_main(&mut s);
+    let other = s.timeline.messages["20"].iter().find(|m| m.id == "11").unwrap();
+    assert!(!s.is_mine(other));
+    assert!(pin_action_available(&s, other));
+    let mut stale = other.clone();
+    stale.channel_id = "21".into();
+    assert!(!pin_action_available(&s, &stale));
+}
+
+#[test]
+fn successful_unpin_removes_list_item_but_error_preserves_it() {
+    let mut s = State {
+        location: LocationState {
+            channel: Some("20".into()),
+            panel: Some(ChannelPanel::Pins),
+            ..Default::default()
+        },
+        ..State::default()
+    };
+    let request = s.pins.start_load();
+    s.pins.accept(
+        "20",
+        request,
+        vec![Message {
+            id: "12".into(),
+            channel_id: "20".into(),
+            ..Default::default()
+        }],
+    );
+    let mut tx = Tx::default();
+    s.apply(
+        Event::Error("Unpin failed: Missing permissions".into()),
+        &mut tx,
+    );
+    assert_eq!(s.pins.list().len(), 1);
+    assert!(s.pins.is_pinned("20", "12"));
+
+    s.apply(
+        Event::PinUpdated {
+            channel: "20".into(),
+            message: "12".into(),
+            pinned: false,
+        },
+        &mut tx,
+    );
+    assert!(s.pins.list().is_empty());
+    assert!(!s.pins.is_pinned("20", "12"));
+    assert_eq!(s.overlays.notice.as_deref(), Some("Message unpinned"));
+}
+
+#[test]
+fn pin_status_from_history_updates_and_refreshes_the_open_pin_list() {
+    let (cmds, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    let (_ev_tx, events) = std::sync::mpsc::channel();
+    let mut s = State {
+        session: SessionState { worker: Some(Handle { cmds, events }), ..Default::default() },
+        location: LocationState {
+            channel: Some("20".into()),
+            panel: Some(ChannelPanel::Pins),
+            ..Default::default()
+        },
+        ..State::default()
+    };
+    let mut tx = Tx::default();
+    let pinned: Message = serde_json::from_value(serde_json::json!({
+        "id": "12",
+        "channel_id": "20",
+        "author": {"id": "2", "username": "bob"},
+        "pinned": true
+    }))
+    .unwrap();
+    s.apply(Event::Message(pinned), &mut tx);
+    assert!(s.pins.is_pinned("20", "12"));
+    assert_eq!(s.timeline.messages["20"][0].pinned, Some(true));
+
+    s.apply(
+        Event::MessageUpdate {
+            channel: "20".into(),
+            id: "12".into(),
+            content: None,
+            edited: None,
+            pinned: Some(false),
+            embeds: None,
+            flags: None,
+            attachments: None,
+        },
+        &mut tx,
+    );
+    assert!(!s.pins.is_pinned("20", "12"));
+    assert_eq!(s.timeline.messages["20"][0].pinned, Some(false));
+
+    s.apply(
+        Event::PinUpdated {
+            channel: "20".into(),
+            message: "12".into(),
+            pinned: true,
+        },
+        &mut tx,
+    );
+    assert!(s.pins.loading());
+    assert!(matches!(rx.try_recv(), Ok(Cmd::Pins { channel, request }) if channel == "20" && request == 1));
+    assert!(s.pins.is_pinned("20", "12"));
+
+    s.apply(Event::PinsChanged("20".into()), &mut tx);
+    assert!(matches!(rx.try_recv(), Ok(Cmd::Pins { channel, request }) if channel == "20" && request == 2));
+}
+
+#[test]
+fn background_pin_refresh_reconciles_cached_flags_and_discards_stale_pages() {
+    let (cmds, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    let (_ev_tx, events) = std::sync::mpsc::channel();
+    let mut message = msg("20", "2");
+    message.id = "12".into();
+    message.pinned = Some(false);
+    let mut s = State {
+        session: SessionState { worker: Some(Handle { cmds, events }), ..Default::default() },
+        location: LocationState { channel: Some("20".into()), ..Default::default() },
+        timeline: TimelineState {
+            messages: [("20", vec![message])].into_iter().collect(),
+            ..Default::default()
+        },
+        ..State::default()
+    };
+    let first = s.pins.start_refresh();
+    let mut tx = Tx::default();
+    s.apply(
+        Event::Pins {
+            channel: "20".into(),
+            request: first,
+            messages: vec![Message {
+                id: "12".into(),
+                channel_id: "20".into(),
+                ..Default::default()
+            }],
+        },
+        &mut tx,
+    );
+    assert_eq!(s.timeline.messages["20"][0].pinned, Some(true));
+    assert!(s.pins.is_pinned("20", "12"));
+
+    s.apply(
+        Event::PinUpdated {
+            channel: "20".into(),
+            message: "12".into(),
+            pinned: true,
+        },
+        &mut tx,
+    );
+    assert!(matches!(rx.try_recv(), Ok(Cmd::Pins { channel, request }) if channel == "20" && request == first + 1));
+    s.apply(
+        Event::Pins {
+            channel: "20".into(),
+            request: first,
+            messages: Vec::new(),
+        },
+        &mut tx,
+    );
+    assert_eq!(s.timeline.messages["20"][0].pinned, Some(true));
+    assert!(s.pins.is_pinned("20", "12"));
+
+    s.apply(
+        Event::Pins {
+            channel: "20".into(),
+            request: first + 1,
+            messages: Vec::new(),
+        },
+        &mut tx,
+    );
+    assert_eq!(s.timeline.messages["20"][0].pinned, Some(false));
+    assert!(!s.pins.is_pinned("20", "12"));
+}
+
+#[test]
+fn closing_pin_panel_keeps_current_channel_refresh() {
+    let mut s = State {
+        location: LocationState {
+            channel: Some("20".into()),
+            panel: Some(ChannelPanel::Pins),
+            ..Default::default()
+        },
+        ..State::default()
+    };
+    let request = s.pins.start_load();
+    s.close_panel();
+    assert_eq!(s.pins.request(), request);
+    s.apply(
+        Event::Pins {
+            channel: "20".into(),
+            request,
+            messages: vec![Message {
+                id: "12".into(),
+                channel_id: "20".into(),
+                ..Default::default()
+            }],
+        },
+        &mut Tx::default(),
+    );
+    assert!(s.pins.is_pinned("20", "12"));
+}
+
+#[test]
+fn thread_headless_scenes_cover_archives_and_post_creation() {
+    let mut archived = State::default();
+    threads::archive::scene_archived_threads(&mut archived);
+    assert_eq!(archived.location.panel, Some(ChannelPanel::ArchivedThreads));
+    assert!(archived.thread_tools.archive("30").is_some());
+    assert_eq!(
+        archived.thread_tools.archived("30")[0].title(),
+        "How should I cache textures?"
+    );
+    assert!(
+        archived.thread_tools.archived("30")[0]
+            .thread_metadata
+            .as_ref()
+            .is_some_and(|metadata| metadata.archived)
+    );
+
+    let mut create = State::default();
+    scene_forum_create(&mut create);
+    assert!(create.thread_tools.writing_post());
+    assert!(create.current_channel().is_some_and(Channel::is_forum));
+    assert!(!create.thread_tools.post_title().text.is_empty() && !create.thread_tools.post_body().text.is_empty());
+}
+
+#[test]
+fn responsive_layout_compacts_navigation_before_chat_collapses() {
+    let cfg = Config::default();
+    assert_eq!(
+        responsive_layout(1040.0, &cfg),
+        ResponsiveLayout {
+            rail_width: 72.0,
+            sidebar_width: 240.0,
+            members_available: true,
+            members_visible: true,
+        }
+    );
+    assert_eq!(
+        responsive_layout(800.0, &cfg),
+        ResponsiveLayout {
+            rail_width: 72.0,
+            sidebar_width: 200.0,
+            members_available: false,
+            members_visible: false,
+        }
+    );
+    assert_eq!(
+        responsive_layout(640.0, &cfg),
+        ResponsiveLayout {
+            rail_width: 64.0,
+            sidebar_width: 160.0,
+            members_available: false,
+            members_visible: false,
+        }
+    );
+    let no_members = Config {
+        show_members: false,
+        ..cfg
+    };
+    let wide_without_members = responsive_layout(1040.0, &no_members);
+    assert!(wide_without_members.members_available && !wide_without_members.members_visible);
+}
+
+/// Pages make everything outside them inert.
+#[test]
+fn menus_and_calls_over_a_page_take_clicks() {
+    let mut s = State::default();
+    calls::scene_incoming(&mut s);
+    s.open_page("Page", |_, _| el());
+    s.open_menu(rune::PointerPress { x: 40.0, y: 300.0 }, vec![menu::MenuItem::new("Run", |s, _| s.toast("ran"))]);
+    let mut rt = rune::Runtime::new(s, view, (1040.0, 700.0), rune::Env::new(true, 1.0));
+    settle(&mut rt);
+    rt.click("menu-0");
+    settle(&mut rt);
+    assert_eq!(rt.state.overlays.toast.as_ref().map(|t| t.0.as_str()), Some("ran"));
+    assert!(rt.state.overlays.menu.is_none());
+    rt.click("call-decline");
+    settle(&mut rt);
+    assert!(rt.elements().iter().all(|e| e.key.as_deref() != Some("incoming-call")));
+}
+
+#[test]
+fn a_narrow_window_keeps_everything_inside() {
+    const WIDTH: f32 = 500.0;
+    let open = |scene: fn(&mut State)| {
+        let mut s = State::default();
+        scene(&mut s);
+        let mut rt = rune::Runtime::new(s, view, (WIDTH, 700.0), rune::Env::new(true, 1.0));
+        settle(&mut rt);
+        rt
+    };
+    let inside = |rt: &rune::Runtime<State>, keys: &[&str]| {
+        for key in keys {
+            let [x, _, w, _] = rt.elements().into_iter().find(|e| e.key.as_deref() == Some(*key)).unwrap_or_else(|| panic!("no {key}")).rect;
+            assert!(w > 0.0 && x >= 0.0 && x + w <= WIDTH, "{key}: {x} + {w}");
+        }
+    };
+    let rt = open(scene_main);
+    inside(&rt, &["search-open", "pins-open", "archived-open", "channel-more", "settings"]);
+    let rect = |key: &str| rt.elements().into_iter().find(|e| e.key.as_deref() == Some(key)).unwrap().rect;
+    let (rail, tile) = (rect("rail"), rect("guild-@dms"));
+    assert!(tile[0] + tile[2] <= rail[0] + rail[2], "{tile:?} in {rail:?}");
+    inside(&open(scene_settings), &["settings-done", "theme-preview-auto", "accent-0"]);
+    inside(&open(scene_switcher), &["switcher-input", "sw-0"]);
+
+    // The server settings show their pages and the open one in turn.
+    let mut rt = open(admin::settings::scene_roles);
+    inside(&rt, &["page-close", "role-new"]);
+    rt.click("settings-pages");
+    settle(&mut rt);
+    inside(&rt, &["server-tab-Members", "page-close"]);
+    rt.click("server-tab-Members");
+    settle(&mut rt);
+    inside(&rt, &["settings-pages", "settings-find"]);
+}
+
+/// Runs enough frames for queued input and follow-up layout to apply.
+fn settle(rt: &mut rune::Runtime<State>) {
+    for _ in 0..3 {
+        rt.settle_all();
+        rt.frame(1.0 / 60.0);
+    }
+}
+
+#[test]
+fn composer_grows_with_the_draft_up_to_a_cap_and_keeps_controls_visible() {
+    const SIZE: (f32, f32) = (1040.0, 700.0);
+    fn rect(rt: &rune::Runtime<State>, key: &str) -> [f32; 4] {
+        rt.elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some(key))
+            .unwrap_or_else(|| panic!("no element keyed {key}"))
+            .rect
+    }
+    let mut s = State::default();
+    scene_main(&mut s);
+    s.composing.draft_mut().clear();
+    s.composing.draft_mut().focused = true;
+    let mut rt = rune::Runtime::new(s, view, SIZE, rune::Env::new(true, 1.0));
+
+    let line = body_style().line_px();
+    let cap = COMPOSER_MAX_LINES as f32 * line + sc(24.0);
+    let set = |rt: &mut rune::Runtime<State>, text: &str| {
+        rt.state.composing.draft_mut().text = text.to_owned();
+        rt.state.composing.draft_mut().set_caret(text.len());
+        settle(rt);
+        assert_eq!(rt.state.composing.draft().text, text);
+        assert_eq!(rt.state.composing.draft().focus, text.len());
+        assert!(rt.state.composing.draft().focused);
+        let bar = rect(rt, "composer-bar");
+        for key in ["attach", "send"] {
+            if key == "send" && text.is_empty() {
+                continue;
+            }
+            let r = rect(rt, key);
+            assert!(r[2] > 0.0 && r[1] >= bar[1] && r[1] + r[3] <= bar[1] + bar[3]);
+            assert!(
+                r[0] >= bar[0] && r[0] + r[2] <= bar[0] + bar[2] + 0.5,
+                "{key} {r:?}"
+            );
+        }
+        assert!(bar[1] + bar[3] <= SIZE.1, "bar leaves the window: {bar:?}");
+        (bar, rect(rt, "composer"))
+    };
+
+    let height = |rt: &mut rune::Runtime<State>, text: &str| set(rt, text).0[3];
+
+    let empty = height(&mut rt, "");
+    let short = height(&mut rt, "hello");
+    assert!((short - empty).abs() < 1.0);
+    let multiline = height(&mut rt, "one\ntwo\nthree\nfour");
+    assert!(multiline >= 4.0 * line + sc(24.0) - 0.5, "{multiline}");
+    let wrapped = height(&mut rt, &"wrapping words ".repeat(5));
+    assert!(wrapped > short + line - 0.5 && wrapped < cap, "{wrapped}");
+
+    // Past the cap the field overflows its viewport, which follows the caret.
+    set(&mut rt, "");
+    rt.paste("pasted line\n".repeat(40));
+    settle(&mut rt);
+    assert_eq!(rt.state.composing.draft().text, "pasted line\n".repeat(40));
+    let (bar, field) = (rect(&rt, "composer-bar"), rect(&rt, "composer"));
+    assert!((bar[3] - cap).abs() < 0.5, "{} != {cap}", bar[3]);
+    assert!(field[3] > bar[3], "overflow scrolls inside the viewport");
+    // The last line ends one padding above the field's bottom edge.
+    let below = field[1] + field[3] - (bar[1] + bar[3]);
+    assert!(
+        below > -0.5 && below < sc(12.0) + 0.5,
+        "caret at end: {field:?}"
+    );
+    rt.key(KeyEvent {
+        key: Key::Home,
+        mods: rune::Mods {
+            ctrl: true,
+            ..Default::default()
+        },
+    });
+    settle(&mut rt);
+    assert_eq!(rt.state.composing.draft().focus, 0);
+    let field = rect(&rt, "composer");
+    assert!(
+        (field[1] - bar[1]).abs() < sc(12.0) + 0.5,
+        "caret at start: {field:?}"
+    );
+
+    let shrunk = height(&mut rt, "hello");
+    assert!((shrunk - short).abs() < 0.5);
+
+    // Shift+Return adds a line to the draft instead of sending it.
+    rt.key(KeyEvent {
+        key: Key::Enter,
+        mods: rune::Mods {
+            shift: true,
+            ..Default::default()
+        },
+    });
+    settle(&mut rt);
+    assert_eq!(rt.state.composing.draft().text, "hello\n");
+    assert!(rect(&rt, "composer-bar")[3] >= 2.0 * line + sc(24.0) - 0.5);
+}
+
+#[test]
+fn pasted_and_dropped_files_are_attached_while_text_still_pastes() {
+    use rune::ClipboardImage;
+    const SIZE: (f32, f32) = (1040.0, 700.0);
+    let runtime = |focused: bool| {
+        let mut s = State::default();
+        scene_main(&mut s);
+        s.composing.draft_mut().clear();
+        s.composing.draft_mut().focused = focused;
+        let mut rt = rune::Runtime::new(s, view, SIZE, rune::Env::new(true, 1.0));
+        settle(&mut rt);
+        rt
+    };
+    let png = demo_png(4, 4, [1, 2, 3]);
+    let image = ClipboardImage::from_png(png.clone()).expect("png");
+
+    let mut rt = runtime(true);
+    // A file manager puts the paths on the clipboard as text too.
+    rt.paste_content(ClipboardContent::new("/tmp/a.txt").with_files(["/tmp/a.txt".into()]));
+    settle(&mut rt);
+    assert_eq!(rt.state.composing.draft().text, "");
+    assert_eq!(rt.state.composing.attachments().len(), 1);
+
+    rt.paste_content(ClipboardContent::default().with_image(image.clone()));
+    settle(&mut rt);
+    assert_eq!(rt.state.composing.attachments().len(), 2);
+    assert_eq!(rt.state.composing.attachments()[1].name, "image.png");
+    assert_eq!(
+        rt.state.composing.attachments()[1].source,
+        FileSource::Memory(png.into())
+    );
+
+    // Copied text that also carries a rendering of itself pastes as text.
+    rt.paste_content(ClipboardContent::new("two cells").with_image(image));
+    settle(&mut rt);
+    assert_eq!(rt.state.composing.draft().text, "two cells");
+    assert_eq!(rt.state.composing.attachments().len(), 2);
+
+    let mut rt = runtime(false);
+    rt.paste_content(ClipboardContent::default().with_files(["/tmp/b.txt".into()]));
+    rt.drop_files(
+        vec!["/tmp/c.txt".into()],
+        Some((SIZE.0 / 2.0, SIZE.1 / 2.0)),
+    );
+    settle(&mut rt);
+    assert!(!rt.state.composing.draft().focused);
+    assert_eq!(rt.state.composing.attachments().len(), 2);
+}
+
+#[test]
+fn switcher_filters_ranks_and_picks() {
+    let mut s = State::default();
+    scene_switcher(&mut s);
+    let labels = |s: &State| {
+        s.switcher_entries()
+            .iter()
+            .map(|e| e.label.clone())
+            .collect::<Vec<_>>()
+    };
+    let all = labels(&s);
+    assert!(all.contains(&"random".to_owned()) && all.contains(&"Rune Club".to_owned()));
+    // Prefix matches rank first.
+    assert!(all[0].to_lowercase().starts_with('r'));
+    s.palette.switcher.as_mut().unwrap().query.text = "#gen".into();
+    assert_eq!(labels(&s), ["general"]);
+    s.palette.switcher.as_mut().unwrap().query.text = "general".into();
+    // The mute toggle for the open channel also matches by name; the channel itself ranks first.
+    assert_eq!(labels(&s), ["general", "Mute channel #general"]);
+    s.palette.switcher.as_mut().unwrap().query.text = "bob".into();
+    assert_eq!(labels(&s), ["Bob"]);
+    s.palette.switcher.as_mut().unwrap().query.text = "zzz".into();
+    assert!(labels(&s).is_empty());
+}
+
+#[test]
+fn mute_all_palette_actions_are_searchable_and_headless_scene_visible() {
+    let mut s = State::default();
+    scene_mute_all(&mut s);
+    let visible = s
+        .switcher_entries()
+        .iter()
+        .map(|e| e.label.clone())
+        .collect::<Vec<_>>();
+    assert_eq!(visible, ["Mute all servers", "Unmute all servers"]);
+
+    s.palette.switcher.as_mut().unwrap().query.text = "unmute all servers".into();
+    let visible = s
+        .switcher_entries()
+        .iter()
+        .map(|e| e.label.clone())
+        .collect::<Vec<_>>();
+    assert_eq!(visible, ["Unmute all servers"]);
+}
+
+#[test]
+fn relationship_state_tracks_friend_add_update_remove() {
+    let mut s = State::default();
+    let mut tx = Tx::default();
+    let friend = |id: &str, name: &str, kind| Relationship {
+        id: id.into(),
+        kind,
+        user: Some(demo_user(id, name)),
+        nickname: None,
+    };
+    s.apply(
+        Event::Friends(None, vec![friend("2", "Bob", 1), friend("3", "Cleo", 2)]),
+        &mut tx,
+    );
+    assert!(s.people.friends_loaded() && !s.people.friends_loading());
+    assert_eq!(
+        s.people.friends()
+            .iter()
+            .map(Relationship::friend_id)
+            .collect::<Vec<_>>(),
+        ["2"]
+    );
+    s.apply(Event::RelationshipAdd(friend("3", "Cleo", 1)), &mut tx);
+    s.apply(Event::RelationshipAdd(friend("3", "Cleo", 1)), &mut tx);
+    assert_eq!(s.people.friends().len(), 2, "duplicate adds are idempotent");
+    s.apply(Event::RelationshipUpdate(friend("2", "Bob", 2)), &mut tx);
+    assert_eq!(
+        s.people.friends()
+            .iter()
+            .map(Relationship::friend_id)
+            .collect::<Vec<_>>(),
+        ["3"]
+    );
+    s.apply(Event::RelationshipRemove("3".into()), &mut tx);
+    assert!(s.people.friends().is_empty());
+}
+
+#[test]
+fn friend_requests_are_actionable_and_group_dm_selection_creates_channel() {
+    let (cmds, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    let (_ev_tx, events) = std::sync::mpsc::channel();
+    let mut s = State {
+        session: SessionState { worker: Some(Handle { cmds, events }), ..Default::default() },
+        ..State::default()
+    };
+    let mut tx = Tx::default();
+    let request = Relationship {
+        id: "4".into(),
+        kind: 3,
+        user: Some(demo_user("4", "Dee")),
+        nickname: None,
+    };
+    s.apply(Event::Friends(None, vec![request]), &mut tx);
+    assert_eq!(s.people.friend_requests().len(), 1);
+    s.respond_friend_request("4", true);
+    s.respond_friend_request("4", true);
+    assert!(
+        matches!(rx.try_recv(), Ok(Cmd::AcceptFriendRequest { user_id }) if user_id == "4")
+    );
+    assert!(
+        rx.try_recv().is_err(),
+        "duplicate clicks must not enqueue another action"
+    );
+    assert!(s.people.friend_update_pending("4"));
+    s.apply(Event::FriendRequestAccepted("4".into()), &mut tx);
+    assert!(s.people.friend_requests().is_empty());
+    assert!(!s.people.friend_update_pending("4"));
+    assert_eq!(
+        s.people.friends()
+            .iter()
+            .map(Relationship::friend_id)
+            .collect::<Vec<_>>(),
+        ["4"]
+    );
+
+    s.apply(
+        Event::Friends(None, vec![Relationship {
+            id: "5".into(),
+            kind: 3,
+            user: Some(demo_user("5", "Eve")),
+            nickname: None,
+        }]),
+        &mut tx,
+    );
+    s.respond_friend_request("5", false);
+    s.respond_friend_request("5", false);
+    assert!(
+        matches!(rx.try_recv(), Ok(Cmd::DeclineFriendRequest { user_id }) if user_id == "5")
+    );
+    assert!(
+        rx.try_recv().is_err(),
+        "duplicate clicks must not enqueue another action"
+    );
+    s.apply(Event::FriendRequestDeclined("5".into()), &mut tx);
+    assert!(s.people.friend_requests().is_empty());
+
+    let bob = demo_user("2", "Bob");
+    let dee = demo_user("4", "Dee");
+    s.toggle_group_dm_member(&bob);
+    s.toggle_group_dm_member(&dee);
+    s.create_group_dm();
+    assert!(
+        matches!(rx.try_recv(), Ok(Cmd::CreateGroupDm { user_ids }) if user_ids == ["2", "4"])
+    );
+    s.apply(
+        Event::GroupDmCreated(Channel {
+            id: "71".into(),
+            kind: 3,
+            recipients: vec![bob, dee],
+            ..Default::default()
+        }),
+        &mut tx,
+    );
+    assert_eq!(s.people.group_dm_count(), 0);
+    assert!(!s.people.group_dm_creating());
+    assert_eq!(s.location.guild.as_deref(), Some(DMS));
+    assert_eq!(s.location.channel.as_deref(), Some("71"));
+}
+
+#[test]
+fn profile_request_success_and_failure_update_only_the_open_profile() {
+    let (cmds, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    let (_ev_tx, events) = std::sync::mpsc::channel();
+    let mut s = State {
+        session: SessionState { worker: Some(Handle { cmds, events }), ..Default::default() },
+        location: LocationState { guild: Some("100".into()), ..Default::default() },
+        guilds: vec![Guild {
+            id: "100".into(),
+            name: "Rune Club".into(),
+            icon: None,
+        }].into(),
+        ..State::default()
+    };
+    let mut tx = Tx::default();
+    let bob = demo_user("2", "Bob");
+    s.show_profile(bob.clone());
+    assert!(matches!(
+        rx.try_recv(),
+        Ok(Cmd::Profile { user_id, guild_id, request }) if user_id == "2" && guild_id.as_deref() == Some("100") && request == 1
+    ));
+    s.show_profile(bob.clone());
+    assert!(matches!(rx.try_recv(), Ok(Cmd::Profile { request: 2, .. })));
+    let mut full = bob.clone();
+    full.bio = Some("hello".into());
+    s.apply(
+        Event::Profile {
+            user_id: "2".into(),
+            request: 1,
+            user: full,
+        },
+        &mut tx,
+    );
+    assert!(s.people.profile_loading() && s.people.profile().is_some_and(|user| user.bio.is_none()));
+    let mut latest = bob.clone();
+    latest.bio = Some("current profile".into());
+    s.apply(
+        Event::Profile {
+            user_id: "2".into(),
+            request: 2,
+            user: latest,
+        },
+        &mut tx,
+    );
+    assert_eq!(
+        s.people.profile().and_then(|u| u.bio.as_deref()),
+        Some("current profile")
+    );
+    assert!(!s.people.profile_loading() && s.people.profile_error().is_none());
+    s.show_profile(bob);
+    s.apply(
+        Event::ProfileFailed {
+            user_id: "2".into(),
+            request: 3,
+            error: "forbidden".into(),
+        },
+        &mut tx,
+    );
+    assert_eq!(s.people.profile_error(), Some("forbidden"));
+    s.show_profile(demo_user("3", "Cleo"));
+    s.apply(
+        Event::ProfileFailed {
+            user_id: "2".into(),
+            request: 3,
+            error: "stale".into(),
+        },
+        &mut tx,
+    );
+    assert!(s.people.profile_loading() && s.people.profile_error().is_none());
+}
+
+#[test]
+fn profile_layout_keeps_actions_inside_short_viewports() {
+    for (height, scale) in [
+        (300.0, 1.0),
+        (360.0, 1.0),
+        (420.0, 1.0),
+        (600.0, 1.0),
+        (768.0, 1.0),
+        (700.0, 1.25),
+        (600.0, 2.0),
+    ] {
+        let (card, top) = profile_layout(height, scale);
+        assert!(card >= 240.0);
+        assert!((card + top * 2.0) * scale <= height + 0.01);
+    }
+}
+
+#[test]
+fn friend_dm_opens_existing_or_creates_and_selects_a_channel() {
+    let (cmds, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    let (_ev_tx, events) = std::sync::mpsc::channel();
+    let bob = demo_user("2", "Bob");
+    let mut s = State {
+        session: SessionState { worker: Some(Handle { cmds, events }), ..Default::default() },
+        ..State::default()
+    };
+    let mut tx = Tx::default();
+    s.open_dm_for(&bob, &mut tx);
+    assert!(matches!(rx.try_recv(), Ok(Cmd::CreateDm { user_id }) if user_id == "2"));
+    s.apply(
+        Event::DmCreated {
+            user_id: "2".into(),
+            channel: Channel {
+                id: "70".into(),
+                kind: 1,
+                recipients: vec![bob.clone()],
+                ..Default::default()
+            },
+        },
+        &mut tx,
+    );
+    assert_eq!(s.location.guild.as_deref(), Some(DMS));
+    assert_eq!(s.location.channel.as_deref(), Some("70"));
+    assert_eq!(s.location.dms[0].title(), "Bob");
+    assert!(matches!(rx.try_recv(), Ok(Cmd::OpenChannel(id)) if id == "70"));
+    s.open_dm_for(&bob, &mut tx);
+    assert!(rx.try_recv().is_err(), "its history is on its way already");
+    assert!(!s.people.dm_pending());
+}
+
+#[test]
+fn friend_dm_lookup_ignores_group_channels() {
+    let (cmds, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    let (_ev_tx, events) = std::sync::mpsc::channel();
+    let bob = demo_user("2", "Bob");
+    let mut s = State {
+        session: SessionState { worker: Some(Handle { cmds, events }), ..Default::default() },
+        location: LocationState {
+            dms: vec![Channel {
+                id: "71".into(),
+                kind: 3,
+                recipients: vec![bob.clone(), demo_user("4", "Dee")],
+                ..Default::default()
+            }],
+            ..Default::default()
+        },
+        ..State::default()
+    };
+    let mut tx = Tx::default();
+    s.open_dm_for(&bob, &mut tx);
+    assert!(matches!(rx.try_recv(), Ok(Cmd::CreateDm { user_id }) if user_id == "2"));
+    s.apply(
+        Event::DmCreated {
+            user_id: "2".into(),
+            channel: Channel {
+                id: "72".into(),
+                kind: 3,
+                recipients: vec![bob, demo_user("4", "Dee")],
+                ..Default::default()
+            },
+        },
+        &mut tx,
+    );
+    assert!(s.location.channel.is_none());
+    assert!(!s.people.dm_pending());
+    assert!(s.location.dms.iter().all(|channel| channel.id != "72"));
+}
+
+#[test]
+fn group_dm_selection_is_bounded_and_cleared_when_friend_is_removed() {
+    let (cmds, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    let (_ev_tx, events) = std::sync::mpsc::channel();
+    let mut s = State {
+        session: SessionState {
+            worker: Some(Handle { cmds, events }),
+            me: Some(demo_user("1", "Ann")),
+            ..Default::default()
+        },
+        ..State::default()
+    };
+    for id in 2..=12 {
+        s.toggle_group_dm_member(&demo_user(&id.to_string(), &format!("User {id}")));
+    }
+    s.toggle_group_dm_member(&demo_user("1", "Ann"));
+    assert_eq!(s.people.group_dm_count(), MAX_GROUP_DM_RECIPIENTS);
+    s.create_group_dm();
+    assert!(s.people.group_dm_creating());
+    assert!(
+        matches!(rx.try_recv(), Ok(Cmd::CreateGroupDm { user_ids }) if user_ids.len() == MAX_GROUP_DM_RECIPIENTS)
+    );
+    s.create_group_dm();
+    assert!(rx.try_recv().is_err());
+    s.toggle_group_dm_member(&demo_user("13", "User 13"));
+    assert_eq!(s.people.group_dm_count(), MAX_GROUP_DM_RECIPIENTS);
+
+    s.apply(Event::GroupDmFailed("try again".into()), &mut Tx::default());
+    assert!(!s.people.group_dm_creating());
+    s.apply(Event::RelationshipRemove("2".into()), &mut Tx::default());
+    assert!(!s.people.in_group_dm("2"));
+}
+
+#[test]
+fn live_dm_channels_are_sorted_updated_and_removed() {
+    let mut s = State {
+        location: LocationState { guild: Some(DMS.into()), channel: Some("7".into()), ..Default::default() },
+        ..State::default()
+    };
+    s.composing.reply_to("15".into());
+    let mut tx = Tx::default();
+    s.apply(
+        Event::Dms(vec![
+            Channel {
+                id: "7".into(),
+                kind: 1,
+                last_message_id: Some("15".into()),
+                recipients: vec![demo_user("2", "Bob")],
+                ..Default::default()
+            },
+            Channel {
+                id: "8".into(),
+                kind: 3,
+                last_message_id: Some("20".into()),
+                recipients: vec![demo_user("3", "Cleo"), demo_user("4", "Dan")],
+                ..Default::default()
+            },
+        ]),
+        &mut tx,
+    );
+    assert_eq!(
+        s.location.dms.iter().map(|c| c.id.as_str()).collect::<Vec<_>>(),
+        ["8", "7"]
+    );
+
+    let mut direct = msg("7", "9");
+    direct.id = "22".into();
+    direct.guild_id = None;
+    s.apply(Event::Message(direct), &mut tx);
+    assert_eq!(s.location.dms[0].id, "7");
+    assert_eq!(s.location.dms[0].last_message_id.as_deref(), Some("22"));
+
+    let mut old = msg("7", "9");
+    old.id = "16".into();
+    old.guild_id = None;
+    s.apply(Event::Message(old), &mut tx);
+    assert_eq!(s.location.dms[0].last_message_id.as_deref(), Some("22"));
+
+    s.apply(
+        Event::DmChannelUpsert(Channel {
+            id: "9".into(),
+            kind: 3,
+            last_message_id: Some("21".into()),
+            recipients: vec![demo_user("5", "Eve"), demo_user("6", "Finn")],
+            ..Default::default()
+        }),
+        &mut tx,
+    );
+    assert_eq!(s.location.dms[0].id, "7");
+    s.apply(
+        Event::DmChannelUpsert(Channel {
+            id: "9".into(),
+            kind: 3,
+            last_message_id: Some("19".into()),
+            ..Default::default()
+        }),
+        &mut tx,
+    );
+    assert_eq!(s.location.dms.iter().filter(|c| c.id == "9").count(), 1);
+    assert_eq!(
+        s.location.dms
+            .iter()
+            .find(|c| c.id == "9")
+            .unwrap()
+            .last_message_id
+            .as_deref(),
+        Some("21")
+    );
+    assert_eq!(
+        s.location.dms.iter().find(|c| c.id == "9").unwrap().recipients.len(),
+        2
+    );
+
+    s.apply(Event::DmChannelDelete { id: "7".into() }, &mut tx);
+    assert!(!s.location.dms.iter().any(|c| c.id == "7"));
+    assert_eq!(s.location.channel, None);
+    assert_eq!(s.composing.replying(), None);
+}
+
+#[test]
+fn live_update_and_delete_change_the_list() {
+    let mut s = State::default();
+    let mut tx = Tx::default();
+    s.apply(Event::Message(msg("20", "9")), &mut tx);
+    s.apply(
+        Event::MessageUpdate {
+            channel: "20".into(),
+            id: "1".into(),
+            content: Some("changed".into()),
+            edited: Some("t".into()),
+            pinned: Some(true),
+            embeds: None,
+            flags: None,
+            attachments: None,
+        },
+        &mut tx,
+    );
+    let m = &s.timeline.messages["20"][0];
+    assert_eq!(
+        (m.content.as_str(), m.edited_timestamp.as_deref()),
+        ("changed", Some("t"))
+    );
+    s.apply(
+        Event::MessageDelete {
+            channel: "20".into(),
+            id: "1".into(),
+        },
+        &mut tx,
+    );
+    assert!(s.timeline.messages["20"].is_empty());
+}
+
+#[test]
+fn replying_sends_the_reference_once() {
+    let (cmds, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    let (_ev_tx, events) = std::sync::mpsc::channel();
+    let mut s = State {
+        session: SessionState { worker: Some(Handle { cmds, events }), ..Default::default() },
+        location: LocationState { channel: Some("20".into()), ..Default::default() },
+        ..State::default()
+    };
+    let mut tx = Tx::default();
+    s.start_reply("7", &mut tx);
+    s.composing.draft_mut().text = "hi".into();
+    s.send_draft(&mut tx);
+    assert!(matches!(rx.try_recv(), Ok(Cmd::Send { reply_to: Some(r), .. }) if r == "7"));
+    s.composing.draft_mut().text = "again".into();
+    s.send_draft(&mut tx);
+    assert!(matches!(
+        rx.try_recv(),
+        Ok(Cmd::Send { reply_to: None, .. })
+    ));
+}
+
+#[test]
+fn attachment_only_send_is_available_and_success_clears_files() {
+    let (cmds, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    let (_ev_tx, events) = std::sync::mpsc::channel();
+    let file = PendingAttachment {
+        id: 1,
+        source: FileSource::Path("/tmp/only.png".into()),
+        name: "only.png".into(),
+        size: Some(4),
+        content_type: "image/png".into(),
+        loading: false,
+        error: None,
+        preview: None,
+    };
+    let mut s = State {
+        session: SessionState { worker: Some(Handle { cmds, events }), ..Default::default() },
+        location: LocationState { channel: Some("20".into()), ..Default::default() },
+        ..State::default()
+    };
+    s.composing.attach(|_| file);
+    let mut tx = Tx::default();
+    assert!(s.can_send());
+    s.send_draft(&mut tx);
+    let Ok(Cmd::Send {
+        content,
+        nonce,
+        files,
+        ..
+    }) = rx.try_recv()
+    else {
+        panic!("attachment send command")
+    };
+    assert!(content.is_empty() && files.len() == 1);
+    assert_eq!(s.composing.attachments().len(), 1, "files remain until success");
+    s.apply(
+        Event::Sent {
+            nonce,
+            message: msg("20", "1"),
+        },
+        &mut tx,
+    );
+    assert!(s.composing.attachments().is_empty());
+}
+
+#[test]
+fn failed_upload_keeps_files_text_and_reply_for_retry() {
+    let (cmds, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    let (_ev_tx, events) = std::sync::mpsc::channel();
+    let file = PendingAttachment {
+        id: 1,
+        source: FileSource::Path("/tmp/reply.png".into()),
+        name: "reply.png".into(),
+        size: Some(4),
+        content_type: "image/png".into(),
+        loading: false,
+        error: None,
+        preview: None,
+    };
+    let mut s = State {
+        session: SessionState { worker: Some(Handle { cmds, events }), ..Default::default() },
+        location: LocationState { channel: Some("20".into()), ..Default::default() },
+        ..State::default()
+    };
+    s.composing.attach(|_| file);
+    s.composing.reply_to("7".into());
+    s.composing.draft_mut().text = "caption".into();
+    let mut tx = Tx::default();
+    s.send_draft(&mut tx);
+    let Ok(Cmd::Send {
+        nonce,
+        reply_to: Some(reply),
+        ..
+    }) = rx.try_recv()
+    else {
+        panic!("reply upload command")
+    };
+    assert_eq!(reply, "7");
+    s.apply(
+        Event::SendFailed {
+            nonce,
+            error: "mock rejection".into(),
+        },
+        &mut tx,
+    );
+    assert_eq!(&s.composing.draft().text, "caption");
+    assert_eq!(s.composing.replying(), Some("7"));
+    assert_eq!(s.composing.attachments().len(), 1);
+    assert!(s.can_send());
+}
+
+#[test]
+fn the_upload_limit_follows_the_account_and_the_boosts_of_the_server() {
+    let (mut s, _rx) = rest::testing::state();
+    s.location.channel = Some("20".into());
+    s.channels.replace("100", vec![Channel { id: "20".into(), ..Default::default() }]);
+    let file = PendingAttachment {
+        id: 1,
+        source: FileSource::Path("/tmp/a.bin".into()),
+        name: "a.bin".into(),
+        size: Some(120 << 20),
+        content_type: String::new(),
+        loading: false,
+        error: None,
+        preview: None,
+    };
+    let says = |s: &State, words: &str| s.attachment_error(&file).is_some_and(|e| e.contains(words));
+    assert!(says(&s, "10 MiB your account"));
+    s.guilds.info_entry("100".into()).premium_tier = 3;
+    assert!(says(&s, "100 MiB this server"));
+    s.session.me.as_mut().unwrap().premium_type = 2;
+    assert_eq!(s.attachment_error(&file), None);
+}
+
+#[test]
+fn removing_a_file_clears_combined_size_error() {
+    let files: Vec<_> = (1..=4)
+        .map(|id| PendingAttachment {
+            id,
+            source: FileSource::Path(format!("/tmp/file-{id}.bin").into()),
+            name: format!("file-{id}.bin"),
+            size: Some(140 * 1024 * 1024),
+            content_type: "application/octet-stream".into(),
+            loading: false,
+            error: None,
+            preview: None,
+        })
+        .collect();
+    let mut s = State {
+        location: LocationState { channel: Some("20".into()), ..Default::default() },
+        session: SessionState {
+            me: Some(User { premium_type: 2, ..demo_user("1", "Ann") }),
+            ..Default::default()
+        },
+        ..State::default()
+    };
+    for file in files {
+        s.composing.attach(|_| file);
+    }
+    assert!(!s.can_send());
+    assert!(s.composing.attachments().iter().any(|file| {
+        s.attachment_error(file)
+            .is_some_and(|e| e.contains("Combined"))
+    }));
+    s.remove_attachment(1);
+    assert!(s.can_send());
+    assert_eq!(s.composing.attachments().len(), 3);
+}
+
+#[test]
+fn file_selection_inspects_in_worker_and_remove_cancels_it() {
+    let (cmds, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    let (_ev_tx, events) = std::sync::mpsc::channel();
+    let mut s = State {
+        session: SessionState { worker: Some(Handle { cmds, events }), ..Default::default() },
+        location: LocationState { channel: Some("20".into()), ..Default::default() },
+        ..State::default()
+    };
+    let mut tx = Tx::default();
+    s.add_attachment_paths(vec!["/tmp/selected.png".into()]);
+    let Ok(Cmd::InspectFiles {
+        files,
+        max_file_bytes,
+    }) = rx.try_recv()
+    else {
+        panic!("file inspection command")
+    };
+    assert_eq!(files[0].path, PathBuf::from("/tmp/selected.png"));
+    assert_eq!(max_file_bytes, 10 * 1024 * 1024);
+    assert!(!s.can_send());
+    let id = files[0].id;
+    s.apply(
+        Event::FilesInspected(vec![crate::worker::InspectedFile {
+            id,
+            name: "selected.png".into(),
+            size: Some(8),
+            content_type: "image/png".into(),
+            preview: None,
+            error: None,
+        }]),
+        &mut tx,
+    );
+    assert!(s.can_send());
+    s.remove_attachment(id);
+    assert!(s.composing.attachments().is_empty());
+    assert!(!s.can_send());
+}
+
+#[test]
+fn reactions_track_counts_and_mine() {
+    let mut s = State {
+        session: SessionState { me: Some(demo_user("1", "Ann")), ..Default::default() },
+        location: LocationState { channel: Some("20".into()), ..Default::default() },
+        ..State::default()
+    };
+    let mut tx = Tx::default();
+    s.apply(Event::Message(msg("20", "9")), &mut tx);
+    let up = Emoji {
+        id: None,
+        name: Some("👍".into()),
+        animated: false,
+    };
+    let ev = |user: &str, add: bool| Event::Reaction {
+        channel: "20".into(),
+        message: "1".into(),
+        emoji: up.clone(),
+        user: user.into(),
+        add,
+        burst: None,
+    };
+    s.apply(ev("9", true), &mut tx);
+    s.apply(ev("1", true), &mut tx);
+    let r = &s.timeline.messages["20"][0].reactions;
+    assert_eq!((r[0].count, r[0].me), (2, true));
+    s.apply(ev("1", false), &mut tx);
+    assert_eq!(
+        (
+            s.timeline.messages["20"][0].reactions[0].count,
+            s.timeline.messages["20"][0].reactions[0].me
+        ),
+        (1, false)
+    );
+    s.apply(ev("9", false), &mut tx);
+    assert!(s.timeline.messages["20"][0].reactions.is_empty());
+    s.apply(ev("9", false), &mut tx); // Unknown/repeated removals cannot underflow.
+    assert!(s.timeline.messages["20"][0].reactions.is_empty());
+}
+
+#[test]
+fn picker_reacts_on_its_message_and_uses_unicode_api_key() {
+    let (cmds, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    let (_ev_tx, events) = std::sync::mpsc::channel();
+    let first = msg("20", "9");
+    let mut target = msg("20", "8");
+    target.id = "2".into();
+    let mut s = State {
+        session: SessionState { worker: Some(Handle { cmds, events }), ..Default::default() },
+        location: LocationState {
+            channel: Some("20".into()),
+            guild: Some("100".into()),
+            ..Default::default()
+        },
+        timeline: TimelineState {
+            messages: [("20", vec![first, target])].into_iter().collect(),
+            ..Default::default()
+        },
+        ..State::default()
+    };
+    s.guilds.set_emojis(
+        "100".into(),
+            vec![Emoji {
+                id: Some("5".into()),
+                name: Some("wave".into()),
+                animated: false,
+            }],
+    );
+    let mut tx = Tx::default();
+    s.toggle_emoji_picker("2", &mut tx);
+    assert_eq!(
+        s.composing.emoji_picker.as_ref().and_then(|p| p.message.as_deref()),
+        Some("2")
+    );
+    while rx.try_recv().is_ok() {}
+    let wave = Emoji {
+        id: Some("5".into()),
+        name: Some("wave".into()),
+        animated: false,
+    };
+    s.select_picker_emoji(&wave, &mut tx);
+    assert!(
+        matches!(rx.try_recv(), Ok(Cmd::React { channel, message, emoji_key, add: true, burst: false }) if channel == "20" && message == "2" && emoji_key == "wave:5")
+    );
+    assert!(s.composing.emoji_picker.is_none());
+
+    s.toggle_emoji_picker("2", &mut tx);
+    let up = Emoji {
+        id: None,
+        name: Some("👍".into()),
+        animated: false,
+    };
+    s.select_picker_emoji(&up, &mut tx);
+    assert!(
+        matches!(rx.try_recv(), Ok(Cmd::React { message, emoji_key, add: true, .. }) if message == "2" && emoji_key == "%F0%9F%91%8D")
+    );
+    s.toggle_emoji_picker("2", &mut tx);
+    let escape = KeyEvent {
+        key: Key::Escape,
+        mods: Default::default(),
+    };
+    assert!(s.on_key(&escape, &mut tx));
+    assert!(s.composing.emoji_picker.is_none());
+}
+
+#[test]
+fn toggling_a_reaction_adds_then_removes() {
+    let (cmds, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    let (_ev_tx, events) = std::sync::mpsc::channel();
+    let mut s = State {
+        session: SessionState {
+            worker: Some(Handle { cmds, events }),
+            me: Some(demo_user("1", "Ann")),
+            ..Default::default()
+        },
+        location: LocationState { channel: Some("20".into()), ..Default::default() },
+        ..State::default()
+    };
+    let mut tx = Tx::default();
+    s.apply(Event::Message(msg("20", "9")), &mut tx);
+    let up = Emoji {
+        id: None,
+        name: Some("👍".into()),
+        animated: false,
+    };
+    s.toggle_reaction("1", &up);
+    assert!(matches!(rx.try_recv(), Ok(Cmd::React { add: true, .. })));
+    s.apply(
+        Event::Reaction {
+            channel: "20".into(),
+            message: "1".into(),
+            emoji: up.clone(),
+            user: "1".into(),
+            add: true,
+            burst: None,
+        },
+        &mut tx,
+    );
+    s.toggle_reaction("1", &up);
+    assert!(matches!(rx.try_recv(), Ok(Cmd::React { add: false, burst: false, .. })));
+
+    // A super reaction counts apart, and pressing it takes that one back.
+    let ours = |add: bool, burst: Option<Vec<String>>| Event::Reaction {
+        channel: "20".into(),
+        message: "1".into(),
+        emoji: up.clone(),
+        user: "1".into(),
+        add,
+        burst,
+    };
+    s.apply(ours(false, None), &mut tx);
+    s.react("1", &up, true);
+    assert!(matches!(rx.try_recv(), Ok(Cmd::React { add: true, burst: true, .. })));
+    s.apply(ours(true, Some(vec!["#ff0000".into()])), &mut tx);
+    let r = s.current_messages()[0].reactions[0].clone();
+    assert_eq!((r.count, r.count_details.burst, r.me, r.me_burst), (1, 1, false, true));
+    s.toggle_reaction("1", &up);
+    assert!(matches!(rx.try_recv(), Ok(Cmd::React { add: false, burst: true, .. })));
+    s.apply(ours(false, Some(Vec::new())), &mut tx);
+    assert!(s.current_messages()[0].reactions.is_empty());
+}
+
+#[test]
+fn typing_indicator_names_expire_and_clear_on_message() {
+    let mut s = State {
+        session: SessionState { me: Some(demo_user("1", "Ann")), ..Default::default() },
+        location: LocationState { channel: Some("20".into()), ..Default::default() },
+        ..State::default()
+    };
+    let mut tx = Tx::default();
+    s.now = 100.0;
+    let typing = |u: &str, n: &str| Event::Typing {
+        channel: "20".into(),
+        user: u.into(),
+        name: Some(n.into()),
+    };
+    s.apply(typing("1", "Ann"), &mut tx); // our own typing is ignored
+    assert_eq!(s.typing_line(), "");
+    s.apply(typing("9", "Bob"), &mut tx);
+    assert_eq!(s.typing_line(), "Bob is typing…");
+    s.apply(typing("8", "Cleo"), &mut tx);
+    assert_eq!(s.typing_line(), "Bob and Cleo are typing…");
+    s.apply(typing("7", "Dee"), &mut tx);
+    assert_eq!(s.typing_line(), "Several people are typing…");
+    // Bob posts: his indicator goes away.
+    s.apply(Event::Message(msg("20", "9")), &mut tx);
+    assert_eq!(s.typing_line(), "Cleo and Dee are typing…");
+    s.tick(120.0, &mut tx);
+    assert_eq!(s.typing_line(), "");
+}
+
+#[test]
+fn our_typing_is_announced_at_most_every_eight_seconds() {
+    let (cmds, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    let (_ev_tx, events) = std::sync::mpsc::channel();
+    let mut s = State {
+        session: SessionState { worker: Some(Handle { cmds, events }), ..Default::default() },
+        location: LocationState { channel: Some("20".into()), ..Default::default() },
+        ..State::default()
+    };
+    let mut tx = Tx::default();
+    s.composing.draft_mut().text = "h".into();
+    s.tick(10.0, &mut tx);
+    assert!(matches!(rx.try_recv(), Ok(Cmd::Typing { .. })));
+    s.composing.draft_mut().text = "he".into();
+    s.tick(12.0, &mut tx);
+    assert!(rx.try_recv().is_err());
+
+    s.composing.draft_mut().text = "hel".into();
+    s.tick(19.0, &mut tx);
+    assert!(matches!(rx.try_recv(), Ok(Cmd::Typing { .. })));
+}
+
+#[test]
+fn delete_needs_a_second_click() {
+    let (cmds, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    let (_ev_tx, events) = std::sync::mpsc::channel();
+    let mut s = State {
+        session: SessionState { worker: Some(Handle { cmds, events }), ..Default::default() },
+        location: LocationState { channel: Some("20".into()), ..Default::default() },
+        ..State::default()
+    };
+    s.delete_message("5");
+    assert!(rx.try_recv().is_err());
+    s.delete_message("5");
+    assert!(matches!(rx.try_recv(), Ok(Cmd::DeleteMessage { id, .. }) if id == "5"));
+}
+
+#[test]
+fn unread_tracks_other_channels_but_not_open_or_own_messages() {
+    let mut s = State {
+        location: LocationState { screen: Screen::Main, channel: Some("20".into()), ..Default::default() },
+        session: SessionState { me: Some(demo_user("1", "Ann")), ..Default::default() },
+        ..State::default()
+    };
+    s.mark_unread(&msg("20", "9"));
+    s.mark_unread(&msg("22", "1"));
+    assert!(s.unread.none_unread());
+    s.mark_unread(&msg("22", "9"));
+    assert!(s.unread.is_unread("22"));
+}
+
+#[test]
+fn incoming_messages_mark_unread_and_prioritize_mentions_and_dms_once() {
+    let mut s = State {
+        location: LocationState {
+            screen: Screen::Main,
+            channel: Some("20".into()),
+            dms: vec![Channel {
+                id: "7".into(),
+                kind: 1,
+                recipients: vec![demo_user("9", "Bob")],
+                ..Default::default()
+            }],
+            ..Default::default()
+        },
+        session: SessionState { me: Some(demo_user("1", "Ann")), ..Default::default() },
+        notify: notify::Notify::new(NotificationMode::Priority, false),
+        now: 10.0,
+        ..State::default()
+    };
+    let mut tx = Tx::default();
+
+    let mut ordinary = msg("22", "9");
+    ordinary.id = "2".into();
+    ordinary.guild_id = Some("100".into());
+    s.apply(Event::Message(ordinary), &mut tx);
+    assert!(s.unread.is_unread("22"));
+    assert!(!s.unread.is_mentioned("22"));
+    assert!(
+        s.notify.current.is_none(),
+        "priority mode filters ordinary guild messages"
+    );
+
+    let mut mention = msg("22", "9");
+    mention.id = "3".into();
+    mention.guild_id = Some("100".into());
+    mention.content = "Ann, can you take a look?".into();
+    mention.mentions = vec![demo_user("1", "Ann")];
+    s.apply(Event::Message(mention.clone()), &mut tx);
+    assert!(s.unread.is_mentioned("22"));
+    let first_alert = s.notify.current.clone().expect("mention alert");
+    assert!(first_alert.is_mention && !first_alert.is_dm);
+    assert_eq!(first_alert.author, "X");
+    assert_eq!(first_alert.expires_at, 15.0);
+
+    mention.content = "replayed with changed payload".into();
+    s.apply(Event::Message(mention), &mut tx);
+    assert_eq!(
+        s.timeline.messages["22"].len(),
+        2,
+        "the replayed id is not inserted twice"
+    );
+    assert_eq!(
+        s.notify.current,
+        Some(first_alert),
+        "the replay does not make a second alert"
+    );
+
+    s.timeline.history_loaded.insert("22".into());
+    s.open_channel("22", &mut tx);
+    assert!(
+        s.unread.is_unread("22") && s.unread.is_mentioned("22"),
+        "opening waits for read acknowledgement"
+    );
+    assert!(s.notify.current.is_none());
+    s.apply(
+        Event::Acked {
+            channel: "22".into(),
+            message: "3".into(),
+        },
+        &mut tx,
+    );
+    assert!(!s.unread.is_unread("22") && !s.unread.is_mentioned("22"));
+
+    let mut dm = msg("7", "9");
+    dm.id = "4".into();
+    dm.guild_id = None;
+    s.apply(Event::Message(dm), &mut tx);
+    assert!(s.unread.is_unread("7"));
+    let dm_alert = s.notify.current.as_ref().expect("priority DM alert");
+    assert!(dm_alert.is_dm && !dm_alert.is_mention);
+}
+
+#[test]
+fn open_and_own_messages_do_not_alert_and_notification_expires() {
+    let mut s = State {
+        location: LocationState { screen: Screen::Main, channel: Some("20".into()), ..Default::default() },
+        session: SessionState { me: Some(demo_user("1", "Ann")), ..Default::default() },
+        now: 20.0,
+        ..State::default()
+    };
+    let mut tx = Tx::default();
+    s.apply(Event::Message(msg("20", "9")), &mut tx);
+    s.apply(Event::Message(msg("22", "1")), &mut tx);
+    assert!(s.unread.none_unread());
+    assert!(s.notify.current.is_none());
+
+    let mut other = msg("22", "9");
+    other.id = "2".into();
+    s.apply(Event::Message(other), &mut tx);
+    assert!(s.notify.current.is_some());
+    s.tick(24.9, &mut tx);
+    assert!(s.notify.current.is_some());
+    assert!(s.tick(25.0, &mut tx));
+    assert!(s.notify.current.is_none());
+}
+
+#[test]
+fn notification_activation_opens_the_target_channel() {
+    let mut s = State {
+        location: LocationState {
+            screen: Screen::Settings,
+            dms: vec![Channel {
+                id: "7".into(),
+                kind: 1,
+                recipients: vec![demo_user("9", "Bob")],
+                ..Default::default()
+            }],
+            ..Default::default()
+        },
+        guilds: vec![Guild {
+            id: "100".into(),
+            name: "Rune Club".into(),
+            icon: None,
+        }].into(),
+        channels: HashMap::from([(
+            "100".into(),
+            vec![Channel {
+                id: "22".into(),
+                kind: 0,
+                name: Some("random".into()),
+                ..Default::default()
+            }],
+        )]).into(),
+        ..State::default()
+    };
+    s.unread.set_unread("22");
+    s.unread.set_mentioned("22");
+    let mut tx = Tx::default();
+    s.open_notification("22", Some("100"), &mut tx);
+    assert_eq!(s.location.screen, Screen::Main);
+    assert_eq!(s.location.guild.as_deref(), Some("100"));
+    assert_eq!(s.location.channel.as_deref(), Some("22"));
+    assert!(
+        s.unread.is_unread("22") && s.unread.is_mentioned("22"),
+        "read state waits for history and ack"
+    );
+
+    s.open_notification("7", None, &mut tx);
+    assert_eq!(s.location.guild.as_deref(), Some(DMS));
+    assert_eq!(s.location.channel.as_deref(), Some("7"));
+}
+
+#[test]
+fn ready_seeds_unread_from_latest_ids_and_mentions() {
+    let channel = |id: &str, latest: &str| Channel {
+        id: id.into(),
+        kind: 0,
+        name: Some(id.into()),
+        last_message_id: Some(latest.into()),
+        ..Default::default()
+    };
+    let dm = Channel {
+        id: "7".into(),
+        kind: 1,
+        last_message_id: Some("205".into()),
+        ..Default::default()
+    };
+    let mut s = State {
+        location: LocationState { channel: Some("20".into()), dms: vec![dm.clone()], ..Default::default() },
+        channels: HashMap::from([(
+            "100".into(),
+            vec![
+                channel("20", "15"),
+                channel("22", "25"),
+                channel("23", "27"),
+            ],
+        )]).into(),
+        ..State::default()
+    };
+    let mut tx = Tx::default();
+    s.apply(
+        Event::Ready {
+            private_channels: vec![dm],
+            guild_channels: vec![],
+            read_states: vec![
+                ReadState {
+                    channel_id: "20".into(),
+                    last_message_id: Some("15".into()),
+                    mention_count: Some(0),
+                    ..Default::default()
+                },
+                ReadState {
+                    channel_id: "22".into(),
+                    last_message_id: Some("24".into()),
+                    mention_count: Some(0),
+                    ..Default::default()
+                },
+                ReadState {
+                    channel_id: "23".into(),
+                    last_message_id: Some("27".into()),
+                    mention_count: Some(0),
+                    ..Default::default()
+                },
+                ReadState {
+                    channel_id: "7".into(),
+                    last_message_id: Some("200".into()),
+                    mention_count: Some(0),
+                    ..Default::default()
+                },
+                ReadState {
+                    channel_id: "24".into(),
+                    mention_count: Some(2),
+                    ..Default::default()
+                },
+            ],
+        },
+        &mut tx,
+    );
+    assert!(!s.channel_unread("20"));
+    assert!(s.channel_unread("22"));
+    assert!(!s.channel_unread("23"));
+    assert!(s.dms_unread());
+    assert!(s.channel_unread("24"));
+    assert_eq!(s.unread.read_marker("22"), Some("24"));
+}
+
+#[test]
+fn opened_channel_waits_for_history_then_acks_only_that_channel() {
+    let (cmds, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    let (_ev_tx, events) = std::sync::mpsc::channel();
+    let mut s = State {
+        session: SessionState { worker: Some(Handle { cmds, events }), ..Default::default() },
+        location: LocationState { guild: Some(DMS.into()), ..Default::default() },
+        ..State::default()
+    };
+    s.unread.set_read("20", "1");
+    s.unread.set_count("20", 1);
+    s.unread.set_unread("20");
+    s.unread.set_unread("22");
+    let mut tx = Tx::default();
+    s.open_channel("20", &mut tx);
+    assert!(matches!(rx.try_recv(), Ok(Cmd::OpenChannel(id)) if id == "20"));
+    assert!(
+        rx.try_recv().is_err(),
+        "channel selection alone must not ack"
+    );
+    assert!(s.unread.is_unread("20"), "unread remains until ack succeeds");
+    s.apply(
+        Event::History {
+            channel: "20".into(),
+            messages: vec![msg("20", "9")],
+        },
+        &mut tx,
+    );
+    assert!(
+        matches!(rx.try_recv(), Ok(Cmd::Ack { channel, message }) if channel == "20" && message == "1")
+    );
+    s.apply(
+        Event::Acked {
+            channel: "20".into(),
+            message: "1".into(),
+        },
+        &mut tx,
+    );
+    assert!(!s.unread.is_unread("20"));
+    assert!(
+        s.unread.is_unread("22"),
+        "ack must not clear another channel"
+    );
+    assert_eq!(s.unread.read_marker("20"), Some("1"));
+    assert!(s.unread.has_count("20") && s.unread.mention_count("20") == 0);
+}
+
+#[test]
+fn live_message_newer_than_marker_marks_unread_and_failed_ack_keeps_it() {
+    let (cmds, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    let (_ev_tx, events) = std::sync::mpsc::channel();
+    let mut s = State {
+        session: SessionState {
+            worker: Some(Handle { cmds, events }),
+            me: Some(demo_user("1", "Ann")),
+            ..Default::default()
+        },
+        location: LocationState { channel: Some("20".into()), ..Default::default() },
+        ..State::default()
+    };
+    s.unread.set_read("22", "10");
+    let mut tx = Tx::default();
+    s.apply(
+        Event::Message(Message {
+            id: "9".into(),
+            channel_id: "22".into(),
+            author: demo_user("9", "Bob"),
+            ..Default::default()
+        }),
+        &mut tx,
+    );
+    assert!(!s.unread.is_unread("22"));
+    s.apply(
+        Event::Message(Message {
+            id: "11".into(),
+            channel_id: "22".into(),
+            author: demo_user("9", "Bob"),
+            ..Default::default()
+        }),
+        &mut tx,
+    );
+    assert!(s.unread.is_unread("22"));
+    s.open_channel("22", &mut tx);
+    let _ = rx.try_recv();
+    s.apply(
+        Event::History {
+            channel: "22".into(),
+            messages: vec![Message {
+                id: "11".into(),
+                channel_id: "22".into(),
+                author: demo_user("9", "Bob"),
+                ..Default::default()
+            }],
+        },
+        &mut tx,
+    );
+    let Ok(Cmd::Ack { message, .. }) = rx.try_recv() else {
+        panic!("expected ack")
+    };
+    s.apply(
+        Event::AckFailed {
+            channel: "22".into(),
+            message,
+            error: "mock failure".into(),
+        },
+        &mut tx,
+    );
+    assert!(s.unread.is_unread("22"));
+}
+
+/// #general open with messages "100" to "139" loaded, as after its history arrived.
+fn reading() -> (State, tokio::sync::mpsc::UnboundedReceiver<Cmd>) {
+    let (mut s, mut rx) = rest::testing::state();
+    s.composing.take_reply();
+    s.timeline.messages.clear();
+    s.location.channel = None;
+    s.location.guild = Some("100".into());
+    let mut tx = Tx::default();
+    s.open_channel("20", &mut tx);
+    s.apply(Event::Ready { private_channels: vec![], read_states: vec![], guild_channels: vec![] }, &mut tx);
+    s.apply(Event::Members { guild: "100".into(), items: vec![] }, &mut tx);
+    s.apply(Event::History { channel: "20".into(), messages: (100..140).map(numbered).collect() }, &mut tx);
+    s.apply(Event::Acked { channel: "20".into(), message: "139".into() }, &mut tx);
+    while rx.try_recv().is_ok() {}
+    (s, rx)
+}
+
+#[test]
+fn a_server_never_visited_opens_its_first_channel_and_asks_for_members() {
+    let (mut s, mut rx) = rest::testing::state();
+    let mut tx = Tx::default();
+    s.navigation.clear_recents();
+    s.guilds.clear_members();
+    s.channels.remove("100");
+    s.open_guild(DMS);
+    s.visit_guild("100", &mut tx);
+    assert_eq!(s.location.channel, None, "its channels haven't arrived");
+    while rx.try_recv().is_ok() {}
+    let channel = |id: &str, kind, position| Channel { id: id.into(), kind, position, ..Default::default() };
+    let channels = vec![channel("41", 2, 0), channel("42", 0, 3), channel("43", 15, 1), channel("44", 0, 2)];
+    s.apply(Event::GuildChannels { guild: "100".into(), channels }, &mut tx);
+    assert_eq!(s.location.channel.as_deref(), Some("44"), "the first text channel, not voice or a forum");
+    let asked = |rx: &mut tokio::sync::mpsc::UnboundedReceiver<Cmd>| {
+        std::iter::from_fn(|| rx.try_recv().ok()).any(|c| matches!(c, Cmd::Members { channel, .. } if channel == "44"))
+    };
+    assert!(asked(&mut rx));
+    s.open_guild(DMS);
+    s.visit_guild("100", &mut tx);
+    assert_eq!(s.location.channel.as_deref(), Some("44"));
+    assert!(asked(&mut rx), "members never came, so they are asked for again");
+}
+
+#[test]
+fn history_cache_protects_open_and_recent_channels_and_reloads_evicted_ones() {
+    let (mut s, mut rx) = reading();
+    let mut tx = Tx::default();
+    s.open_channel("empty", &mut tx);
+    s.apply(Event::History { channel: "empty".into(), messages: vec![] }, &mut tx);
+    s.open_channel("20", &mut tx);
+    for i in 0..HISTORY_CHANNELS * 2 {
+        let channel = format!("other-{i}");
+        s.apply(Event::History { channel, messages: vec![] }, &mut tx);
+    }
+    assert_eq!(s.timeline.messages.len(), HISTORY_CHANNELS);
+    assert_eq!(s.timeline.messages["20"].len(), 40);
+    let evicted = (0..HISTORY_CHANNELS * 2).map(|i| format!("other-{i}"))
+        .find(|id| !s.timeline.messages.contains(id)).unwrap();
+    while rx.try_recv().is_ok() {}
+    s.open_channel("empty", &mut tx);
+    s.open_channel(&evicted, &mut tx);
+    let requests: Vec<_> = std::iter::from_fn(|| rx.try_recv().ok()).filter_map(|cmd| {
+        if let Cmd::OpenChannel(id) = cmd { Some(id) } else { None }
+    }).collect();
+    assert_eq!(requests, [evicted]);
+}
+
+#[test]
+fn leaving_long_history_keeps_the_tail_and_allows_paging_again() {
+    let (mut s, mut rx) = reading();
+    let mut tx = Tx::default();
+    for i in 140..301 { s.insert_message(numbered(i)); }
+    s.timeline.exhausted.insert("20".into());
+    s.open_channel("22", &mut tx);
+    assert_eq!(s.timeline.messages["20"].len(), BACKGROUND_KEEP);
+    s.insert_message(numbered(301));
+    assert_eq!(s.timeline.messages["20"].last().unwrap().id, "301");
+    while rx.try_recv().is_ok() {}
+    s.open_channel("20", &mut tx);
+    assert_eq!(fetches(&mut rx).0, 0);
+    s.load_older();
+    assert!(matches!(rx.try_recv(), Ok(Cmd::LoadOlder { before, .. }) if before == "202"));
+}
+
+#[test]
+fn eviction_keeps_visible_images_and_allows_gifs_to_reload() {
+    let (mut s, mut rx) = reading();
+    s.assets.cache = Some(ImageCache::new(Arc::new(|| {})));
+    let gif = "https://media.discordapp.net/attachments/1/2/loop.gif";
+    let mut tx = Tx::default();
+    assert!(s.assets.images.request(gif));
+    s.apply(Event::Image { url: gif.into(), bytes: Some(demo_gif(2).into()) }, &mut tx);
+    // 1 MiB each: the previews alone fill the 12 MiB media budget, so one more must go.
+    let pixels: Arc<[u8]> = demo_png(512, 512, [0, 0, 0]).into();
+    for i in 0..13 {
+        let url = format!("preview-{i}");
+        s.apply(Event::Image { url: url.clone(), bytes: Some(pixels.clone()) }, &mut tx);
+        s.assets.images.get(&url).unwrap().wait().unwrap();
+    }
+    assert!(s.assets.images.over_budget());
+    s.assets.images.trim(&["preview-0".into()]);
+    assert!(!s.assets.images.over_budget());
+    assert!(s.assets.images.get("preview-0").is_some());
+    assert!(s.assets.images.get(gif).is_none());
+    assert!(!s.assets.images.has_fallback(gif));
+    assert!(!s.assets.images.has_control(gif));
+    s.want_image(gif.into());
+    assert!(matches!(rx.try_recv(), Ok(Cmd::FetchImage { url }) if url == gif));
+}
+
+#[test]
+fn eviction_spares_the_channel_just_left_and_small_art() {
+    let (mut s, _rx) = reading();
+    s.assets.cache = Some(ImageCache::new(Arc::new(|| {})));
+    let mut tx = Tx::default();
+    let small: Arc<[u8]> = demo_png(1, 1, [0, 0, 0]).into();
+    let pixels: Arc<[u8]> = demo_png(512, 512, [0, 0, 0]).into();
+    let avatar = "https://cdn.discordapp.com/avatars/1/a.png";
+    let left = "https://media.discordapp.net/attachments/1/2/left.png";
+    let mut load = |s: &mut State, url: &str, bytes: &Arc<[u8]>| {
+        s.apply(Event::Image { url: url.into(), bytes: Some(bytes.clone()) }, &mut tx);
+        s.assets.images.get(url).unwrap().wait().unwrap();
+    };
+    load(&mut s, avatar, &small);
+    load(&mut s, left, &pixels);
+    // Downloaded first, but shown last before switching away: 11 of the 12 MiB media budget.
+    for i in 0..10 {
+        load(&mut s, &format!("old-{i}"), &pixels);
+    }
+    s.assets.images.trim(&[left.into()]);
+    assert!(!s.assets.images.over_budget());
+    for i in 0..4 {
+        load(&mut s, &format!("new-{i}"), &pixels);
+    }
+    s.assets.images.trim(&["new-0".into()]);
+    assert!(!s.assets.images.over_budget());
+    assert!(s.assets.images.get(left).is_some());
+    assert!(s.assets.images.get(avatar).is_some());
+    assert!(s.assets.images.get("old-0").is_none());
+    assert!(s.assets.images.get("new-3").is_some());
+}
+
+#[test]
+fn windows_do_not_stay_on_the_software_renderer() {
+    assert_ne!(RENDERER, rune::CpuFirst::Only, "every frame would be painted on the CPU");
+}
+
+#[test]
+fn revisiting_a_recent_channel_fetches_neither_history_nor_images() {
+    let (mut s, mut rx) = reading();
+    s.assets.cache = Some(ImageCache::new(Arc::new(|| {})));
+    let mut tx = Tx::default();
+    // 1 MiB decoded each.
+    let pixels: Arc<[u8]> = demo_png(512, 512, [0, 0, 0]).into();
+    let pictured = |channel: &str, id: u32| Message {
+        id: id.to_string(),
+        attachments: vec![crate::model::Attachment {
+            id: id.to_string(),
+            filename: "shot.png".into(),
+            url: format!("https://cdn.discordapp.com/attachments/{channel}/{id}/shot.png"),
+            content_type: Some("image/png".into()),
+            width: Some(400),
+            height: Some(300),
+            ..Default::default()
+        }],
+        ..msg(channel, "9")
+    };
+    // Opens a channel, shows all of it and answers every download.
+    let mut show = |s: &mut State, channel: &str, page: Option<Vec<Message>>| {
+        s.open_channel(channel, &mut tx);
+        if let Some(messages) = page {
+            s.apply(Event::History { channel: channel.into(), messages }, &mut tx);
+        }
+        let ids = s.current_messages().iter().map(|m| m.id.clone()).collect();
+        s.note_visible(ids, false);
+        let cmds: Vec<Cmd> = std::iter::from_fn(|| rx.try_recv().ok()).collect();
+        for cmd in &cmds {
+            if let Cmd::FetchImage { url } = cmd {
+                s.apply(Event::Image { url: url.clone(), bytes: Some(pixels.clone()) }, &mut tx);
+                s.assets.images.get(url).unwrap().wait().unwrap();
+            }
+        }
+        cmds
+    };
+    show(&mut s, "20", Some((100..104).map(|i| pictured("20", i)).collect()));
+    // Enough other channels' pictures to pass the 12 MiB media budget, only once all arrive.
+    for c in 0..3u32 {
+        let channel = format!("other-{c}");
+        let page = (0..4).map(|i| pictured(&channel, 1000 + c * 100 + i)).collect();
+        show(&mut s, &channel, Some(page));
+    }
+    assert!(s.assets.images.over_budget(), "the image budget was never passed");
+    let cmds = show(&mut s, "20", None);
+    let history = cmds.iter().filter(|c| matches!(c, Cmd::OpenChannel(_))).count();
+    let images = cmds.iter().filter(|c| matches!(c, Cmd::FetchImage { .. })).count();
+    assert_eq!((history, images), (0, 0), "switching back fetched history or images again");
+}
+
+fn numbered(id: u32) -> Message {
+    Message { id: id.to_string(), ..msg("20", "9") }
+}
+
+fn acks(rx: &mut tokio::sync::mpsc::UnboundedReceiver<Cmd>) -> Vec<String> {
+    std::iter::from_fn(|| rx.try_recv().ok())
+        .filter_map(|c| match c {
+            Cmd::Ack { message, .. } => Some(message),
+            _ => None,
+        })
+        .collect()
+}
+
+fn fetches(rx: &mut tokio::sync::mpsc::UnboundedReceiver<Cmd>) -> (usize, usize) {
+    let cmds: Vec<Cmd> = std::iter::from_fn(|| rx.try_recv().ok()).collect();
+    (
+        cmds.iter().filter(|c| matches!(c, Cmd::OpenChannel(id) if id == "20")).count(),
+        cmds.iter().filter(|c| matches!(c, Cmd::Members { .. })).count(),
+    )
+}
+
+#[test]
+fn a_channel_is_fetched_again_only_when_messages_may_be_missing() {
+    let (mut s, mut rx) = reading();
+    let mut tx = Tx::default();
+    s.open_channel("20", &mut tx);
+    assert_eq!(fetches(&mut rx), (0, 0), "the open channel again");
+    s.open_channel("22", &mut tx);
+    while rx.try_recv().is_ok() {}
+    s.apply(Event::Message(numbered(140)), &mut tx);
+    s.open_channel("20", &mut tx);
+    assert_eq!(fetches(&mut rx), (0, 1), "live messages kept it current");
+
+    s.open_channel("22", &mut tx);
+    s.unread.note_latest("20", "150");
+    while rx.try_recv().is_ok() {}
+    s.open_channel("20", &mut tx);
+    assert_eq!(fetches(&mut rx).0, 1, "a newer message is known only by its id");
+
+    let (mut s, mut rx) = reading();
+    s.jump_to_message("20", "50", Some("100"));
+    let request = s.timeline.jump_request;
+    s.apply(Event::Around { channel: "20".into(), message: "50".into(), request, messages: vec![numbered(50)] }, &mut tx);
+    s.open_channel("22", &mut tx);
+    s.apply(Event::Message(numbered(141)), &mut tx);
+    while rx.try_recv().is_ok() {}
+    s.open_channel("20", &mut tx);
+    assert_eq!(fetches(&mut rx).0, 1, "a page around an old message is not the history");
+    assert!(s.timeline.messages["20"].iter().all(|m| m.id != "50"));
+}
+
+#[test]
+fn a_new_gateway_session_refetches_the_open_channel_without_hiding_a_gap() {
+    let ready = || Event::Ready { private_channels: vec![], read_states: vec![], guild_channels: vec![] };
+    let ids = |s: &State| (s.timeline.messages["20"][0].id.clone(), s.timeline.messages["20"].len());
+    let mut tx = Tx::default();
+
+    let (mut s, mut rx) = reading();
+    // A resumed session replays what was missed.
+    s.apply(Event::Online(false), &mut tx);
+    s.apply(Event::Online(true), &mut tx);
+    assert_eq!(fetches(&mut rx).0, 0);
+    s.timeline.messages.replace("22".into(), vec![msg("22", "9")]);
+    s.timeline.history_loaded.insert("22".into());
+    s.apply(ready(), &mut tx);
+    assert_eq!(fetches(&mut rx).0, 1);
+    assert!(!s.timeline.history_loaded.contains("22") && !s.timeline.messages.contains("22"));
+    s.apply(Event::History { channel: "20".into(), messages: (130..180).map(numbered).collect() }, &mut tx);
+    assert_eq!(ids(&s), ("100".into(), 80), "the page reaches the loaded messages");
+
+    s.apply(ready(), &mut tx);
+    s.apply(Event::Message(numbered(260)), &mut tx);
+    s.apply(Event::History { channel: "20".into(), messages: (200..250).map(numbered).collect() }, &mut tx);
+    assert_eq!(ids(&s), ("200".into(), 51), "messages before a gap are dropped, live ones kept");
+}
+
+#[test]
+fn a_burst_of_messages_is_acknowledged_once_and_again_after_the_answer() {
+    let (mut s, mut rx) = reading();
+    let mut tx = Tx::default();
+    for id in 140..150 {
+        s.apply(Event::Message(numbered(id)), &mut tx);
+    }
+    s.now += 0.5;
+    s.ack_tick(&mut tx);
+    assert!(acks(&mut rx).is_empty(), "still collecting");
+    s.now += 1.0;
+    s.ack_tick(&mut tx);
+    assert_eq!(acks(&mut rx), ["149"]);
+    for id in 150..160 {
+        s.apply(Event::Message(numbered(id)), &mut tx);
+        s.now += 2.0;
+        s.ack_tick(&mut tx);
+    }
+    assert!(acks(&mut rx).is_empty(), "one at a time");
+    s.apply(Event::Acked { channel: "20".into(), message: "149".into() }, &mut tx);
+    assert_eq!(acks(&mut rx), ["159"]);
+
+    s.apply(Event::AckFailed { channel: "20".into(), message: "159".into(), error: "no".into() }, &mut tx);
+    s.now += 5.0;
+    s.ack_tick(&mut tx);
+    assert!(acks(&mut rx).is_empty(), "a failure isn't repeated by itself");
+    s.apply(Event::Message(numbered(160)), &mut tx);
+    s.open_channel("22", &mut tx);
+    assert_eq!(acks(&mut rx), ["160"], "leaving reports what was seen");
+}
+
+#[test]
+fn messages_stay_unread_while_the_window_is_in_the_background() {
+    let (mut s, mut rx) = reading();
+    let mut tx = Tx::default();
+    s.window_focus(false);
+    s.apply(Event::Message(numbered(140)), &mut tx);
+    s.apply(Event::Message(numbered(141)), &mut tx);
+    s.now += 5.0;
+    s.ack_tick(&mut tx);
+    assert!(acks(&mut rx).is_empty());
+    s.window_focus(true);
+    s.window_focus(true);
+    assert_eq!(acks(&mut rx), ["141"]);
+    s.apply(Event::Acked { channel: "20".into(), message: "141".into() }, &mut tx);
+
+    // Marked unread by hand, with a receipt still waiting: neither may read it again.
+    s.apply(Event::Message(numbered(142)), &mut tx);
+    s.unread.set_manual("20");
+    s.window_focus(false);
+    s.window_focus(true);
+    s.open_channel("22", &mut tx);
+    assert!(acks(&mut rx).is_empty());
+}
+
+#[test]
+fn a_forum_opened_again_soon_keeps_its_posts() {
+    let (mut s, mut rx) = rest::testing::state();
+    threads::forum::scene_forum(&mut s);
+    s.set_channel(Some("20".into()));
+    s.thread_tools.forget_forum_loads();
+    let mut tx = Tx::default();
+    let mut open = |s: &mut State| {
+        s.open_channel("30", &mut tx);
+        std::iter::from_fn(|| rx.try_recv().ok()).filter(|c| matches!(c, Cmd::OpenForum(_))).count()
+    };
+    assert_eq!(open(&mut s), 1);
+    assert_eq!(open(&mut s), 0, "still on its way");
+    s.apply(Event::ForumThreads { forum: "30".into(), threads: vec![] }, &mut Tx::default());
+    assert_eq!(open(&mut s), 0);
+    s.now += FORUM_KEEP;
+    assert_eq!(open(&mut s), 1);
+}
+
+#[test]
+fn only_pictures_on_screen_are_fetched() {
+    let (mut s, mut rx) = reading();
+    let picture = |id: &str| {
+        serde_json::from_value::<crate::model::Attachment>(serde_json::json!({
+            "id": id, "filename": "a.png", "content_type": "image/png", "width": 300, "height": 300,
+            "url": format!("https://cdn.discordapp.com/attachments/{id}/a.png"),
+            "proxy_url": format!("https://media.discordapp.net/attachments/{id}/a.png"),
+        }))
+        .unwrap()
+    };
+    s.timeline.messages.update_each("20", |m| m.attachments = vec![picture(&m.id)]);
+    let asked = |rx: &mut tokio::sync::mpsc::UnboundedReceiver<Cmd>, part: &str| {
+        std::iter::from_fn(|| rx.try_recv().ok())
+            .filter(|c| matches!(c, Cmd::FetchImage { url } if url.contains(part)))
+            .count()
+    };
+    s.request_images();
+    assert_eq!(asked(&mut rx, "/attachments/"), 0);
+    let mut rt = rune::Runtime::new(s, view, (1040.0, 700.0), rune::Env::new(true, 1.0));
+    settle(&mut rt);
+    let shown = asked(&mut rx, "/attachments/");
+    assert!((1..10).contains(&shown), "{shown} of 40");
+    assert!(rt.state.timeline.visible_messages.contains("139") && !rt.state.timeline.visible_messages.contains("100"));
+
+    // A visible message gaining a picture doesn't come into view again.
+    rt.state.timeline.messages.edit("20", |list| list.last_mut().unwrap().attachments.push(picture("new")));
+    rt.state.request_images();
+    rt.state.request_images();
+    assert_eq!(asked(&mut rx, "/attachments/new/"), 1);
+}
+
+#[test]
+fn a_changed_avatar_on_screen_is_fetched() {
+    let (mut s, mut rx) = reading();
+    s.session.me.as_mut().unwrap().avatar = Some("one".into());
+    let mut asked = |part: &str| {
+        std::iter::from_fn(|| rx.try_recv().ok())
+            .filter(|c| matches!(c, Cmd::FetchImage { url } if url.contains(part)))
+            .count()
+    };
+    let mut rt = rune::Runtime::new(s, view, (1040.0, 700.0), rune::Env::new(true, 1.0));
+    settle(&mut rt);
+    assert_eq!(asked("/one.png"), 1);
+    rt.update(|s, _| s.session.me.as_mut().unwrap().avatar = Some("two".into()));
+    settle(&mut rt);
+    assert_eq!(asked("/two.png"), 1);
+}
+
+#[test]
+fn the_window_reports_its_focus() {
+    let (s, _rx) = reading();
+    let mut rt = rune::Runtime::new(s, view, (1040.0, 700.0), rune::Env::new(true, 1.0));
+    settle(&mut rt);
+    rt.window_focus(false);
+    settle(&mut rt);
+    assert!(rt.state.unread.window_unfocused);
+    rt.window_focus(true);
+    settle(&mut rt);
+    assert!(!rt.state.unread.window_unfocused);
+}
+
+#[test]
+fn unread_headless_scene_is_ready_seeded() {
+    let mut s = State::default();
+    scene_unread(&mut s);
+    assert!(s.channel_unread("22") && s.channel_unread("7"));
+    assert!(!s.channel_unread("23"));
+    assert!(s.dms_unread());
+}
+
+#[test]
+fn search_state_ignores_stale_and_out_of_scope_results() {
+    let mut s = State {
+        location: LocationState {
+            guild: Some("100".into()),
+            panel: Some(ChannelPanel::Search),
+            ..Default::default()
+        },
+        ..State::default()
+    };
+    s.search.query_mut().text = "notes".into();
+    s.search();
+    let mut tx = Tx::default();
+    s.apply(
+        Event::SearchResults {
+            target: worker::SearchTarget::Guild("100".into()),
+            request: 0,
+            messages: vec![msg("22", "9")],
+            total: 1,
+        },
+        &mut tx,
+    );
+    assert!(s.search.results().is_none() && s.search.loading());
+    s.apply(
+        Event::SearchResults {
+            target: worker::SearchTarget::Guild("101".into()),
+            request: 1,
+            messages: vec![msg("22", "9")],
+            total: 1,
+        },
+        &mut tx,
+    );
+    assert!(s.search.results().is_none() && s.search.loading());
+    s.apply(
+        Event::SearchResults {
+            target: worker::SearchTarget::Guild("100".into()),
+            request: 1,
+            messages: Vec::new(),
+            total: 1,
+        },
+        &mut tx,
+    );
+    assert!(s.search.results().is_some_and(<[Message]>::is_empty));
+    assert!(!s.search.loading());
+    s.location.panel = None;
+    s.search.cancel();
+    s.apply(
+        Event::SearchFailed {
+            target: worker::SearchTarget::Guild("100".into()),
+            request: 1,
+            error: "old failure".into(),
+        },
+        &mut tx,
+    );
+    assert!(s.search.error().is_none());
+}
+
+#[test]
+fn dm_search_is_scoped_to_current_conversation_and_ignores_stale_results() {
+    let (cmds, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    let (_ev_tx, events) = std::sync::mpsc::channel();
+    let mut s = State {
+        session: SessionState { worker: Some(Handle { cmds, events }), ..Default::default() },
+        location: LocationState {
+            guild: Some(DMS.into()),
+            channel: Some("7".into()),
+            dms: vec![
+                Channel {
+                    id: "7".into(),
+                    kind: 1,
+                    recipients: vec![demo_user("2", "Bob")],
+                    ..Default::default()
+                },
+                Channel {
+                    id: "8".into(),
+                    kind: 3,
+                    recipients: vec![demo_user("2", "Bob"), demo_user("3", "Cleo")],
+                    ..Default::default()
+                },
+            ],
+            ..Default::default()
+        },
+        ..State::default()
+    };
+    let mut tx = Tx::default();
+    s.open_search(&mut tx);
+    assert_eq!(s.location.panel, Some(ChannelPanel::Search));
+    assert_eq!(channel_label(&s, "7"), "@Bob");
+    s.search.query_mut().text = "release notes".into();
+    s.search();
+    assert!(matches!(
+        rx.try_recv(),
+        Ok(Cmd::Search {
+            target: worker::SearchTarget::Channel(channel),
+            params,
+            request: 2,
+        }) if channel == "7" && params == "content=release%20notes"
+    ));
+
+    s.apply(
+        Event::SearchResults {
+            target: worker::SearchTarget::Channel("8".into()),
+            request: 2,
+            messages: vec![msg("8", "3")],
+            total: 1,
+        },
+        &mut tx,
+    );
+    assert!(s.search.results().is_none() && s.search.loading());
+    s.apply(
+        Event::SearchResults {
+            target: worker::SearchTarget::Channel("7".into()),
+            request: 1,
+            messages: vec![msg("7", "2")],
+            total: 1,
+        },
+        &mut tx,
+    );
+    assert!(s.search.results().is_none() && s.search.loading());
+    let hit = Message {
+        id: "71".into(),
+        channel_id: "7".into(),
+        author: demo_user("2", "Bob"),
+        content: "DM result".into(),
+        ..Default::default()
+    };
+    s.apply(
+        Event::SearchResults {
+            target: worker::SearchTarget::Channel("7".into()),
+            request: 2,
+            messages: vec![hit],
+            total: 1,
+        },
+        &mut tx,
+    );
+    assert_eq!(s.search.results().unwrap()[0].channel_id, "7");
+    assert!(!s.search.loading());
+
+    s.location.channel = Some("8".into());
+    s.apply(
+        Event::SearchFailed {
+            target: worker::SearchTarget::Channel("7".into()),
+            request: 2,
+            error: "stale DM error".into(),
+        },
+        &mut tx,
+    );
+    assert!(s.search.results().is_some() && s.search.error().is_none());
+
+    s.location.channel = Some("7".into());
+    s.apply(
+        Event::SearchFailed {
+            target: worker::SearchTarget::Channel("7".into()),
+            request: 2,
+            error: "mock denied".into(),
+        },
+        &mut tx,
+    );
+    assert!(!s.search.loading() && s.search.error() == Some("mock denied"));
+    s.jump_to_message("7", "71", Some(DMS));
+    assert_eq!(s.location.guild.as_deref(), Some(DMS));
+    assert_eq!(s.location.channel.as_deref(), Some("7"));
+    assert_eq!(s.location.panel, None);
+    assert!(matches!(
+        rx.try_recv(),
+        Ok(Cmd::OpenAround { channel, message, .. }) if channel == "7" && message == "71"
+    ));
+
+    s.location.channel = Some("8".into());
+    s.open_search(&mut tx);
+    s.search.query_mut().text = "group context".into();
+    s.search();
+    assert!(matches!(
+        rx.try_recv(),
+        Ok(Cmd::Search {
+            target: worker::SearchTarget::Channel(channel),
+            params,
+            ..
+        }) if channel == "8" && params == "content=group%20context"
+    ));
+}
+
+#[test]
+fn dm_search_is_unavailable_without_an_open_dm_channel() {
+    let mut s = State {
+        location: LocationState { guild: Some(DMS.into()), ..Default::default() },
+        ..State::default()
+    };
+    let mut tx = Tx::default();
+    s.open_search(&mut tx);
+    assert_eq!(s.location.panel, None);
+    s.search.query_mut().text = "query".into();
+    s.search();
+    assert!(s.search.results().is_none() && s.search.error().is_none());
+}
+
+#[test]
+fn pins_state_is_channel_scoped_and_empty_is_distinct_from_loading() {
+    let mut s = State {
+        location: LocationState {
+            channel: Some("20".into()),
+            panel: Some(ChannelPanel::Pins),
+            ..Default::default()
+        },
+        ..State::default()
+    };
+    let stale = s.pins.start_load();
+    let request = s.pins.start_load();
+    let mut tx = Tx::default();
+    s.apply(
+        Event::Pins {
+            channel: "21".into(),
+            request,
+            messages: Vec::new(),
+        },
+        &mut tx,
+    );
+    assert!(s.pins.loading() && !s.pins.loaded());
+    s.apply(
+        Event::Pins {
+            channel: "20".into(),
+            request: stale,
+            messages: Vec::new(),
+        },
+        &mut tx,
+    );
+    assert!(s.pins.loading() && !s.pins.loaded());
+    s.apply(
+        Event::Pins {
+            channel: "20".into(),
+            request,
+            messages: Vec::new(),
+        },
+        &mut tx,
+    );
+    assert!(!s.pins.loading() && s.pins.loaded() && s.pins.list().is_empty());
+}
+
+#[test]
+fn jumping_to_a_result_loads_around_the_target_and_rejects_stale_pages() {
+    let (cmds, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    let (_ev_tx, events) = std::sync::mpsc::channel();
+    let mut s = State {
+        session: SessionState { worker: Some(Handle { cmds, events }), ..Default::default() },
+        location: LocationState {
+            guild: Some("100".into()),
+            channel: Some("20".into()),
+            panel: Some(ChannelPanel::Search),
+            ..Default::default()
+        },
+        channels: HashMap::from([(
+            "100".into(),
+            vec![Channel {
+                id: "22".into(),
+                kind: 0,
+                ..Default::default()
+            }],
+        )]).into(),
+        ..State::default()
+    };
+    s.jump_to_message("22", "13", Some("100"));
+    assert_eq!(s.location.panel, None);
+    assert_eq!(s.location.channel.as_deref(), Some("22"));
+    assert!(
+        matches!(rx.try_recv(), Ok(Cmd::Members { guild, channel }) if guild == "100" && channel == "22")
+    );
+    assert!(
+        matches!(rx.try_recv(), Ok(Cmd::OpenAround { channel, message, .. }) if channel == "22" && message == "13")
+    );
+    let page = vec![
+        Message {
+            id: "12".into(),
+            channel_id: "22".into(),
+            ..msg("22", "9")
+        },
+        Message {
+            id: "13".into(),
+            channel_id: "22".into(),
+            ..msg("22", "9")
+        },
+        Message {
+            id: "14".into(),
+            channel_id: "22".into(),
+            ..msg("22", "9")
+        },
+    ];
+    let current = s.timeline.jump_request;
+    let mut tx = Tx::default();
+    s.open_channel("22", &mut tx); // switching away invalidates even a same-channel late response
+    s.apply(
+        Event::Around {
+            channel: "22".into(),
+            message: "13".into(),
+            request: current - 1,
+            messages: page.clone(),
+        },
+        &mut tx,
+    );
+    s.apply(
+        Event::Around {
+            channel: "22".into(),
+            message: "13".into(),
+            request: current,
+            messages: page.clone(),
+        },
+        &mut tx,
+    );
+    assert!(!s.timeline.messages.contains("22"));
+    s.jump_to_message("22", "13", Some("100"));
+    let current = s.timeline.jump_request;
+    s.apply(
+        Event::Around {
+            channel: "22".into(),
+            message: "13".into(),
+            request: current,
+            messages: page,
+        },
+        &mut tx,
+    );
+    assert_eq!(
+        s.timeline.messages["22"]
+            .iter()
+            .map(|m| m.id.as_str())
+            .collect::<Vec<_>>(),
+        ["12", "13", "14"]
+    );
+}
+
+#[test]
+fn forum_navigation_loads_threads_and_opens_read_only_history() {
+    let (cmds, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    let (_ev_tx, events) = std::sync::mpsc::channel();
+    let forum = Channel {
+        id: "30".into(),
+        kind: 15,
+        name: Some("help".into()),
+        ..Default::default()
+    };
+    let thread = Channel {
+        id: "31".into(),
+        kind: 11,
+        name: Some("Shader question".into()),
+        parent_id: Some("30".into()),
+        owner_id: Some("9".into()),
+        message_count: Some(2),
+        last_message_id: Some("32".into()),
+        thread_metadata: Some(ThreadMetadata {
+            locked: true,
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let mut s = State {
+        session: SessionState { worker: Some(Handle { cmds, events }), ..Default::default() },
+        location: LocationState { guild: Some("100".into()), ..Default::default() },
+        channels: HashMap::from([("100".into(), vec![forum])]).into(),
+        ..State::default()
+    };
+    let mut tx = Tx::default();
+    s.open_channel("30", &mut tx);
+    assert!(matches!(rx.try_recv(), Ok(Cmd::OpenForum(id)) if id == "30"));
+    s.composing.draft_mut().text = "not sent".into();
+    s.send_draft(&mut tx);
+    assert!(rx.try_recv().is_err(), "forum channels are read-only");
+    assert!(s.thread_tools.forum_loading("30"));
+    s.apply(
+        Event::ForumThreads {
+            forum: "30".into(),
+            threads: vec![thread.clone()],
+        },
+        &mut tx,
+    );
+    assert!(s.thread_tools.forum_loaded("30") && !s.thread_tools.forum_loading("30"));
+    assert_eq!(s.thread_tools.active("30")[0].id, "31");
+
+    s.apply(Event::Message(msg("31", "9")), &mut tx);
+    assert!(s.unread.is_unread("31") && s.forum_has_unread("30"));
+    s.open_channel("31", &mut tx);
+    assert!(
+        s.unread.is_unread("31"),
+        "opening alone must not clear pending unread state"
+    );
+    assert!(
+        matches!(rx.try_recv(), Ok(Cmd::Members { guild, channel }) if guild == "100" && channel == "30")
+    );
+    assert!(matches!(rx.try_recv(), Ok(Cmd::OpenChannel(id)) if id == "31"));
+    let starter = Message {
+        id: "31".into(),
+        channel_id: "31".into(),
+        author: demo_user("8", "Cleo"),
+        ..Default::default()
+    };
+    s.apply(
+        Event::History {
+            channel: "31".into(),
+            messages: vec![starter],
+        },
+        &mut tx,
+    );
+    assert!(
+        s.unread.is_unread("31"),
+        "unread remains until the read acknowledgement succeeds"
+    );
+    assert!(
+        matches!(rx.try_recv(), Ok(Cmd::Ack { channel, message }) if channel == "31" && message == "31")
+    );
+    assert_eq!(
+        s.thread_tools.active("30")[0]
+            .starter_author
+            .as_ref()
+            .map(User::display),
+        Some("Cleo")
+    );
+    let mut owned = s.thread_tools.active("30")[0].clone();
+    owned.owner_id = Some("9".into());
+    s.thread_tools.upsert(owned);
+    assert_eq!(thread_author(&s, &s.thread_tools.active("30")[0]), "Cleo");
+    s.composing.draft_mut().text = "still not sent".into();
+    s.send_draft(&mut tx);
+    assert!(rx.try_recv().is_err(), "thread conversations are read-only");
+    s.apply(
+        Event::Acked {
+            channel: "31".into(),
+            message: "31".into(),
+        },
+        &mut tx,
+    );
+    assert!(!s.unread.is_unread("31"));
+
+    s.apply(
+        Event::ThreadDelete {
+            id: "31".into(),
+            parent: Some("30".into()),
+        },
+        &mut tx,
+    );
+    assert!(s.thread_tools.active("30").is_empty());
+    assert_eq!(s.location.channel.as_deref(), Some("30"));
+}
+
+#[test]
+fn thread_lifecycle_and_list_sync_replace_the_parent_list() {
+    let mut s = State::default();
+    let mut tx = Tx::default();
+    let mk = |id: &str, title: &str| Channel {
+        id: id.into(),
+        kind: 11,
+        name: Some(title.into()),
+        parent_id: Some("30".into()),
+        ..Default::default()
+    };
+    s.apply(Event::ThreadCreate(mk("31", "first")), &mut tx);
+    s.apply(Event::ThreadCreate(mk("32", "second")), &mut tx);
+    s.apply(
+        Event::ThreadUpdate(Channel {
+            thread_metadata: Some(ThreadMetadata {
+                archived: true,
+                ..Default::default()
+            }),
+            ..mk("32", "renamed")
+        }),
+        &mut tx,
+    );
+    assert_eq!(s.thread_tools.active("30").len(), 1);
+    assert!(
+        s.thread_tools.archived("30")
+            .iter()
+            .any(|t| t.title() == "renamed"
+                && t.thread_metadata.as_ref().is_some_and(|m| m.archived))
+    );
+    s.apply(Event::ThreadUpdate(mk("32", "metadata retained")), &mut tx);
+    assert!(
+        s.thread_tools.archived("30")
+            .iter()
+            .any(|t| t.title() == "metadata retained"
+                && t.thread_metadata.as_ref().is_some_and(|m| m.archived))
+    );
+    s.apply(
+        Event::ThreadListSync {
+            guild: "100".into(),
+            channel_ids: Some(vec!["30".into()]),
+            threads: vec![mk("33", "synced")],
+        },
+        &mut tx,
+    );
+    assert_eq!(
+        s.thread_tools.active("30")
+            .iter()
+            .map(|t| t.id.as_str())
+            .collect::<Vec<_>>(),
+        ["33"]
+    );
+    s.location.channel = Some("33".into());
+    s.apply(
+        Event::ThreadDelete {
+            id: "33".into(),
+            parent: None,
+        },
+        &mut tx,
+    );
+    assert!(s.thread_tools.active("30").is_empty());
+    assert_eq!(s.location.channel.as_deref(), Some("30"));
+}
+
+#[test]
+fn archived_threads_load_open_read_only_and_resolve_starter_author_first() {
+    let (cmds, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    let (_ev_tx, events) = std::sync::mpsc::channel();
+    let mut s = State {
+        session: SessionState { worker: Some(Handle { cmds, events }), ..Default::default() },
+        location: LocationState {
+            guild: Some("100".into()),
+            channel: Some("30".into()),
+            ..Default::default()
+        },
+        channels: HashMap::from([(
+            "100".into(),
+            vec![Channel {
+                id: "30".into(),
+                kind: 15,
+                name: Some("help".into()),
+                ..Default::default()
+            }],
+        )]).into(),
+        ..State::default()
+    };
+    s.guilds.set_members(
+        "100".into(),
+            vec![MemberItem::Member {
+                user: demo_user("9", "Owner fallback"),
+                status: "online".into(),
+            }],
+    );
+    let mut tx = Tx::default();
+    s.open_archived_threads(&mut tx);
+    assert_eq!(s.location.panel, Some(ChannelPanel::ArchivedThreads));
+    let (call, request) = rest::testing::next_call(&mut rx).unwrap();
+    assert_eq!(request.path, "/channels/30/threads/archived/public?limit=50");
+    let old = serde_json::json!({"id": "33", "type": 11, "name": "Old shader question", "parent_id": "30", "owner_id": "9"});
+    s.answer_call(call, Ok(serde_json::json!({"threads": [old], "has_more": false})), &mut tx);
+    assert!(
+        s.thread_tools.archived("30")[0]
+            .thread_metadata
+            .as_ref()
+            .is_some_and(|metadata| metadata.archived)
+    );
+    assert_eq!(
+        thread_author(&s, &s.thread_tools.archived("30")[0]),
+        "Owner fallback"
+    );
+
+    let mut resolved = s.thread_tools.archived("30")[0].clone();
+    resolved.starter_author = Some(demo_user("10", "Starter author"));
+    assert_eq!(thread_author(&s, &resolved), "Starter author");
+
+    s.open_channel("33", &mut tx);
+    assert_eq!(s.location.panel, None);
+    assert!(s.is_read_only_channel());
+    assert!(matches!(rx.try_recv(), Ok(Cmd::Members { channel, .. }) if channel == "30"));
+    assert!(matches!(rx.try_recv(), Ok(Cmd::OpenChannel(id)) if id == "33"));
+    s.start_reply("33", &mut tx);
+    s.composing.draft_mut().text = "cannot reply to archived thread".into();
+    s.send_draft(&mut tx);
+    assert!(rx.try_recv().is_err());
+
+    s.location.channel = Some("20".into());
+    s.channels.upsert("100", Channel {
+        id: "20".into(),
+        kind: 0,
+        name: Some("general".into()),
+        ..Default::default()
+    });
+}
+
+#[test]
+fn active_thread_replies_and_forum_post_creation_use_worker_commands() {
+    let (cmds, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    let (_ev_tx, events) = std::sync::mpsc::channel();
+    let mut s = State {
+        session: SessionState {
+            worker: Some(Handle { cmds, events }),
+            me: Some(demo_user("1", "Ann")),
+            ..Default::default()
+        },
+        location: LocationState {
+            guild: Some("100".into()),
+            channel: Some("30".into()),
+            ..Default::default()
+        },
+        channels: HashMap::from([(
+            "100".into(),
+            vec![Channel {
+                id: "30".into(),
+                kind: 15,
+                name: Some("help".into()),
+                ..Default::default()
+            }],
+        )]).into(),
+        ..State::default()
+    };
+    let mut tx = Tx::default();
+    s.start_forum_post();
+    s.thread_tools.post_title_mut().text = "Shader question".into();
+    s.thread_tools.post_body_mut().text = "How should I set up this shader?".into();
+    s.submit_forum_post();
+    assert!(matches!(
+        rx.try_recv(),
+        Ok(Cmd::CreateForumPost { forum, title, content, .. })
+            if forum == "30" && title == "Shader question" && content == "How should I set up this shader?"
+    ));
+    s.apply(
+        Event::ForumPostCreated {
+            forum: "30".into(),
+            thread: Channel {
+                id: "40".into(),
+                kind: 11,
+                name: Some("Shader question".into()),
+                ..Default::default()
+            },
+        },
+        &mut tx,
+    );
+    assert_eq!(s.location.channel.as_deref(), Some("40"));
+    assert_eq!(
+        s.thread_tools.active("30")[0]
+            .starter_author
+            .as_ref()
+            .unwrap()
+            .display(),
+        "Ann"
+    );
+    assert!(matches!(rx.try_recv(), Ok(Cmd::Members { channel, .. }) if channel == "30"));
+    assert!(matches!(rx.try_recv(), Ok(Cmd::OpenChannel(id)) if id == "40"));
+
+    s.open_channel("30", &mut tx);
+    assert!(matches!(rx.try_recv(), Ok(Cmd::OpenForum(id)) if id == "30"));
+    s.start_forum_post();
+    s.thread_tools.post_title_mut().text = "Another post".into();
+    s.thread_tools.post_body_mut().text = "Keep this text on failure".into();
+    s.submit_forum_post();
+    assert!(matches!(rx.try_recv(), Ok(Cmd::CreateForumPost { .. })));
+    s.apply(
+        Event::ForumPostFailed {
+            forum: "30".into(),
+            error: "mock denied".into(),
+        },
+        &mut tx,
+    );
+    assert!(!s.thread_tools.post_sending() && s.thread_tools.writing_post());
+    assert_eq!(s.thread_tools.post_body().text, "Keep this text on failure");
+    assert!(
+        s.thread_tools
+            .post_error()
+            .is_some_and(|error| error.contains("mock denied"))
+    );
+
+    let mut active = Channel {
+        id: "41".into(),
+        kind: 11,
+        name: Some("Open discussion".into()),
+        parent_id: Some("30".into()),
+        ..Default::default()
+    };
+    s.thread_tools.upsert(active.clone());
+    s.location.channel = Some("41".into());
+    s.timeline.messages.replace(
+        "41".into(),
+        vec![Message {
+            id: "42".into(),
+            channel_id: "41".into(),
+            author: demo_user("9", "Bob"),
+            ..Default::default()
+        }],
+    );
+    s.start_reply("42", &mut tx);
+    s.composing.draft_mut().text = "A reply in the thread".into();
+    s.send_draft(&mut tx);
+    assert!(matches!(
+        rx.try_recv(),
+        Ok(Cmd::Send { channel, content, reply_to: Some(reply), .. })
+            if channel == "41" && content == "A reply in the thread" && reply == "42"
+    ));
+
+    active.thread_metadata = Some(ThreadMetadata {
+        locked: true,
+        ..Default::default()
+    });
+    s.thread_tools.upsert(active);
+    s.composing.draft_mut().text = "blocked".into();
+    s.send_draft(&mut tx);
+    assert!(rx.try_recv().is_err());
+}
+
+/// Discord's media proxy address for a linked file.
+fn proxied(file: &str) -> String {
+    format!("https://images-ext-1.discordapp.net/external/sig/https/example.com/{file}")
+}
+
+/// A pasted link as Discord delivers it: the bare message, then an unfurl update carrying
+/// only `embeds`.
+fn unfurled(url: &str, embeds: serde_json::Value) -> (State, Vec<String>) {
+    let (cmds, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    let (_, events) = std::sync::mpsc::channel();
+    let mut s = State::default();
+    scene_main(&mut s);
+    s.composing.take_reply();
+    s.timeline.messages.replace("20".into(), Vec::new());
+    let mut tx = Tx::default();
+    let mut m = msg("20", "9");
+    m.content = url.into();
+    s.apply(Event::Message(m), &mut tx);
+    s.apply(
+        Event::MessageUpdate {
+            channel: "20".into(),
+            id: "1".into(),
+            content: None,
+            edited: None,
+            pinned: None,
+            embeds: Some(serde_json::from_value(embeds).expect("embed payload")),
+            flags: None,
+            attachments: None,
+        },
+        &mut tx,
+    );
+    s.session.worker = Some(Handle { cmds, events });
+    s.timeline.visible_messages.insert("1".into());
+    s.request_images();
+    let fetched = std::iter::from_fn(|| rx.try_recv().ok())
+        .filter_map(|c| match c {
+            Cmd::FetchImage { url } if url.contains("/external/") => Some(url),
+            _ => None,
+        })
+        .collect();
+    (s, fetched)
+}
+
+#[test]
+fn link_previews_render_every_file_format() {
+    use serde_json::json;
+    const CONTROLS: [(&str, &str); 4] = [
+        ("link", "Open image"),
+        ("button", "Play GIF"),
+        ("link", "Open video"),
+        ("button", "Play video"),
+    ];
+    let still = |file: &str, format: &str, w: u32, h: u32| {
+        format!("{}?format={format}&width={w}&height={h}", proxied(file))
+    };
+    // (link, embeds Discord sends for it, what is drawn, the picture fetched for it)
+    let mut cases = Vec::new();
+    for (file, format) in [
+        ("a.png", "png"),
+        ("a.jpg", "png"),
+        ("a.jpeg", "png"),
+        ("a.webp", "png"),
+        ("a.avif", "png"),
+        ("a.gif", "gif"),
+    ] {
+        let url = format!("https://example.com/{file}");
+        let embeds = json!([{"type": "image", "url": url, "thumbnail":
+            {"url": url, "proxy_url": proxied(file), "width": 640, "height": 480}}]);
+        cases.push((
+            url,
+            embeds,
+            Some(("link", "Open image".to_owned())),
+            Some(still(file, format, 640, 480)),
+        ));
+    }
+    for file in ["a.mp4", "a.webm", "a.mov"] {
+        let url = format!("https://example.com/{file}");
+        let embeds = json!([{"type": "video", "url": url, "video":
+            {"url": url, "proxy_url": proxied(file), "width": 1280, "height": 720}}]);
+        // Without a thumbnail the still is a frame rendered by the media proxy.
+        cases.push((
+            url,
+            embeds,
+            Some(("button", "Play video".to_owned())),
+            Some(still(file, "jpg", 800, 450)),
+        ));
+    }
+    for file in ["a.mp3", "a.ogg", "a.wav", "a.flac", "a.m4a"] {
+        let url = format!("https://example.com/{file}");
+        let embeds = json!([{"type": "audio", "url": url, "audio":
+            {"url": url, "proxy_url": proxied(file)}}]);
+        cases.push((url, embeds, Some(("button", format!("Play {file}"))), None));
+    }
+    // A Tenor GIF: a still thumbnail and an mp4 that loops.
+    let tenor = "https://tenor.com/view/cat-gif-1".to_owned();
+    cases.push((
+        tenor.clone(),
+        json!([{"type": "gifv", "url": tenor, "provider": {"name": "Tenor"},
+            "thumbnail": {"url": "https://media.tenor.com/c.png", "proxy_url": proxied("c.png"), "width": 498, "height": 280},
+            "video": {"url": "https://media.tenor.com/c.mp4", "proxy_url": proxied("c.mp4"), "width": 498, "height": 280}}]),
+        Some(("button", "Play GIF".to_owned())),
+        Some(still("c.png", "png", 498, 280)),
+    ));
+    // A page with its own video file.
+    cases.push((
+        "https://example.com/post".to_owned(),
+        json!([{"type": "video", "url": "https://example.com/post", "title": "A post",
+            "thumbnail": {"url": "https://example.com/p.jpg", "proxy_url": proxied("p.jpg"), "width": 1280, "height": 720},
+            "video": {"url": "https://example.com/p.mp4", "proxy_url": proxied("p.mp4"), "width": 1280, "height": 720}}]),
+        Some(("button", "Play video".to_owned())),
+        Some(still("p.jpg", "png", 800, 450)),
+    ));
+    // YouTube: the video is a player page, not a file.
+    cases.push((
+        "https://www.youtube.com/watch?v=x".to_owned(),
+        json!([{"type": "video", "url": "https://www.youtube.com/watch?v=x", "title": "Clip",
+            "provider": {"name": "YouTube"}, "author": {"name": "Ann"},
+            "thumbnail": {"url": "https://i.ytimg.com/x.jpg", "proxy_url": proxied("x.jpg"), "width": 1280, "height": 720},
+            "video": {"url": "https://www.youtube.com/embed/x", "width": 1280, "height": 720}}]),
+        Some(("link", "Open video".to_owned())),
+        Some(still("x.jpg", "png", 800, 450)),
+    ));
+    // A web page: a card with a side thumbnail and no media controls.
+    cases.push((
+        "https://example.com/article".to_owned(),
+        json!([{"type": "article", "url": "https://example.com/article", "title": "Article",
+            "description": "Words", "thumbnail": {"url": "https://example.com/t.png", "proxy_url": proxied("t.png"), "width": 100, "height": 100}}]),
+        Some(("link", "Article".to_owned())),
+        Some(still("t.png", "png", 100, 100)),
+    ));
+    // Discord makes no preview for these; the link itself stays clickable.
+    for file in ["a.pdf", "a.txt", "a.zip", "a.svg", "a.mkv"] {
+        cases.push((format!("https://example.com/{file}"), json!([]), None, None));
+    }
+
+    for (url, embeds, drawn, fetched) in cases {
+        let (s, stills) = unfurled(&url, embeds);
+        assert_eq!(stills, fetched.into_iter().collect::<Vec<_>>(), "{url}");
+        let mut rt = rune::Runtime::new(s, view, (1040.0, 900.0), rune::Env::new(true, 1.0));
+        settle(&mut rt);
+        assert!(
+            rt.find_by_role("link", &url).is_ok(),
+            "{url}: the message link"
+        );
+        if let Some((role, name)) = &drawn {
+            assert!(
+                rt.find_by_role(role, name).is_ok(),
+                "{url}: no {role} {name:?}"
+            );
+        }
+        for (role, name) in CONTROLS {
+            if drawn
+                .as_ref()
+                .is_none_or(|d| (d.0, d.1.as_str()) != (role, name))
+            {
+                assert!(
+                    rt.find_all_by_role(role, name).is_empty(),
+                    "{url}: stray {name}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn embedded_media_plays_in_place_and_stops_on_leaving() {
+    let mut s = State::default();
+    scene_main(&mut s);
+    let mut tx = Tx::default();
+    let (video, audio, gif) = (proxied("a.mp4"), proxied("a.mp3"), proxied("c.mp4"));
+    s.toggle_playback(&video, false);
+    s.toggle_playback(&audio, true);
+    assert!(s.assets.players.get(&video).unwrap().is_playing() && !s.assets.players.get(&video).unwrap().muted());
+    assert!(s.assets.players.get(&audio).unwrap().is_playing());
+    s.toggle_playback(&video, false);
+    assert!(!s.assets.players.get(&video).unwrap().is_playing());
+
+    s.toggle_gif("1", &gif);
+    let player = &s.assets.players.get(&gif).unwrap();
+    assert!(player.is_playing() && player.looping() && player.muted());
+    s.toggle_gif("1", &gif);
+    assert!(!s.assets.players.get(&gif).is_some(), "a second press puts the still back");
+    s.toggle_gif("1", &gif);
+    s.note_visible(HashSet::from(["1".into()]), false);
+    assert!(s.assets.players.get(&gif).is_some());
+    s.note_visible(HashSet::from(["2".into()]), false);
+    assert!(!s.assets.players.get(&gif).is_some(), "scrolled away");
+    assert!(s.assets.players.get(&audio).is_some(), "sound goes on");
+
+    s.open_channel("22", &mut tx);
+    assert!([&video, &audio].iter().all(|u| s.assets.players.get(u).is_none()));
+}
+
+#[test]
+fn link_previews_survive_edits_and_the_send_race() {
+    let mut s = State::default();
+    let mut tx = Tx::default();
+    let embed: Embed =
+        serde_json::from_value(serde_json::json!({"type": "link", "title": "T"})).unwrap();
+    // The send response lands first, then the gateway copy that already has the preview.
+    let mut m = msg("20", "9");
+    s.apply(Event::Message(m.clone()), &mut tx);
+    m.embeds = vec![embed.clone()];
+    s.apply(Event::Message(m), &mut tx);
+    assert_eq!(s.timeline.messages["20"][0].embeds, std::slice::from_ref(&embed));
+    let mut update = |s: &mut State, content: Option<&str>, embeds: Option<Vec<Embed>>| {
+        s.apply(
+            Event::MessageUpdate {
+                channel: "20".into(),
+                id: "1".into(),
+                content: content.map(str::to_owned),
+                edited: None,
+                pinned: None,
+                embeds,
+                flags: None,
+                attachments: None,
+            },
+            &mut tx,
+        );
+    };
+    update(&mut s, Some("edited"), None);
+    assert_eq!(s.timeline.messages["20"][0].embeds, std::slice::from_ref(&embed));
+    // Suppressing previews sends an empty list.
+    update(&mut s, None, Some(vec![]));
+    assert!(s.timeline.messages["20"][0].embeds.is_empty());
+}
+
+#[test]
+fn previews_from_icon_like_paths_keep_their_resolution() {
+    let url = proxied("assets/icons/og.png?format=png&width=800&height=600");
+    let mut s = State {
+        assets: AssetsState { cache: Some(ImageCache::new(Arc::new(|| {}))), ..Default::default() },
+        ..State::default()
+    };
+    s.apply(
+        Event::Image {
+            url: url.clone(),
+            bytes: Some(demo_png(300, 300, [1, 2, 3]).into()),
+        },
+        &mut Tx::default(),
+    );
+    assert_eq!(s.assets.images.get(&url).unwrap().wait(), Ok([300, 300]));
+}
+
+#[test]
+fn server_folders_group_the_rail_and_open_on_press() {
+    let mut s = State::default();
+    scene_main(&mut s);
+    let guilds = s.guilds.list().to_vec();
+    let mut tx = Tx::default();
+    s.apply(
+        Event::GuildFolders(vec![GuildFolder {
+            id: Some(9),
+            name: Some("Games".into()),
+            color: Some(0x5865f2),
+            guild_ids: vec!["102".into(), "101".into()],
+        }]),
+        &mut tx,
+    );
+    // The REST list arriving after the settings is arranged too.
+    s.apply(Event::Guilds(guilds), &mut tx);
+    let ids: Vec<&str> = s.guilds.list().iter().map(|g| g.id.as_str()).collect();
+    assert_eq!(ids, ["100", "102", "101"]);
+
+    let mut rt = rune::Runtime::new(s, view, (1040.0, 700.0), rune::Env::new(true, 1.0));
+    settle(&mut rt);
+    assert!(rt.find_by_role("button", "Rune Club").is_ok());
+    assert!(rt.find_by_role("button", "Folder Games").is_ok());
+    assert!(
+        rt.find_all_by_role("button", "Rust Lang").is_empty(),
+        "closed"
+    );
+    rt.click("folder-9");
+    settle(&mut rt);
+    assert!(rt.find_by_role("button", "Game Night").is_ok());
+    rt.click("guild-101");
+    settle(&mut rt);
+    assert_eq!(rt.state.location.guild.as_deref(), Some("101"));
+    rt.click("folder-9");
+    settle(&mut rt);
+    assert!(
+        rt.find_all_by_role("button", "Rust Lang").is_empty(),
+        "closed again"
+    );
+}

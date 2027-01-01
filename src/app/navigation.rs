@@ -1,3 +1,8 @@
+mod channels;
+mod dms;
+pub(super) mod rail;
+pub(super) mod sidebar;
+
 use super::*;
 use std::io;
 use std::path::Path;

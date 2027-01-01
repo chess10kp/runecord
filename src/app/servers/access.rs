@@ -74,7 +74,7 @@ impl State {
 
     /// Seconds until we may post in the open channel.
     pub(in crate::app) fn slow_left(&self) -> i64 {
-        let until = self.channel.as_ref().and_then(|c| self.servers.slow.get(c));
+        let until = self.location.channel.as_ref().and_then(|c| self.servers.slow.get(c));
         until.map_or(0, |t| (t - now()).max(0))
     }
 
@@ -96,10 +96,10 @@ impl State {
         if self.servers.slow.is_empty() {
             return false;
         }
-        let visible = !self.is_behind() && self.channel.as_ref().is_some_and(|c| self.servers.slow.contains_key(c));
+        let visible = !self.is_behind() && self.location.channel.as_ref().is_some_and(|c| self.servers.slow.contains_key(c));
         let now = now();
         self.servers.slow.retain(|_, t| *t > now);
-        if visible && self.channel.as_ref().is_some_and(|c| self.servers.slow.contains_key(c)) {
+        if visible && self.location.channel.as_ref().is_some_and(|c| self.servers.slow.contains_key(c)) {
             tx.wake_after(std::time::Duration::from_secs(1));
         }
         visible
@@ -154,10 +154,10 @@ impl State {
             let (c, id) = (channel.clone(), id.clone());
             s.call(Request::post(format!("/channels/{c}/messages/{id}/crosspost"), json!({})), move |s, result, _| match result {
                 Ok(_) => {
-                    s.messages.update(&c, &id, |m| m.flags |= CROSSPOSTED);
+                    s.timeline.messages.update(&c, &id, |m| m.flags |= CROSSPOSTED);
                     s.toast(tr("Published"));
                 }
-                Err(e) => s.notice = Some(tf!("Could not publish: {e}", e = e)),
+                Err(e) => s.overlays.notice = Some(tf!("Could not publish: {e}", e = e)),
             });
         }));
     }
@@ -236,7 +236,7 @@ mod tests {
         s.unread.set_count("22", 3);
         assert!(!s.has_unread(&c) && s.guild_badge("100") == 0);
         assert!(!s.navigable("100", &HashSet::new()).iter().any(|c| c.id == "22"));
-        s.screen = Screen::Main;
+        s.location.screen = Screen::Main;
         let mut rt = rune::Runtime::new(s, view, (1040.0, 700.0), rune::Env::new(true, 1.0));
         for _ in 0..3 {
             rt.settle_all();
@@ -296,7 +296,7 @@ mod tests {
         let mut c = s.channel("20").unwrap().clone();
         c.kind = NEWS;
         s.channels.upsert("100", c);
-        let m = s.messages["20"][0].clone();
+        let m = s.timeline.messages["20"][0].clone();
         let mut items = Vec::new();
         s.publish_items(&m, &mut items);
         items[0].run(&mut s, &mut Tx::default());
@@ -304,7 +304,7 @@ mod tests {
         assert_eq!(r.path, format!("/channels/20/messages/{}/crosspost", m.id));
         s.answer_call(id, Ok(json!({})), &mut Tx::default());
         items.clear();
-        s.publish_items(&s.messages["20"][0].clone(), &mut items);
+        s.publish_items(&s.timeline.messages["20"][0].clone(), &mut items);
         assert!(items.is_empty());
     }
 }

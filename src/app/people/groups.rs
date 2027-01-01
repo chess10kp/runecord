@@ -67,14 +67,14 @@ impl People {
 
 impl State {
     fn dm_mut(&mut self, id: &str) -> Option<&mut Channel> {
-        self.dms.iter_mut().find(|c| c.id == id)
+        self.location.dms.iter_mut().find(|c| c.id == id)
     }
 
     fn forget_dm(&mut self, id: &str) {
-        self.dms.retain(|c| c.id != id);
+        self.location.dms.retain(|c| c.id != id);
         self.unread.drop_badge(id);
-        if self.channel.as_deref() == Some(id) {
-            self.channel = None;
+        if self.location.channel.as_deref() == Some(id) {
+            self.location.channel = None;
         }
     }
 
@@ -92,7 +92,7 @@ impl State {
                     old.recipients = recipients;
                 }
             }
-            None => self.dms.insert(0, channel),
+            None => self.location.dms.insert(0, channel),
         }
         true
     }
@@ -103,7 +103,7 @@ impl State {
             "CHANNEL_CREATE" | "CHANNEL_UPDATE" => self.note_dm(data),
             "CHANNEL_DELETE" => {
                 let id = data["id"].as_str().unwrap_or_default().to_owned();
-                let known = self.dms.iter().any(|c| c.id == id);
+                let known = self.location.dms.iter().any(|c| c.id == id);
                 if known {
                     self.forget_dm(&id);
                 }
@@ -208,7 +208,7 @@ impl State {
         let request = Request::patch(format!("/channels/{id}"), json!({"icon": icon}));
         self.call(request, |s, result, _| match result {
             Ok(v) => _ = s.note_dm(&v),
-            Err(e) => s.notice = Some(tf!("Could not change the icon: {e}", e = e)),
+            Err(e) => s.overlays.notice = Some(tf!("Could not change the icon: {e}", e = e)),
         });
     }
 
@@ -216,7 +216,7 @@ impl State {
         let gone = id.to_owned();
         self.call(Request::delete(format!("/channels/{id}")), move |s, result, _| match result {
             Ok(_) => s.forget_dm(&gone),
-            Err(e) => s.notice = Some(tf!("Could not close it: {e}", e = e)),
+            Err(e) => s.overlays.notice = Some(tf!("Could not close it: {e}", e = e)),
         });
     }
 
@@ -251,7 +251,7 @@ impl State {
                 s.submit_call(Request::post("/users/@me/channels", json!({"recipients": all})), |s, v, tx| {
                     s.note_dm(&v);
                     if let Some(id) = v["id"].as_str() {
-                        s.guild = Some(DMS.into());
+                        s.location.guild = Some(DMS.into());
                         s.open_channel(id, tx);
                     }
                 });
@@ -263,7 +263,7 @@ impl State {
     pub(super) fn group_user_items(&self, user: &User, items: &mut Vec<MenuItem>) {
         let friend = self.people.is_friend(&user.id);
         let groups: Vec<MenuItem> = self
-            .dms
+            .location.dms
             .iter()
             .filter(|c| friend && c.kind == 3 && !c.recipients.iter().any(|u| u.id == user.id))
             .map(|c| {
@@ -278,7 +278,7 @@ impl State {
 
     /// DMs in the order they're listed: pinned ones first.
     pub(in crate::app) fn listed_dms(&self) -> Vec<&Channel> {
-        let mut list: Vec<&Channel> = self.dms.iter().collect();
+        let mut list: Vec<&Channel> = self.location.dms.iter().collect();
         list.sort_by_key(|c| !self.local.pinned_dms.contains(&c.id));
         list
     }
@@ -293,9 +293,9 @@ mod tests {
     fn groups_follow_live_changes_and_leaving_closes_them() {
         let (mut s, mut rx) = testing::state();
         let mut tx = Tx::default();
-        s.dms.clear();
+        s.location.dms.clear();
         s.groups_dispatch("CHANNEL_CREATE", &json!({"id": "7", "type": 1, "recipients": [{"id": "8", "username": "b"}]}));
-        s.groups_dispatch("CHANNEL_CREATE", &json!({"id": "70", "type": 3, "name": "g", "owner_id": s.me.as_ref().unwrap().id, "recipients": [{"id": "8", "username": "b"}]}));
+        s.groups_dispatch("CHANNEL_CREATE", &json!({"id": "70", "type": 3, "name": "g", "owner_id": s.session.me.as_ref().unwrap().id, "recipients": [{"id": "8", "username": "b"}]}));
         s.groups_dispatch("CHANNEL_RECIPIENT_ADD", &json!({"channel_id": "70", "user": {"id": "9", "username": "c"}}));
         s.groups_dispatch("CHANNEL_UPDATE", &json!({"id": "70", "type": 3, "name": "new", "icon": "abc"}));
         let g = s.channel("70").unwrap();
@@ -304,13 +304,13 @@ mod tests {
         assert_eq!(s.channel("70").unwrap().recipients.len(), 1);
         s.local.pinned_dms.insert("7".into());
         assert_eq!(s.listed_dms()[0].id, "7");
-        s.guild = Some(DMS.into());
-        s.channel = Some("70".into());
+        s.location.guild = Some(DMS.into());
+        s.location.channel = Some("70".into());
         s.leave_dm("70");
         let (id, r) = testing::next_call(&mut rx).unwrap();
         assert_eq!((r.method, r.path.as_str()), ("DELETE", "/channels/70"));
         s.answer_call(id, Ok(Value::Null), &mut tx);
-        assert!(s.channel.is_none() && s.channel("70").is_none());
+        assert!(s.location.channel.is_none() && s.channel("70").is_none());
     }
 
     #[test]

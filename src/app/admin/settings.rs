@@ -186,7 +186,7 @@ impl State {
 
     fn open_settings(&mut self, guild: &str, tab: Tab, tx: &mut Tx) {
         // Member menus on these pages act in the open server.
-        if self.guild.as_deref() != Some(guild) {
+        if self.location.guild.as_deref() != Some(guild) {
             self.visit_guild(guild, tx);
         }
         self.admin.guild = guild.to_owned();
@@ -268,7 +268,7 @@ impl State {
     }
 
     fn draft_edit(&mut self, key: &'static str) -> &mut TextEdit {
-        let State { admin, scratch, .. } = self;
+        let State { admin, overlays: OverlaysState { scratch, .. }, .. } = self;
         admin.draft.texts.iter_mut().find(|t| t.0 == key).map_or(scratch, |t| &mut t.1)
     }
 
@@ -325,7 +325,7 @@ impl State {
             match result {
                 Ok(answer) => {
                     s.admin.draft = Draft::default();
-                    s.images.remove(NEW_ICON);
+                    s.assets.images.remove(NEW_ICON);
                     if tab == Tab::Roles {
                         s.take_role(&answer);
                     } else if tab != Tab::Vanity {
@@ -405,7 +405,7 @@ impl State {
         tx.open_files(options, move |s: &mut State, result, tx| {
             let file = match result {
                 Ok(paths) => paths.and_then(|p| p.into_iter().next()),
-                Err(e) => return s.notice = Some(tf!("File picker failed: {e}", e = e)),
+                Err(e) => return s.overlays.notice = Some(tf!("File picker failed: {e}", e = e)),
             };
             let Some(file) = file else { return };
             let fields = vec![
@@ -565,7 +565,7 @@ impl State {
 
 /// Inviting people and the settings, beside the open server's name.
 pub(in crate::app) fn header_buttons(s: &State, p: &Pal) -> Vec<El> {
-    let Some(guild) = s.guild.as_deref() else { return Vec::new() };
+    let Some(guild) = s.location.guild.as_deref() else { return Vec::new() };
     let invite = s.invite_channel(guild).map(|channel| {
         icons::icon_button("server-invite", tr("Invite people"), &icons::INVITE, false, p, move |s, tx| s.ask_invite(&channel, tx))
     });
@@ -1083,7 +1083,7 @@ fn scene_role(s: &mut State) {
         permissions,
         ..Default::default()
     };
-    let me = s.me.as_ref().map(|m| m.id.clone());
+    let me = s.session.me.as_ref().map(|m| m.id.clone());
     let roles = vec![role("100", "@everyone", 0, 0, perm::VIEW_CHANNEL), role("5", "Moderator", 0x5865f2, 2, perm::KICK_MEMBERS), role("6", "Artist", 0xf0b232, 1, 0)];
     s.guilds.set_info("100".into(), GuildInfo { roles, owner_id: me, ..Default::default() });
 }
@@ -1091,10 +1091,10 @@ fn scene_role(s: &mut State) {
 fn scene_open(s: &mut State, tab: Tab) {
     scene_main(s);
     scene_role(s);
-    s.guild = Some("100".into());
+    s.location.guild = Some("100".into());
     s.admin.guild = "100".into();
     s.admin.tab = tab;
-    let me = s.me.as_ref().map(|m| m.id.clone()).unwrap_or_default();
+    let me = s.session.me.as_ref().map(|m| m.id.clone()).unwrap_or_default();
     let server = json!({"id": "100", "name": "Rune Club", "description": "Graphics people.", "owner_id": me, "icon": null, "features": ["COMMUNITY"],
         "verification_level": 1, "explicit_content_filter": 2, "premium_tier": 1, "premium_subscription_count": 3, "system_channel_id": "20", "system_channel_flags": 4,
         "afk_timeout": 300, "default_message_notifications": 1});
@@ -1195,11 +1195,11 @@ mod tests {
         let (invite, settings, mut rt) = shown(perm::CREATE_INSTANT_INVITE);
         assert!(invite && !settings);
         rt.click("server-invite");
-        assert!(rt.state.dialog.is_some());
+        assert!(rt.state.overlays.dialog.is_some());
         let (_, settings, mut rt) = shown(perm::MANAGE_GUILD);
         assert!(settings);
         rt.click("server-settings");
-        assert_eq!(rt.state.pages.len(), 1);
+        assert_eq!(rt.state.overlays.pages.len(), 1);
     }
 
     #[test]
@@ -1259,7 +1259,7 @@ mod tests {
         s.draft_edit("name").text = "New name".into();
         s.leave_page();
         s.open_tab(Tab::Engagement);
-        assert_eq!((s.pages.len(), s.admin.tab), (1, Tab::Profile));
+        assert_eq!((s.overlays.pages.len(), s.admin.tab), (1, Tab::Profile));
         assert!(s.now < s.admin.nag_until);
         s.save_draft();
         s.save_draft();
@@ -1273,7 +1273,7 @@ mod tests {
         s.answer_call(id, Ok(json!({"name": "New name", "description": "Graphics people."})), &mut tx);
         assert!(!s.admin.draft.dirty() && s.admin.draft.typed("name") == "New name");
         s.leave_page();
-        assert!(s.pages.is_empty());
+        assert!(s.overlays.pages.is_empty());
     }
 
     #[test]

@@ -24,7 +24,7 @@ impl State {
     }
 
     fn run_context_command(&mut self, command: &crate::slash::SlashCommand, target: &str) {
-        let Some(channel) = self.channel.clone() else { return };
+        let Some(channel) = self.location.channel.clone() else { return };
         let mut data = command.data(Vec::new(), &[]);
         data["target_id"] = target.into();
         if self.interact(crate::slash::RUN, &command.application_id, &channel, json!({"data": data}), Vec::new()).is_some() {

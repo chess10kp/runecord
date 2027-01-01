@@ -24,7 +24,7 @@ enum Row {
 /// Loads `url` when the element comes into view.
 pub(in crate::app) fn wanting(frame: El, url: String) -> El {
     frame.on_visible(move |s: &mut State, on, _: &mut Tx| {
-        s.images.set_visible(&url, on);
+        s.assets.images.set_visible(&url, on);
         if on {
             s.want_image(url.clone());
         }
@@ -41,7 +41,7 @@ fn unicode(glyph: &str) -> Emoji {
 
 impl State {
     fn unicode_choices(&self, info: &'static Info) -> impl Iterator<Item = Choice> + use<> {
-        let all = self.emoji_picker.as_ref().is_some_and(|p| p.all_tones);
+        let all = self.composing.emoji_picker.as_ref().is_some_and(|p| p.all_tones);
         let tone = self.local.tone;
         let range = if all && info.tones { 0..=TONES.len() } else { tone..=tone };
         range.map(move |t| info.toned(t))
@@ -56,8 +56,8 @@ impl State {
     /// Why an emoji can't be used in the open channel, if it can't.
     fn emoji_blocked(&self, emoji: &Emoji, guild: Option<&str>) -> Option<&'static str> {
         let guild = guild?;
-        let nitro = self.me.as_ref().is_some_and(|me| me.premium_type != 0);
-        let here = self.guild.as_deref() == Some(guild);
+        let nitro = self.session.me.as_ref().is_some_and(|me| me.premium_type != 0);
+        let here = self.location.guild.as_deref() == Some(guild);
         if emoji.animated && !nitro {
             return Some(tr("Animated emoji need Discord Nitro."));
         }
@@ -67,14 +67,14 @@ impl State {
         if !nitro {
             return Some(tr("Emoji from other servers need Discord Nitro."));
         }
-        let channel = self.channel.as_deref()?;
+        let channel = self.location.channel.as_deref()?;
         (!self.can(channel, perm::USE_EXTERNAL_EMOJIS))
             .then_some(tr("Emoji from other servers aren't allowed in this channel."))
     }
 
     /// Every server's own emoji, the open server's first.
     fn custom_emoji(&self) -> impl Iterator<Item = (&Guild, &Emoji)> {
-        let here = self.guild.as_deref();
+        let here = self.location.guild.as_deref();
         let mut guilds: Vec<&Guild> = self.guilds.list().iter().collect();
         guilds.sort_by_key(|g| Some(g.id.as_str()) != here);
         guilds
@@ -194,7 +194,7 @@ impl State {
 
     fn picker_rows(&self) -> Vec<Row> {
         let query = self
-            .emoji_picker
+            .composing.emoji_picker
             .as_ref()
             .map(|p| p.query.text.trim().trim_matches(':').to_lowercase())
             .unwrap_or_default();
@@ -203,10 +203,10 @@ impl State {
         let width = self.admin.width.get();
         let layout = responsive_layout(width * cfg.scale, &cfg);
         let mut available = width - (layout.rail_width + layout.sidebar_width) / cfg.scale - 32.0;
-        if layout.members_visible && self.guild.as_deref().is_some_and(|g| g != DMS && g != FRIENDS) {
+        if layout.members_visible && self.location.guild.as_deref().is_some_and(|g| g != DMS && g != FRIENDS) {
             available -= 240.0;
         }
-        if self.emoji_picker.as_ref().is_some_and(|picker| picker.message.is_some()) {
+        if self.composing.emoji_picker.as_ref().is_some_and(|picker| picker.message.is_some()) {
             available -= 56.0;
         }
         let columns = (((available - 28.0) / CELL) as usize).clamp(1, COLUMNS);
@@ -247,7 +247,7 @@ impl State {
             return rows;
         }
         section(tr("Frequently used").into(), self.frequent_emoji());
-        let here = self.guild.as_deref();
+        let here = self.location.guild.as_deref();
         let mut guilds: Vec<&Guild> = self.guilds.list().iter().collect();
         guilds.sort_by_key(|g| Some(g.id.as_str()) != here);
         for g in guilds {
@@ -292,7 +292,7 @@ fn cell(s: &State, c: &Choice, composing: bool, p: &Pal) -> El {
     let picture = match c.emoji.image_url() {
         Some(url) => {
             let frame = el().size(sc(26.0), sc(26.0));
-            match s.images.get(&url) {
+            match s.assets.images.get(&url) {
                 Some(img) => frame.pixels_fit(img.pixels(), SurfaceFit::Fit),
                 None => wanting(frame.radius(sc(4.0)).fill(p.hover), url),
             }
@@ -319,7 +319,7 @@ fn cell(s: &State, c: &Choice, composing: bool, p: &Pal) -> El {
 }
 
 pub(in crate::app) fn picker_view(s: &State, p: &Pal) -> El {
-    let Some(picker) = s.emoji_picker.as_ref() else {
+    let Some(picker) = s.composing.emoji_picker.as_ref() else {
         return el();
     };
     let composing = picker.message.is_none();
@@ -333,7 +333,7 @@ pub(in crate::app) fn picker_view(s: &State, p: &Pal) -> El {
         .padding(sc(8.0))
         .radius(sc(5.0))
         .fill(p.input)
-        .on_edit(|s: &mut State| &mut s.emoji_picker.get_or_insert_with(EmojiPicker::default).query)
+        .on_edit(|s: &mut State| &mut s.composing.emoji_picker.get_or_insert_with(EmojiPicker::default).query)
         .on_submit(|s: &mut State, tx: &mut Tx| s.use_first_emoji(tx));
     let tone = s.local.tone;
     let hand = emoji::by_name("raised_hand").map_or("✋".into(), |i| i.toned(tone));
@@ -362,7 +362,7 @@ pub(in crate::app) fn picker_view(s: &State, p: &Pal) -> El {
             .hover(if burst { p.blurple_hover } else { p.hover })
             .child(text("✦").font(style(18.0, 700.0)).color(if burst { Color::WHITE } else { p.muted }))
             .on_press(|s: &mut State| {
-                if let Some(picker) = &mut s.emoji_picker {
+                if let Some(picker) = &mut s.composing.emoji_picker {
                     picker.burst = !picker.burst;
                 }
             })
@@ -393,14 +393,14 @@ pub(in crate::app) fn picker_view(s: &State, p: &Pal) -> El {
             .child(text(if picker.all_tones { "☑" } else { "☐" }).color(p.link))
             .child(text(tr("All skin tones")).font(style(12.0, 500.0)).color(p.text))
             .on_press(|s: &mut State, tx: &mut Tx| {
-                if let Some(picker) = &mut s.emoji_picker {
+                if let Some(picker) = &mut s.composing.emoji_picker {
                     picker.all_tones = !picker.all_tones;
                     tx.scroll_to_y("emoji-grid", 0.0);
                 }
             }),
     );
     if let Some((guild, error)) = s
-        .guild
+        .location.guild
         .as_ref()
         .and_then(|g| Some((g.clone(), s.guilds.emoji_error(g)?)))
     {
@@ -495,7 +495,7 @@ pub(in crate::app) fn scene_emoji_picker(s: &mut State) {
         animated,
     };
     s.guilds.set_emojis("100".into(), vec![custom("1", "blob", false), custom("2", "dance", true)]);
-    s.emoji_picker = Some(EmojiPicker::default());
+    s.composing.emoji_picker = Some(EmojiPicker::default());
 }
 
 #[cfg(test)]
@@ -528,11 +528,11 @@ mod tests {
         s.guilds.set_emojis("100".into(), vec![custom("1", "blob", false)]);
         s.note_emoji_used("🎉");
         s.note_emoji_used("<:gone:404>");
-        s.emoji_picker = Some(EmojiPicker::default());
+        s.composing.emoji_picker = Some(EmojiPicker::default());
         let t = titles(&s);
         assert_eq!(t[..4], ["Frequently used", "Rune Club", "Rust Lang", "Smileys"]);
         assert_eq!(s.frequent_emoji().len(), 1, "an emoji that no longer exists is left out");
-        s.emoji_picker.as_mut().unwrap().query = TextEdit::new("crab");
+        s.composing.emoji_picker.as_mut().unwrap().query = TextEdit::new("crab");
         for width in [300.0, 500.0, 1200.0] {
             s.admin.width.set(width);
             let rows = s.picker_rows();
@@ -563,13 +563,13 @@ mod tests {
     fn nitro_emoji_are_locked_without_it() {
         let (mut s, _rx) = testing::state();
         let mut tx = Tx::default();
-        s.emoji_picker = Some(EmojiPicker::default());
+        s.composing.emoji_picker = Some(EmojiPicker::default());
         let far = Choice { emoji: custom("9", "crab", false), name: "crab".into(), guild: Some("101".into()) };
         s.use_emoji(&far, &mut tx);
-        assert!(s.composing.draft().text.is_empty() && s.toast.is_some());
+        assert!(s.composing.draft().text.is_empty() && s.overlays.toast.is_some());
         assert!(s.emoji_blocked(&custom("1", "a", true), Some("100")).is_some());
         assert!(s.emoji_blocked(&custom("1", "a", false), Some("100")).is_none());
-        s.me.as_mut().unwrap().premium_type = 2;
+        s.session.me.as_mut().unwrap().premium_type = 2;
         s.use_emoji(&far, &mut tx);
         assert_eq!(s.composing.draft().text, "<:crab:9>");
         assert_eq!(s.local.emoji["<:crab:9>"], 1);
@@ -579,14 +579,14 @@ mod tests {
     fn all_tones_includes_every_unicode_17_sequence() {
         let (mut s, _rx) = testing::state();
         s.local.tone = 3;
-        s.emoji_picker = Some(EmojiPicker { all_tones: true, ..Default::default() });
+        s.composing.emoji_picker = Some(EmojiPicker { all_tones: true, ..Default::default() });
         let glyphs: std::collections::HashSet<_> = s.picker_rows().into_iter()
             .filter_map(|row| match row { Row::Emoji(c) => Some(c), _ => None })
             .flatten().filter(|c| c.guild.is_none()).map(|c| c.emoji.label()).collect();
         assert_eq!(glyphs.len(), 3944);
         for glyph in ["🫱🏻‍🫲🏿", "🧑🏽‍🩰", "👍", "👍🏾"] {
             assert!(glyphs.contains(glyph));
-            s.emoji_picker.as_mut().unwrap().query = TextEdit::new(glyph);
+            s.composing.emoji_picker.as_mut().unwrap().query = TextEdit::new(glyph);
             let Some(Row::Emoji(matches)) = s.picker_rows().into_iter().nth(1) else { panic!() };
             assert_eq!(matches[0].emoji.label(), glyph);
         }

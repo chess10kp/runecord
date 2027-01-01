@@ -38,7 +38,7 @@ impl State {
 
     /// Call before a voice state is taken over: plays when someone joins or leaves our call.
     pub(super) fn voice_sounds(&mut self, user: &str, channel: Option<&str>, local: bool) {
-        let mine = self.me.as_ref().is_some_and(|me| me.id == user);
+        let mine = self.session.me.as_ref().is_some_and(|me| me.id == user);
         let ours = self.voice_call.channel();
         if mine {
             let next = channel.filter(|_| local);
@@ -75,7 +75,7 @@ impl State {
         if self.voice.test.is_none() {
             return false;
         }
-        if self.pages.is_empty() {
+        if self.overlays.pages.is_empty() {
             self.voice.test = None;
             return true;
         }
@@ -128,7 +128,7 @@ impl State {
     }
 
     pub(super) fn voice_user_items(&self, user: &User, items: &mut Vec<MenuItem>) {
-        if !self.voice_call.in_voice(&user.id) || self.me.as_ref().is_some_and(|me| me.id == user.id) {
+        if !self.voice_call.in_voice(&user.id) || self.session.me.as_ref().is_some_and(|me| me.id == user.id) {
             return;
         }
         let now = self.volume_of(&user.id);
@@ -150,8 +150,8 @@ impl State {
             MemberItem::Member { user, .. } => Some(user),
             MemberItem::Group { .. } => None,
         });
-        let recipients = self.dms.iter().flat_map(|c| &c.recipients);
-        self.me.iter().chain(members).chain(recipients).find(|u| u.id == id).cloned().unwrap_or_else(|| User {
+        let recipients = self.location.dms.iter().flat_map(|c| &c.recipients);
+        self.session.me.iter().chain(members).chain(recipients).find(|u| u.id == id).cloned().unwrap_or_else(|| User {
             id: id.to_owned(),
             username: voice_display_name(self, id),
             ..Default::default()
@@ -176,7 +176,7 @@ impl State {
             if let Some(app) = notify::tray::APP.get() {
                 app.update(move |s: &mut State, _| {
                     s.voice.test = None;
-                    s.notice = Some(tf!("Could not use the microphone: {error}", error = error));
+                    s.overlays.notice = Some(tf!("Could not use the microphone: {error}", error = error));
                 });
             }
         }));
@@ -349,7 +349,7 @@ mod tests {
     fn people_are_marked_while_they_speak_but_never_when_muted() {
         let (mut s, _rx) = testing::state();
         let mut tx = Tx::default();
-        s.me = Some(demo_user("1", "Ann"));
+        s.session.me = Some(demo_user("1", "Ann"));
         s.apply(joined("1", Some("12"), false), &mut tx);
         s.apply(joined("9", Some("12"), false), &mut tx);
         let mut speak = |s: &mut State, on| s.apply(Event::VoiceStatus(VoiceStatus::Speaking("9".into(), on)), &mut tx);
@@ -371,7 +371,7 @@ mod tests {
     fn volumes_are_kept_for_others_in_a_call_only() {
         let (mut s, _rx) = testing::state();
         let mut tx = Tx::default();
-        s.me = Some(demo_user("1", "Ann"));
+        s.session.me = Some(demo_user("1", "Ann"));
         let bob = demo_user("9", "Bob");
         let labels = |s: &State, u: &User| {
             let mut items = Vec::new();

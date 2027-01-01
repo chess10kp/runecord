@@ -154,7 +154,7 @@ fn names_command(draft: &str) -> bool {
 impl State {
     /// The server whose commands, members and channels apply to the open channel.
     fn command_guild(&self) -> Option<&str> {
-        self.guild.as_deref().filter(|g| *g != DMS && *g != FRIENDS)
+        self.location.guild.as_deref().filter(|g| *g != DMS && *g != FRIENDS)
     }
 
     /// The indexes listing the open channel's commands, most specific first, and what kind of
@@ -192,7 +192,7 @@ impl State {
             return Vec::new();
         };
         let guild = self.command_guild();
-        let channel = self.channel.as_deref().unwrap_or_default();
+        let channel = self.location.channel.as_deref().unwrap_or_default();
         let caller = guild.map(|guild| slash::Caller {
             guild,
             channel,
@@ -595,7 +595,7 @@ impl State {
             .chain(self.command_guild().and_then(|g| self.search.members.get(g)).into_iter().flat_map(|m| m.values()))
             .chain(self.current_messages().iter().map(|m| &m.author))
             .chain(friends)
-            .chain(&self.me);
+            .chain(&self.session.me);
         let mut seen = HashSet::new();
         for user in users {
             if !user.username.is_empty() && seen.insert(user.id.as_str()) {
@@ -846,7 +846,7 @@ impl State {
     }
 
     pub(super) fn apply_gif_preview(&mut self, url: String, bytes: Option<Arc<[u8]>>) {
-        let (Some(bytes), Some(cache), Some(gifs)) = (bytes, &self.cache, &mut self.slash.gifs)
+        let (Some(bytes), Some(cache), Some(gifs)) = (bytes, &self.assets.cache, &mut self.slash.gifs)
         else {
             return;
         };
@@ -869,7 +869,7 @@ impl State {
             return;
         }
         if let Some(status) = self.gif_status(start) {
-            self.notice = Some(status);
+            self.overlays.notice = Some(status);
             return;
         }
         let Some(gifs) = &self.slash.gifs else {
@@ -887,7 +887,7 @@ impl State {
         if !self.can_send() || self.is_read_only_channel() {
             return;
         }
-        self.notice = None;
+        self.overlays.notice = None;
         self.slash.gifs = None;
         self.post_message(url, Vec::new(), tx);
     }
@@ -998,7 +998,7 @@ impl State {
         };
         let (command, option, typed) = (a.command.clone(), a.option, a.typed.clone());
         let (Some(channel), Some(session), Some((_, start))) = (
-            self.channel.clone(),
+            self.location.channel.clone(),
             self.slash.session.clone(),
             self.invoked(),
         ) else {
@@ -1097,7 +1097,7 @@ impl State {
             Some((Command::Builtin(builtin), start)) => {
                 let content = builtin.apply(&self.composing.draft().text[start..]);
                 if content.is_none() {
-                    self.notice = Some(format!("/{} needs some text", builtin.name()));
+                    self.overlays.notice = Some(format!("/{} needs some text", builtin.name()));
                 }
                 content
             }
@@ -1107,7 +1107,7 @@ impl State {
             }
             // Don't post a command as text just because its list hasn't arrived.
             None if self.commands_loading() && names_command(&self.composing.draft().text) => {
-                self.notice = Some(tr("Commands are still loading; send again in a moment.").into());
+                self.overlays.notice = Some(tr("Commands are still loading; send again in a moment.").into());
                 None
             }
             None => Some(self.composing.draft().text.trim().to_owned()),
@@ -1116,18 +1116,18 @@ impl State {
 
     /// Runs the application command in the box. Problems leave it there with a notice.
     fn run_command(&mut self, command: Arc<SlashCommand>, start: usize, tx: &mut Tx) {
-        let Some(channel) = self.channel.clone() else {
+        let Some(channel) = self.location.channel.clone() else {
             return;
         };
         let filled = match self.fill(&command, start) {
             Ok(filled) => filled,
             Err(problem) => {
-                self.notice = Some(format!("/{}: {problem}", command.path));
+                self.overlays.notice = Some(format!("/{}: {problem}", command.path));
                 return;
             }
         };
         let Some(session) = self.slash.session.clone() else {
-            self.notice = Some(tr("Still connecting to Discord; send again in a moment.").into());
+            self.overlays.notice = Some(tr("Still connecting to Discord; send again in a moment.").into());
             return;
         };
         // Only the files the command names leave the box.
@@ -1150,7 +1150,7 @@ impl State {
             channel.clone(),
             session,
         );
-        self.notice = None;
+        self.overlays.notice = None;
         self.slash.autocomplete = None;
         self.slash.pending.push(Pending {
             nonce,
@@ -1174,7 +1174,7 @@ impl State {
             .slash
             .pending
             .iter()
-            .find(|p| Some(&p.channel) == self.channel.as_ref())?;
+            .find(|p| Some(&p.channel) == self.location.channel.as_ref())?;
         Some(tf!("Running /{path}…", path = p.path))
     }
 
@@ -1202,9 +1202,9 @@ impl State {
                 {
                     a.loading = false;
                 } else if let Some(p) = self.take_pending(&id, &nonce) {
-                    self.notice = Some(format!("/{} failed: {reason}", p.path));
+                    self.overlays.notice = Some(format!("/{} failed: {reason}", p.path));
                     // Back into the box to try again, unless something else is there now.
-                    if self.composing.draft().text.is_empty() && self.channel.as_ref() == Some(&p.channel) {
+                    if self.composing.draft().text.is_empty() && self.location.channel.as_ref() == Some(&p.channel) {
                         self.composing.draft_mut().insert(&p.draft);
                         self.slash.chosen = p.chosen;
                         self.slash.picked = p.picked;
@@ -1232,7 +1232,7 @@ impl State {
         let now = self.now;
         let before = self.slash.pending.len();
         if let Some(p) = self.slash.pending.iter().find(|p| p.expires <= now) {
-            self.notice = Some(format!("/{}: Discord never said whether it ran", p.path));
+            self.overlays.notice = Some(format!("/{}: Discord never said whether it ran", p.path));
         }
         self.slash.pending.retain(|p| p.expires > now);
         if let Some(next) = self.slash.pending.iter().map(|p| p.expires).reduce(f64::min) {
@@ -1262,7 +1262,7 @@ impl State {
     pub(super) fn apply_roles(&mut self, guild: String, result: Result<Vec<GuildRole>, String>) {
         match result {
             Ok(roles) => self.guilds.info_entry(guild).roles = roles,
-            Err(e) => self.notice = Some(tf!("Couldn't load roles: {e}", e = e)),
+            Err(e) => self.overlays.notice = Some(tf!("Couldn't load roles: {e}", e = e)),
         }
     }
 
@@ -1455,7 +1455,7 @@ mod tests {
         s.composing.draft_mut().clear();
         s.composing.draft_mut().focused = true;
         s.slash.session = Some("sess".into());
-        s.worker = Some(Handle { cmds, events });
+        s.session.worker = Some(Handle { cmds, events });
         (s, rx)
     }
 
@@ -1536,7 +1536,7 @@ mod tests {
         let nonce = payload["nonce"].as_str().map(str::to_owned);
         update(&mut s, InteractionUpdate::Failed { id: None, nonce, reason: "nope".into() });
         assert_eq!(&s.composing.draft().text, "/ban user:@bob ");
-        assert_eq!(s.notice.as_deref(), Some("/ban failed: nope"));
+        assert_eq!(s.overlays.notice.as_deref(), Some("/ban failed: nope"));
         assert_eq!(s.command_status(), None);
         press(&mut s, Key::Enter);
         let (retry, _) = interaction(&mut sent);
@@ -1556,7 +1556,7 @@ mod tests {
         assert_eq!(labels(&s), ["user:"]);
         press(&mut s, Key::Enter);
         assert_eq!(&s.composing.draft().text, "/ban reason:he hurt us");
-        assert_eq!(s.notice.as_deref(), Some("/ban: user is required"));
+        assert_eq!(s.overlays.notice.as_deref(), Some("/ban: user is required"));
         assert!(sent.try_recv().is_err());
 
         // Enter reports a bad value rather than adding an optional argument.
@@ -1570,7 +1570,7 @@ mod tests {
         assert_eq!(labels(&s), ["times:"]);
         press(&mut s, Key::Enter);
         assert_eq!(&s.composing.draft().text, "/roll sides:500 ");
-        assert_eq!(s.notice.as_deref(), Some("/roll: sides must be at most 100"));
+        assert_eq!(s.overlays.notice.as_deref(), Some("/roll: sides must be at most 100"));
 
         for (typed, posted) in [("/shrug hi", "hi ¯\\_(ツ)_/¯"), ("/etc/passwd", "/etc/passwd")] {
             s.composing.draft_mut().clear();
@@ -1588,7 +1588,7 @@ mod tests {
         type_text(&mut s, "/kick @bob");
         press(&mut s, Key::Enter);
         assert_eq!(&s.composing.draft().text, "/kick @bob");
-        assert!(s.notice.as_deref().is_some_and(|n| n.contains("still loading")));
+        assert!(s.overlays.notice.as_deref().is_some_and(|n| n.contains("still loading")));
         assert!(matches!(sent.try_recv(), Ok(Cmd::CommandIndex(IndexSource::Guild(g))) if g == "100"));
         assert!(sent.try_recv().is_err());
     }
@@ -1674,7 +1674,7 @@ mod tests {
         s.add_pasted_image(demo_png(2, 2, [0, 0, 0]).into());
         type_text(&mut s, "/gif cat");
         press(&mut s, Key::Enter);
-        assert_eq!(s.notice.as_deref(), Some("Searching…"));
+        assert_eq!(s.overlays.notice.as_deref(), Some("Searching…"));
         assert!(commands(&mut sent).is_empty(), "waits for a pause in typing");
         s.tick(s.now + 1.0, &mut Tx::default());
         s.tick(s.now + 1.0, &mut Tx::default());
@@ -1719,7 +1719,7 @@ mod tests {
         // The old grid stays up while "cats" is searched, but Enter won't send from it.
         found(&mut s, "cat", 2);
         press(&mut s, Key::Enter);
-        assert_eq!(s.notice.as_deref(), Some("Searching…"));
+        assert_eq!(s.overlays.notice.as_deref(), Some("Searching…"));
         assert_eq!(posted(&mut sent), None);
         s.tick(s.now + 1.0, &mut Tx::default());
         found(&mut s, "cats", 2);
@@ -1759,7 +1759,7 @@ mod tests {
     #[test]
     fn private_replies_are_never_acked_and_end_thinking_in_place() {
         let (mut s, mut sent) = ready();
-        s.history_loaded.insert("20".into());
+        s.timeline.history_loaded.insert("20".into());
         let reply: Message = serde_json::from_value(json!({
             "id": "99", "channel_id": "20", "content": "", "flags": 192,
             "author": {"id": "500", "username": "modbot"},
@@ -1782,12 +1782,12 @@ mod tests {
             },
             &mut Tx::default(),
         );
-        let last = s.messages["20"].last().expect("reply kept");
+        let last = s.timeline.messages["20"].last().expect("reply kept");
         assert!(last.is_ephemeral() && !last.is_loading());
         assert_eq!(last.content, "Banned.");
         // Deleting it only dismisses it.
         s.delete_message("99");
-        assert!(s.messages["20"].iter().all(|m| m.id != "99"));
+        assert!(s.timeline.messages["20"].iter().all(|m| m.id != "99"));
         assert!(std::iter::from_fn(|| sent.try_recv().ok()).all(|c| match c {
             Cmd::Ack { message, .. } => message != "99",
             Cmd::DeleteMessage { .. } => false,
@@ -1810,14 +1810,14 @@ mod tests {
         ] {
             let (mut s, mut sent) = ready();
             s.slash.indexes.clear();
-            s.dms = vec![Channel {
+            s.location.dms = vec![Channel {
                 id: "7".into(),
                 kind: 1,
                 recipients: vec![User { bot, ..demo_user("9", "Bob") }],
                 ..Default::default()
             }];
-            s.guild = Some(DMS.into());
-            s.channel = Some("7".into());
+            s.location.guild = Some(DMS.into());
+            s.location.channel = Some("7".into());
             type_text(&mut s, "/");
             let asked: Vec<IndexSource> = std::iter::from_fn(|| sent.try_recv().ok())
                 .filter_map(|c| match c {
@@ -1838,7 +1838,7 @@ mod tests {
         s.composing.draft_mut().focused = true;
         let (cmds, mut sent) = tokio::sync::mpsc::unbounded_channel();
         let (_ev_tx, events) = std::sync::mpsc::channel();
-        s.worker = Some(Handle { cmds, events });
+        s.session.worker = Some(Handle { cmds, events });
         let mut rt = rune::Runtime::new(s, view, (1040.0, 700.0), rune::Env::new(true, 1.0));
         settle(&mut rt);
         rt.paste("/");

@@ -1,5 +1,7 @@
 //! Who reacted to a message, and removing others' reactions.
 
+mod actions;
+
 use super::dialog::{Dialog, Tone, button};
 use super::menu::MenuItem;
 use super::*;
@@ -46,7 +48,7 @@ impl State {
     }
 
     fn load_more_reactors(&mut self, message: &str, emoji: &str) {
-        let Some(channel) = self.channel.clone() else {
+        let Some(channel) = self.location.channel.clone() else {
             return;
         };
         if self.reactions.lists.len() >= MAX_LISTS {
@@ -130,14 +132,14 @@ impl State {
 
     /// Whether others' reactions can be removed here.
     fn can_clear_reactions(&self) -> bool {
-        self.channel
+        self.location.channel
             .as_deref()
             .is_some_and(|c| self.channel_guild(c).is_some() && self.can(c, perm::MANAGE_MESSAGES))
     }
 
     /// `tail` is empty for every reaction, `/{emoji}` or `/{emoji}/{user}`.
     fn remove_reactions(&mut self, message: &str, tail: &str) {
-        let Some(channel) = self.channel.clone() else {
+        let Some(channel) = self.location.channel.clone() else {
             return;
         };
         self.call_or_notice(
@@ -247,7 +249,7 @@ fn page(s: &State, p: &Pal) -> El {
     for r in reactions {
         let key = r.emoji.api_key();
         let on = key == *emoji;
-        let glyph = match r.emoji.image_url().and_then(|u| s.images.get(&u)) {
+        let glyph = match r.emoji.image_url().and_then(|u| s.assets.images.get(&u)) {
             Some(img) => el().size(sc(20.0), sc(20.0)).pixels_fit(img.pixels(), SurfaceFit::Fit),
             None => text(r.emoji.label()).font(style(16.0, 500.0)).color(p.text),
         };
@@ -301,8 +303,8 @@ fn page(s: &State, p: &Pal) -> El {
                             s.show_profile(user.clone());
                         }),
                 );
-            if clear || s.me.as_ref().is_some_and(|me| me.id == u.id) {
-                let who = if s.me.as_ref().is_some_and(|me| me.id == u.id) { "@me" } else { &u.id };
+            if clear || s.session.me.as_ref().is_some_and(|me| me.id == u.id) {
+                let who = if s.session.me.as_ref().is_some_and(|me| me.id == u.id) { "@me" } else { &u.id };
                 let (m, tail) = (message.clone(), format!("/{emoji}/{who}"));
                 line = line.child(button(
                     format!("reactor-remove-{}", u.id),

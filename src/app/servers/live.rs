@@ -43,7 +43,7 @@ impl State {
             "MESSAGE_REACTION_REMOVE_ALL" | "MESSAGE_REACTION_REMOVE_EMOJI" => {
                 let message = data["message_id"].as_str().unwrap_or_default();
                 let gone: Option<Emoji> = serde_json::from_value(data["emoji"].clone()).ok();
-                let updated = self.messages.update(&channel, message, |m| match gone.filter(|_| kind.ends_with("EMOJI")) {
+                let updated = self.timeline.messages.update(&channel, message, |m| match gone.filter(|_| kind.ends_with("EMOJI")) {
                     Some(e) => m.reactions.retain(|r| if e.id.is_some() { r.emoji.id != e.id } else { r.emoji.name != e.name }),
                     None => m.reactions.clear(),
                 });
@@ -102,16 +102,16 @@ impl State {
     fn server_gone(&mut self, id: &str, tx: &mut Tx) {
         let Some(name) = self.guilds.remove(id).map(|g| g.name) else { return };
         if let Err(e) = self.navigation.forget_guild(id) {
-            self.notice = Some(tf!("Could not save history: {e}", e = e));
+            self.overlays.notice = Some(tf!("Could not save history: {e}", e = e));
         }
         for channel in self.guild_channel_ids(id) {
             self.forget_channel(&channel);
-            self.messages.remove(&channel);
+            self.timeline.messages.remove(&channel);
             self.thread_tools.forget_active(&channel);
         }
         self.channels.remove(id);
         self.servers.pending.remove(id);
-        if self.guild.as_deref() == Some(id) {
+        if self.location.guild.as_deref() == Some(id) {
             self.visit_guild(DMS, tx);
             self.toast(tf!("You're no longer in {name}", name = name));
         }
@@ -128,7 +128,7 @@ mod tests {
         let (mut s, _rx) = testing::state();
         let mut tx = Tx::default();
         s.open_switcher(&mut tx);
-        s.switcher.as_mut().unwrap().query.text = "*renamed".into();
+        s.palette.switcher.as_mut().unwrap().query.text = "*renamed".into();
         assert!(s.switcher_entries().is_empty());
         s.apply_dispatch("GUILD_UPDATE", &json!({"id": "100", "name": "Renamed"}), &mut tx);
         assert_eq!(s.switcher_entries()[0].label, "Renamed");
@@ -153,27 +153,27 @@ mod tests {
         assert!(s.guilds.emojis("900").unwrap().is_empty());
         send(&mut s, "GUILD_DELETE", json!({"id": "900", "unavailable": true}));
         assert!(s.channels.get("900").is_some(), "an outage keeps the server");
-        s.guild = Some("900".into());
+        s.location.guild = Some("900".into());
         send(&mut s, "GUILD_DELETE", json!({"id": "900"}));
         assert!(!s.guilds.list().iter().any(|g| g.id == "900") && s.channels.get("900").is_none());
-        assert_eq!(s.guild.as_deref(), Some(DMS));
+        assert_eq!(s.location.guild.as_deref(), Some(DMS));
 
-        let ids: Vec<String> = s.messages["20"].iter().take(2).map(|m| m.id.clone()).collect();
-        let left = s.messages["20"].len() - 2;
+        let ids: Vec<String> = s.timeline.messages["20"].iter().take(2).map(|m| m.id.clone()).collect();
+        let left = s.timeline.messages["20"].len() - 2;
         send(&mut s, "MESSAGE_DELETE_BULK", json!({"channel_id": "20", "guild_id": "100", "ids": ids}));
-        assert_eq!(s.messages["20"].len(), left);
+        assert_eq!(s.timeline.messages["20"].len(), left);
 
-        let id = s.messages["20"][0].id.clone();
+        let id = s.timeline.messages["20"][0].id.clone();
         let reaction = |name: &str| Reaction { emoji: Emoji { name: Some(name.into()), ..Default::default() }, count: 2, ..Default::default() };
-        s.messages.update("20", &id, |m| m.reactions = vec![reaction("a"), reaction("b"), reaction("c")]);
+        s.timeline.messages.update("20", &id, |m| m.reactions = vec![reaction("a"), reaction("b"), reaction("c")]);
         send(&mut s, "MESSAGE_REACTION_REMOVE_EMOJI", json!({"channel_id": "20", "message_id": id, "emoji": {"id": null, "name": "b"}}));
-        assert_eq!(s.messages["20"][0].reactions.len(), 2);
+        assert_eq!(s.timeline.messages["20"][0].reactions.len(), 2);
         send(&mut s, "MESSAGE_REACTION_REMOVE_ALL", json!({"channel_id": "20", "message_id": id}));
-        assert!(s.messages["20"][0].reactions.is_empty());
+        assert!(s.timeline.messages["20"][0].reactions.is_empty());
 
-        let me = s.me.clone().unwrap();
+        let me = s.session.me.clone().unwrap();
         send(&mut s, "USER_UPDATE", json!({"id": me.id, "username": "ann", "global_name": "Annie"}));
-        assert_eq!(s.me.as_ref().unwrap().display(), "Annie");
+        assert_eq!(s.session.me.as_ref().unwrap().display(), "Annie");
 
         let someone = s.guilds.members("100").unwrap().iter().find_map(|i| match i {
             MemberItem::Member { user, .. } => Some(user.id.clone()),

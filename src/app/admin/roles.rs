@@ -200,7 +200,7 @@ impl State {
                 s.admin.role_tab = RoleTab::Display;
                 s.open_role(str_of(&v, "id"));
             }
-            Err(e) => s.notice = Some(tf!("Could not create the role: {e}", e = e)),
+            Err(e) => s.overlays.notice = Some(tf!("Could not create the role: {e}", e = e)),
         });
     }
 
@@ -241,7 +241,7 @@ impl State {
                 }
                 s.load_list(format!("/guilds/{guild}/roles/member-counts"));
             }
-            Err(e) => s.notice = Some(tf!("Could not change the role's members: {e}", e = e)),
+            Err(e) => s.overlays.notice = Some(tf!("Could not change the role's members: {e}", e = e)),
         });
     }
 
@@ -254,7 +254,7 @@ impl State {
             }
             let guild = s.admin.guild.clone();
             if members::is_id(&typed) {
-                s.dialog = None;
+                s.overlays.dialog = None;
                 return s.change_role_member(&[typed], true);
             }
             // `members/search` is for bots: Discord locks user accounts that call it.
@@ -561,7 +561,7 @@ fn display(s: &State, p: &Pal) -> El {
                 .children(custom.then(|| text("✓").font(style(22.0, 700.0)).color(Color::WHITE))),
         )
         .child(col().gap(sc(8.0)).children(small));
-    let me = s.me.clone().unwrap_or_default();
+    let me = s.session.me.clone().unwrap_or_default();
     let sample = |fill: Color, words: Color| {
         row()
             .w_full()
@@ -731,11 +731,11 @@ mod tests {
         s.admin.lists.insert(key.clone(), Ok(json!({"members": []})));
         let mut search = |s: &mut State, typed: &str| {
             s.ask_role_member(&mut tx);
-            if let Some(d) = &mut s.dialog { d.fields[0] = Field::text("user", "", typed) }
+            if let Some(d) = &mut s.overlays.dialog { d.fields[0] = Field::text("user", "", typed) }
             s.submit_dialog(&mut tx);
             let (id, _) = calls::next_call(&mut rx).unwrap();
             s.answer_call(id, Ok(json!({"members": [{"member": {"nick": "Bobby", "user": {"id": "9", "username": "bob"}}}]})), &mut tx);
-            if s.dialog.is_some() {
+            if s.overlays.dialog.is_some() {
                 s.submit_dialog(&mut tx);
                 assert!(calls::next_call(&mut rx).is_none(), "nobody is chosen yet");
                 s.close_dialog();

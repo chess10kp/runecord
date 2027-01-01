@@ -167,14 +167,14 @@ impl State {
     /// `ready` names its servers, whose list may not have loaded yet.
     fn migrate_mutes(&mut self, ready: &Value) {
         let old = crate::config::get().muted.clone();
-        if !self.persist_token || old.is_empty() {
+        if !self.session.persist_token || old.is_empty() {
             return;
         }
         let left = self.move_mutes(&old, ready);
         if left.len() < old.len()
             && let Err(e) = crate::config::update(|c| c.muted = left)
         {
-            self.notice = Some(e);
+            self.overlays.notice = Some(e);
         }
     }
 
@@ -282,7 +282,7 @@ impl State {
                     Some(b) => s.notify.settings.insert(place, b),
                     None => s.notify.settings.remove(&place),
                 };
-                s.notice = Some(tf!("Could not save the notification settings: {e}", e = e));
+                s.overlays.notice = Some(tf!("Could not save the notification settings: {e}", e = e));
             }
         });
     }
@@ -400,7 +400,7 @@ impl State {
     pub(in crate::app) fn hidden_by_mute(&self, c: &Channel) -> bool {
         !c.is_category()
             && !c.is_dm()
-            && self.channel.as_deref() != Some(c.id.as_str())
+            && self.location.channel.as_deref() != Some(c.id.as_str())
             && self
                 .channel_guild(&c.id)
                 .and_then(|g| self.notify.settings.get(g))
@@ -453,7 +453,7 @@ mod tests {
         assert_eq!(sent["mute_config"]["selected_time_window"], 900);
         s.answer_call(id, Err("no".into()), &mut tx);
         assert!(!s.is_muted("22"));
-        s.dms.push(Channel { id: "7".into(), kind: 1, ..Default::default() });
+        s.location.dms.push(Channel { id: "7".into(), kind: 1, ..Default::default() });
         s.set_muted("7", true, None);
         let (_, r) = testing::next_call(&mut rx).unwrap();
         assert_eq!(r.path, "/users/@me/guilds/@me/settings");
@@ -478,7 +478,7 @@ mod tests {
         let (mut s, _rx) = testing::state();
         let dm = Channel { id: "7".into(), kind: 1, ..Default::default() };
         let other = Channel { id: "8".into(), kind: 3, ..Default::default() };
-        s.dms.extend([dm.clone(), other.clone()]);
+        s.location.dms.extend([dm.clone(), other.clone()]);
         let agree = |s: &State| [&dm, &other].map(|c| (s.is_muted_channel(c), s.is_muted(&c.id)));
         assert_eq!(agree(&s), [(false, false), (false, false)]);
         s.set_muted("7", true, None);

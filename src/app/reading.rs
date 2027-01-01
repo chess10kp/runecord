@@ -129,7 +129,7 @@ impl State {
     }
 
     pub(super) fn role(&self, id: &str) -> Option<&crate::model::GuildRole> {
-        let open = self.guild.as_ref().and_then(|g| self.guilds.info(g));
+        let open = self.location.guild.as_ref().and_then(|g| self.guilds.info(g));
         open.into_iter()
             .chain(self.guilds.infos())
             .flat_map(|g| g.roles.iter())
@@ -138,7 +138,7 @@ impl State {
 
     /// A user met in the open server, a DM, the friends list or a loaded message.
     pub(super) fn known_user(&self, id: &str) -> Option<&User> {
-        let members = self.guild.as_ref().and_then(|g| self.guilds.members(g));
+        let members = self.location.guild.as_ref().and_then(|g| self.guilds.members(g));
         members
             .into_iter()
             .flatten()
@@ -146,8 +146,8 @@ impl State {
                 MemberItem::Member { user, .. } => Some(user),
                 MemberItem::Group { .. } => None,
             })
-            .chain(self.me.iter())
-            .chain(self.dms.iter().flat_map(|c| c.recipients.iter()))
+            .chain(self.session.me.iter())
+            .chain(self.location.dms.iter().flat_map(|c| c.recipients.iter()))
             .chain(self.people.friend_users())
             .chain(self.current_messages().iter().map(|m| &m.author))
             .find(|u| u.id == id)
@@ -202,7 +202,7 @@ impl State {
         };
         self.close_all_pages();
         if let Some(message) = message {
-            if self.guild.as_deref() != Some(place.as_str()) {
+            if self.location.guild.as_deref() != Some(place.as_str()) {
                 self.open_guild(&place);
             }
             return self.go_to_message(channel, message, tx);
@@ -245,20 +245,20 @@ impl State {
     }
 
     fn close_all_pages(&mut self) {
-        self.pages.clear();
-        self.dialog = None;
+        self.overlays.pages.clear();
+        self.overlays.dialog = None;
         self.close_profile();
     }
 
     /// Shows one message: scrolls to it when it's loaded, else loads the messages around it.
     pub(super) fn go_to_message(&mut self, channel: &str, message: &str, tx: &mut Tx) {
-        let loaded = self.channel.as_deref() == Some(channel)
+        let loaded = self.location.channel.as_deref() == Some(channel)
             && self.current_messages().iter().any(|m| m.id == message);
         if loaded {
             self.close_panel();
             tx.scroll_center(format!("msg-{message}"));
         } else {
-            let guild = self.guild.clone();
+            let guild = self.location.guild.clone();
             self.jump_to_message(channel, message, guild.as_deref());
         }
         self.reading.flash = Some((message.to_owned(), self.now + 2.0));
@@ -271,7 +271,7 @@ impl State {
 
     /// The open message list's key. Each channel has its own, so it opens at its end.
     pub(super) fn list_key(&self) -> String {
-        format!("messages-{}", self.channel.as_deref().unwrap_or_default())
+        format!("messages-{}", self.location.channel.as_deref().unwrap_or_default())
     }
 
     pub(super) fn scroll_to_newest(&self, tx: &mut Tx) {
@@ -290,7 +290,7 @@ impl State {
         if self.current_messages().is_empty() {
             self.reading.history_error = Some(error);
         } else {
-            self.notice = Some(error);
+            self.overlays.notice = Some(error);
         }
     }
 
@@ -331,8 +331,8 @@ impl State {
     }
 
     pub(super) fn older_failed(&mut self, channel: &str, error: String) {
-        if self.channel.as_deref() == Some(channel) {
-            self.loading_older = false;
+        if self.location.channel.as_deref() == Some(channel) {
+            self.timeline.loading_older = false;
             self.reading.older_error = Some(error);
         }
     }
@@ -340,7 +340,7 @@ impl State {
     /// An older page arrives: the message on top of the screen stays where it is.
     pub(super) fn older_loaded(&mut self, tx: &mut Tx) {
         // The first message can lose its header to the group above it; the second doesn't move.
-        let mut on_screen = self.current_messages().iter().filter(|m| self.visible_messages.contains(&m.id));
+        let mut on_screen = self.current_messages().iter().filter(|m| self.timeline.visible_messages.contains(&m.id));
         let first = on_screen.next();
         if let Some(m) = on_screen.next().or(first) {
             tx.keep_on_screen(format!("msg-{}", m.id));
@@ -349,7 +349,7 @@ impl State {
     }
 
     fn load_newer(&mut self) {
-        let Some(channel) = self.channel.clone() else {
+        let Some(channel) = self.location.channel.clone() else {
             return;
         };
         let Some(last) = self.current_messages().last().map(|m| m.id.clone()) else {
@@ -360,10 +360,10 @@ impl State {
         }
         self.reading.loading_newer = true;
         self.reading.newer_error = None;
-        let request = self.jump_request;
+        let request = self.timeline.jump_request;
         let path = format!("/channels/{channel}/messages?limit={PAGE}&after={last}");
         self.call(Request::get(path), move |s, result, _| {
-            if s.jump_request != request || s.channel.as_deref() != Some(channel.as_str()) {
+            if s.timeline.jump_request != request || s.location.channel.as_deref() != Some(channel.as_str()) {
                 return;
             }
             s.reading.loading_newer = false;
@@ -373,7 +373,7 @@ impl State {
                     let page: Vec<Value> = v.as_array().cloned().unwrap_or_default();
                     let done = page.len() < PAGE;
                     if done {
-                        s.viewing_around = false;
+                        s.timeline.viewing_around = false;
                     }
                     for m in page {
                         if let Ok(m) = serde_json::from_value(m) {
@@ -399,19 +399,19 @@ impl State {
             changed = true;
         }
         let wants_older = self.reading.near_top
-            && !self.loading_older
+            && !self.timeline.loading_older
             && self.reading.older_error.is_none()
             // Past the limit a page would be dropped again.
             && self.current_messages().len() < KEEP
-            && self.channel.as_ref().is_some_and(|c| {
-                self.history_loaded.contains(c) && !self.exhausted.contains(c)
+            && self.location.channel.as_ref().is_some_and(|c| {
+                self.timeline.history_loaded.contains(c) && !self.timeline.exhausted.contains(c)
             });
         let wants_newer = self.reading.near_bottom
-            && self.viewing_around
+            && self.timeline.viewing_around
             && !self.reading.loading_newer
             && self.reading.newer_error.is_none()
             && !self.current_messages().is_empty();
-        if self.panel.is_none() && (wants_older || wants_newer) {
+        if self.location.panel.is_none() && (wants_older || wants_newer) {
             let wait = self.reading.settled_at - self.now;
             if wait > 0.0 {
                 tx.wake_after(std::time::Duration::from_secs_f64(wait + 0.01));
@@ -437,8 +437,8 @@ impl State {
     }
 
     fn has_relative_times(&mut self) -> bool {
-        let Some(channel) = self.channel.as_deref() else { return false };
-        let revision = self.messages.revision(channel);
+        let Some(channel) = self.location.channel.as_deref() else { return false };
+        let revision = self.timeline.messages.revision(channel);
         if let Some((cached, present)) = self.reading.relative_times
             && cached == revision
         {
@@ -453,10 +453,10 @@ impl State {
 
     /// The first unread message of the open channel, when it's loaded, and how many follow.
     pub(super) fn unread_divider(&self) -> Option<(&str, usize)> {
-        let marker = self.unread_from.as_deref()?;
+        let marker = self.timeline.unread_from.as_deref()?;
         let list = self.current_messages();
-        let revision = self.messages.revision(self.channel.as_deref()?);
-        let me = self.me.as_ref().map(|u| u.id.as_str());
+        let revision = self.timeline.messages.revision(self.location.channel.as_deref()?);
+        let me = self.session.me.as_ref().map(|u| u.id.as_str());
         let mut cached = self.reading.unread_window.borrow_mut();
         let window = match cached.as_ref() {
             Some(w) if w.revision == revision && w.marker == marker && w.me.as_deref() == me => w,
@@ -509,9 +509,9 @@ pub(super) fn unread_bar(s: &State, p: &Pal) -> Option<El> {
     if s.reading.divider_visible {
         return None;
     }
-    let marker = s.unread_from.as_deref()?;
+    let marker = s.timeline.unread_from.as_deref()?;
     let (_, count) = s.unread_divider()?;
-    let more = s.channel.as_ref().is_some_and(|c| !s.exhausted.contains(c))
+    let more = s.location.channel.as_ref().is_some_and(|c| !s.timeline.exhausted.contains(c))
         && s.current_messages()
             .first()
             .is_some_and(|m| snowflake_cmp(&m.id, marker).is_gt());
@@ -553,7 +553,7 @@ pub(super) fn unread_bar(s: &State, p: &Pal) -> Option<El> {
 pub(super) fn older_view(s: &State, p: &Pal) -> El {
     let line = row().w_full().center().gap(sc(8.0)).py(sc(8.0)).no_scroll_anchor();
     let note = |t: &str| text(t.to_owned()).font(style(13.0, 500.0)).color(p.muted);
-    if s.channel.as_ref().is_some_and(|c| s.exhausted.contains(c)) {
+    if s.location.channel.as_ref().is_some_and(|c| s.timeline.exhausted.contains(c)) {
         return line.child(note(tr("This is the start of the conversation.")));
     }
     if let Some(e) = &s.reading.older_error {
@@ -566,7 +566,7 @@ pub(super) fn older_view(s: &State, p: &Pal) -> El {
     }
     // Keeps its height while loading, so nothing moves.
     line.h(sc(40.0))
-        .child(note(if s.loading_older { tr("Loading older messages…") } else { "" }))
+        .child(note(if s.timeline.loading_older { tr("Loading older messages…") } else { "" }))
 }
 
 /// In place of the messages while there are none: on their way, failed, or really none.
@@ -579,12 +579,12 @@ pub(super) fn empty_view(s: &State, p: &Pal) -> El {
         return area
             .child(note(&tf!("Messages didn't load: {e}", e = e)))
             .child(button("load-history", tr("Try again"), Tone::Plain, p, |s, tx| {
-                if let Some(channel) = s.channel.clone() {
+                if let Some(channel) = s.location.channel.clone() {
                     s.open_channel(&channel, tx);
                 }
             }));
     }
-    if s.viewing_around || s.channel.as_ref().is_some_and(|c| !s.history_loaded.contains(c)) {
+    if s.timeline.viewing_around || s.location.channel.as_ref().is_some_and(|c| !s.timeline.history_loaded.contains(c)) {
         return area.child(note(tr("Loading messages…")));
     }
     area.child(note(tr("No messages yet. Say hi!")))
@@ -714,10 +714,10 @@ pub(super) fn cover(key: u64, p: &Pal) -> El {
 pub(super) fn scene_markdown(s: &mut State) {
     scene_main(s);
     s.composing.take_reply();
-    let mut list = s.messages.take("20");
+    let mut list = s.timeline.messages.take("20");
     list.truncate(1);
     list[0].content = "# Release day\n## What changed\n- Faster **startup**\n- New pickers\n  - emoji\n  - stickers\n1. Read the notes\n2. Try it\n-# Sent from a test build\nThe answer is ||forty-two||, and it shipped <t:1766700000:F>.\n>>> Quoted from here\n### on, with `code`\nand the rest.".into();
-    s.messages.replace("20", list);
+    s.timeline.messages.replace("20", list);
 }
 
 pub(super) fn scene_mentions(s: &mut State) {
@@ -730,19 +730,19 @@ pub(super) fn scene_mentions(s: &mut State) {
         permissions: crate::guild::perm::ALL,
         ..Default::default()
     });
-    let mut list = s.messages.take("20");
+    let mut list = s.timeline.messages.take("20");
     list.truncate(2);
     list[1].content = "Hi <@9>, <@&500> meet in <#22>. Context: https://discord.com/channels/100/20/5 (and <#404> is gone).".into();
-    s.messages.replace("20", list);
+    s.timeline.messages.replace("20", list);
 }
 
 pub(super) fn scene_new_divider(s: &mut State) {
     scene_main(s);
     s.composing.take_reply();
-    let mut list = s.messages.take("20");
+    let mut list = s.timeline.messages.take("20");
     list.truncate(3);
-    s.unread_from = Some(list[0].id.clone());
-    s.messages.replace("20", list);
+    s.timeline.unread_from = Some(list[0].id.clone());
+    s.timeline.messages.replace("20", list);
 }
 
 #[cfg(test)]
@@ -775,10 +775,10 @@ mod tests {
         let (mut s, mut rx) = testing::state();
         let mut tx = Tx::default();
         s.follow_link("mention:#22", &mut tx);
-        assert_eq!(s.channel.as_deref(), Some("22"));
+        assert_eq!(s.location.channel.as_deref(), Some("22"));
         commands(&mut rx);
         s.follow_link("https://discord.com/channels/100/20/77", &mut tx);
-        assert_eq!(s.channel.as_deref(), Some("20"));
+        assert_eq!(s.location.channel.as_deref(), Some("20"));
         assert!(commands(&mut rx).iter().any(|c| matches!(c, Cmd::OpenAround { message, .. } if message == "77")));
         s.follow_link("mention:@9", &mut tx);
         assert_eq!(s.people.profile().unwrap().display(), "Bob");
@@ -793,12 +793,12 @@ mod tests {
         assert_eq!(request.path, "/channels/555");
         let thread = json!({"id": "555", "type": 11, "guild_id": "100", "parent_id": "20", "name": "Old"});
         s.answer_call(id, Ok(thread), &mut tx);
-        assert_eq!(s.channel.as_deref(), Some("555"));
+        assert_eq!(s.location.channel.as_deref(), Some("555"));
         s.follow_link("mention:#666", &mut tx);
         let (id, _) = testing::next_call(&mut rx).unwrap();
         s.answer_call(id, Err("404".into()), &mut tx);
-        assert_eq!(s.channel.as_deref(), Some("555"));
-        assert!(s.toast.is_some());
+        assert_eq!(s.location.channel.as_deref(), Some("555"));
+        assert!(s.overlays.toast.is_some());
     }
 
     #[test]
@@ -830,8 +830,8 @@ mod tests {
     fn older_messages_load_near_the_top_and_the_view_stays_put() {
         let (mut s, mut rx) = testing::state();
         s.composing.take_reply();
-        s.messages.replace("20".into(), numbered(1000..1050));
-        s.history_loaded.insert("20".into());
+        s.timeline.messages.replace("20".into(), numbered(1000..1050));
+        s.timeline.history_loaded.insert("20".into());
         let mut rt = rune::Runtime::new(s, view, (1040.0, 700.0), rune::Env::new(true, 1.0));
         let mut now = 0.0;
         let mut frames = |rt: &mut rune::Runtime<State>| {
@@ -871,22 +871,22 @@ mod tests {
     fn a_failed_page_waits_for_a_retry() {
         let (mut s, mut rx) = testing::state();
         let mut tx = Tx::default();
-        s.history_loaded.insert("20".into());
+        s.timeline.history_loaded.insert("20".into());
         s.reading.near_top = true;
         s.now = 10.0;
         s.reading_tick(&mut tx);
         assert!(matches!(commands(&mut rx)[..], [Cmd::LoadOlder { .. }]));
         s.apply(Event::OlderFailed { channel: "20".into(), error: "offline".into() }, &mut tx);
         s.reading_tick(&mut tx);
-        assert!(commands(&mut rx).is_empty() && !s.loading_older);
+        assert!(commands(&mut rx).is_empty() && !s.timeline.loading_older);
     }
 
     #[test]
     fn newer_messages_continue_to_the_present_without_gaps() {
         let (mut s, mut rx) = testing::state();
         let mut tx = Tx::default();
-        s.messages.replace("20".into(), numbered(100..110));
-        s.viewing_around = true;
+        s.timeline.messages.replace("20".into(), numbered(100..110));
+        s.timeline.viewing_around = true;
         s.reading.near_bottom = true;
         s.now = 10.0;
         let mut live = numbered(900..901).remove(0);
@@ -898,7 +898,7 @@ mod tests {
         assert_eq!(request.path, "/channels/20/messages?limit=50&after=109");
         let page = json!([{"id": "110", "channel_id": "20", "author": {"id": "9"}}, {"id": "900", "channel_id": "20", "author": {"id": "9"}}]);
         s.answer_call(id, Ok(page), &mut tx);
-        assert!(!s.viewing_around);
+        assert!(!s.timeline.viewing_around);
         assert_eq!(s.current_messages().last().unwrap().id, "900");
     }
 
@@ -906,11 +906,11 @@ mod tests {
     fn the_divider_skips_my_messages_and_goes_when_read() {
         let (mut s, _rx) = testing::state();
         let mut tx = Tx::default();
-        let me = s.me.clone().unwrap();
+        let me = s.session.me.clone().unwrap();
         let mut list = numbered(100..105);
         list[1].author = me;
-        s.messages.replace("20".into(), list);
-        s.unread_from = Some("100".into());
+        s.timeline.messages.replace("20".into(), list);
+        s.timeline.unread_from = Some("100".into());
         assert_eq!(s.unread_divider(), Some(("102", 3)));
         s.mark_channel_read(&mut tx);
         assert_eq!(s.unread_divider(), None);
@@ -921,13 +921,13 @@ mod tests {
         let (mut s, _rx) = testing::state();
         let mut list = numbered(100..104);
         list[1].content = "<t:123:R>".into();
-        s.messages.replace("20".into(), list);
-        s.unread_from = Some("100".into());
+        s.timeline.messages.replace("20".into(), list);
+        s.timeline.unread_from = Some("100".into());
         assert_eq!(s.unread_divider(), Some(("101", 3)));
         assert!(s.has_relative_times());
-        s.unread_from = Some("102".into());
+        s.timeline.unread_from = Some("102".into());
         assert_eq!(s.unread_divider(), Some(("103", 1)));
-        s.messages.replace("20".into(), numbered(105..107));
+        s.timeline.messages.replace("20".into(), numbered(105..107));
         assert_eq!(s.unread_divider(), Some(("105", 2)));
         assert!(!s.has_relative_times());
     }
@@ -981,10 +981,10 @@ mod tests {
     #[test]
     fn a_long_history_builds_only_what_is_near_the_screen_and_opens_at_its_end() {
         let (mut s, _rx) = testing::state();
-        s.messages.replace("20".into(), numbered(1000..3000));
+        s.timeline.messages.replace("20".into(), numbered(1000..3000));
         let mut rt = rune::Runtime::new(s, view, (1040.0, 700.0), rune::Env::new(true, 1.0));
         rt.frame(1.0 / 60.0);
-        assert!(rt.state.visible_messages.contains("2999"), "the first frame shows the newest");
+        assert!(rt.state.timeline.visible_messages.contains("2999"), "the first frame shows the newest");
         rt.settle_all();
         rt.frame(1.0 / 60.0);
         let built = rt.elements().iter().filter(|e| e.key.as_deref().is_some_and(|k| k.starts_with("msg-"))).count();
@@ -993,14 +993,14 @@ mod tests {
         for _ in 0..60 {
             rt.frame(1.0 / 30.0);
         }
-        assert!(rt.state.visible_messages.contains("1500"), "a row that wasn't built is reached");
+        assert!(rt.state.timeline.visible_messages.contains("1500"), "a row that wasn't built is reached");
     }
 
     #[test]
     fn a_full_history_asks_for_no_more() {
         let (mut s, mut rx) = testing::state();
-        s.messages.replace("20".into(), numbered(1..KEEP as u64 + 1));
-        s.history_loaded.insert("20".into());
+        s.timeline.messages.replace("20".into(), numbered(1..KEEP as u64 + 1));
+        s.timeline.history_loaded.insert("20".into());
         s.reading.near_top = true;
         s.now = 10.0;
         s.reading_tick(&mut Tx::default());

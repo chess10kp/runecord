@@ -56,7 +56,7 @@ impl State {
             "INTERACTION_FAILURE" => {
                 let ours = nonce.is_some_and(|n| self.components.waiting.remove(n).is_some());
                 if ours {
-                    self.notice = Some(tr("The app didn't answer. Try again.").into());
+                    self.overlays.notice = Some(tr("The app didn't answer. Try again.").into());
                 }
                 ours
             }
@@ -72,7 +72,7 @@ impl State {
                 let (channel, id) = (data["channel_id"].as_str().unwrap_or_default(), data["id"].as_str());
                 let Some(new) = data["components"].as_array() else { return false };
                 if let Some(id) = id {
-                    self.messages.update(channel, id, |m| m.components.clone_from(new));
+                    self.timeline.messages.update(channel, id, |m| m.components.clone_from(new));
                 }
                 true
             }
@@ -88,7 +88,7 @@ impl State {
         }
         let expired = before != self.components.waiting.len();
         if expired {
-            self.notice = Some(tr("The app didn't answer. Try again.").into());
+            self.overlays.notice = Some(tr("The app didn't answer. Try again.").into());
         }
         expired
     }
@@ -148,7 +148,7 @@ impl State {
         self.call(request, move |s, result, _| {
             if let Err(e) = result {
                 s.components.waiting.remove(&ours);
-                s.notice = Some(tf!("The app couldn't be reached: {e}", e = e));
+                s.overlays.notice = Some(tf!("The app couldn't be reached: {e}", e = e));
             }
         });
         Some(nonce)
@@ -184,7 +184,7 @@ impl State {
     fn component_entities(&self, component: &Value) -> Vec<(String, String)> {
         let kind = component["type"].as_u64().unwrap_or(0);
         let mut out = Vec::new();
-        let guild = self.guild.as_deref();
+        let guild = self.location.guild.as_deref();
         if matches!(kind, kind::USER_SELECT | kind::MENTIONABLE_SELECT) {
             let listed = guild.and_then(|g| self.guilds.members(g)).into_iter().flatten().filter_map(|i| match i {
                 MemberItem::Member { user, .. } => Some(user),
@@ -194,7 +194,7 @@ impl State {
             let here = self.current_channel().into_iter().flat_map(|c| &c.recipients);
             let spoke = self.current_messages().iter().map(|m| &m.author);
             let mut seen = HashSet::new();
-            for u in listed.chain(found).chain(here).chain(spoke).chain(&self.me) {
+            for u in listed.chain(found).chain(here).chain(spoke).chain(&self.session.me) {
                 if seen.insert(&u.id) {
                     out.push((u.id.clone(), format!("{} (@{})", self.name_here(u), u.username)));
                 }
@@ -242,7 +242,7 @@ mod tests {
 
     fn bot_message(s: &mut State, components: Value) -> String {
         s.slash.session = Some("sess".into());
-        s.messages.edit("20", |list| {
+        s.timeline.messages.edit("20", |list| {
             let m = &mut list[0];
             m.application_id = Some("77".into());
             m.components = components.as_array().unwrap().clone();
@@ -267,10 +267,10 @@ mod tests {
         s.components_dispatch("INTERACTION_SUCCESS", &json!({"id": "1", "nonce": body["nonce"]}), &mut tx);
         assert!(!s.is_waiting(&id, "go"));
         s.components_dispatch("MESSAGE_UPDATE", &json!({"id": id, "channel_id": "20", "components": []}), &mut tx);
-        assert!(s.messages["20"][0].components.is_empty());
+        assert!(s.timeline.messages["20"][0].components.is_empty());
         s.use_component(&id, &button, None, &mut tx);
         s.now += ANSWER_TIMEOUT + 1.0;
-        assert!(s.components_tick(&mut tx) && s.notice.is_some());
+        assert!(s.components_tick(&mut tx) && s.overlays.notice.is_some());
     }
 
     #[test]

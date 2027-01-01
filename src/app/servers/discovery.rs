@@ -91,7 +91,7 @@ impl State {
         self.call(Request::get(format!("/guilds/{id}/preview")), |s, result, tx| {
             let g = match result {
                 Ok(g) => g,
-                Err(e) => return s.notice = Some(tf!("Could not load the server: {e}", e = e)),
+                Err(e) => return s.overlays.notice = Some(tf!("Could not load the server: {e}", e = e)),
             };
             let words = |k: &str| g[k].as_str().unwrap_or_default().to_owned();
             let named = |k: &str| g[k].as_array().into_iter().flatten().filter_map(|e| e["name"].as_str()).take(12).collect::<Vec<_>>().join(", ");
@@ -122,7 +122,7 @@ impl State {
                 s.close_page();
                 s.await_guild(&guild, tx);
             }
-            Err(e) => s.notice = Some(tf!("Could not join: {e}", e = e)),
+            Err(e) => s.overlays.notice = Some(tf!("Could not join: {e}", e = e)),
         });
     }
 }
