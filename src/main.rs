@@ -84,5 +84,4 @@ fn main() {
     app.run();
     // Leaves no dead socket behind.
     presence::share(false);
-    games::watch(false);
 }
