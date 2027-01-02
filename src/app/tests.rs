@@ -3376,7 +3376,6 @@ fn a_short_window_keeps_the_timeline_the_box_and_the_chosen_suggestion_in_view()
     scenes::scene_composer_stack(&mut s);
     let mut rt = rune::Runtime::new(s, view, SIZE, rune::Env::new(true, 1.0));
     settle(&mut rt);
-    assert!(rt.state.hints_open(), "the draft ends in a mention");
 
     let bar = rect_of(&rt, "composer-bar");
     assert!(bar[1] + bar[3] <= SIZE.1 + 0.5, "the box leaves the window: {bar:?}");
@@ -3429,6 +3428,19 @@ fn dragged_files_say_whether_they_can_be_attached_under_the_box() {
     settle(&mut rt);
     assert_eq!(rt.state.composing.file_drag, None);
     assert!(rt.elements().iter().all(|e| e.key.as_deref() != Some("drop-feedback")));
+
+    rt.update(|s, _| s.location.panel = Some(ChannelPanel::Pins));
+    settle(&mut rt);
+    rt.drag_files(paths.clone(), Some((600.0, 300.0)));
+    settle(&mut rt);
+    assert_eq!(rt.state.composing.file_drag, Some(composing::FileDrag::Rejected));
+    let note = rect_of(&rt, "drop-feedback");
+    assert!(note[3] > 0.0 && note[1] + note[3] <= 700.5);
+    rt.drop_files(paths.clone(), Some((600.0, 300.0)));
+    settle(&mut rt);
+    assert!(rt.state.composing.attachments().is_empty());
+    rt.update(|s, _| s.location.panel = None);
+    settle(&mut rt);
 
     // While files upload nothing more can be attached: the drag is refused, and so is the drop.
     let files = rt.state.composing.attachments().len();

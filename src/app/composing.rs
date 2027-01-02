@@ -638,11 +638,6 @@ impl State {
         tx.focus("composer", false);
     }
 
-    /// Whether suggestions show above the box.
-    pub(super) fn hints_open(&self) -> bool {
-        !self.hints().is_empty()
-    }
-
     /// Keys while suggestions show. Returns true when the key is theirs.
     pub(super) fn hint_key(&mut self, ev: &KeyEvent, tx: &mut Tx) -> bool {
         let wanted = matches!(ev.key, Key::Up | Key::Down | Key::Tab | Key::Enter | Key::Escape);

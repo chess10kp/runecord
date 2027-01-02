@@ -644,7 +644,7 @@ fn scene_edit_files(s: &mut State) {
     s.start_edit("15", &mut Tx::default());
 }
 
-pub(super) fn scene_upload_limit(s: &mut State) {
+fn scene_upload_limit(s: &mut State) {
     scene_upload(s);
     s.composing.draft_mut().clear();
     for _ in 3..=6 {

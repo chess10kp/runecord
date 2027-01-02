@@ -456,25 +456,26 @@ fn main_view(s: &State, dark: bool, layout: ResponsiveLayout, height: f32) -> El
     }
     above.extend(content::sticker_picker_view(s, &p).map(picker));
     above.extend(composing::gifs::picker_view(s, &p).map(picker));
-    // The files give up room to an open list, keeping a row in sight.
-    let files_h = if above.is_empty() && !s.hints_open() && s.slash_popup().is_none() {
-        extras
-    } else {
+    // Reserve room for files only when present. Build suggestions once: finding them can
+    // scan a large member list. Pickers can coexist with each other and with suggestions.
+    let files_h = if files.is_some() {
         let row = sc(50.0);
         (s.composing.attachments().len() as f32 * row).min((extras * 0.4).max(row))
+    } else {
+        0.0
     };
     let rest = if files.is_some() { (extras - files_h - sc(8.0)).max(sc(EXTRAS_MIN)) } else { extras };
+    let suggestions = composing::hints_view(s, &p, rest).or_else(|| slash::popup_view(s, &p, rest));
+    let lists = above.len() + usize::from(suggestions.is_some());
     if let Some(files) = files {
+        let files_h = if lists == 0 { extras } else { files_h };
         footer = footer.child(
             el().key("upload-files").w_full().max_h(files_h).scroll(ScrollSpec::default()).child(files),
         );
     }
-    footer = footer.children(above.into_iter().map(|picker| picker.max_h(rest)));
-    if let Some(hints) = composing::hints_view(s, &p, rest) {
-        footer = footer.child(hints);
-    }
-    if let Some(popup) = slash::popup_view(s, &p, rest) {
-        footer = footer.child(popup);
+    if lists > 0 {
+        let share = (rest - sc(8.0) * (lists - 1) as f32) / lists as f32;
+        footer = footer.children(above.into_iter().chain(suggestions).map(|list| list.max_h(share)));
     }
     let mut bar = media::recording_view(s, &p).unwrap_or(bar);
     // Feedback for files dragged over the window sits in the box and the line under it, not
@@ -490,11 +491,14 @@ fn main_view(s: &State, dark: bool, layout: ResponsiveLayout, height: f32) -> El
     }
     footer = footer.child(bar);
     if let Some((line, color)) = drag {
-        footer = footer.child(
-            el().key("drop-feedback").role("status").h(sc(20.0)).px(sc(4.0)).center_y().child(
-                text(line).font(style(12.0, 600.0)).color(color).max_lines(1),
-            ),
+        let note = el().key("drop-feedback").role("status").h(sc(20.0)).px(sc(4.0)).center_y().child(
+            text(line).font(style(12.0, 600.0)).color(color).max_lines(1),
         );
+        if s.location.panel.is_some() {
+            main = main.child(note);
+        } else {
+            footer = footer.child(note);
+        }
     } else if !is_forum && !read_only {
         footer = footer.child(
             el().h(sc(20.0)).px(sc(4.0)).center_y().child(

@@ -410,7 +410,7 @@ const STAMP_W: f32 = 44.0;
 
 /// The height of one line of message text, so things beside it centre on its first line.
 fn first_line_h() -> f32 {
-    body_style().size * 1.375
+    body_style().line_px()
 }
 
 /// A message's time beside its first line. A grouped follow-up only shows it when the message
@@ -428,22 +428,24 @@ fn message_row(s: &State, m: &Message, first: bool, p: &Pal) -> El {
     let cfg = crate::config::get();
     let selected = s.timeline.selected_message.as_deref() == Some(m.id.as_str()) || s.is_selected(&m.id);
     // Replies and command invocations sit above the row; in cozy mode they start at the
-    // avatar's centre, in compact mode where the text starts.
+    // avatar's centre, in compact mode at the author block (including any badges).
     let indent = if cfg.compact { STAMP_W + 8.0 } else { cfg.avatar_size / 2.0 };
-    let above: Vec<El> = reply_preview(s, m, p)
+    let above = reply_preview(s, m, p)
         .into_iter()
         .chain(if first { invocation_line(m, p) } else { None })
-        .map(|a| row().w_full().pl(sc(indent)).child(a))
-        .collect();
+        .map(|a| row().w_full().pl(sc(indent)).child(a));
     let main = if cfg.compact {
         let lead = (!m.is_notice()).then(|| Lead {
             name: s.name_here(&m.author).to_owned(),
             color: s.color_here(&m.author.id).unwrap_or(p.text),
             user: m.author.id.clone(),
         });
-        let (role, tag) = (s.role_mark(&m.author.id, p), people::flair::tag(s, &m.author, p));
-        let marks = (lead.is_some() && (role.is_some() || tag.is_some())).then(|| {
-            row().h(first_line_h()).gap(sc(4.0)).center_y().children(role).children(tag)
+        let marks = lead.as_ref().and_then(|_| {
+            let role = s.role_mark(&m.author.id, p);
+            let tag = people::flair::tag(s, &m.author, p);
+            (role.is_some() || tag.is_some()).then(|| {
+                row().h(first_line_h()).gap(sc(4.0)).center_y().children(role).children(tag)
+            })
         });
         row()
             .w_full()
@@ -672,6 +674,11 @@ mod tests {
         assert!(time[0] + time[2] <= row[0] + 16.0 + crate::config::get().avatar_size + 0.5);
 
         rt.pointer_move(1.0, 1.0);
+        // Rune fades the hover group out over multiple frames.
+        for _ in 0..30 {
+            rt.frame(1.0 / 60.0);
+        }
+        assert_eq!(find(&rt, "time-15").opacity, 0.0);
         rt.state.timeline.selected_message = Some("15".into());
         settle(&mut rt);
         assert_eq!(find(&rt, "time-15").opacity, 1.0);
