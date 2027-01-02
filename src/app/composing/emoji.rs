@@ -441,9 +441,8 @@ pub(in crate::app) fn picker_view(s: &State, p: &Pal) -> El {
     }
     if picker.query.text.trim().is_empty() {
         // One jump per section, like Discord's category rail: recent, each server, then categories.
-        const JUMPS: usize = 11;
         let frequent = tr("Frequently used");
-        let mut jumps = rows
+        let jumps = rows
             .iter()
             .enumerate()
             .filter_map(|(at, r)| match r {
@@ -461,23 +460,14 @@ pub(in crate::app) fn picker_view(s: &State, p: &Pal) -> El {
                     .focusable(true)
                     .label(title.as_str())
                     .help(title.as_str())
-                    .w(sc(0.0))
-                    .grow(1.0)
                     .h(sc(28.0))
                     .center()
                     .radius(sc(4.0))
                     .hover(p.hover)
                     .child(text(glyph).font(style(if s.is_narrow() && !composing { 12.0 } else { 16.0 }, 500.0)).color(p.text))
                     .on_press(move |_: &mut State, tx: &mut Tx| tx.scroll_to_y("emoji-grid", at as f32 * sc(CELL)))
-            })
-            .peekable();
-        let mut bar = col().key("emoji-groups").w_full().gap(sc(1.0));
-        while jumps.peek().is_some() {
-            let line: Vec<El> = jumps.by_ref().take(JUMPS).collect();
-            let pad = JUMPS - line.len();
-            bar = bar.child(row().w_full().gap(sc(1.0)).children(line).children((0..pad).map(|_| el().w(sc(0.0)).grow(1.0))));
-        }
-        panel = panel.child(bar);
+            });
+        panel = panel.child(jump_bar("emoji-groups", jumps, 11, 1.0));
     }
     let count = rows.len();
     let colors = p.clone();
@@ -598,6 +588,48 @@ mod tests {
         s.use_emoji(&far, &mut tx);
         assert_eq!(s.composing.draft().text, "<:crab:9>");
         assert_eq!(s.local.emoji["<:crab:9>"], 1);
+    }
+
+    /// Opens the picker in a narrow window and checks that its grid and jumps stay inside it.
+    fn fits_narrow(reaction: bool) {
+        const WIDTH: f32 = 360.0;
+        let mut s = State::default();
+        scene_emoji_picker(&mut s);
+        if reaction {
+            let id = s.current_messages().last().expect("a message").id.clone();
+            s.composing.emoji_picker.as_mut().unwrap().message = Some(id);
+        }
+        let mut rt = rune::Runtime::new(s, view, (WIDTH, 700.0), rune::Env::new(true, 1.0));
+        for _ in 0..3 {
+            rt.settle_all();
+            rt.frame(1.0 / 60.0);
+        }
+        let elements = rt.elements();
+        let [px, _, pw, _] = elements.iter().find(|e| e.key.as_deref() == Some("emoji-picker")).expect("picker").rect;
+        assert!(px >= 0.0 && px + pw <= WIDTH, "picker {px} + {pw}");
+        let (mut jumps, mut cells) = (0, 0);
+        for e in &elements {
+            let Some(key) = e.key.as_deref() else { continue };
+            let count = match key {
+                k if k.starts_with("emoji-group-") => &mut jumps,
+                k if k.starts_with("emoji-choice-") => &mut cells,
+                _ => continue,
+            };
+            *count += 1;
+            let [x, _, w, _] = e.rect;
+            assert!(w > 0.0 && x >= px && x + w <= px + pw + 0.5, "{key}: {x} + {w} outside {px} + {pw}");
+        }
+        assert!(jumps > 11 && cells > 0, "{jumps} jumps, {cells} cells");
+    }
+
+    #[test]
+    fn the_composer_picker_fits_a_narrow_window() {
+        fits_narrow(false);
+    }
+
+    #[test]
+    fn the_reaction_picker_fits_a_narrow_window() {
+        fits_narrow(true);
     }
 
     #[test]

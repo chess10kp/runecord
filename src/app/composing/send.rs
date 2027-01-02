@@ -105,10 +105,10 @@ pub(in crate::app) fn composer_tools(s: &State, p: &Pal) -> El {
         .mr(6.0)
         .center_y()
         .child(
-            el().key("composer-gif")
+            el().key(PickerOrigin::Gifs.key())
                 .role("button")
-                .label("GIFs")
-                .help("GIFs")
+                .label(tr("GIFs"))
+                .help(tr("GIFs"))
                 .focusable(true)
                 .size(sc(32.0), sc(32.0))
                 .center()
@@ -116,16 +116,16 @@ pub(in crate::app) fn composer_tools(s: &State, p: &Pal) -> El {
                 .fill(if s.composing.gifs.is_some() { p.selected } else { Color::TRANSPARENT })
                 .hover(p.hover)
                 .child(text("GIF").font(style(11.0, 800.0)).color(p.muted))
-                .on_press(|s: &mut State, tx: &mut Tx| s.toggle_gif_picker_from("composer-gif", tx)),
+                .on_press(|s: &mut State, tx: &mut Tx| s.toggle_gif_picker_from(PickerOrigin::Gifs, tx)),
         )
-        .child(icons::icon_button("composer-sticker", tr("Stickers"), &icons::STICKER, s.sticker_picker_open(), p, |s, tx| {
-            s.toggle_sticker_picker_from("composer-sticker", tx)
+        .child(icons::icon_button(PickerOrigin::Stickers.key(), tr("Stickers"), &icons::STICKER, s.sticker_picker_open(), p, |s, tx| {
+            s.toggle_sticker_picker_from(PickerOrigin::Stickers, tx)
         }))
-        .child(icons::icon_button("composer-emoji", tr("Emoji"), &icons::EMOJI, emoji, p, |s, tx| {
+        .child(icons::icon_button(PickerOrigin::Emoji.key(), tr("Emoji"), &icons::EMOJI, emoji, p, |s, tx| {
             if s.composing.emoji_picker.as_ref().is_some_and(|e| e.message.is_none()) {
                 s.dismiss_picker(tx);
             } else if s.composer_available() {
-                s.show_emoji_picker_from(None, "composer-emoji".into(), tx);
+                s.show_emoji_picker_from(None, PickerOrigin::Emoji, tx);
             }
         }))
 }

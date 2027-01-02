@@ -121,12 +121,13 @@ impl Menu {
         if items.is_empty() {
             return false;
         }
-        let items = items.clone();
-        self.levels[level].selected = Some(i);
         if self.levels.get(level + 1).is_some_and(|l| l.parent == i) {
+            self.levels[level].selected = Some(i);
             self.levels.truncate(level + 2);
             return true;
         }
+        let items = items.clone();
+        self.levels[level].selected = Some(i);
         self.levels.truncate(level + 1);
         self.levels.push(Level { items, selected: None, parent: i });
         true

@@ -56,7 +56,7 @@ mod tests;
 
 use account::session::login_view;
 use composing::attachments::{attachment_size, composer_attachments};
-use composing::picker::emoji_markup;
+use composing::picker::{PickerOrigin, emoji_markup};
 use composing::send::{COMPOSER_MAX_LINES, composer_tools};
 use images::loading::is_gif_media_url;
 use message_content::*;

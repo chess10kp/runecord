@@ -469,7 +469,7 @@ fn main_view(s: &State, dark: bool, layout: ResponsiveLayout, height: f32) -> El
             .focus_group_axis(rune::FocusGroupAxis::Horizontal)
             .w_full().gap(sc(4.0)).padding(sc(6.0)).fill(p.panel)
             .children([
-                ("picker-gifs", "GIFs", s.composing.gifs.is_some()),
+                ("picker-gifs", tr("GIFs"), s.composing.gifs.is_some()),
                 ("picker-stickers", tr("Stickers"), s.sticker_picker_open()),
                 ("picker-emoji", tr("Emoji"), s.composing.emoji_picker.is_some()),
             ].into_iter().map(|(key, label, active)| {
@@ -480,9 +480,9 @@ fn main_view(s: &State, dark: bool, layout: ResponsiveLayout, height: f32) -> El
                     .on_press(move |s: &mut State, tx: &mut Tx| {
                         if active { return; }
                         match key {
-                            "picker-gifs" => s.toggle_gif_picker_from("composer-gif", tx),
-                            "picker-stickers" => s.toggle_sticker_picker_from("composer-sticker", tx),
-                            _ => s.show_emoji_picker_from(None, "composer-emoji".into(), tx),
+                            "picker-gifs" => s.toggle_gif_picker_from(PickerOrigin::Gifs, tx),
+                            "picker-stickers" => s.toggle_sticker_picker_from(PickerOrigin::Stickers, tx),
+                            _ => s.show_emoji_picker_from(None, PickerOrigin::Emoji, tx),
                         }
                     })
             }));
@@ -608,25 +608,17 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     };
     // Hover can still point at the previous button during a panel transition. Use the
     // actual press and the visible viewport, not the scrolled content behind the draft.
-    let picker = if let Some(emoji) = &s.composing.emoji_picker {
-        Some(match &emoji.message {
-            Some(id) => ("emoji-picker", cx.window_layout(&format!("reaction-picker-{id}"))),
-            None => ("composer-picker", cx.window_layout("composer-emoji")),
-        })
-    } else if s.sticker_picker_open() {
-        Some(("composer-picker", cx.window_layout("composer-sticker")))
-    } else if s.composing.gifs.is_some() {
-        Some(("composer-picker", cx.window_layout("composer-gif")))
-    } else {
-        None
-    };
-    let root = if let Some((key, toggle)) = picker {
+    let picker = s.picker_targets().map(|(key, toggles)| {
+        let toggles: Vec<_> = toggles.iter().filter_map(|t| cx.window_layout(t)).collect();
+        (key, toggles)
+    });
+    let root = if let Some((key, toggles)) = picker {
         let panel = cx.window_layout(key);
         root.on_any_press(move |s: &mut State, _, pt, _| {
-            let inside = |[x, y, w, h]: [f32; 4]| {
+            let inside = |&[x, y, w, h]: &[f32; 4]| {
                 (x..x + w).contains(&pt.window_x) && (y..y + h).contains(&pt.window_y)
             };
-            if !panel.is_some_and(inside) && !toggle.is_some_and(inside) {
+            if !panel.as_ref().is_some_and(inside) && !toggles.iter().any(inside) {
                 s.hide_picker();
             }
         })

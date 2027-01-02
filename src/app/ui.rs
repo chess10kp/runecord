@@ -85,6 +85,19 @@ pub(super) fn divider_v(c: Color) -> El {
     el().w(sc(1.0)).h_full().fill(c)
 }
 
+/// A picker's category jumps, `per_line` to a line. Every jump takes an equal share of the
+/// width, and a short last line is padded, so the bar fits any panel width and jumps line up.
+pub(super) fn jump_bar(key: &str, jumps: impl IntoIterator<Item = El>, per_line: usize, gap: f32) -> El {
+    let mut jumps = jumps.into_iter().map(|jump| jump.w(sc(0.0)).grow(1.0)).peekable();
+    let mut bar = col().key(key).w_full().gap(sc(gap));
+    while jumps.peek().is_some() {
+        let line: Vec<El> = jumps.by_ref().take(per_line).collect();
+        let pad = per_line - line.len();
+        bar = bar.child(row().w_full().gap(sc(gap)).children(line).children((0..pad).map(|_| el().w(sc(0.0)).grow(1.0))));
+    }
+    bar
+}
+
 pub(super) fn field_label(label: &str, p: &Pal) -> El {
     text(label.to_uppercase())
         .font(style(12.0, 700.0))

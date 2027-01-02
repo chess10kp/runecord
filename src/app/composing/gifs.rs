@@ -60,11 +60,11 @@ fn picture(url: &str) -> Option<String> {
 impl State {
     /// The GIF picker from the keyboard: dismissing it goes back to the message box.
     pub(in crate::app) fn toggle_gif_picker(&mut self, tx: &mut Tx) {
-        self.toggle_gif_picker_from("composer", tx);
+        self.toggle_gif_picker_from(PickerOrigin::Composer, tx);
     }
 
     /// Opens or closes the GIF picker; dismissing it returns focus to `origin`.
-    pub(in crate::app) fn toggle_gif_picker_from(&mut self, origin: &str, tx: &mut Tx) {
+    pub(in crate::app) fn toggle_gif_picker_from(&mut self, origin: PickerOrigin, tx: &mut Tx) {
         if self.composing.gifs.is_some() {
             self.dismiss_picker(tx);
             return;
@@ -77,11 +77,11 @@ impl State {
         self.composing.draft_mut().clear();
         self.sync_commands(tx);
         self.overlays.notice = None;
-        self.open_gif_picker(Tab::Favorites, "composer", tx);
+        self.open_gif_picker(Tab::Favorites, PickerOrigin::Composer, tx);
     }
 
-    fn open_gif_picker(&mut self, tab: Tab, origin: &str, tx: &mut Tx) {
-        self.begin_picker(origin.to_owned());
+    fn open_gif_picker(&mut self, tab: Tab, origin: PickerOrigin, tx: &mut Tx) {
+        self.begin_picker(origin);
         self.composing.gifs = Some(Picker {
             query: TextEdit::default(),
             tab,

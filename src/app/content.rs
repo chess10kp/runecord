@@ -332,16 +332,16 @@ impl State {
 
     /// The sticker picker from the keyboard: dismissing it goes back to the message box.
     pub fn toggle_sticker_picker(&mut self, tx: &mut Tx) {
-        self.toggle_sticker_picker_from("composer", tx);
+        self.toggle_sticker_picker_from(PickerOrigin::Composer, tx);
     }
 
     /// Opens or closes the sticker picker; dismissing it returns focus to `origin`.
-    pub(super) fn toggle_sticker_picker_from(&mut self, origin: &str, tx: &mut Tx) {
+    pub(super) fn toggle_sticker_picker_from(&mut self, origin: PickerOrigin, tx: &mut Tx) {
         if self.content.picker.is_some() {
             self.dismiss_picker(tx);
             return;
         }
-        self.begin_picker(origin.to_owned());
+        self.begin_picker(origin);
         self.content.picker = Some(StickerPicker::default());
         tx.focus_when_shown("sticker-search", false);
         self.load_sticker_packs();
@@ -1005,30 +1005,24 @@ pub(super) fn sticker_picker_view(s: &State, p: &Pal) -> Option<El> {
         y += HEADING + GAP + stickers.len().div_ceil(COLUMNS) as f32 * (CELL + GAP);
     }
     if picker.query.text.trim().is_empty() && groups.len() > 1 {
-        let mut jumps = groups
-            .iter()
-            .zip(&starts)
-            .enumerate()
-            .map(|(i, ((name, stickers), &at))| {
-                el().key(format!("sticker-group-{i}"))
-                    .role("button")
-                    .focusable(true)
-                    .label(name.as_str())
-                    .help(name.as_str())
-                    .size(sc(34.0), sc(34.0))
-                    .center()
-                    .radius(sc(4.0))
-                    .hover(p.hover)
-                    .children(stickers.first().map(|first| sticker_view(s, first, None, 26.0, p)))
-                    .on_press(move |_: &mut State, tx: &mut Tx| tx.scroll_to_y("sticker-list", sc(at)))
-            })
-            .peekable();
-        let mut bar = col().key("sticker-groups").w_full().gap(sc(2.0));
-        while jumps.peek().is_some() {
-            bar = bar.child(row().gap(sc(2.0)).children(jumps.by_ref().take(JUMPS).collect::<Vec<_>>()));
-        }
-        panel = panel.child(bar);
+        let jumps = groups.iter().zip(&starts).enumerate().map(|(i, ((name, stickers), &at))| {
+            el().key(format!("sticker-group-{i}"))
+                .role("button")
+                .focusable(true)
+                .label(name.as_str())
+                .help(name.as_str())
+                .h(sc(34.0))
+                .center()
+                .radius(sc(4.0))
+                .hover(p.hover)
+                .children(stickers.first().map(|first| sticker_view(s, first, None, 26.0, p)))
+                .on_press(move |_: &mut State, tx: &mut Tx| tx.scroll_to_y("sticker-list", sc(at)))
+        });
+        panel = panel.child(jump_bar("sticker-groups", jumps, JUMPS, 2.0));
     }
+    // Cells share the row's width so four fit a narrow window; their height stays fixed so jumps
+    // still land on their headings.
+    let art = if s.is_narrow() { 60.0 } else { 84.0 };
     let mut list = col()
         .key("sticker-list")
         .directional_focus()
@@ -1041,7 +1035,8 @@ pub(super) fn sticker_picker_view(s: &State, p: &Pal) -> Option<El> {
             text(name.to_uppercase()).font(style(11.0, 700.0)).color(p.muted).h(sc(HEADING)).w_full(),
         );
         for line in stickers.chunks(COLUMNS) {
-            list = list.child(row().h(sc(CELL)).gap(sc(GAP)).children(line.iter().map(|sticker| {
+            let pad = COLUMNS - line.len();
+            list = list.child(row().w_full().h(sc(CELL)).gap(sc(GAP)).children(line.iter().map(|sticker| {
                 let blocked = s.sticker_blocked(sticker);
                 let chosen = (*sticker).clone();
                 let opacity = if blocked.is_some() { 0.35 } else { 1.0 };
@@ -1050,14 +1045,16 @@ pub(super) fn sticker_picker_view(s: &State, p: &Pal) -> Option<El> {
                     .focusable(blocked.is_none())
                     .label(tf!("Send {name}", name = sticker.name))
                     .help(blocked.map_or_else(|| sticker.name.clone(), str::to_owned))
-                    .size(sc(CELL), sc(CELL))
+                    .w(sc(0.0))
+                    .grow(1.0)
+                    .h(sc(CELL))
                     .center()
                     .radius(sc(6.0))
                     .hover(p.hover)
                     .group_opacity(opacity, opacity)
-                    .child(sticker_view(s, sticker, None, 84.0, p))
+                    .child(sticker_view(s, sticker, None, art, p))
                     .on_press(move |s: &mut State, tx: &mut Tx| s.send_sticker(&chosen, tx))
-            })));
+            })).children((0..pad).map(|_| el().w(sc(0.0)).grow(1.0))));
         }
     }
     Some(panel.child(list))
@@ -1295,6 +1292,27 @@ mod tests {
             {"name": "poll_question_text", "value": "Lunch?"}, {"name": "victor_answer_text", "value": "Soup"},
             {"name": "victor_answer_votes", "value": "3"}, {"name": "total_votes", "value": "4"}]}]}));
         assert_eq!(summary(&closed).unwrap(), "poll “Lunch?” has closed. The winner is Soup with 3 of 4 votes.");
+    }
+
+    #[test]
+    fn the_sticker_grid_fits_a_narrow_window() {
+        const WIDTH: f32 = 360.0;
+        let mut s = State::default();
+        scene_stickers(&mut s);
+        let mut rt = rune::Runtime::new(s, view, (WIDTH, 700.0), rune::Env::new(true, 1.0));
+        for _ in 0..3 {
+            rt.settle_all();
+            rt.frame(1.0 / 60.0);
+        }
+        let elements = rt.elements();
+        let rect = |key: &str| elements.iter().find(|e| e.key.as_deref() == Some(key)).unwrap_or_else(|| panic!("no {key}")).rect;
+        let [px, _, pw, _] = rect("sticker-picker");
+        assert!(px >= 0.0 && px + pw <= WIDTH, "picker {px} + {pw}");
+        for name in ["Wave", "Party", "Nope", "Coffee", "Ship it"] {
+            let [x, _, w, h] = rect(&format!("sticker-{name}"));
+            assert!(w > 0.0 && x >= px && x + w <= px + pw + 0.5, "{name}: {x} + {w} outside {px} + {pw}");
+            assert!((h - sc(92.0)).abs() < 0.5, "{name} keeps its height for the jumps");
+        }
     }
 
     #[test]

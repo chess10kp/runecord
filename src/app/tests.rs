@@ -3494,6 +3494,41 @@ fn picker_escape_returns_to_the_button_shortcut_or_reaction_opener() {
 }
 
 #[test]
+fn picker_tab_switches_keep_the_control_that_first_opened_it() {
+    let mut s = State::default();
+    scene_main(&mut s);
+    let mut rt = rune::Runtime::new(s, view, (1040.0, 700.0), rune::Env::new(true, 1.0));
+    settle(&mut rt);
+    let escape = |rt: &mut rune::Runtime<State>| {
+        rt.update(|s, tx| assert!(s.on_key(&KeyEvent { key: Key::Escape, mods: Default::default() }, tx)));
+        settle(rt);
+        rt.elements().into_iter().find(|e| e.focused).and_then(|e| e.key)
+    };
+    // Opened by its button, then moved through tabs, shortcuts and the other buttons.
+    rt.click("composer-emoji");
+    settle(&mut rt);
+    for step in ["picker-gifs", "picker-stickers", "shortcut-emoji", "composer-gif", "shortcut-sticker"] {
+        match step {
+            "shortcut-emoji" => rt.update(|s, tx| s.show_emoji_picker(None, tx)),
+            "shortcut-sticker" => rt.update(|s, tx| s.toggle_sticker_picker(tx)),
+            _ => rt.click(step),
+        }
+        settle(&mut rt);
+        assert!(rt.state.composer_picker_open(), "{step}");
+    }
+    assert!(rt.state.sticker_picker_open());
+    assert_eq!(escape(&mut rt).as_deref(), Some("composer-emoji"));
+    // Opened from the keyboard, it still goes back to the message box after a tab switch.
+    rt.update(|s, tx| s.toggle_gif_picker(tx));
+    settle(&mut rt);
+    rt.click("picker-stickers");
+    settle(&mut rt);
+    rt.click("picker-emoji");
+    settle(&mut rt);
+    assert_eq!(escape(&mut rt).as_deref(), Some("composer"));
+}
+
+#[test]
 fn the_footer_budget_shrinks_the_draft_before_the_timeline() {
     let line = body_style().line_px();
     let cap = COMPOSER_MAX_LINES as f32 * line + sc(24.0);
