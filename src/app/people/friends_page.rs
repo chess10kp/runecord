@@ -203,7 +203,7 @@ fn group_bar(s: &State, p: &Pal) -> Option<El> {
                     .min_w(0.0)
                     .wrap(),
             )
-            .child(button("create-group-dm", &label, if count < 2 { Tone::Plain } else { Tone::Primary }, p, |s, _| s.create_group_dm()))
+            .children((count >= 2).then(|| button("create-group-dm", &label, Tone::Primary, p, |s, _| s.create_group_dm())))
     })
 }
 

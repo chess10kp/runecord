@@ -945,6 +945,17 @@ fn profiles_fit_every_window_with_their_actions_in_reach() {
 }
 
 #[test]
+fn a_profile_opened_by_key_takes_the_focus() {
+    let mut s = State::default();
+    people::friends_page::scene_friends_all(&mut s);
+    let mut rt = rune::Runtime::new(s, view, (1280.0, 800.0), rune::Env::new(true, 1.0));
+    settle(&mut rt);
+    rt.update(|s, tx| s.show_profile_at(demo_user("9", "Bob"), tx));
+    settle(&mut rt);
+    assert!(rt.elements().iter().any(|e| e.focused && e.key.as_deref() == Some("profile-close")));
+}
+
+#[test]
 fn a_pressed_name_opens_a_popout_that_expands_to_the_full_card() {
     let mut s = State::default();
     people::friends_page::scene_friends_all(&mut s);

@@ -17,9 +17,12 @@ const EDGE: f32 = 8.0;
 
 impl State {
     /// Opens the popout beside the press, or the full card when a key was used.
-    pub(in crate::app) fn show_profile_at(&mut self, user: User, tx: &Tx) {
+    pub(in crate::app) fn show_profile_at(&mut self, user: User, tx: &mut Tx) {
         self.show_profile(user);
         self.people.profile_at = tx.press_point().map(|e| e.window());
+        if self.people.profile_at.is_none() {
+            tx.focus_when_shown("profile-close", true);
+        }
     }
 
     pub(in crate::app) fn expand_profile(&mut self) {
