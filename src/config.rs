@@ -16,6 +16,10 @@ pub enum Mode {
     Amoled,
     Dark,
     Light,
+    /// A softer, lighter dark grey.
+    Ash,
+    /// Near-black surfaces, darker than dark.
+    Onyx,
     CatppuccinMocha,
     CatppuccinLatte,
     Dracula,
@@ -226,7 +230,7 @@ impl Default for Config {
             avatar_size: 40.0,
             rail_width: 72.0,
             sidebar_width: 240.0,
-            radius: 4.0,
+            radius: 8.0,
             message_spacing: 16.0,
             compact: false,
             nav_density: NavDensity::Default,
@@ -291,7 +295,7 @@ impl Config {
 
 pub const DEFAULT_FILE: &str = r##"# runecord configuration. Saved changes apply immediately, no restart needed.
 
-# "auto" follows the system, or force "dark", "amoled" or "light".
+# "auto" follows the system, or force "light", "ash", "dark", "onyx" or "amoled".
 # Or a colour scheme: "catppuccin-mocha", "catppuccin-latte", "dracula", "nord", "gruvbox-dark",
 # "gruvbox-light", "tokyo-night", "solarized-dark", "solarized-light", "one-dark", "rose-pine"
 # or "everforest".
@@ -306,7 +310,7 @@ font_size = 16          # message text, before scale
 avatar_size = 40
 rail_width = 72         # server icon column
 sidebar_width = 240     # channel list
-radius = 4              # corners of inputs, buttons, rows
+radius = 8              # corners of inputs, buttons, rows
 message_spacing = 16    # gap between groups of messages
 compact = false         # true: no avatars, tighter messages
 nav_density = "default" # "compact", "default" or "spacious": rail, channel and DM lists

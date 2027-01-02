@@ -45,7 +45,7 @@ pub(super) fn segment(key: &str, label: &str, on: bool, p: &Pal, press: impl Fn(
         .hover(if on { p.blurple_hover } else { p.hover })
         .child(
             text(label.to_owned())
-                .font(style(14.0, 600.0))
+                .font(style(14.0, 500.0))
                 .color(if on { Color::WHITE } else { p.muted }),
         )
         .on_press(press)
@@ -105,6 +105,7 @@ static GROUPS: [(&str, &[(SettingsPage, &str, &[&str])]); 2] = [
     ("App settings", &[
         (SettingsPage::Appearance, "Appearance", &[
             "Theme",
+            "Colour schemes",
             "Accent colour",
             "Text size",
             "Interface scale",
@@ -215,7 +216,7 @@ pub(super) fn setting_row(label: &str, hint: &str, p: &Pal, control: El) -> El {
                 .flex_basis(sc(180.0))
                 .min_w(0.0)
                 .gap(sc(2.0))
-                .child(text(label.to_owned()).font(style(16.0, 600.0)).color(p.text).w_full().wrap())
+                .child(text(label.to_owned()).font(style(16.0, 500.0)).color(p.text).w_full().wrap())
                 .children((!hint.is_empty()).then(|| text(hint.to_owned()).font(style(13.0, 400.0)).color(p.muted).w_full().wrap())),
         )
         .child(control)

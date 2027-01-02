@@ -130,7 +130,7 @@ pub(super) fn primary_button(
         .hover(if disabled { fill } else { p.blurple_hover })
         .child(
             text(label.to_owned())
-                .font(style(16.0, 600.0))
+                .font(style(16.0, 500.0))
                 .color(Color::WHITE),
         )
         .on_press(on)
