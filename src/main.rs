@@ -18,6 +18,7 @@ mod presence;
 mod proto;
 mod qr;
 mod slash;
+mod spotify;
 #[cfg(test)]
 mod tests;
 mod worker;

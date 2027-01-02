@@ -1978,3 +1978,33 @@ config.toml: ignored settings this version doesn't know or can't read: {names}	c
 Not saved until you fix the file. {e}	No se guarda hasta que arregles el archivo. {e}
 ‹ All settings	‹ Todos los ajustes
 All skin tones	Todos los tonos de piel
+Album: {album}	Álbum: {album}
+Discord can no longer use your Spotify account. Link it again.	Discord ya no puede usar tu cuenta de Spotify. Vuelve a vincularla.
+Finish in your browser, then try again	Termina en el navegador y vuelve a intentarlo
+Joining {name}…	Uniéndote a {name}…
+Link Spotify	Vincular Spotify
+Listen along	Escuchar a la vez
+Listening along	Escuchando a la vez
+Listening along plays the song on your own Spotify. Link your Spotify account first.	Escuchar a la vez reproduce la canción en tu propio Spotify. Vincula antes tu cuenta de Spotify.
+Listening along with {name}	Escuchando a la vez que {name}
+Listening to Spotify	Escuchando Spotify
+No longer listening along, as you paused or changed your Spotify	Ya no escuchas a la vez, porque pausaste o cambiaste tu Spotify
+Open Spotify	Abrir Spotify
+Play on Spotify	Reproducir en Spotify
+Playing on your Spotify	Reproduciendo en tu Spotify
+See Spotify Premium	Ver Spotify Premium
+Song progress	Progreso de la canción
+Spotify can't be reached: {e}	No se puede conectar con Spotify: {e}
+Spotify didn't allow it: {e}	Spotify no lo permitió: {e}
+Spotify isn't open anywhere. Open it, play something for a moment, then try again.	Spotify no está abierto en ningún sitio. Ábrelo, reproduce algo un momento y vuelve a intentarlo.
+Spotify lets only Premium accounts listen along.	Spotify solo permite escuchar a la vez con cuentas Premium.
+Spotify takes no more requests for now. Try again in a few minutes.	Spotify no acepta más peticiones por ahora. Inténtalo de nuevo en unos minutos.
+Spotify takes no requests right now. Pause the music there.	Spotify no acepta peticiones ahora mismo. Pausa la música allí.
+Stop listening along	Dejar de escuchar a la vez
+This song can't be listened to along.	Esta canción no se puede escuchar a la vez.
+Waiting for {name} to play on	Esperando a que {name} siga escuchando
+You can only listen along with friends.	Solo puedes escuchar a la vez con amigos.
+Your connections changed. Try listening along again.	Tus conexiones han cambiado. Vuelve a intentar escuchar a la vez.
+{name} is listening along with you.	{name} ya escucha a la vez que tú.
+{name} isn't listening to Spotify right now.	{name} no está escuchando Spotify ahora mismo.
+{name} stopped listening to Spotify	{name} dejó de escuchar Spotify

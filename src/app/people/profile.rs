@@ -257,7 +257,8 @@ pub(in crate::app) fn details_view(s: &State, user: &User, p: &Pal) -> Vec<El> {
     let head = |t: &str| text(t.to_uppercase()).font(style(11.0, 700.0)).color(p.muted);
     let mut out: Vec<El> = Vec::new();
     if let Some(presence) = s.presence(&user.id) {
-        out.extend(presence.lines.iter().map(|l| text(l.clone()).font(style(14.0, 500.0)).color(p.body).w_full().wrap()));
+        out.extend(presence.lines_beside_song().map(|l| text(l.clone()).font(style(14.0, 500.0)).color(p.body).w_full().wrap()));
+        out.extend(listen::song_view(s, user, p));
     }
     let Some(d) = user.profile.as_deref() else { return out };
     if !d.badges.is_empty() {

@@ -46,6 +46,7 @@ impl State {
 
     /// Puts this state behind another, which becomes the shown one.
     fn show_instead(&mut self, mut other: State, tx: &mut Tx) {
+        self.stop_listening();
         if let (guild, Some(channel)) = self.voice_place() {
             self.join_voice_channel(guild, channel);
         }

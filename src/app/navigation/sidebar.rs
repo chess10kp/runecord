@@ -559,7 +559,7 @@ pub(in crate::app) fn sidebar_view(s: &State, p: &Pal, width: f32) -> El {
     } else {
         None
     };
-    let mut panel = col().w_full().fill(p.panel).child(user_row).child(
+    let mut panel = col().w_full().fill(p.panel).children(people::listen::bar(s, p)).child(user_row).child(
         row().w_full().px(sc(8.0)).pb(sc(8.0)).child(
             el().key("panel-logout")
                 .role("button")

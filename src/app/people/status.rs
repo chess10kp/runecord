@@ -31,6 +31,8 @@ pub(in crate::app) struct Presence {
     pub status: String,
     /// What they're doing, one line each; the custom status first.
     pub lines: Vec<String>,
+    /// What they play on Spotify.
+    pub song: Option<Box<listen::Song>>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -58,11 +60,7 @@ fn activity_line(a: &Value) -> Option<String> {
             None => tf!("Playing {name}", name = name),
         },
         1 => tf!("Streaming {unwrap_or}", unwrap_or = s("details").unwrap_or(name)),
-        2 => match (s("details"), s("state")) {
-            (Some(song), Some(by)) => tf!("Listening to {song} by {replace}", song = song, replace = by.replace(';', ",")),
-            (Some(song), None) => tf!("Listening to {song}", song = song),
-            _ => tf!("Listening to {name}", name = name),
-        },
+        2 => listening_line(name, s("details"), s("state")),
         3 => tf!("Watching {unwrap_or}", unwrap_or = s("details").unwrap_or(name)),
         4 => {
             let emoji = a["emoji"]["name"].as_str().map(|n| {
@@ -76,12 +74,29 @@ fn activity_line(a: &Value) -> Option<String> {
     })
 }
 
+fn listening_line(name: &str, song: Option<&str>, by: Option<&str>) -> String {
+    match (song, by) {
+        (Some(song), Some(by)) => tf!("Listening to {song} by {replace}", song = song, replace = by.replace(';', ",")),
+        (Some(song), None) => tf!("Listening to {song}", song = song),
+        _ => tf!("Listening to {name}", name = name),
+    }
+}
+
 fn parse(v: &Value) -> Presence {
     let mut acts: Vec<&Value> = v["activities"].as_array().into_iter().flatten().collect();
     acts.sort_by_key(|a| a["type"] != 4);
     Presence {
         status: v["status"].as_str().unwrap_or("offline").to_owned(),
-        lines: acts.into_iter().filter_map(activity_line).collect(),
+        lines: acts.iter().copied().filter_map(activity_line).collect(),
+        song: acts.iter().copied().find_map(listen::Song::parse).map(Box::new),
+    }
+}
+
+impl Presence {
+    /// The lines without the song, where that is shown by itself.
+    pub fn lines_beside_song(&self) -> impl Iterator<Item = &String> {
+        let song = self.song.as_ref().map(|s| listening_line("Spotify", Some(&s.title), Some(s.artists.as_str()).filter(|a| !a.is_empty())));
+        self.lines.iter().filter(move |l| Some(*l) != song.as_ref())
     }
 }
 
@@ -353,12 +368,12 @@ impl State {
 pub(in crate::app) fn scene_presences(s: &mut State) {
     for item in s.guilds.all_members() {
         if let MemberItem::Member { user, status } = item {
-            let p = Presence { status: status.clone(), lines: Vec::new() };
+            let p = Presence { status: status.clone(), ..Default::default() };
             s.people.presences.insert(user.id.clone(), p);
         }
     }
     for (r, line) in s.people.friends.iter().zip(["Playing Minecraft", "Listening to Rain"]) {
-        let p = Presence { status: "idle".into(), lines: vec![line.into()] };
+        let p = Presence { status: "idle".into(), lines: vec![line.into()], song: None };
         s.people.presences.insert(r.friend_id().to_owned(), p);
     }
 }

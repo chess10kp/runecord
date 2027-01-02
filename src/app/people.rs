@@ -8,6 +8,7 @@ pub(super) mod flair;
 pub(super) mod friends;
 pub(super) mod groups;
 pub(super) mod identity;
+pub(super) mod listen;
 pub(super) mod profile;
 pub mod status;
 
@@ -22,6 +23,7 @@ pub struct People {
     presences: HashMap<String, status::Presence>,
     own: status::Own,
     activities: activity::Activities,
+    listening: listen::Listening,
     /// By server, then user.
     members: HashMap<String, HashMap<String, identity::Member>>,
     /// Relationships that are neither friends nor requests to us, by user.
@@ -67,14 +69,16 @@ impl State {
         let presence = self.presence_dispatch(kind, data);
         let relations = self.relations_dispatch(kind, data);
         let groups = self.groups_dispatch(kind, data);
-        identity || presence || relations || groups
+        let listening = self.listen_dispatch(kind);
+        identity || presence || relations || groups || listening
     }
 
     pub(super) fn people_tick(&mut self, tx: &mut Tx) -> bool {
+        let listening = self.listen_tick(tx);
         if self.assets.players.has_waker() && self.activities_tick(self.now, tx) {
             self.announce();
         }
-        self.status_tick(tx)
+        self.status_tick(tx) || listening
     }
 
     pub(super) fn people_message_items(&self, _m: &Message, _items: &mut Vec<MenuItem>) {}

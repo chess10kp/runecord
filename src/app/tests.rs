@@ -520,6 +520,7 @@ fn a_narrow_window_keeps_everything_inside() {
     assert!(tile[0] + tile[2] <= rail[0] + rail[2], "{tile:?} in {rail:?}");
     inside(&open(scene_settings), &["settings-done", "theme-preview-auto", "accent-0"]);
     inside(&open(scene_switcher), &["switcher-input", "sw-0"]);
+    inside(&open(people::listen::scene_bar), &["listening-bar", "listening-stop"]);
 
     // The server settings show their pages and the open one in turn.
     let mut rt = open(admin::settings::scene_roles);

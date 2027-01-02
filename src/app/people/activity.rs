@@ -28,6 +28,8 @@ pub struct Activities {
     seen: Option<(u64, bool)>,
     /// Something they need has loaded.
     stale: bool,
+    /// The song we listen to along with someone.
+    song: Option<Value>,
     sent: Vec<Value>,
     sent_at: f64,
 }
@@ -40,6 +42,21 @@ fn words(v: &Value, key: &str, most: usize) -> Option<Value> {
 
 fn web(url: &str) -> bool {
     url.len() <= 256 && (url.starts_with("https://") || url.starts_with("http://"))
+}
+
+impl Activities {
+    /// Shows this song, or none; it goes out with the next change Discord takes.
+    pub(super) fn set_song(&mut self, song: Option<Value>) {
+        if self.song != song {
+            self.song = song;
+            self.stale = true;
+        }
+    }
+
+    #[cfg(test)]
+    pub(super) fn song(&self) -> Option<&Value> {
+        self.song.as_ref()
+    }
 }
 
 impl State {
@@ -73,7 +90,8 @@ impl State {
         shared.seen = Some(state);
         shared.stale = false;
         // Only the account in front plays.
-        let wanted = if state.1 { Vec::new() } else { self.describe(presence::current()) };
+        let mut wanted = if state.1 { Vec::new() } else { self.describe(presence::current()) };
+        wanted.extend(self.people.activities.song.clone());
         let shared = &mut self.people.activities;
         if shared.sent == wanted {
             return false;
