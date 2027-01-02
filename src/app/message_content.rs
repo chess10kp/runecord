@@ -281,7 +281,7 @@ pub(super) fn message_body_led(s: &State, m: &Message, p: &Pal, lead: Option<&Le
                     .focusable(true)
                     .px(sc(4.0))
                     .radius(sc(3.0))
-                    .reacts(p.wash(p.danger, 0.2))
+                    .reacts(p.wash_hover(p.danger, 0.2))
                     .child(text(tr("Delete message")).font(style(12.0, 600.0)).color(p.danger))
                     .on_press(move |s: &mut State, tx: &mut Tx| s.ask_delete_message(&id, tx)),
             );

@@ -281,8 +281,8 @@ pub(in crate::app) fn sidebar_view(s: &State, p: &Pal, width: f32) -> El {
 /// A compact call button; its look follows the one in the call, and its icon says the same as its colour.
 fn voice_toggle(key: &str, (label, glyph, look): (&str, &'static rune::Icon, Round), p: &Pal, press: impl Fn(&mut State, &mut Tx) + 'static) -> El {
     let (fill, hover, color) = match look {
-        Round::Held => (p.wash(p.danger, 0.18), p.wash(p.danger, 0.3), p.danger),
-        Round::On => (p.wash(p.green, 0.18), p.wash(p.green, 0.3), p.green),
+        Round::Held => (p.wash(p.danger, 0.18), p.wash_hover(p.danger, 0.3), p.danger),
+        Round::On => (p.wash(p.green, 0.18), p.wash_hover(p.green, 0.3), p.green),
         _ => (p.hover, p.selected, p.text),
     };
     outlined(el(), p)

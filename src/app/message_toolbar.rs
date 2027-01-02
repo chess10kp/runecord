@@ -113,7 +113,7 @@ pub(super) fn view(s: &State, m: &Message, p: &Pal) -> Option<El> {
         };
         bar = bar.child(
             delete
-                .reacts(p.wash(p.danger, 0.2))
+                .reacts(p.wash_hover(p.danger, 0.2))
                 .on_press(move |s: &mut State| s.delete_message(&id)),
         );
     }

@@ -152,7 +152,7 @@ pub(super) fn round_button(
     let (fill, hover, color) = match look {
         Round::Plain => (p.hover, p.selected, p.text),
         Round::On => (p.text, p.body, p.rail),
-        Round::Held => (p.wash(p.danger, 0.2), p.wash(p.danger, 0.35), p.danger),
+        Round::Held => (p.wash(p.danger, 0.2), p.wash_hover(p.danger, 0.35), p.danger),
         Round::Leave => (c("#da373c"), c("#a12d2f"), Color::WHITE),
         Round::Accept => (c("#248046"), c("#1a6334"), Color::WHITE),
     };

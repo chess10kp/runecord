@@ -256,7 +256,7 @@ pub(super) fn alerts_view(s: &State, p: &Pal) -> Vec<El> {
             .padding(sc(12.0))
             .radius(sc(4.0))
             .fill(p.wash(p.danger, 0.14))
-            .reacts(p.wash(p.danger, 0.22))
+            .reacts(p.wash_hover(p.danger, 0.22))
             .child(text(tf!("{n}  (click to dismiss)", n = n)).font(style(14.0, 500.0)).color(p.danger).w_full().wrap())
             .on_press(|s: &mut State| s.overlays.notice = None)
     });

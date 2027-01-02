@@ -62,7 +62,7 @@ fn own(mode: Mode, dark: bool) -> Pal {
         Mode::Onyx => &ONYX,
         named => match scheme(named) {
             Some(s) => &s.colors,
-            None if dark => &DARK,
+            None if is_dark(mode, dark) => &DARK,
             None => &LIGHT,
         },
     };
@@ -106,11 +106,12 @@ impl Pal {
     }
 
     /// The colours for high contrast: surfaces closer to black or white, words of at least 4.5:1
-    /// on all of them, and controls outlined with at least 3:1.
+    /// on all of them, and controls outlined with at least 3:1. What is under the pointer or chosen
+    /// keeps its colour, and so stands out more from what is around it.
     fn strong(mut self) -> Self {
         let far = self.far();
         let near = if far == Color::WHITE { Color::BLACK } else { Color::WHITE };
-        for surface in [&mut self.rail, &mut self.side, &mut self.chat, &mut self.panel, &mut self.input, &mut self.composer, &mut self.hover, &mut self.selected] {
+        for surface in [&mut self.rail, &mut self.side, &mut self.chat, &mut self.panel, &mut self.input, &mut self.composer] {
             *surface = surface.mix(near, 0.5);
         }
         let surfaces = self.surfaces();
@@ -135,6 +136,12 @@ impl Pal {
     /// `color` as the fill under words of the same colour, `amount` strong.
     pub(super) fn wash(&self, color: Color, amount: f32) -> Color {
         color.alpha(if self.outline.is_some() { WASH } else { amount })
+    }
+
+    /// What a control with words of `color` shows under the pointer. A wash light enough for the
+    /// words in high contrast is too light to be noticed.
+    pub(super) fn wash_hover(&self, color: Color, amount: f32) -> Color {
+        if self.outline.is_some() { self.selected } else { color.alpha(amount) }
     }
 }
 
@@ -446,8 +453,12 @@ mod tests {
             let (a, b) = (a.luminance(), b.luminance());
             (a.max(b) + 0.05) / (a.min(b) + 0.05)
         };
-        for (mode, name) in all() {
-            let p = own(mode, is_dark(mode, true));
+        let palettes = all().flat_map(|(mode, name)| {
+            let own = own(mode, true);
+            let strong = own.clone().strong();
+            [(name.to_owned(), own), (format!("{name} in high contrast"), strong)]
+        });
+        for (name, p) in palettes {
             for back in [p.side, p.chat, p.panel] {
                 assert!(apart(p.hover, back) >= 1.05, "{name}: a row under the pointer {}", apart(p.hover, back));
             }
