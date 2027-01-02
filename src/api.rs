@@ -41,6 +41,11 @@ fn refused(body: &str) -> ApiError {
     if v["code"] == 60003 { ApiError::MfaNeeded(v["mfa"].clone()) } else { ApiError::Unauthorized }
 }
 
+/// A request that got no answer. Its address stays out, as it can hold a gift code.
+fn unreachable(e: reqwest::Error) -> ApiError {
+    ApiError::Net(e.without_url().to_string())
+}
+
 /// The string fields of `body` and the file, as a form.
 fn fields_form(body: Option<&serde_json::Value>, files: &[UploadPart]) -> reqwest::multipart::Form {
     let fields = body.and_then(|b| b.as_object()).into_iter().flatten();
@@ -67,6 +72,24 @@ impl ApiError {
                 serde_json::from_str::<serde_json::Value>(body).ok()?["retry_after"].as_f64()
             }
             _ => None,
+        }
+    }
+
+    /// Discord's number for why it refused, when it gave one.
+    pub fn code(&self) -> Option<u64> {
+        match self {
+            Self::Http(_, body) => serde_json::from_str::<serde_json::Value>(body).ok()?["code"].as_u64(),
+            _ => None,
+        }
+    }
+
+    /// The error of a request to `path`, without the gift code the path holds.
+    fn without_gift(self, path: &str) -> Self {
+        let hide = |text: String| crate::gift::without_code_of(path, &text).into_owned();
+        match self {
+            Self::Http(status, body) => Self::Http(status, hide(body)),
+            Self::Net(e) => Self::Net(hide(e)),
+            other => other,
         }
     }
 }
@@ -205,15 +228,16 @@ impl Api {
                 .header("Authorization", &self.token)
                 .send()
                 .await
-                .map_err(|e| ApiError::Net(e.to_string()))?;
+                .map_err(unreachable)?;
             let status = resp.status().as_u16();
             let path = (status >= 400 && std::env::var_os("RUNECORD_DEBUG").is_some()).then(|| resp.url().path().to_owned());
             let body = resp
                 .text()
                 .await
-                .map_err(|e| ApiError::Net(e.to_string()))?;
+                .map_err(unreachable)?;
             if let Some(path) = path {
-                eprintln!("{} refused HTTP {status} {path}: {}", chrono::Local::now().format("%H:%M:%S"), readable(&body));
+                let hide = |text: &str| crate::gift::without_code_of(&path, text).into_owned();
+                eprintln!("{} refused HTTP {status} {}: {}", chrono::Local::now().format("%H:%M:%S"), hide(&path), hide(&readable(&body)));
             }
             match status {
                 200..=299 => return Ok(body),
@@ -988,7 +1012,8 @@ impl Api {
                 }
                 r
             })
-            .await?
+            .await
+            .map_err(|e| e.without_gift(path))?
         } else {
             let empty = serde_json::json!({});
             self.post_multipart(&url, request.body.as_ref().unwrap_or(&empty), files, limits)
@@ -997,7 +1022,7 @@ impl Api {
         if text.trim().is_empty() {
             return Ok(serde_json::Value::Null);
         }
-        serde_json::from_str(&text).map_err(|e| ApiError::Net(format!("decode {path}: {e}")))
+        serde_json::from_str(&text).map_err(|e| ApiError::Net(format!("decode {path}: {e}")).without_gift(path))
     }
 
     /// `keep` lists the attachments that stay; without it they all do.
@@ -1206,6 +1231,23 @@ mod tests {
             Api::new(base, "mock-auth").ack_message("20", "105").await,
             Err(ApiError::Http(403, _))
         ));
+    }
+
+    #[tokio::test]
+    async fn a_gift_code_stays_out_of_errors() {
+        let limits = UploadLimits { per_file_bytes: 0, total_bytes: 0 };
+        let request = crate::app::Request::get("/entitlements/gift-codes/SECRET1?with_application=true");
+        let answers = vec![(404, r#"{"message":"Unknown Gift Code SECRET1","code":10038}"#), (200, "SECRET1 isn't JSON")];
+        let (base, _) = ack_server(answers).await;
+        let api = Api::new(base, "mock-auth");
+        let refused = api.call(&request, Vec::new(), limits).await.unwrap_err();
+        assert_eq!((refused.code(), refused.to_string().as_str()), (Some(10038), "HTTP 404: Unknown Gift Code …"));
+        let garbled = api.call(&request, Vec::new(), limits).await.unwrap_err();
+        // Nothing listens there, and the error would name the address.
+        let unreachable = Api::new("http://127.0.0.1:1", "mock-auth").call(&request, Vec::new(), limits).await.unwrap_err();
+        for e in [garbled, unreachable] {
+            assert!(!e.to_string().contains("SECRET1") && !format!("{e:?}").contains("SECRET1"), "{e}");
+        }
     }
 
     #[tokio::test]

@@ -271,7 +271,8 @@ pub(super) fn message_body(s: &State, m: &Message, p: &Pal) -> El {
     };
     body = body.children(reading::prose(s, &m.id, content, &m.mentions, p));
     body = body.children(content::parts(s, m, p));
-    for e in embeds.iter().filter(|e| !e.is_empty()) {
+    // A gift has its own card.
+    for e in embeds.iter().filter(|e| !e.is_empty() && e.kind.as_deref() != Some("gift")) {
         let covered = e.url.as_deref().and_then(|url| s.spoilered_link(&m.id, content, url));
         body = body.child(match covered {
             Some(key) => reading::cover(key, p),
@@ -280,6 +281,7 @@ pub(super) fn message_body(s: &State, m: &Message, p: &Pal) -> El {
     }
     body = body.children(components::view::message_components(s, m, p));
     body = body.children(servers::invites::cards(s, m, p));
+    body = body.children(gifts::cards(s, m, p));
     if !m.reactions.is_empty() {
         let mut chips = row().gap(sc(6.0));
         for r in &m.reactions {

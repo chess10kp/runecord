@@ -68,6 +68,7 @@ impl State {
             SettingsPage::Privacy => self.load_account("/users/@me/settings", |d| &mut d.privacy),
             SettingsPage::Devices => self.load_account("/auth/sessions", |d| &mut d.sessions),
             SettingsPage::Connections => self.load_account("/users/@me/connections", |d| &mut d.connections),
+            SettingsPage::Gifts => self.load_gifts(),
             _ => {}
         }
     }

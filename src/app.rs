@@ -8,6 +8,7 @@ mod composing;
 mod content;
 mod dialog;
 mod directory;
+mod gifts;
 mod guild;
 mod guilds;
 mod icons;

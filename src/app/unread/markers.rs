@@ -160,6 +160,9 @@ impl State {
         if on && let Some(channel) = self.location.channel.clone() {
             self.request_ack(&channel);
         }
+        if on {
+            self.back_from_gift_page();
+        }
     }
 
     pub(in crate::app) fn forum_has_unread(&self, forum: &str) -> bool {

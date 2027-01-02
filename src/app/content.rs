@@ -129,6 +129,7 @@ fn notice_text(m: &Message) -> String {
         37 => tr("turned off security actions.").into(),
         38 => tr("reported a raid.").into(),
         39 => tr("reported a false alarm.").into(),
+        41 => tr("sent a gift.").into(),
         44 => tr("bought something from this server's shop.").into(),
         46 => {
             let field = |name: &str| {

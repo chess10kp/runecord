@@ -159,6 +159,9 @@ impl State {
         if let Some(code) = servers::invites::parse_invite(url) {
             return self.open_invite(code);
         }
+        if let Some(code) = crate::gift::parse(url) {
+            return self.open_gift(code);
+        }
         if let Some(key) = url.strip_prefix("spoiler:").and_then(|k| k.parse().ok()) {
             self.reading.revealed.insert(key);
         } else if let Some(id) = url.strip_prefix("mention:@") {

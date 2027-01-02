@@ -78,6 +78,7 @@ pub(super) enum SettingsPage {
     Privacy,
     Devices,
     Connections,
+    Gifts,
     Appearance,
     Accessibility,
     Voice,
@@ -101,6 +102,7 @@ static GROUPS: [(&str, &[(SettingsPage, &str, &[&str])]); 2] = [
         ]),
         (SettingsPage::Devices, "Devices", &["Log out everywhere"]),
         (SettingsPage::Connections, "Connections", &["Connect a service"]),
+        (SettingsPage::Gifts, "Gift inventory", &["Redeem a code", "Gift links you made"]),
     ]),
     ("App settings", &[
         (SettingsPage::Appearance, "Appearance", &[
@@ -412,6 +414,7 @@ fn view(s: &State, p: &Pal) -> El {
         SettingsPage::Privacy => account::settings::privacy_page(s, p),
         SettingsPage::Devices => account::settings::devices_page(s, p),
         SettingsPage::Connections => account::settings::connections_page(s, p),
+        SettingsPage::Gifts => gifts::page(s, p),
         SettingsPage::Appearance => appearance(s, p),
         SettingsPage::Accessibility => accessibility(p),
         SettingsPage::Voice => voice::page(s, p),

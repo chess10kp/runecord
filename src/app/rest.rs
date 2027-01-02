@@ -9,7 +9,7 @@ type Answer = Box<dyn FnOnce(&mut State, Result<Value, String>, &mut Tx)>;
 
 /// Requests waiting for their answer. Logging out drops them.
 #[derive(Default)]
-pub struct Calls(HashMap<u64, (bool, Answer)>);
+pub struct Calls(HashMap<u64, (bool, Answer)>, Option<u64>);
 
 /// Whether taking this request may replace our token, ending the current session.
 fn renews(r: &Request) -> bool {
@@ -21,10 +21,19 @@ impl Calls {
     pub(super) fn renewing(&self) -> bool {
         self.0.values().any(|c| c.0)
     }
+
+    /// Discord's number for why it refused the request being answered, if it gave one.
+    pub(super) fn refusal(&self) -> Option<u64> {
+        self.1
+    }
+
+    pub(super) fn note_refusal(&mut self, code: Option<u64>) {
+        self.1 = code;
+    }
 }
 
 /// One REST request. `path` starts with `/` and holds already encoded segments and query.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, PartialEq)]
 pub struct Request {
     pub method: &'static str,
     pub path: String,
@@ -37,6 +46,13 @@ pub struct Request {
     pub form: bool,
     /// Proof of who we are, for changes Discord asks it for.
     pub mfa: Option<String>,
+}
+
+/// Bodies hold passwords and some paths hold gift codes, so neither shows.
+impl std::fmt::Debug for Request {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{} {}", self.method, crate::gift::without_code_of(&self.path, &self.path))
+    }
 }
 
 impl Request {
@@ -115,6 +131,13 @@ impl State {
         }
     }
 
+    /// [`State::answer_call`], keeping Discord's number for a refusal in reach meanwhile.
+    pub(super) fn answer_coded(&mut self, id: u64, result: Result<Value, String>, code: Option<u64>, tx: &mut Tx) {
+        self.calls.note_refusal(code);
+        self.answer_call(id, result, tx);
+        self.calls.note_refusal(None);
+    }
+
     /// Sends a raw gateway payload; dropped while disconnected.
     pub fn gateway_send(&self, payload: Value) {
         self.cmd(Cmd::Gateway(payload));
@@ -139,6 +162,7 @@ impl State {
         changed |= self.admin_dispatch(kind, data, tx);
         changed |= self.account_dispatch(kind, data, tx);
         changed |= self.calls_dispatch(kind, data, tx);
+        changed |= self.gifts_dispatch(kind, data);
         if changed && let Some(sw) = &mut self.palette.switcher {
             sw.invalidate();
         }

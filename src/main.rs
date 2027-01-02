@@ -7,6 +7,7 @@ mod emoji;
 mod folders;
 mod gateway;
 mod gif;
+mod gift;
 mod guild;
 mod history;
 mod image_cache;

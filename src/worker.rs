@@ -573,6 +573,8 @@ pub enum Event {
     Called {
         id: u64,
         result: Result<serde_json::Value, String>,
+        /// Discord's number for why it refused.
+        code: Option<u64>,
     },
     /// Every gateway dispatch as Discord sent it, after its typed event if it has one.
     Dispatch {
@@ -1606,8 +1608,9 @@ async fn handle(api: Api, cmd: Cmd, out: Out) {
             if let Err(ApiError::MfaNeeded(mfa)) = result {
                 return out.send(Event::MfaNeeded { id, request, mfa });
             }
+            let code = result.as_ref().err().and_then(ApiError::code);
             let result = result.map_err(|e| e.to_string());
-            out.send(Event::Called { id, result });
+            out.send(Event::Called { id, result, code });
         }
         Cmd::FetchImage { url } => {
             static SLOTS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(8);

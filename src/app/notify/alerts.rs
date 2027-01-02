@@ -82,9 +82,9 @@ impl State {
 
 pub(in crate::app) fn notification_preview(m: &Message) -> String {
     if let Some(summary) = content::summary(m) {
-        return summary;
+        return crate::gift::without_codes(summary);
     }
-    let clean = m.content.split_whitespace().collect::<Vec<_>>().join(" ");
+    let clean = crate::gift::without_codes(m.content.split_whitespace().collect::<Vec<_>>().join(" "));
     if clean.is_empty() {
         if m.attachments.is_empty() {
             tr("New message").into()
