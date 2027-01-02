@@ -102,9 +102,35 @@ where
     at.format_localized(tr(format), dates).to_string()
 }
 
+/// A whole number with its digits in groups, as the current language writes it.
+pub fn number(n: u64) -> String {
+    number_in(LANGUAGES[CURRENT.load(Ordering::Relaxed)].code, n)
+}
+
+fn number_in(language: &str, n: u64) -> String {
+    // Spanish leaves four digits together.
+    let (mark, least) = if language == "es" { ('.', 5) } else { (',', 4) };
+    let digits = n.to_string();
+    let mut out = String::with_capacity(digits.len() + digits.len() / 3);
+    for (i, d) in digits.chars().enumerate() {
+        if i > 0 && digits.len() >= least && (digits.len() - i) % 3 == 0 {
+            out.push(mark);
+        }
+        out.push(d);
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn long_numbers_are_grouped_as_the_language_does() {
+        let of = |language| [912, 4821, 48210, 1_204_553].map(|n| number_in(language, n));
+        assert_eq!(of("en"), ["912", "4,821", "48,210", "1,204,553"]);
+        assert_eq!(of("es"), ["912", "4821", "48.210", "1.204.553"]);
+    }
 
     #[test]
     fn the_first_known_system_language_wins() {

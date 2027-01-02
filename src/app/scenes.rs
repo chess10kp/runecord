@@ -1058,6 +1058,8 @@ pub(super) const SCENES: &[(&str, fn(&mut State))] = &[
     ("server-apps-details-loading", admin::apps::scene_details_loading),
     ("server-apps-details-error", admin::apps::scene_details_error),
     ("server-apps-adding", admin::apps::scene_adding),
+    ("server-apps-checking", admin::apps::scene_checking),
+    ("server-apps-unfinished", admin::apps::scene_unfinished),
     ("server-apps-installed", admin::apps::scene_installed),
     ("server-apps-locked", admin::apps::scene_locked),
     ("automod", admin::settings::scene_automod),

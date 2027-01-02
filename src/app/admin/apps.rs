@@ -6,6 +6,12 @@ use super::*;
 const PAGE: u64 = 20;
 /// Discord leaves out a server's integrations past this many.
 const LISTED: usize = 50;
+/// What an app may ask for beside the permissions the Roles page offers.
+const UNLISTED: [(u64, &str); 3] = [
+    (1 << 41, "View Server Subscription Insights"),
+    (1 << 47, "Use Clyde AI"),
+    (1 << 53, "Mark Messages as Official"),
+];
 
 #[derive(Default)]
 pub(super) struct Apps {
@@ -17,13 +23,23 @@ pub(super) struct Apps {
     page: u64,
     pages: u64,
     found: Option<Result<Vec<Value>, String>>,
+    /// The language all of these came in, as Discord names it; empty before the first visit.
+    locale: &'static str,
     /// Counts searches, so that a slow answer to an old one is dropped.
     search: u64,
     /// The app whose details show instead of the results.
     open: Option<String>,
     details: HashMap<String, Result<Value, String>>,
-    /// The server, id and name of the app being added in the browser.
-    adding: Option<(String, String, String)>,
+    adding: Option<Adding>,
+}
+
+/// An app being added in the browser.
+struct Adding {
+    guild: String,
+    app: String,
+    name: String,
+    /// The server's apps came again since, without this one.
+    absent: bool,
 }
 
 impl Apps {
@@ -120,17 +136,47 @@ impl State {
 
     pub(super) fn open_apps(&mut self) {
         self.admin.apps.open = None;
+        self.admin.apps.locale = i18n::locale();
         if self.admin.apps.categories.is_empty() {
-            let path = format!("/application-directory-static/categories?locale={}", i18n::locale());
-            self.call(Request::get(path), |s, result, _| {
-                // Without them the search still works.
-                let list = result.unwrap_or_default();
-                let named = list.as_array().into_iter().flatten().filter_map(|c| Some((c["id"].as_u64()?, c["name"].as_str()?.to_owned())));
-                s.admin.apps.categories = named.collect();
-            });
+            self.load_categories();
         }
         if !matches!(self.admin.apps.found, Some(Ok(_))) {
             self.search_apps(1);
+        }
+    }
+
+    fn load_categories(&mut self) {
+        let locale = self.admin.apps.locale;
+        self.call(Request::get(format!("/application-directory-static/categories?locale={locale}")), move |s, result, _| {
+            if s.admin.apps.locale != locale {
+                return;
+            }
+            // Without them the search still works.
+            let list = result.unwrap_or_default();
+            let named = list.as_array().into_iter().flatten().filter_map(|c| Some((c["id"].as_u64()?, c["name"].as_str()?.to_owned())));
+            s.admin.apps.categories = named.collect();
+        });
+    }
+
+    /// Discord translates the directory itself, so another language means asking again.
+    pub(in crate::app) fn apps_language(&mut self, locale: &'static str) {
+        let a = &mut self.admin.apps;
+        if a.locale.is_empty() || a.locale == locale {
+            return;
+        }
+        a.locale = locale;
+        a.categories.clear();
+        a.details.clear();
+        a.found = None;
+        a.search += 1;
+        let (open, page) = (a.open.clone(), a.page);
+        // The language is chosen in the account's settings, which lie over the server's.
+        if self.admin.tab == Tab::Apps && self.overlays.pages.iter().any(|p| p.kind == dialog::PageKind::ServerSettings) {
+            self.load_categories();
+            self.search_apps(page.max(1));
+            if let Some(id) = open {
+                self.open_app(&id);
+            }
         }
     }
 
@@ -147,7 +193,7 @@ impl State {
         a.found = None;
         a.search += 1;
         let search = a.search;
-        let mut path = format!("/application-directory-static/search?guild_id={guild}&page={page}&page_size={PAGE}&source=1&locale={}", i18n::locale());
+        let mut path = format!("/application-directory-static/search?guild_id={guild}&page={page}&page_size={PAGE}&source=1&locale={}", a.locale);
         if !a.words.is_empty() {
             path.push_str(&format!("&query={}", crate::model::percent_encode(&a.words)));
         }
@@ -173,9 +219,12 @@ impl State {
         }
         self.admin.apps.details.remove(id);
         let id = id.to_owned();
-        let path = format!("/application-directory-static/applications/{id}?locale={}", i18n::locale());
+        let locale = self.admin.apps.locale;
+        let path = format!("/application-directory-static/applications/{id}?locale={locale}");
         self.call(Request::get(path), move |s, result, _| {
-            s.admin.apps.details.insert(id, result);
+            if s.admin.apps.locale == locale {
+                s.admin.apps.details.insert(id, result);
+            }
         });
     }
 
@@ -187,7 +236,7 @@ impl State {
 
     fn add_app(&mut self, guild: &str, app: &str, name: &str, url: &str, tx: &mut Tx) {
         if tx.open_url(url).is_ok() {
-            self.admin.apps.adding = Some((guild.to_owned(), app.to_owned(), name.to_owned()));
+            self.admin.apps.adding = Some(Adding { guild: guild.to_owned(), app: app.to_owned(), name: name.to_owned(), absent: false });
         } else {
             self.overlays.notice = Some(tr("No browser could be opened.").into());
         }
@@ -198,6 +247,7 @@ impl State {
         let guild = self.admin.guild.clone();
         let path = format!("/guilds/{guild}/integrations");
         self.call(Request::get(path.clone()), move |s, result, _| {
+            let fresh = result.is_ok();
             match result {
                 Ok(list) => drop(s.admin.lists.insert(path, Ok(list))),
                 Err(e) => {
@@ -205,9 +255,12 @@ impl State {
                     s.admin.lists.entry(path).or_insert(Err(e));
                 }
             }
-            let done = s.admin.apps.adding.as_ref().is_some_and(|a| a.0 == guild && s.has_app(&guild, &a.1));
-            if done && let Some((_, _, name)) = s.admin.apps.adding.take() {
-                s.toast(tf!("{name} was added", name = name));
+            let Some(mut adding) = s.admin.apps.adding.take_if(|a| a.guild == guild) else { return };
+            if s.has_app(&guild, &adding.app) {
+                s.toast(tf!("{name} was added", name = adding.name));
+            } else {
+                adding.absent = fresh;
+                s.admin.apps.adding = Some(adding);
             }
         });
     }
@@ -215,7 +268,7 @@ impl State {
     /// The window is in front again, maybe after adding an app in the browser.
     pub(in crate::app) fn apps_returned(&mut self) {
         let open = self.overlays.pages.last().is_some_and(|p| p.kind == dialog::PageKind::ServerSettings);
-        if open && self.admin.apps.adding.as_ref().is_some_and(|a| a.0 == self.admin.guild) {
+        if open && self.admin.apps.adding.as_ref().is_some_and(|a| a.guild == self.admin.guild) {
             self.check_apps();
         }
     }
@@ -253,7 +306,10 @@ fn facts(s: &State, guild: &str, app: &Value, p: &Pal) -> El {
     if app["is_verified"] == true {
         out.push(badge(tr("Verified"), p.link, p));
     }
-    out.extend(servers(app).map(|n| badge(&tf!("In {n} servers", n = n), p.muted, p)));
+    out.extend(servers(app).map(|n| {
+        let words = if n == 1 { tr("In 1 server").to_owned() } else { tf!("In {n} servers", n = i18n::number(n)) };
+        badge(&words, p.muted, p)
+    }));
     badges(out)
 }
 
@@ -369,25 +425,31 @@ fn adding(s: &State, guild: &str, app: &Value, p: &Pal) -> El {
         Install::Discord(url) => (url, tr("Discord's page opens in your browser. Nothing is added until you agree there.")),
         Install::Own(url) => (url, tr("This app has its own page for being added. Choose this server there.")),
     };
-    let waits = s.admin.apps.adding.as_ref().is_some_and(|a| a.0 == guild && a.1 == id);
+    let trying = s.admin.apps.adding.as_ref().filter(|a| a.guild == guild && a.app == id);
     let known = s.admin.lists.get(&format!("/guilds/{guild}/integrations"));
+    let full = matches!(known, Some(Ok(list)) if list.as_array().is_some_and(|l| l.len() >= LISTED));
     let doubt = match known {
         Some(Err(e)) => Some(tf!("Could not check which apps are installed: {e}", e = e)),
-        Some(Ok(list)) if list.as_array().is_some_and(|l| l.len() >= LISTED) => Some(tr("Discord doesn't list all of this server's apps, so this one may be in it already.").to_owned()),
-        _ => None,
+        _ => full.then(|| tr("Discord doesn't list all of this server's apps, so this one may be in it already.").to_owned()),
     };
+    let status = match trying {
+        _ if known.is_none() => Some(tr("Checking which apps are installed…")),
+        // A list that isn't whole can't tell that the app is missing.
+        Some(a) if a.absent => (!full).then(|| tr("This app isn't in the server yet. If you didn't finish, open the page again.")),
+        Some(_) => Some(tr("Finish in your browser. Your apps are checked again when you come back.")),
+        None => None,
+    };
+    let check = trying.is_some() || !matches!(known, Some(Ok(_)));
+    let label = if trying.is_some() { tr("Open the page again") } else { tr("Add to Server") };
     let g = guild.to_owned();
+    let add = button("app-add", label, Tone::Primary, p, move |s, tx| s.add_app(&g, &id, &name, &url, tx));
     card(p)
         .padding(sc(16.0))
         .gap(sc(12.0))
         .child(para(hint, p))
-        .children(waits.then(|| text(tr("Finish in your browser. Your apps are checked again when you come back.")).key("app-waiting").role("status").font(style(14.0, 500.0)).color(p.text).w_full().wrap()))
+        .children(status.map(|words| text(words).key("app-status").role("status").font(style(14.0, 500.0)).color(p.text).w_full().wrap()))
         .children(doubt.map(|d| para(d, p)))
-        .child(
-            badges([button("app-add", if waits { tr("Open the page again") } else { tr("Add to Server") }, Tone::Primary, p, move |s, tx| s.add_app(&g, &id, &name, &url, tx))]
-                .into_iter()
-                .chain(waits.then(|| button("app-check", tr("Check now"), Tone::Plain, p, |s, _| s.check_apps())))),
-        )
+        .child(badges([locked(add, known.is_none())].into_iter().chain(check.then(|| button("app-check", tr("Check now"), Tone::Plain, p, |s, _| s.check_apps())))))
 }
 
 /// What a scope lets the app do, in plain words; rare ones keep Discord's name.
@@ -417,7 +479,8 @@ fn permissions(app: &Value, p: &Pal) -> El {
             .child(text("•").font(style(14.0, 700.0)).color(p.muted))
             .child(text(words).font(style(14.0, 400.0)).color(color).w(0.0).grow(1.0).min_w(0.0).wrap())
     };
-    let named = roles::named_permissions(wanted);
+    let mut named = roles::named_permissions(wanted);
+    named.extend(UNLISTED.into_iter().filter(|e| wanted & e.0 != 0));
     let known = named.iter().fold(0, |all, n| all | n.0);
     let rest = (wanted & !known).count_ones();
     let mut out = col().w_full().gap(sc(6.0)).children(scopes.iter().map(|s| line(scope_words(s), p.body)));
@@ -596,6 +659,20 @@ pub(in crate::app) fn scene_details(s: &mut State) {
     s.admin.apps.open = Some("900".into());
 }
 
+/// Just opened: the app may be in the server already.
+pub(in crate::app) fn scene_checking(s: &mut State) {
+    scene_details(s);
+    s.admin.lists.remove("/guilds/100/integrations");
+}
+
+/// Back from the browser without having added it.
+pub(in crate::app) fn scene_unfinished(s: &mut State) {
+    scene_adding(s);
+    if let Some(adding) = &mut s.admin.apps.adding {
+        adding.absent = true;
+    }
+}
+
 pub(in crate::app) fn scene_details_loading(s: &mut State) {
     scene_details(s);
     s.admin.apps.details.clear();
@@ -608,7 +685,7 @@ pub(in crate::app) fn scene_details_error(s: &mut State) {
 
 pub(in crate::app) fn scene_adding(s: &mut State) {
     scene_details(s);
-    s.admin.apps.adding = Some(("100".into(), "900".into(), "Palette Keeper".into()));
+    s.admin.apps.adding = Some(Adding { guild: "100".into(), app: "900".into(), name: "Palette Keeper".into(), absent: false });
 }
 
 pub(in crate::app) fn scene_installed(s: &mut State) {
@@ -681,6 +758,87 @@ mod tests {
     }
 
     #[test]
+    fn an_answer_for_the_server_before_is_dropped() {
+        let (mut s, mut rx) = calls::state();
+        let mut tx = Tx::default();
+        let search = |rx: &mut _| std::iter::from_fn(|| calls::next_call(rx)).filter(|c| c.1.path.contains("/search?guild_id=")).last().unwrap();
+        s.open_settings("100", Tab::Apps, &mut tx);
+        let (old, r) = search(&mut rx);
+        assert!(r.path.contains("guild_id=100&"));
+        s.open_settings("101", Tab::Apps, &mut tx);
+        let (new, r) = search(&mut rx);
+        assert!(r.path.contains("guild_id=101&"));
+        s.answer_call(old, Ok(json!({"results": [{"type": 1, "data": sample()}], "num_pages": 1})), &mut tx);
+        assert!(s.admin.apps.found.is_none());
+        let [_, dice] = others();
+        s.answer_call(new, Ok(json!({"results": [{"type": 1, "data": dice}], "num_pages": 1})), &mut tx);
+        assert_eq!(s.admin.apps.found.as_ref().unwrap().as_ref().unwrap()[0]["id"], "902");
+    }
+
+    #[test]
+    fn another_language_asks_discord_again_for_what_it_translates() {
+        let (mut s, mut rx) = calls::state();
+        let mut tx = Tx::default();
+        let asked = |rx: &mut _| -> Vec<(u64, String)> { std::iter::from_fn(|| calls::next_call(rx)).map(|c| (c.0, c.1.path)).collect() };
+        scene_restricted(&mut s, Tab::Apps, perm::MANAGE_WEBHOOKS);
+        s.open_tab(Tab::Apps);
+        s.open_app("900");
+        let old = asked(&mut rx);
+        assert_eq!(old.len(), 3);
+        s.apps_language("en-US");
+        assert!(asked(&mut rx).is_empty(), "the same language");
+        s.open_settings_page(crate::app::SettingsPage::Language);
+        asked(&mut rx);
+        s.apps_language("es-ES");
+        let new = asked(&mut rx);
+        assert!(new.len() == 3 && new.iter().all(|c| c.1.contains("locale=es-ES")), "{new:?}");
+        let answer = |path: &str, name: &str| {
+            let app = json!({"id": "900", "name": name});
+            if path.contains("/categories") {
+                json!([{"id": 4, "name": name}])
+            } else if path.contains("/search") {
+                json!({"results": [{"type": 1, "data": app}], "num_pages": 1})
+            } else {
+                app
+            }
+        };
+        // The old language's answers come last.
+        for (calls, name) in [(new, "Utilidades"), (old, "Utilities")] {
+            for (id, path) in calls {
+                s.answer_call(id, Ok(answer(&path, name)), &mut tx);
+            }
+        }
+        let a = &s.admin.apps;
+        assert_eq!(a.categories, [(4, "Utilidades".to_owned())]);
+        assert_eq!(a.found.as_ref().unwrap().as_ref().unwrap()[0]["name"], "Utilidades");
+        assert_eq!(a.details["900"].as_ref().unwrap()["name"], "Utilidades");
+    }
+
+    #[test]
+    fn an_app_is_offered_only_once_the_installed_ones_are_known() {
+        let (mut s, mut rx) = calls::state();
+        scene_checking(&mut s);
+        let mut rt = runtime(s);
+        let offered = |rt: &rune::Runtime<State>| rt.elements().iter().any(|e| e.key.as_deref() == Some("app-add") && !e.disabled);
+        assert!(!offered(&rt) && says(&rt, "Checking which apps are installed"));
+        rt.click("app-check");
+        let (id, _) = calls::next_call(&mut rx).unwrap();
+        rt.update(|s, tx| s.answer_call(id, Ok(json!([])), tx));
+        settle(&mut rt);
+        assert!(offered(&rt) && !says(&rt, "Checking which apps are installed"));
+    }
+
+    #[test]
+    fn a_cut_off_list_never_says_the_app_is_missing() {
+        let (mut s, _rx) = calls::state();
+        scene_unfinished(&mut s);
+        let many: Vec<Value> = (0..LISTED).map(|n| json!({"id": n.to_string(), "application": {"id": format!("7{n}")}})).collect();
+        s.admin.lists.insert("/guilds/100/integrations".into(), Ok(many.into()));
+        let rt = runtime(s);
+        assert!(says(&rt, "may be in it already") && !says(&rt, "isn't in the server yet"));
+    }
+
+    #[test]
     fn adding_opens_discords_page_and_coming_back_shows_the_app_as_installed() {
         let (mut s, mut rx) = calls::state();
         scene_details(&mut s);
@@ -688,21 +846,21 @@ mod tests {
         rt.click("app-add");
         assert_eq!(rt.take_url_requests(), ["https://discord.com/oauth2/authorize?client_id=900&scope=bot%20applications.commands&permissions=268454912&integration_type=0&guild_id=100&disable_guild_select=true"]);
         settle(&mut rt);
-        assert!(shows(&rt, "app-waiting") && calls::next_call(&mut rx).is_none());
-        // Back too early: nothing was added yet, and a failed check loses nothing.
-        for answer in [Ok(json!([])), Err("network error: timed out".into())] {
+        assert!(says(&rt, "Finish in your browser") && calls::next_call(&mut rx).is_none());
+        // Back too early: nothing was added yet, and a failed check can't tell.
+        for (answer, words) in [(Ok(json!([])), "isn't in the server yet"), (Err("network error: timed out".into()), "Finish in your browser")] {
             rt.update(|s, _| s.window_focus(true));
             let (id, r) = calls::next_call(&mut rx).unwrap();
             assert_eq!(r.path, "/guilds/100/integrations");
             rt.update(|s, tx| s.answer_call(id, answer, tx));
             settle(&mut rt);
-            assert!(shows(&rt, "app-waiting") && shows(&rt, "app-add"));
+            assert!(says(&rt, words) && shows(&rt, "app-add"), "{words}");
         }
         rt.update(|s, _| s.window_focus(true));
         let (id, _) = calls::next_call(&mut rx).unwrap();
         rt.update(|s, tx| s.answer_call(id, Ok(json!([{"id": "5", "name": "Palette Keeper", "application": {"id": "900"}}])), tx));
         settle(&mut rt);
-        assert!(shows(&rt, "app-manage") && !shows(&rt, "app-add") && !shows(&rt, "app-waiting"));
+        assert!(shows(&rt, "app-manage") && !shows(&rt, "app-add") && !shows(&rt, "app-status"));
         assert!(rt.state.overlays.toast.as_ref().unwrap().0.contains("Palette Keeper"));
         rt.update(|s, _| s.window_focus(true));
         assert!(calls::next_call(&mut rx).is_none(), "nothing is being added any more");
@@ -742,9 +900,12 @@ mod tests {
         let (mut s, _rx) = calls::state();
         scene_details(&mut s);
         let Some(Ok(app)) = s.admin.apps.details.get_mut("900") else { panic!() };
-        app["integration_types_config"]["0"]["oauth2_install_params"]["permissions"] = ((1u64 << 62) | perm::ADMINISTRATOR).to_string().into();
+        // All that Discord documents, and one it doesn't.
+        app["integration_types_config"]["0"]["oauth2_install_params"]["permissions"] = (((1u64 << 54) - 1) | (1 << 62)).to_string().into();
         let rt = runtime(s);
-        assert!(says(&rt, "Administrator") && says(&rt, "1 newer permissions"));
+        for name in ["Administrator", "View Server Subscription Insights", "Mark Messages as Official", "1 newer permissions"] {
+            assert!(says(&rt, name), "{name}");
+        }
     }
 
     #[test]

@@ -296,7 +296,7 @@ impl State {
         GROUPS.iter().flat_map(|g| g.1).any(|t| t.0 == self.admin.tab && opens(t.0, t.2, powers))
     }
 
-    fn open_settings(&mut self, guild: &str, tab: Tab, tx: &mut Tx) {
+    pub(super) fn open_settings(&mut self, guild: &str, tab: Tab, tx: &mut Tx) {
         // Member menus on these pages act in the open server.
         if self.location.guild.as_deref() != Some(guild) {
             self.visit_guild(guild, tx);
