@@ -69,6 +69,8 @@ impl State {
             SettingsPage::Devices => self.load_account("/auth/sessions", |d| &mut d.sessions),
             SettingsPage::Connections => self.load_account("/users/@me/connections", |d| &mut d.connections),
             SettingsPage::Apps => self.load_apps(),
+            SettingsPage::Subscriptions => self.load_subscriptions(),
+            SettingsPage::Billing => self.load_billing(),
             _ => {}
         }
     }

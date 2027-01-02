@@ -11,12 +11,17 @@ pub struct Language {
     /// In the language itself.
     pub name: &'static str,
     dates: chrono::Locale,
+    /// Before decimals, and between thousands.
+    point: char,
+    group: char,
+    /// Numbers with fewer digits before the decimals aren't grouped.
+    least: usize,
     source: &'static str,
 }
 
 pub static LANGUAGES: [Language; 2] = [
-    Language { code: "en", name: "English", dates: chrono::Locale::en_US, source: "" },
-    Language { code: "es", name: "Español", dates: chrono::Locale::es_ES, source: include_str!("../lang/es.tsv") },
+    Language { code: "en", name: "English", dates: chrono::Locale::en_US, point: '.', group: ',', least: 4, source: "" },
+    Language { code: "es", name: "Español", dates: chrono::Locale::es_ES, point: ',', group: '.', least: 5, source: include_str!("../lang/es.tsv") },
 ];
 
 /// The language in use, in [`LANGUAGES`].
@@ -102,23 +107,36 @@ where
     at.format_localized(tr(format), dates).to_string()
 }
 
-/// A whole number with its digits in groups, as the current language writes it.
+/// A whole number, as the current language writes it.
 pub fn number(n: u64) -> String {
-    number_in(LANGUAGES[CURRENT.load(Ordering::Relaxed)].code, n)
+    LANGUAGES[CURRENT.load(Ordering::Relaxed)].grouped(n, 0)
 }
 
-fn number_in(language: &str, n: u64) -> String {
-    // Spanish leaves four digits together.
-    let (mark, least) = if language == "es" { ('.', 5) } else { (',', 4) };
-    let digits = n.to_string();
-    let mut out = String::with_capacity(digits.len() + digits.len() / 3);
-    for (i, d) in digits.chars().enumerate() {
-        if i > 0 && digits.len() >= least && (digits.len() - i) % 3 == 0 {
-            out.push(mark);
+/// An amount counted in units of its last decimal, as the current language writes it.
+pub fn decimal(amount: i64, places: u32) -> String {
+    let sign = if amount < 0 { "-" } else { "" };
+    format!("{sign}{}", LANGUAGES[CURRENT.load(Ordering::Relaxed)].grouped(amount.unsigned_abs(), places))
+}
+
+impl Language {
+    fn grouped(&self, amount: u64, places: u32) -> String {
+        // No currency has more; a bigger number is a mistake and would only add zeros.
+        let places = places.min(8) as usize;
+        let digits = format!("{amount:0>width$}", width = places + 1);
+        let (whole, part) = digits.split_at(digits.len() - places);
+        let mut out = String::with_capacity(digits.len() + digits.len() / 3 + 1);
+        for (i, d) in whole.chars().enumerate() {
+            if i > 0 && whole.len() >= self.least && (whole.len() - i) % 3 == 0 {
+                out.push(self.group);
+            }
+            out.push(d);
         }
-        out.push(d);
+        if places > 0 {
+            out.push(self.point);
+            out.push_str(part);
+        }
+        out
     }
-    out
 }
 
 #[cfg(test)]
@@ -126,10 +144,14 @@ mod tests {
     use super::*;
 
     #[test]
-    fn long_numbers_are_grouped_as_the_language_does() {
-        let of = |language| [912, 4821, 48210, 1_204_553].map(|n| number_in(language, n));
-        assert_eq!(of("en"), ["912", "4,821", "48,210", "1,204,553"]);
-        assert_eq!(of("es"), ["912", "4821", "48.210", "1.204.553"]);
+    fn numbers_follow_the_language() {
+        let [en, es] = &LANGUAGES;
+        let of = |l: &Language| [912, 4821, 48_210, 1_204_553].map(|n| l.grouped(n, 0));
+        assert_eq!(of(en), ["912", "4,821", "48,210", "1,204,553"]);
+        assert_eq!(of(es), ["912", "4821", "48.210", "1.204.553"]);
+        let of = |l: &Language| [7, 482_100, 1_234_567].map(|n| l.grouped(n, 2));
+        assert_eq!(of(en), ["0.07", "4,821.00", "12,345.67"]);
+        assert_eq!(of(es), ["0,07", "4821,00", "12.345,67"]);
     }
 
     #[test]

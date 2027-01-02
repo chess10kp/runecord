@@ -191,6 +191,7 @@ impl State {
         }
         if on {
             self.apps_returned();
+            self.back_from_checkout();
         }
     }
 

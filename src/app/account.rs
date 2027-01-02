@@ -1,6 +1,7 @@
 //! Login methods, switching accounts, and account and privacy settings.
 
 pub(super) mod apps;
+pub(super) mod billing;
 mod scopes;
 pub(super) mod session;
 
@@ -35,11 +36,13 @@ pub struct AccountState {
     data: settings::Data,
     /// The apps that may use the account.
     apps: Option<Result<Vec<apps::Grant>, String>>,
+    billing: billing::Billing,
 }
 
 impl State {
     pub(super) fn account_dispatch(&mut self, kind: &str, _data: &Value, _tx: &mut Tx) -> bool {
         self.apps_dispatch(kind);
+        self.billing_dispatch(kind);
         false
     }
 

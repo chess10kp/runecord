@@ -163,6 +163,10 @@ pub struct Dialog {
     pub(super) fields: Vec<Field>,
     action: String,
     tone: Tone,
+    /// What the button that gives up says, where "Cancel" could be misread.
+    way_out: Option<&'static str>,
+    /// Another way to get it done, offered once the request failed.
+    other_way: Option<(&'static str, Rc<dyn Fn(&mut State, &mut Tx)>)>,
     submit: Submit,
     pub error: Option<String>,
     pub busy: bool,
@@ -182,6 +186,8 @@ impl Dialog {
             fields,
             action: action.into(),
             tone: Tone::Primary,
+            way_out: None,
+            other_way: None,
             submit: Rc::new(submit),
             error: None,
             busy: false,
@@ -202,6 +208,16 @@ impl Dialog {
 
     pub fn danger(mut self) -> Self {
         self.tone = Tone::Danger;
+        self
+    }
+
+    pub fn way_out(mut self, label: &'static str) -> Self {
+        self.way_out = Some(label);
+        self
+    }
+
+    pub fn other_way(mut self, label: &'static str, on: impl Fn(&mut State, &mut Tx) + 'static) -> Self {
+        self.other_way = Some((label, Rc::new(on)));
         self
     }
 
@@ -544,6 +560,10 @@ pub(super) fn dialog_view(d: &Dialog, p: &Pal, viewport_height: f32) -> El {
                 .w_full()
                 .wrap(),
         );
+        if let Some((label, on)) = &d.other_way {
+            let on = on.clone();
+            body = body.child(row().child(button("dialog-other-way", label, Tone::Plain, p, move |s, tx| on(s, tx))));
+        }
     }
     let action = if d.busy { tr("Working…") } else { &d.action };
     let card = col()
@@ -572,7 +592,7 @@ pub(super) fn dialog_view(d: &Dialog, p: &Pal, viewport_height: f32) -> El {
                 .justify_end()
                 .gap(sc(8.0))
                 .padding(sc(16.0))
-                .child(button("dialog-cancel", tr("Cancel"), Tone::Plain, p, |s, tx| {
+                .child(button("dialog-cancel", d.way_out.unwrap_or_else(|| tr("Cancel")), Tone::Plain, p, |s, tx| {
                     s.dismiss_dialog(tx)
                 }))
                 .child(
