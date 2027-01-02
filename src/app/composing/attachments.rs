@@ -81,7 +81,7 @@ impl State {
     /// and no upload in flight.
     pub fn can_attach(&self) -> bool {
         self.location.channel.is_some()
-            && self.location.panel.is_none()
+            && !self.chat_covered()
             && !self.composing.is_uploading()
             && !self.is_read_only_channel()
             && self.location.channel.as_deref().is_some_and(|c| self.can(c, perm::ATTACH_FILES))

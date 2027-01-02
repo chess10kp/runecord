@@ -267,7 +267,10 @@ impl State {
                     self.timeline.history_loaded.insert(channel.clone());
                     self.request_ack(&channel);
                     tx.scroll_into_view(format!("msg-{message}"));
-                    tx.focus("composer", false);
+                    // The next result beside the chat stays a key away.
+                    if !matches!(self.panel_place(), Some(shell::PanelPlace::Beside(_))) {
+                        tx.focus("composer", false);
+                    }
                 }
             }
             Event::AroundFailed {

@@ -97,7 +97,8 @@ fn in_voice(s: &State) -> bool {
 
 const COMMANDS: &[Command] = &[
     command("Upload a file", "attach image picture photo send", "Ctrl+O", State::can_attach, State::pick_attachments),
-    command("Recent mentions", "pings inbox", "!", always, |s, tx| {
+    command("Inbox", "mentions unread pings", "Ctrl+I", always, State::open_inbox),
+    command("Recent mentions", "pings", "!", always, |s, tx| {
         s.open_switcher(tx);
         if let Some(sw) = &mut s.palette.switcher {
             sw.query.insert("!");
@@ -123,7 +124,7 @@ const COMMANDS: &[Command] = &[
     command("Create a server", "new", "", always, State::ask_create_server),
     command("Create a server from a template", "new", "", always, State::ask_template),
     command("Discover servers", "public explore find join", "", always, |s, _| s.open_discovery()),
-    command("Member list", "show hide people", "Ctrl+U", in_channel, |s, _| tweak(s, |c| c.show_members = !c.show_members)),
+    command("Member list", "show hide people", "Ctrl+U", in_channel, |s, _| s.toggle_members()),
     command("Toggle streamer mode", "hide email private", "", always, |s, _| tweak(s, |c| c.streamer_mode = !c.streamer_mode)),
     command("Collapse / expand categories", "sidebar", "Ctrl+Shift+A", in_server, |s, _| s.toggle_all_categories()),
     command("Toggle mute", "voice microphone", "Ctrl+Shift+M", in_voice, |s, _| s.toggle_voice_mute()),
@@ -224,7 +225,7 @@ impl State {
     }
 
     /// Mentions, newest first: unread ones, or every recent one with `all`.
-    fn mention_entries(&self, all: bool) -> Vec<Entry> {
+    pub(in crate::app) fn mention_entries(&self, all: bool) -> Vec<Entry> {
         let unread = |m: &Message| {
             self.unread.is_mentioned(&m.channel_id)
                 && self.unread.read_marker(&m.channel_id).is_none_or(|read| snowflake_cmp(&m.id, read).is_gt())
@@ -271,7 +272,7 @@ impl State {
     }
 
     /// The server a channel or thread is in, or [`DMS`].
-    fn home_of(&self, id: &str) -> Option<String> {
+    pub(in crate::app) fn home_of(&self, id: &str) -> Option<String> {
         if self.location.dms.iter().any(|c| c.id == id) {
             return Some(DMS.to_owned());
         }
@@ -390,11 +391,18 @@ impl State {
             sw.select(first);
         }
         tx.focus_when_shown("switcher-input", false);
+        self.load_mentions();
+    }
+
+    /// Asks for the recent messages that mention us.
+    pub(in crate::app) fn load_mentions(&mut self) {
+        self.palette.mentions_loading = true;
         let request = Request::get("/users/@me/mentions?limit=25&roles=true&everyone=true");
         self.call(request, |s, result, _| s.show_mentions(result));
     }
 
     fn show_mentions(&mut self, result: Result<serde_json::Value, String>) {
+        self.palette.mentions_loading = false;
         match result {
             Ok(list) => {
                 self.palette.mentions_error = None;
@@ -419,6 +427,7 @@ impl State {
 
     pub fn pick(&mut self, target: Target, tx: &mut Tx) {
         self.palette.switcher = None;
+        self.palette.inbox = None;
         match target {
             Target::Command(i) => return (COMMANDS[i].run)(self, tx),
             Target::MuteAllServers => return self.set_all_servers_muted(true),

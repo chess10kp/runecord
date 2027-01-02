@@ -999,6 +999,103 @@ fn the_friends_page_keeps_dms_beside_it_and_fills_a_narrow_window() {
     assert!(keys(&rt).iter().any(|k| k == "rail"));
 }
 
+fn window(scene: fn(&mut State), width: f32, height: f32) -> rune::Runtime<State> {
+    let mut s = State::default();
+    scene(&mut s);
+    let mut rt = rune::Runtime::new(s, view, (width, height), rune::Env::new(true, 1.0));
+    settle(&mut rt);
+    rt
+}
+
+fn shows(rt: &rune::Runtime<State>, key: &str) -> bool {
+    rt.elements().iter().any(|e| e.key.as_deref() == Some(key) && !e.exiting)
+}
+
+#[test]
+fn search_opens_beside_the_chat_and_stays_while_results_are_opened() {
+    let mut rt = window(search::scene_search_long, 1280.0, 800.0);
+    let (panel, composer) = (rect_of(&rt, "side-panel"), rect_of(&rt, "composer"));
+    assert!(composer[0] + composer[2] <= panel[0] && panel[0] + panel[2] <= 1280.0, "{composer:?} {panel:?}");
+    assert!(!shows(&rt, "member-rows"), "the panel takes the members' place");
+    rt.click("search-result-903");
+    settle(&mut rt);
+    assert_eq!(rt.state.location.channel.as_deref(), Some("22"));
+    assert!(shows(&rt, "search-result-903") && !shows(&rt, "panel-back"));
+    rt.click("search-close");
+    settle(&mut rt);
+    assert!(!shows(&rt, "side-panel") && shows(&rt, "member-rows"));
+}
+
+#[test]
+fn a_narrow_window_goes_between_results_and_the_chat() {
+    let mut rt = window(search::scene_search_long, 360.0, 700.0);
+    assert!(!shows(&rt, "nav-column") && !shows(&rt, "composer"));
+    for key in ["search-input", "search-submit", "search-filters", "search-sort", "search-close", "search-result-901"] {
+        let [x, _, w, _] = rect_of(&rt, key);
+        assert!(w > 0.0 && x >= 0.0 && x + w <= 360.0, "{key}: {x} + {w}");
+    }
+    rt.click("search-result-902");
+    settle(&mut rt);
+    assert!(shows(&rt, "composer") && !shows(&rt, "side-panel"));
+    rt.click("panel-back");
+    settle(&mut rt);
+    assert!(shows(&rt, "search-result-902") && !shows(&rt, "composer"));
+    rt.click("search-close");
+    settle(&mut rt);
+    assert!(shows(&rt, "nav-column") && rt.state.location.panel.is_none());
+}
+
+#[test]
+fn pins_open_their_message_and_stay() {
+    let mut rt = window(scene_pins_populated, 1280.0, 800.0);
+    rt.click("pinned-14");
+    settle(&mut rt);
+    assert!(shows(&rt, "pinned-14") && shows(&rt, "msg-14"));
+    assert!(rt.state.is_flashing("14"));
+}
+
+#[test]
+fn a_forum_fits_a_narrow_window_and_leads_back_to_the_channels() {
+    let mut rt = window(threads::forum::scene_forum_long, 360.0, 700.0);
+    for key in ["back-to-channels", "channel-more", "forum-view", "forum-new-post", "filter-tag-q", "filter-tag-3", "forum-post-34", "forum-post-32"] {
+        let [x, _, w, _] = rect_of(&rt, key);
+        assert!(w > 0.0 && x >= 0.0 && x + w <= 360.0, "{key}: {x} + {w}");
+    }
+    let (pinned, next) = (rect_of(&rt, "forum-post-34"), rect_of(&rt, "forum-post-32"));
+    assert!(pinned[1] + pinned[3] <= next[1], "the pinned post comes first: {pinned:?} {next:?}");
+    rt.click("back-to-channels");
+    settle(&mut rt);
+    assert!(shows(&rt, "nav-column") && rt.state.location.channel.is_none());
+
+    let mut rt = window(scene_thread, 360.0, 700.0);
+    assert!(!shows(&rt, "nav-column"));
+    for key in ["thread-back", "pins-open", "channel-more", "composer"] {
+        let [x, _, w, _] = rect_of(&rt, key);
+        assert!(w > 0.0 && x >= 0.0 && x + w <= 360.0, "{key}: {x} + {w}");
+    }
+    rt.click("thread-back");
+    settle(&mut rt);
+    assert!(shows(&rt, "forum-post-31"));
+}
+
+#[test]
+fn forum_posts_become_a_gallery_and_filters_that_match_nothing_can_be_cleared() {
+    let mut rt = window(threads::forum::scene_forum_long, 1280.0, 800.0);
+    let wide = rect_of(&rt, "forum-post-34")[2];
+    rt.click("forum-view");
+    settle(&mut rt);
+    rt.click("menu-4");
+    settle(&mut rt);
+    let (first, second) = (rect_of(&rt, "forum-post-34"), rect_of(&rt, "forum-post-32"));
+    assert!(first[2] < wide && first[1] == second[1] && first[0] + first[2] <= second[0], "{first:?} {second:?}");
+
+    let mut rt = window(threads::forum::scene_forum_filtered, 1280.0, 800.0);
+    assert!(!shows(&rt, "forum-post-31"));
+    rt.click("forum-clear-tags");
+    settle(&mut rt);
+    assert!(shows(&rt, "forum-post-31") && !shows(&rt, "forum-clear-tags"));
+}
+
 #[test]
 fn friend_dm_opens_existing_or_creates_and_selects_a_channel() {
     let (cmds, mut rx) = tokio::sync::mpsc::unbounded_channel();

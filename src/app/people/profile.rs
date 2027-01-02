@@ -23,7 +23,7 @@ pub(in crate::app) fn created_at(id: &str) -> Option<String> {
     Some(i18n::date(&made(id)?, "%B %-d, %Y %H:%M"))
 }
 
-fn made(id: &str) -> Option<chrono::DateTime<chrono::Local>> {
+pub(in crate::app) fn made(id: &str) -> Option<chrono::DateTime<chrono::Local>> {
     let ms = (id.parse::<u64>().ok()? >> 22) + 1_420_070_400_000;
     Some(chrono::DateTime::from_timestamp_millis(ms as i64)?.with_timezone(&chrono::Local))
 }

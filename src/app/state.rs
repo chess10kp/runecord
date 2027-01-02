@@ -138,6 +138,10 @@ pub(super) struct LocationState {
     pub(super) guild: Option<String>,
     pub(super) channel: Option<String>,
     pub(super) panel: Option<ChannelPanel>,
+    /// The chat shows a message opened from the panel, in front of it where both don't fit.
+    pub(super) panel_behind: bool,
+    /// The message last opened from the panel, marked there.
+    pub(super) panel_jump: Option<String>,
     pub(super) dms: Vec<Channel>,
 }
 
@@ -167,8 +171,12 @@ pub(super) struct TimelineState {
 #[derive(Default)]
 pub(super) struct PaletteState {
     pub(super) switcher: Option<Switcher>,
-    /// Recent messages that mention us, newest first, as of the last time the palette opened.
+    /// The open inbox's tab.
+    pub(super) inbox: Option<inbox::Tab>,
+    /// Recent messages that mention us, newest first, as of the last time the palette or the
+    /// inbox opened.
     pub(super) mentions: Vec<Message>,
+    pub(super) mentions_loading: bool,
     pub(super) mentions_error: Option<String>,
     pub(super) shortcuts_open: bool,
 }

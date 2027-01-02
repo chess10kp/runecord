@@ -45,6 +45,15 @@ line_icon!(MESSAGE = "M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2
 line_icon!(CHECK = "M20 6L9 17l-5-5");
 line_icon!(CLOSE = "M18 6L6 18M6 6l12 12");
 line_icon!(BACK = "M15 18l-6-6 6-6");
+line_icon!(INBOX = "M22 12h-6l-2 3h-4l-2-3H2M5.45 5.11L2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z");
+line_icon!(SORT = "M21 16l-4 4-4-4M17 20V4M3 8l4-4 4 4M7 4v16");
+line_icon!(FILTER = "M3 6h18M7 12h10M10 18h4");
+line_icon!(PERSON = "M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2M12 3a4 4 0 1 0 0 8 4 4 0 0 0 0-8");
+line_icon!(HASH = "M4 9h16M4 15h16M10 3L8 21M16 3l-2 18");
+line_icon!(AT = "M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8M16 8v5a3 3 0 0 0 6 0v-1a10 10 0 1 0-4 8");
+line_icon!(FILE = "M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48");
+line_icon!(CALENDAR = "M8 2v4M16 2v4M3 10h18M5 4h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z");
+line_icon!(CHECK_ALL = "M18 6L7 17l-5-5M22 10l-7.5 7.5L13 16");
 
 /// A square button showing only an icon, named by its tooltip.
 pub(super) fn icon_button(
@@ -66,5 +75,31 @@ pub(super) fn icon_button(
         .fill(if on { p.selected } else { Color::TRANSPARENT })
         .hover(p.hover)
         .child(icon(glyph, sc(20.0)).color(if on { p.link } else { p.muted }))
+        .on_press(press)
+}
+
+/// A compact button with an icon before its words.
+pub(super) fn tool_button(
+    key: &str,
+    label: &str,
+    glyph: &'static Icon,
+    on: bool,
+    p: &Pal,
+    press: impl Fn(&mut State, &mut Tx) + 'static,
+) -> El {
+    row()
+        .key(key.to_owned())
+        .role("button")
+        .label(label.to_owned())
+        .focusable(true)
+        .h(sc(32.0))
+        .px(sc(10.0))
+        .gap(sc(6.0))
+        .center_y()
+        .radius(control_radius())
+        .fill(if on { p.selected } else { p.composer })
+        .hover(p.hover)
+        .child(icon(glyph, sc(16.0)).color(p.muted))
+        .child(text(label.to_owned()).font(style(13.0, 600.0)).color(p.text).max_lines(1))
         .on_press(press)
 }

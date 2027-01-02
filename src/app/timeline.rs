@@ -91,9 +91,21 @@ impl State {
         self.cmd(Cmd::LoadOlder { channel, before });
     }
 
-    /// Opens the result's channel and fetches nearby history before revealing the target row.
+    /// The open panel is about another conversation than `channel`, or hides it.
+    pub(super) fn leaves_panel(&self, channel: &str) -> bool {
+        self.location.channel.as_deref() != Some(channel) || self.chat_covered()
+    }
+
+    /// Opens a message's channel with the messages around it.
     pub fn jump_to_message(&mut self, channel: &str, message: &str, guild: Option<&str>) {
-        self.close_panel();
+        if self.leaves_panel(channel) {
+            self.close_panel();
+        }
+        self.load_around(channel, message, guild);
+    }
+
+    /// Opens the result's channel and fetches nearby history before revealing the target row.
+    pub(super) fn load_around(&mut self, channel: &str, message: &str, guild: Option<&str>) {
         if self
             .notify.current
             .as_ref()

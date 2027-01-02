@@ -60,7 +60,7 @@ impl State {
         else {
             return;
         };
-        self.location.panel = Some(ChannelPanel::ArchivedThreads);
+        self.show_panel(ChannelPanel::ArchivedThreads);
         self.load_archive(&channel);
         tx.focus_when_shown("archived-close", false);
     }
@@ -158,18 +158,21 @@ pub(in crate::app) fn archived_threads_panel(s: &State, p: &Pal) -> El {
                 .key(format!("archived-thread-{}", thread.id))
                 .role("button")
                 .label(format!("{} · {details}", thread.title()))
+                .focusable(true)
                 .w_full()
                 .gap(sc(10.0))
                 .padding(sc(12.0))
                 .center_y()
-                .radius(sc(6.0))
-                .fill(p.panel)
+                .radius(sc(8.0))
+                .fill(p.chat)
+                .border(1.0, p.edge)
                 .hover(p.hover)
                 .child(text("◷").font(style(17.0, 600.0)).color(p.muted))
                 .child(
                     col()
+                        .w(0.0)
                         .grow(1.0)
-                        .shrink()
+                        .min_w(0.0)
                         .gap(sc(3.0))
                         .child(
                             text(thread.title())
@@ -198,37 +201,7 @@ pub(in crate::app) fn archived_threads_panel(s: &State, p: &Pal) -> El {
             body = body.child(row().child(dialog::button("archived-more", label, dialog::Tone::Plain, p, move |s: &mut State, _| s.load_more_archive(&channel))));
         }
     }
-    col()
-        .w_full()
-        .grow(1.0)
-        .shrink()
-        .child(
-            row()
-                .w_full()
-                .h(sc(48.0))
-                .px(sc(16.0))
-                .center_y()
-                .child(
-                    text(tr("Archived threads"))
-                        .font(style(16.0, 700.0))
-                        .color(p.text)
-                        .grow(1.0),
-                )
-                .child(
-                    el().key("archived-close")
-                        .role("button")
-                        .label(tr("Close archived threads"))
-                        .h(sc(28.0))
-                        .px(sc(10.0))
-                        .center()
-                        .radius(sc(4.0))
-                        .hover(p.hover)
-                        .child(text(tr("Close")).font(style(13.0, 500.0)).color(p.muted))
-                        .on_press(|s: &mut State| s.close_panel()),
-                ),
-        )
-        .child(divider(p.edge))
-        .child(body)
+    shell::panel_frame(tr("Archived threads"), "archived-close", tr("Close archived threads"), p).child(body)
 }
 
 pub(in crate::app) fn thread_author(s: &State, thread: &Channel) -> String {
@@ -256,26 +229,11 @@ pub(in crate::app) fn thread_author(s: &State, thread: &Channel) -> String {
     tr("Unknown author").into()
 }
 
-fn thread_tags(forum: &Channel, thread: &Channel) -> String {
-    thread
-        .applied_tags
-        .iter()
-        .filter_map(|id| {
-            forum
-                .available_tags
-                .iter()
-                .find(|tag| tag.id == *id)
-                .map(|tag| tag.name.as_str())
-        })
-        .collect::<Vec<_>>()
-        .join(" · ")
-}
-
-pub(in crate::app) fn forum_view(s: &State, p: &Pal) -> El {
+/// The forum's posts, or the form for a new one over them. `room` is the pane's width before scale.
+pub(in crate::app) fn forum_view(s: &State, p: &Pal, room: f32) -> El {
     let Some(forum) = s.current_channel() else {
         return el();
     };
-    let forum_id = forum.id.clone();
     let mut list = col()
         .w_full()
         .grow(1.0)
@@ -373,168 +331,26 @@ pub(in crate::app) fn forum_view(s: &State, p: &Pal) -> El {
         );
         list = list.child(form);
     } else {
-        list = list.child(
-            row()
-                .w_full()
-                .px(sc(16.0))
-                .py(sc(12.0))
-                .center_y()
-                .child(
-                    text(tr("Active posts"))
-                        .font(style(13.0, 700.0))
-                        .color(p.muted)
-                        .grow(1.0),
-                )
-                .child(
-                    el().key("forum-new-post")
-                        .role("button")
-                        .label(tr("Create a forum post"))
-                        .h(sc(30.0))
-                        .px(sc(12.0))
-                        .center()
-                        .radius(sc(4.0))
-                        .fill(p.blurple)
-                        .hover(p.blurple_hover)
-                        .child(
-                            text(tr("New post"))
-                                .font(style(13.0, 600.0))
-                                .color(Color::WHITE),
-                        )
-                        .on_press(|s: &mut State| s.start_forum_post()),
-                ),
-        );
+        list = list.child(threads::forum::toolbar(s, forum, p));
     }
-    if !s.thread_tools.writing_post() {
-        list = list.child(threads::forum::filter_bar(s, forum, p));
-    }
-    if s.thread_tools.forum_loading(&forum_id) {
-        list = list.child(
-            text(tr("Loading active posts…"))
-                .font(style(15.0, 400.0))
-                .color(p.muted)
-                .padding(sc(20.0)),
-        );
+    let posts = s.listed_posts(forum);
+    list = list.child(if !posts.is_empty() {
+        threads::forum::posts_view(s, forum, &posts, room, p)
+    } else if s.thread_tools.forum_loading(&forum.id) {
+        text(tr("Loading active posts…"))
+            .font(style(15.0, 400.0))
+            .color(p.muted)
+            .w_full()
+            .wrap()
+            .padding(sc(20.0))
     } else {
-        let threads = s.listed_posts(forum);
-        if threads.is_empty() {
-            let label = if s.thread_tools.forum_loaded(&forum_id) {
-                tr("No active posts in this forum.")
-            } else {
-                tr("Posts have not been loaded yet.")
-            };
-            let refresh = forum_id.clone();
-            list = list.child(
-                col()
-                    .w_full()
-                    .items_center()
-                    .gap(sc(8.0))
-                    .padding(sc(24.0))
-                    .child(text(label).font(style(15.0, 400.0)).color(p.muted))
-                    .child(
-                        el().key("forum-refresh")
-                            .role("button")
-                            .label(tr("Refresh posts"))
-                            .h(sc(30.0))
-                            .px(sc(12.0))
-                            .center()
-                            .radius(sc(4.0))
-                            .fill(p.hover)
-                            .hover(p.selected)
-                            .child(text(tr("Refresh")).font(style(13.0, 600.0)).color(p.link))
-                            .on_press(move |s: &mut State| s.fetch_forum(&refresh)),
-                    ),
-            );
-        } else if s.is_gallery(forum) {
-            list = list.child(threads::forum::gallery(s, forum, p));
-        } else {
-            for thread in threads {
-                let id = thread.id.clone();
-                let mut details = vec![tf!("Started by {thread_author}", thread_author = thread_author(s, thread))];
-                if let Some(count) = thread.message_count {
-                    details.push(tf!("{count} messages", count = count));
-                }
-                if let Some(meta) = &thread.thread_metadata {
-                    if meta.locked {
-                        details.push(tr("Locked").into());
-                    }
-                    if meta.archived {
-                        details.push(tr("Archived").into());
-                    }
-                }
-                let tags = thread_tags(forum, thread);
-                let selected = s.location.channel.as_deref() == Some(thread.id.as_str());
-                let unread = s.unread.is_unread(&thread.id);
-                list = list.child(threads::forum::wanting_preview(
-                    row()
-                        .key(format!("forum-post-{}", thread.id))
-                        .role("button")
-                        .label(thread.title())
-                        .w_full()
-                        .px(sc(16.0))
-                        .py(sc(12.0))
-                        .gap(sc(12.0))
-                        .center_y()
-                        .radius(sc(6.0))
-                        .fill(if selected {
-                            p.selected
-                        } else {
-                            Color::TRANSPARENT
-                        })
-                        .hover(p.hover)
-                        .child(
-                            text(if unread { "●" } else { "▤" })
-                                .font(style(17.0, 600.0))
-                                .color(if unread { p.blurple } else { p.muted }),
-                        )
-                        .child(
-                            col()
-                                .grow(1.0)
-                                .shrink()
-                                .gap(sc(4.0))
-                                .child(
-                                    text(thread.title())
-                                        .font(style(16.0, if unread { 700.0 } else { 600.0 }))
-                                        .color(p.text)
-                                        .w_full()
-                                        .wrap(),
-                                )
-                                .children(s.starter(&thread.id).filter(|m| !m.content.is_empty()).map(|m| {
-                                    let line: String = m.content.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(120).collect();
-                                    text(line).font(style(13.0, 400.0)).color(p.body).w_full()
-                                }))
-                                .child(
-                                    text(details.join(" · "))
-                                        .font(style(12.0, 400.0))
-                                        .color(p.muted)
-                                        .w_full()
-                                        .wrap(),
-                                )
-                                .children((!tags.is_empty()).then(|| {
-                                    text(tf!("Tags: {tags}", tags = tags))
-                                        .font(style(12.0, 500.0))
-                                        .color(p.link)
-                                        .w_full()
-                                        .wrap()
-                                })),
-                        )
-                        .children(s.post_picture(&thread.id).and_then(|u| s.assets.images.get(&u)).map(|img| {
-                            el().size(sc(64.0), sc(64.0)).radius(sc(6.0)).pixels_fit(img.pixels(), SurfaceFit::Fill)
-                        }))
-                        .on_press(move |s: &mut State, tx: &mut Tx| s.open_channel(&id, tx))
-                        .on_secondary_press({
-                            let id = thread.id.clone();
-                            move |s: &mut State, at, _: &mut Tx| s.open_menu(at, s.channel_menu(&id))
-                        }),
-                    &thread.id,
-                ));
-                list = list.child(divider(p.edge));
-            }
-        }
-    }
+        threads::forum::empty_view(s, forum, p)
+    });
     col()
         .key("forum-posts")
         .w_full()
         .grow(1.0)
         .shrink()
+        .min_h(0.0)
         .child(list)
 }

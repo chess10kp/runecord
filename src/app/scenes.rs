@@ -447,6 +447,12 @@ fn scene_search_error(s: &mut State) {
     s.search.show_error("HTTP 403: Search is unavailable for this server.".into());
 }
 
+/// "Jump" under the pointer.
+fn scene_search_hover(s: &mut State) {
+    search::scene_search_long(s);
+    rune::scene_hover("search-result-901");
+}
+
 fn scene_search_dm(s: &mut State) {
     scene_main(s);
     let channel = Channel {
@@ -475,7 +481,7 @@ fn scene_search_dm(s: &mut State) {
     s.search.show_results(s.timeline.messages["7"].to_vec());
 }
 
-fn scene_pins_populated(s: &mut State) {
+pub(super) fn scene_pins_populated(s: &mut State) {
     scene_main(s);
     s.location.panel = Some(ChannelPanel::Pins);
     s.pins.show(vec![s.timeline.messages["20"][0].clone(), s.timeline.messages["20"][3].clone()]);
@@ -486,7 +492,7 @@ fn scene_pins_empty(s: &mut State) {
     s.pins.show(Vec::new());
 }
 
-fn scene_thread(s: &mut State) {
+pub(super) fn scene_thread(s: &mut State) {
     threads::forum::scene_forum(s);
     s.location.channel = Some("31".into());
     let starter = Message {
@@ -983,12 +989,27 @@ pub(super) const SCENES: &[(&str, fn(&mut State))] = &[
     ("search", scene_search_populated),
     ("search-empty", scene_search_empty),
     ("search-error", scene_search_error),
+    ("search-menu", search::scene_search_menu),
+    ("search-people", search::scene_search_people),
+    ("search-loading", search::scene_search_loading),
+    ("search-long", search::scene_search_long),
+    ("search-hover", scene_search_hover),
+    ("search-jumped", search::scene_search_jumped),
+    ("inbox-mentions", inbox::scene_mentions),
+    ("inbox-unread", inbox::scene_unread_tab),
+    ("inbox-empty", inbox::scene_empty),
+    ("inbox-read", inbox::scene_read),
+    ("inbox-loading", inbox::scene_loading),
+    ("inbox-error", inbox::scene_error),
     ("search-dm", scene_search_dm),
     ("pins", scene_pins_populated),
     ("pins-empty", scene_pins_empty),
     ("forum", threads::forum::scene_forum),
     ("thread", scene_thread),
     ("forum-empty", scene_forum_empty),
+    ("forum-long", threads::forum::scene_forum_long),
+    ("forum-filtered", threads::forum::scene_forum_filtered),
+    ("forum-loading", threads::forum::scene_forum_loading),
     ("archived-threads", threads::archive::scene_archived_threads),
     ("forum-create", scene_forum_create),
     ("server-icons", scene_server_icons),

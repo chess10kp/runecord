@@ -22,6 +22,7 @@ const HELP: &[(&str, &[(&str, &str)])] = &[
             ("Alt+← / →", "Back / forward"),
             ("Ctrl+B", "Previous channel (empty message box)"),
             ("Ctrl+Shift+T", "New group DM"),
+            ("Ctrl+I", "Inbox"),
         ],
     ),
     (
@@ -186,6 +187,19 @@ impl State {
         if self.palette.switcher.is_some() {
             return self.switcher_key(ev, tx);
         }
+        if self.palette.inbox.is_some() {
+            let palette = ev.is_command('k');
+            let close = ev.key == Key::Escape || ev.is_command('i');
+            if close || palette {
+                self.palette.inbox = None;
+            }
+            if close {
+                tx.focus("composer", false);
+            }
+            if !palette {
+                return close;
+            }
+        }
         if self.palette.shortcuts_open {
             match ev.key {
                 Key::PageUp => tx.scroll_page("shortcuts-list", -1),
@@ -288,7 +302,7 @@ impl State {
             ('o', false, false) | ('u', true, false) => self.pick_attachments(tx),
             ('u', false, false) => {
                 if !self.format_selection("__") {
-                    tweak(self, |c| c.show_members = !c.show_members);
+                    self.toggle_members();
                 }
             }
             ('b', false, false) => {
@@ -297,7 +311,11 @@ impl State {
                     self.return_to_previous_channel(tx);
                 }
             }
-            ('i', false, false) => return self.format_selection("*"),
+            ('i', false, false) => {
+                if !self.format_selection("*") {
+                    self.open_inbox(tx);
+                }
+            }
             ('s', true, false) => return self.format_selection("~~"),
             ('l', true, false) => self.copy_channel_link(tx),
             ('a', true, false) => self.toggle_all_categories(),
@@ -366,7 +384,7 @@ impl State {
             (Key::PageUp, false, false, true) => self.jump_to_oldest_unread(tx),
             (Key::PageDown, false, false, true) => self.jump_to_present(tx),
             (Key::PageUp | Key::PageDown, false, false, false)
-                if self.location.panel.is_none()
+                if !self.chat_covered()
                     && self.location.channel.is_some()
                     && !self.current_channel().is_some_and(Channel::is_forum) =>
             {
@@ -447,7 +465,7 @@ impl State {
 
     pub(super) fn composer_available(&self) -> bool {
         self.location.screen == Screen::Main
-            && self.location.panel.is_none()
+            && !self.chat_covered()
             && self.current_channel().is_some_and(|c| !c.is_forum())
             && !self.is_read_only_channel()
     }
@@ -832,12 +850,7 @@ impl State {
     }
 
     fn toggle_pins(&mut self, tx: &mut Tx) {
-        if self.location.panel == Some(ChannelPanel::Pins) {
-            self.close_panel();
-            tx.focus("composer", false);
-        } else {
-            self.open_pins(tx);
-        }
+        self.toggle_panel(ChannelPanel::Pins, State::open_pins, tx);
     }
 
     /// Ctrl+F: search only the open channel. (Ctrl+Shift+F searches the whole server.)

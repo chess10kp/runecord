@@ -1,3 +1,4 @@
+use crate::app::search::card::MessageCard;
 use crate::app::*;
 
 impl State {
@@ -5,7 +6,7 @@ impl State {
         let Some(channel) = self.location.channel.clone() else {
             return;
         };
-        self.location.panel = Some(ChannelPanel::Pins);
+        self.show_panel(ChannelPanel::Pins);
         self.load_pins(channel);
         tx.focus_when_shown("pins-close", false);
     }
@@ -53,124 +54,46 @@ impl State {
 }
 
 pub(in crate::app) fn pins_panel(s: &State, p: &Pal) -> El {
+    let note = |words: &str, color| text(words.to_owned()).font(style(14.0, 500.0)).color(color).w_full().wrap();
     let mut body = col()
+        .key("pins")
         .w_full()
         .grow(1.0)
         .shrink()
-        .gap(sc(6.0))
+        .min_h(0.0)
+        .gap(sc(8.0))
         .padding(sc(16.0))
         .scroll(ScrollSpec::default());
     if s.pins.loading() {
-        body = body.child(
-            text(tr("Loading pinned messages…"))
-                .font(style(14.0, 500.0))
-                .color(p.muted)
-                .padding(sc(8.0)),
-        );
+        body = body.child(note(tr("Loading pinned messages…"), p.muted));
     } else if let Some(error) = s.pins.error() {
-        body = body.child(
-            text(error.to_owned())
-                .font(style(14.0, 500.0))
-                .color(p.danger)
-                .w_full()
-                .wrap()
-                .padding(sc(8.0)),
-        );
+        body = body.child(note(error, p.danger));
     } else if s.pins.loaded() && s.pins.list().is_empty() {
         body = body.child(
-            text(tr("No pinned messages in this channel."))
-                .font(style(14.0, 400.0))
-                .color(p.muted)
-                .padding(sc(8.0)),
-        );
-    }
-    for m in s.pins.list() {
-        let channel = m.channel_id.clone();
-        let id = m.id.clone();
-        let unpin_channel = m.channel_id.clone();
-        let unpin_id = m.id.clone();
-        body = body.child(
             col()
-                .key(format!("pin-{}", m.id))
-                .role("button")
-                .label(tf!("Pinned message from {display}", display = m.author.display()))
                 .w_full()
-                .gap(sc(4.0))
-                .padding(sc(12.0))
-                .radius(sc(6.0))
-                .fill(p.panel)
-                .hover(p.hover)
-                .child(
-                    row()
-                        .w_full()
-                        .flex_wrap()
-                        .gap(sc(8.0))
-                        .center_y()
-                        .child(
-                            text(m.author.display().to_owned())
-                                .font(style(14.0, 600.0))
-                                .color(p.text)
-                                .grow(1.0),
-                        )
-                        .child(
-                            text(format!("{} · {}", m.date_label(), m.clock()))
-                                .font(style(11.0, 400.0))
-                                .color(p.muted),
-                        )
-                        .child(
-                            el().key(format!("unpin-{}", m.id))
-                                .role("button")
-                                .label(tr("Unpin message"))
-                                .h(sc(26.0))
-                                .px(sc(8.0))
-                                .center()
-                                .radius(sc(4.0))
-                                .hover(p.hover)
-                                .child(text(tr("Unpin")).font(style(12.0, 600.0)).color(p.danger))
-                                .on_press(move |s: &mut State| {
-                                    s.set_message_pin(&unpin_channel, &unpin_id, false)
-                                }),
-                        ),
-                )
-                .child(
-                    text(result_snippet(m))
-                        .font(style(14.0, 400.0))
-                        .color(p.body)
-                        .w_full()
-                        .wrap(),
-                )
-                .on_press(move |s: &mut State, _: &mut Tx| s.jump_to_message(&channel, &id, None)),
+                .items_center()
+                .gap(sc(8.0))
+                .py(sc(32.0))
+                .child(rune::icon(&icons::PIN, sc(32.0)).color(p.muted))
+                .child(note(tr("No pinned messages in this channel."), p.text).align(rune::Align::Center)),
         );
     }
-    col()
-        .w_full()
-        .grow(1.0)
-        .shrink()
-        .child(
-            row()
-                .w_full()
-                .h(sc(48.0))
-                .px(sc(16.0))
-                .center_y()
-                .child(
-                    text(tr("Pinned messages"))
-                        .font(style(16.0, 700.0))
-                        .color(p.text)
-                        .grow(1.0),
-                )
-                .child(
-                    el().key("pins-close")
-                        .role("button")
-                        .label(tr("Close pins"))
-                        .h(sc(28.0))
-                        .px(sc(10.0))
-                        .center()
-                        .radius(sc(4.0))
-                        .hover(p.hover)
-                        .child(text(tr("Close")).font(style(13.0, 500.0)).color(p.muted))
-                        .on_press(|s: &mut State| s.close_panel()),
-                ),
-        )
-        .child(divider(p.edge))
-        .child(body)
+    body = body.children(s.pins.list().iter().map(|m| {
+        let (channel, id) = (m.channel_id.clone(), m.id.clone());
+        let unpin = icons::icon_button(format!("unpin-{}", m.id), tr("Unpin message"), &icons::UNPIN, false, p, move |s, _| {
+            s.set_message_pin(&channel, &id, false)
+        });
+        let card = MessageCard {
+            key: format!("pinned-{}", m.id),
+            label: tf!("Pinned message from {display}", display = m.author.display()),
+            message: m,
+            terms: &[],
+            marked: s.location.panel_jump.as_deref() == Some(m.id.as_str()),
+            action: Some(unpin.size(sc(24.0), sc(24.0))),
+        };
+        let (channel, id) = (m.channel_id.clone(), m.id.clone());
+        message_card(s, card, p).on_press(move |s: &mut State, tx: &mut Tx| s.jump_from_panel(&channel, &id, tx))
+    }));
+    shell::panel_frame(tr("Pinned messages"), "pins-close", tr("Close pins"), p).child(body)
 }
