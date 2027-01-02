@@ -332,6 +332,15 @@
       "client": "",
       "shows": "Video settings with the preview over the camera and a grid of backgrounds: none, blur, one's own and drawn ones.",
       "differs": "Backgrounds are named buttons, not pictures. Colours are Runecord's own, and a change is tried before others see it."
+    },
+    "gifts": {
+      "title": "Claiming a Nitro Gift FAQ",
+      "url": "https://support.discord.com/hc/en-us/articles/1500001829622-Claiming-a-Nitro-Gift-FAQ",
+      "edited": "2023-12-04",
+      "read": "2027-01-02",
+      "client": "",
+      "shows": "A gift in the chat as a card with a button to open it, a picture and when it expires; then a dialog with what it gives and I accept; the card says so once it was claimed.",
+      "differs": "Cards have no picture, and name the gift and its terms. The code is never shown outside the message."
     }
   },
   "views": [
@@ -442,6 +451,11 @@
     {"name": "settings-overlay-spanish", "scene": "overlay-settings", "size": "1280x800", "language": "es", "reference": "overlay"},
     {"name": "settings-overlay-narrow", "scene": "overlay-settings", "size": "360x700", "theme": "light", "reference": "overlay"},
     {"name": "camera-effects", "scene": "camera-effects-blur", "size": "1280x800", "reference": "camera"},
-    {"name": "camera-effects-spanish-narrow", "scene": "camera-effects-background", "size": "360x700", "language": "es", "reference": "camera"}
+    {"name": "camera-effects-spanish-narrow", "scene": "camera-effects-background", "size": "360x700", "language": "es", "reference": "camera"},
+    {"name": "gifts", "scene": "settings-gifts", "size": "1280x800", "reference": "gifts"},
+    {"name": "gifts-spanish-narrow", "scene": "settings-gifts", "size": "360x700", "language": "es", "reference": "gifts"},
+    {"name": "gift-cards", "scene": "gift-cards", "size": "1280x800", "reference": "gifts"},
+    {"name": "gift-cards-narrow", "scene": "gift-cards", "size": "360x700", "theme": "light", "reference": "gifts"},
+    {"name": "gift-claim", "scene": "gift-claim", "size": "1280x800", "reference": "gifts"}
   ]
 }

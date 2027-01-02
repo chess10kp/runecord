@@ -132,13 +132,15 @@ pub(in crate::app) fn message_words(s: &State, m: &Message) -> Option<String> {
 }
 
 /// [`message_words`] with only the spoilers covered that `covers` says, given their text and number.
+/// Gift codes are left out: these words are read out, announced and shown in previews.
 fn words_with(s: &State, m: &Message, covers: &dyn Fn(&str, u16) -> bool) -> Option<String> {
     let known = withheld(s, m).map(str::to_owned).or_else(|| content::summary(m));
-    known.or_else(|| {
+    let words = known.or_else(|| {
         let mut words = String::new();
         flatten(&m.content, &|kind, id| s.mention_name(kind, id, &m.mentions), covers, &mut words);
         Some(words).filter(|w| !w.is_empty())
-    })
+    });
+    words.map(crate::gift::without_codes)
 }
 
 /// [`message_words`] for a card, or what the message has instead of text.

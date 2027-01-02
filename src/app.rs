@@ -10,6 +10,7 @@ mod content;
 mod dialog;
 mod directory;
 mod game_overlay;
+mod gifts;
 mod guild;
 mod guilds;
 mod icons;

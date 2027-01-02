@@ -235,10 +235,8 @@ impl State {
     }
 
     fn add_app(&mut self, guild: &str, app: &str, name: &str, url: &str, tx: &mut Tx) {
-        if tx.open_url(url).is_ok() {
+        if self.open_web(url, tx) {
             self.admin.apps.adding = Some(Adding { guild: guild.to_owned(), app: app.to_owned(), name: name.to_owned(), absent: false });
-        } else {
-            self.overlays.notice = Some(tr("No browser could be opened.").into());
         }
     }
 

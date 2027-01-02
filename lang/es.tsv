@@ -2632,3 +2632,63 @@ Pinned message from {display}, {time}: {text}	Mensaje fijado de {display}, {time
 {label}: {name}	{label}: {name}
 {description} (required)	{description} (obligatorio)
 Categories	Categorías
+Gift inventory	Inventario de regalos
+1 month	1 mes
+{n} months	{n} meses
+1 year	1 año
+{n} years	{n} años
+{n} days	{n} días
+Gift	Regalo
+Free trial of {length}	Prueba gratuita de {length}
+Lasts {length}	Dura {length}
+For {app}	Para {app}
+From {name}	De {name}
+Expired on {day}	Caducó el {day}
+Claim it by {day}	Canjéalo antes del {day}
+Doesn't expire	No caduca
+{left} of {all} left	Quedan {left} de {all}
+Needs a payment method on your account	Necesita un método de pago en tu cuenta
+Only for accounts without a Nitro subscription	Solo para cuentas sin suscripción a Nitro
+You already claimed this gift.	Ya canjeaste este regalo.
+This gift was already claimed.	Este regalo ya fue canjeado.
+This gift expired on {day}.	Este regalo caducó el {day}.
+You can't claim your own gift.	No puedes canjear tu propio regalo.
+This gift is only for accounts without a Nitro subscription.	Este regalo es solo para cuentas sin suscripción a Nitro.
+This gift code doesn't work. It may be mistyped, taken back or expired.	Este código de regalo no funciona. Puede estar mal escrito, anulado o caducado.
+You already have what this gift gives.	Ya tienes lo que da este regalo.
+Discord wants a payment method on your account for this gift. Claim it on Discord's page.	Discord pide un método de pago en tu cuenta para este regalo. Canjéalo en la página de Discord.
+This gift only starts a new subscription, and you already have one.	Este regalo solo inicia una suscripción nueva, y ya tienes una.
+The promotion this gift is from has ended.	La promoción de este regalo ha terminado.
+This gift is for someone else.	Este regalo es para otra persona.
+Discord gives this one only in its own app or on its page.	Discord solo entrega este en su propia aplicación o en su página.
+Your subscription is billed by an app store, so this gift can't be added to it.	Tu suscripción se cobra a través de una tienda de aplicaciones, así que no se le puede añadir este regalo.
+This gift doesn't fit the subscription you have.	Este regalo no es compatible con tu suscripción.
+Your subscription has an unpaid invoice. Pay it on Discord's page, then claim the gift.	Tu suscripción tiene una factura sin pagar. Págala en la página de Discord y luego canjea el regalo.
+Confirm your email address or phone number with Discord first.	Confirma antes tu correo o número de teléfono con Discord.
+Discord wants you to wait before trying another code.	Discord pide que esperes antes de probar otro código.
+Discord wants to see a captcha first. Claim the gift on its page.	Discord pide resolver un captcha antes. Canjea el regalo en su página.
+Discord didn't answer as expected: {e}	Discord no respondió lo esperado: {e}
+You see what the gift is before you claim it.	Verás qué es el regalo antes de canjearlo.
+Gift code or link	Código o enlace de regalo
+Redeem a code	Canjear un código
+Enter a code, or a link like discord.gift/example.	Escribe un código o un enlace como discord.gift/ejemplo.
+Claim {name}?	¿Canjear {name}?
+Claim	Canjear
+You claim this one on Discord's page, in your browser.	Este se canjea en la página de Discord, en tu navegador.
+Open Discord	Abrir Discord
+Enter another code	Escribir otro código
+Gift claimed	Regalo canjeado
+Loading gift…	Cargando regalo…
+Valid until {day}	Válido hasta el {day}
+Claimed	Canjeado
+Not claimed yet, works until {day}	Sin canjear, funciona hasta el {day}
+Not claimed yet	Sin canjear
+Gift link copied. Whoever has it can claim the gift.	Enlace de regalo copiado. Quien lo tenga puede canjear el regalo.
+Redeem a code someone gave you, or see the gifts you can give.	Canjea un código que te dieron o mira los regalos que puedes dar.
+Could not load your gifts: {e}	No se pudieron cargar tus regalos: {e}
+Gifts to give	Regalos para dar
+You have no gifts to give.	No tienes regalos para dar.
+Give them on Discord	Regalarlos en Discord
+Gift links you made	Enlaces de regalo que creaste
+You haven't made any gift links.	No has creado ningún enlace de regalo.
+sent a gift.	envió un regalo.

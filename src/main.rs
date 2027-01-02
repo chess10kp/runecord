@@ -9,6 +9,7 @@ mod folders;
 mod games;
 mod gateway;
 mod gif;
+mod gift;
 mod guild;
 mod history;
 mod image_cache;

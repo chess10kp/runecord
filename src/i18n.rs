@@ -124,6 +124,20 @@ where
     at.format_localized(tr(format), dates).to_string()
 }
 
+/// The day of a time in Unix seconds, here and in the current language.
+pub fn day(at: i64) -> String {
+    date(&local(at), "%B %-d, %Y")
+}
+
+/// The same with the time of day.
+pub fn moment(at: i64) -> String {
+    date(&local(at), "%B %-d, %Y %H:%M")
+}
+
+fn local(at: i64) -> chrono::DateTime<chrono::Local> {
+    chrono::DateTime::from_timestamp(at, 0).unwrap_or_default().with_timezone(&chrono::Local)
+}
+
 /// A whole number, as the current language writes it.
 pub fn number(n: u64) -> String {
     LANGUAGES[current()].grouped(n, 0)

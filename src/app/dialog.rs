@@ -318,11 +318,21 @@ impl State {
         request: Request,
         then: impl FnOnce(&mut State, Value, &mut Tx) + 'static,
     ) {
+        self.submit_call_explained(request, |_, e| e.why, then);
+    }
+
+    /// [`State::submit_call`], with `explain` putting a refusal in the user's words.
+    pub(super) fn submit_call_explained(
+        &mut self,
+        request: Request,
+        explain: impl FnOnce(&mut State, Failure) -> String + 'static,
+        then: impl FnOnce(&mut State, Value, &mut Tx) + 'static,
+    ) {
         let id = self.overlays.dialog.as_mut().map(|d| {
             d.busy = true;
             d.id
         });
-        self.call(request, move |s, result, tx| {
+        self.call_typed(request, move |s, result, tx| {
             let open = s.overlays.dialog.as_ref().map(|d| d.id) == id;
             match result {
                 Ok(v) => {
@@ -331,8 +341,10 @@ impl State {
                     }
                     then(s, v, tx);
                 }
-                Err(e) if open && id.is_some() => s.dialog_error(e),
-                Err(e) => s.overlays.notice = Some(e),
+                Err(e) => {
+                    let e = explain(s, e);
+                    if open && id.is_some() { s.dialog_error(e) } else { s.overlays.notice = Some(e) }
+                }
             }
         });
     }

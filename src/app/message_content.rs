@@ -311,7 +311,8 @@ pub(super) fn message_body_led(s: &State, m: &Message, p: &Pal, lead: Option<&Le
         );
     }
     body = body.children(content::parts(s, m, p));
-    for e in embeds.iter().filter(|e| !e.is_empty()) {
+    let carded = gifts::embedded(m);
+    for e in embeds.iter().enumerate().filter(|(i, e)| !e.is_empty() && !carded.contains(i)).map(|(_, e)| e) {
         let covered = e.url.as_deref().and_then(|url| s.spoilered_link(&m.id, content, url));
         body = body.child(match covered {
             Some(key) => reading::cover(key, p),
@@ -320,6 +321,7 @@ pub(super) fn message_body_led(s: &State, m: &Message, p: &Pal, lead: Option<&Le
     }
     body = body.children(components::view::message_components(s, m, p));
     body = body.children(servers::invites::cards(s, m, p));
+    body = body.children(gifts::cards(s, m, p));
     if !m.reactions.is_empty() {
         let mut chips = row().gap(sc(6.0));
         for r in &m.reactions {

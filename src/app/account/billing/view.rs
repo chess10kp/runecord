@@ -263,10 +263,6 @@ pub(in crate::app) fn billing_page(s: &State, p: &Pal) -> El {
 
 // Scenes, with made-up data
 
-fn from_now(days: i64) -> String {
-    (crate::clock::now() + chrono::Duration::days(days)).to_rfc3339()
-}
-
 fn demo_invoice(total: i64, plans: &[(&str, &str, i64)]) -> Value {
     let items: Vec<Value> = plans
         .iter()
@@ -280,7 +276,7 @@ fn demo_invoice(total: i64, plans: &[(&str, &str, i64)]) -> Value {
 pub(super) fn demo_subscription(change: Value) -> Value {
     let mut v = json!({"id": "300", "type": 1, "status": 1, "currency": "usd", "payment_gateway": 1, "payment_source_id": "400",
         "items": [{"id": "1", "plan_id": "31", "quantity": 1}, {"id": "2", "plan_id": "32", "quantity": 2}],
-        "current_period_start": from_now(-12), "current_period_end": from_now(18)});
+        "current_period_start": in_days(-12), "current_period_end": in_days(18)});
     for (k, x) in change.as_object().into_iter().flatten() {
         v[k] = x.clone();
     }
@@ -318,7 +314,7 @@ pub(in crate::app) fn scene_cancelled(s: &mut State) {
 }
 
 pub(in crate::app) fn scene_past_due(s: &mut State) {
-    scene_with(s, json!([demo_subscription(json!({"status": 2, "metadata": {"grace_period_expires_date": from_now(3)}}))]));
+    scene_with(s, json!([demo_subscription(json!({"status": 2, "metadata": {"grace_period_expires_date": in_days(3)}}))]));
 }
 
 pub(in crate::app) fn scene_paused(s: &mut State) {
@@ -326,7 +322,7 @@ pub(in crate::app) fn scene_paused(s: &mut State) {
 }
 
 pub(in crate::app) fn scene_trial(s: &mut State) {
-    scene_with(s, json!([demo_subscription(json!({"trial_id": "9", "trial_ends_at": from_now(18), "items": [{"id": "1", "plan_id": "31", "quantity": 1}]}))]));
+    scene_with(s, json!([demo_subscription(json!({"trial_id": "9", "trial_ends_at": in_days(18), "items": [{"id": "1", "plan_id": "31", "quantity": 1}]}))]));
     s.account.billing.credit = Some(Ok(Vec::new()));
 }
 
@@ -341,7 +337,7 @@ pub(in crate::app) fn scene_none(s: &mut State) {
 
 pub(in crate::app) fn scene_ended(s: &mut State) {
     let ended = |id: &str, status: u64, days: i64| {
-        demo_subscription(json!({"id": id, "status": status, "current_period_end": from_now(-days), "metadata": {"ended_at": from_now(-days)}}))
+        demo_subscription(json!({"id": id, "status": status, "current_period_end": in_days(-days), "metadata": {"ended_at": in_days(-days)}}))
     };
     scene_with(s, json!([ended("301", 4, 40), ended("302", 3, 400), ended("303", 4, 800)]));
     s.account.billing.credit = Some(Ok(Vec::new()));

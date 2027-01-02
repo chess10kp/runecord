@@ -3,6 +3,7 @@
 use super::settings::*;
 use super::*;
 use crate::clock::seconds as now;
+use crate::i18n::moment;
 
 const SLOTS: &str = "/users/@me/guilds/premium/subscription-slots";
 const COOLDOWN: &str = "/users/@me/guilds/premium/subscriptions/cooldown";
@@ -85,10 +86,6 @@ impl Slot<'_> {
     fn last(&self) -> Option<i64> {
         self.ends.or(self.paid)
     }
-}
-
-fn moment(at: i64) -> String {
-    i18n::date(&local(at), "%B %-d, %Y %H:%M")
 }
 
 fn boosts(n: u64) -> String {

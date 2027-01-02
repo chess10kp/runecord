@@ -192,6 +192,7 @@ impl State {
         if on {
             self.admin_returned();
             self.back_from_checkout();
+            self.back_from_gift_page();
         }
     }
 

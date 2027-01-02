@@ -70,6 +70,7 @@ impl State {
             SettingsPage::Connections => self.load_account("/users/@me/connections", |d| &mut d.connections),
             SettingsPage::Apps => self.load_apps(),
             SettingsPage::Subscriptions => self.load_subscriptions(),
+            SettingsPage::Gifts => self.load_gifts(),
             SettingsPage::Billing => self.load_billing(),
             _ => {}
         }
@@ -278,10 +279,8 @@ impl State {
         self.call(Request::get(format!("/connections/{service}/authorize")), move |s, result, tx| match result {
             Ok(v) => match v["url"].as_str().filter(|u| u.starts_with("https://")) {
                 Some(url) => {
-                    if tx.open_url(url).is_ok() {
+                    if s.open_web(url, tx) {
                         s.toast(after);
-                    } else {
-                        s.overlays.notice = Some(tr("No browser could be opened.").into());
                     }
                 }
                 None => s.overlays.notice = Some(tr("Discord sent no link for that service.").into()),

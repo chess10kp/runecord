@@ -53,6 +53,7 @@ impl State {
         urls.extend(self.overlay_pictures());
         self.request_invites();
         self.follow_hosts();
+        self.request_gifts();
         self.assets.images.trim(&urls);
         for url in urls {
             self.want_image(url);

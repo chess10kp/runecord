@@ -102,8 +102,8 @@ fn trouble_view(at: &str, trouble: &Trouble, p: &Pal) -> El {
         Problem::NotLinked | Problem::Relink | Problem::Expired => {
             Some((tr("Link Spotify"), |s, _| s.connect_service("spotify", tr("Finish in your browser, then try again"))))
         }
-        Problem::Premium => Some((tr("See Spotify Premium"), |s, tx| s.open_site("https://www.spotify.com/premium/", tx))),
-        Problem::NoDevice => Some((tr("Open Spotify"), |s, tx| s.open_site("https://open.spotify.com/", tx))),
+        Problem::Premium => Some((tr("See Spotify Premium"), |s, tx| _ = s.open_web("https://www.spotify.com/premium/", tx))),
+        Problem::NoDevice => Some((tr("Open Spotify"), |s, tx| _ = s.open_web("https://open.spotify.com/", tx))),
         _ => None,
     };
     let (with, once) = (user.clone(), track.clone());
@@ -123,7 +123,7 @@ fn trouble_view(at: &str, trouble: &Trouble, p: &Pal) -> El {
                 .flex_wrap()
                 .gap(sc(6.0))
                 .children(fix.map(|(label, act)| button(format!("{at}-fix"), label, Tone::Primary, p, act)))
-                .children(page.map(|url| button(format!("{at}-page"), tr("Open the song's page"), Tone::Plain, p, move |s, tx| s.open_site(&url, tx))))
+                .children(page.map(|url| button(format!("{at}-page"), tr("Open the song's page"), Tone::Plain, p, move |s, tx| _ = s.open_web(&url, tx))))
                 .child(button(format!("{at}-again"), tr("Try again"), Tone::Plain, p, again))
                 .child(button(format!("{at}-dismiss"), tr("Dismiss"), Tone::Plain, p, |s, _| s.people.listening.trouble = None)),
         )

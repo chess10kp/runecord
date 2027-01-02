@@ -153,11 +153,24 @@ impl State {
             .find(|u| u.id == id)
     }
 
+    /// Opens a page outside the app in the browser, or says why not. Some of their addresses hold a
+    /// code or a key, so they stay out of logs.
+    pub(super) fn open_web(&mut self, url: &str, tx: &mut Tx) -> bool {
+        let open = tx.open_url_redacted(url).is_ok();
+        if !open {
+            self.overlays.notice = Some(tr("No browser could be opened.").into());
+        }
+        open
+    }
+
     /// Follows a link in a message: spoilers, mentions and Discord links act in the app, and
     /// others open in the browser.
     pub fn follow_link(&mut self, url: &str, tx: &mut Tx) {
         if let Some(code) = servers::invites::parse_invite(url) {
             return self.open_invite(code);
+        }
+        if let Some(code) = crate::gift::parse(url) {
+            return self.open_gift(code);
         }
         if let Some(key) = url.strip_prefix("spoiler:").and_then(|k| k.parse().ok()) {
             self.reading.revealed.insert(key);

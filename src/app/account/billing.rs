@@ -9,7 +9,7 @@ pub(in crate::app) use view::*;
 
 use super::*;
 use crate::clock::seconds as now;
-use crate::i18n::money;
+use crate::i18n::{day, money};
 
 const SUBSCRIPTIONS: &str = "/users/@me/billing/subscriptions";
 /// Discord leaves "inactive" ones out unless asked, without saying which those are. One that is
@@ -495,11 +495,9 @@ impl State {
     }
 
     fn open_checkout(&mut self, url: &str, tx: &mut Tx) {
-        if tx.open_url(url).is_ok() {
+        if self.open_web(url, tx) {
             self.account.billing.away = true;
             self.toast(tr("Finish in your browser; this page updates when you come back"));
-        } else {
-            self.overlays.notice = Some(tr("No browser could be opened.").into());
         }
     }
 
@@ -630,8 +628,12 @@ impl State {
         let safe: Vec<&String> = links.iter().filter(|u| u.starts_with("https://")).collect();
         if safe.is_empty() {
             self.overlays.notice = Some(tr("Discord has no invoice for that payment.").into());
-        } else if safe.into_iter().any(|u| tx.open_url_redacted(u).is_err()) {
-            self.overlays.notice = Some(tr("No browser could be opened.").into());
+            return;
+        }
+        for url in safe {
+            if !self.open_web(url, tx) {
+                return;
+            }
         }
     }
 }
@@ -656,11 +658,6 @@ fn every(interval: u64, count: u64) -> Option<String> {
         (3, n) => tf!("every {n} days", n = n),
         _ => return None,
     })
-}
-
-/// A day in the interface's language.
-fn day(at: i64) -> String {
-    chrono::DateTime::from_timestamp(at, 0).map_or(String::new(), |t| i18n::date(&t.with_timezone(&chrono::Local), "%B %-d, %Y"))
 }
 
 #[cfg(test)]

@@ -1,6 +1,11 @@
 use super::*;
 use crate::config::Follow;
 
+/// That many days from now, as Discord writes times.
+pub(super) fn in_days(days: i64) -> String {
+    (crate::clock::now() + chrono::Duration::days(days)).to_rfc3339()
+}
+
 pub(super) fn demo_user(id: &str, n: &str) -> User {
     User {
         id: id.into(),
@@ -1116,6 +1121,18 @@ pub(super) const SCENES: &[(&str, fn(&mut State))] = &[
     ("settings-billing-error", account::billing::scene_billing_error),
     ("settings-billing-older-error", account::billing::scene_billing_older_error),
     ("settings-billing-hidden", account::billing::scene_billing_hidden),
+    ("settings-gifts", gifts::scene_gifts),
+    ("settings-gifts-empty", gifts::scene_gifts_empty),
+    ("settings-gifts-loading", gifts::scene_gifts_loading),
+    ("settings-gifts-error", gifts::scene_gifts_error),
+    ("gift-redeem", gifts::scene_redeem),
+    ("gift-redeem-unknown", gifts::scene_redeem_unknown),
+    ("gift-claim", gifts::scene_claim),
+    ("gift-claim-late", gifts::scene_claim_late),
+    ("gift-on-discord", gifts::scene_on_discord),
+    ("gift-claimed", gifts::scene_claimed),
+    ("gift-expired", gifts::scene_expired),
+    ("gift-cards", gifts::scene_cards),
     ("settings-accessibility", |s| scene_settings_at(s, SettingsPage::Accessibility)),
     ("settings-notifications", scene_settings_notifications),
     ("settings-keybinds", |s| scene_settings_at(s, SettingsPage::Keybinds)),

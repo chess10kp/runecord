@@ -100,6 +100,7 @@ pub(super) enum SettingsPage {
     Connections,
     Apps,
     Subscriptions,
+    Gifts,
     Billing,
     Appearance,
     Accessibility,
@@ -130,6 +131,7 @@ static GROUPS: [(&str, &[(SettingsPage, &str, &[&str])]); 3] = [
     ]),
     ("Payment settings", &[
         (SettingsPage::Subscriptions, "Subscriptions", &["Nitro", "Cancel subscription", "Remaining credit"]),
+        (SettingsPage::Gifts, "Gift inventory", &["Redeem a code", "Gift links you made"]),
         (SettingsPage::Billing, "Billing", &["Payment methods", "Billing history", "Refund invoice"]),
     ]),
     ("App settings", &[
@@ -475,6 +477,7 @@ fn view(s: &State, p: &Pal) -> El {
         SettingsPage::Connections => account::settings::connections_page(s, p),
         SettingsPage::Apps => account::apps::page(s, p),
         SettingsPage::Subscriptions => account::billing::subscriptions_page(s, p),
+        SettingsPage::Gifts => gifts::page(s, p),
         SettingsPage::Billing => account::billing::billing_page(s, p),
         SettingsPage::Appearance => appearance(s, p),
         SettingsPage::Accessibility => accessibility(p),
