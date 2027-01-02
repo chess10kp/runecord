@@ -980,6 +980,8 @@ pub(super) const SCENES: &[(&str, fn(&mut State))] = &[
     ("settings-family", account::family::scene_parent),
     ("settings-family-teen", account::family::scene_teen),
     ("settings-family-request", account::family::scene_request),
+    ("settings-family-waiting", account::family::scene_waiting),
+    ("settings-family-unnamed", account::family::scene_unnamed),
     ("settings-family-code", account::family::scene_code),
     ("settings-family-adult", account::family::scene_adult),
     ("settings-family-unknown", account::family::scene_unknown),

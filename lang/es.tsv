@@ -2016,8 +2016,6 @@ Advanced	Avanzado
 Family Center	Centro familiar
 Friends added	Amistades añadidas
 Servers joined	Servidores a los que se unió
-People and groups messaged	Personas y grupos con mensajes
-Servers written in	Servidores en los que escribió
 People and groups called	Personas y grupos con llamadas
 Minutes in voice	Minutos en voz
 Purchases	Compras
@@ -2032,7 +2030,6 @@ Connect to a teen	Conectar con un adolescente
 That isn't a Family Center link.	Ese no es un enlace del Centro familiar.
 That link is your own.	Ese enlace es el tuyo.
 Request sent	Solicitud enviada
-{name} will see who you message and call, the friends you add, and the servers you join and write in, for the last 7 days.	{name} verá a quién escribes y llamas, las amistades que añades y los servidores a los que te unes y en los que escribes, de los últimos 7 días.
 They can't read what you write. Either of you can disconnect at any time.	No puede leer lo que escribes. Cualquiera de los dos puede desconectarse en cualquier momento.
 Connect with {name}?	¿Conectar con {name}?
 Connected	Conectado
@@ -2052,7 +2049,6 @@ You can connect to a teen with the code their device shows.	Puedes conectar con 
 You can connect to a parent or guardian by showing them your code.	Puedes conectar con tu madre, padre o tutor mostrándole tu código.
 Discord didn't say how old this account is, so linking isn't offered here. Discord's own app can set it up.	Discord no indicó la edad de esta cuenta, así que aquí no se ofrece conectar. Se puede configurar en la aplicación de Discord.
 Request declined	Solicitud rechazada
-Wants to be connected as your parent or guardian	Quiere conectarse como tu madre, padre o tutor
 Accept {name}	Aceptar a {name}
 Decline {name}	Rechazar a {name}
 Waiting for them to accept	Esperando a que acepte
@@ -2078,9 +2074,18 @@ Activity of {name}	Actividad de {name}
 The 7 days from {day}	Los 7 días desde el {day}
 Nothing happened in this time.	No pasó nada en este tiempo.
 {count} more	{count} más
-Discord sends one teen's summary at a time. The others' are in its own app.	Discord envía el resumen de un adolescente cada vez. Los demás están en su aplicación.
 Weekly summary by email	Resumen semanal por correo
 Discord mails you the week's activity.	Discord te envía por correo la actividad de la semana.
-Anything else a parent can set for a teen is changed in Discord's own app.	Lo demás que una madre, padre o tutor puede ajustar se cambia en la aplicación de Discord.
-Discord explains Family Center and has its other settings.	Discord explica el Centro familiar y tiene sus demás ajustes.
 More on Discord	Más en Discord
+People and groups interacted with, by message or reaction	Personas y grupos con los que interactuó, por mensaje o reacción
+Servers interacted with	Servidores con los que interactuó
+{name} will see this about your last 7 days:	{name} verá esto de tus últimos 7 días:
+Someone Discord didn't name	Alguien que Discord no nombró
+Someone wants to connect with you	Alguien quiere conectar contigo
+They see nothing of yours unless you accept.	No ve nada tuyo a menos que aceptes.
+Your request is waiting	Tu solicitud está pendiente
+You see nothing of theirs unless they accept.	No ves nada suyo a menos que acepte.
+Wants to be your parent or guardian	Quiere ser tu madre, padre o tutor
+Copied. The link stays on your clipboard after it expires.	Copiado. El enlace sigue en tu portapapeles después de caducar.
+This page shows the one summary Discord sent, not those of your other teens.	Esta página muestra el único resumen que envió Discord, no los de tus otros adolescentes.
+This page shows no other settings.	Esta página no muestra más ajustes.

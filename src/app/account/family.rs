@@ -17,13 +17,14 @@ const ASKED: u64 = 1;
 const CONNECTED: u64 = 2;
 const DISCONNECTED: u64 = 3;
 const DECLINED: u64 = 4;
+const EXPIRED: u64 = 5;
 
-/// What the summary lists, by Discord's number.
+/// What the summary lists, by Discord's number. Accepting a request names all of it.
 const GROUPS: [(u64, &str); 8] = [
     (1, "Friends added"),
     (2, "Servers joined"),
-    (3, "People and groups messaged"),
-    (4, "Servers written in"),
+    (3, "People and groups interacted with, by message or reaction"),
+    (4, "Servers interacted with"),
     (5, "People and groups called"),
     (6, "Minutes in voice"),
     (7, "Purchases"),
@@ -47,6 +48,10 @@ enum Age {
 enum Role {
     Parent,
     Teen,
+    /// Someone asked to be our parent, and we haven't accepted.
+    Asked,
+    /// We asked a teen, who hasn't accepted.
+    Waiting,
     Adult,
     Minor,
     Asking,
@@ -55,17 +60,17 @@ enum Role {
 
 impl Role {
     fn may_ask(self) -> bool {
-        matches!(self, Self::Parent | Self::Adult)
+        matches!(self, Self::Parent | Self::Waiting | Self::Adult)
     }
 
     fn may_show_code(self) -> bool {
-        matches!(self, Self::Teen | Self::Minor)
+        matches!(self, Self::Teen | Self::Asked | Self::Minor)
     }
 }
 
 struct Link {
-    /// The person at the other end.
-    other: String,
+    /// The person at the other end, where Discord's answer tells.
+    other: Option<String>,
     /// We are the parent of this link.
     parent: bool,
     state: u64,
@@ -139,13 +144,28 @@ fn names(v: &Value) -> impl Iterator<Item = (String, String)> {
 }
 
 impl Link {
-    /// `only` is the one other person Discord names, for links that name nobody but us.
-    fn of(v: &Value, me: &str, only: Option<&str>) -> Option<Self> {
+    fn of(v: &Value, me: &str) -> Self {
         let parent = v["link_type"] == 2;
-        // A teen's link may name the parent in either place.
         let ends = if parent { ["user_id", "requestor_id"] } else { ["requestor_id", "user_id"] };
-        let other = ends.iter().filter_map(|k| v[*k].as_str()).find(|id| !id.is_empty() && *id != me).or(only)?;
-        Some(Self { other: other.to_owned(), parent, state: v["link_status"].as_u64()? })
+        let other = ends.iter().filter_map(|k| v[*k].as_str()).find(|id| !id.is_empty() && *id != me);
+        Self { other: other.map(str::to_owned), parent, state: v["link_status"].as_u64().unwrap_or(0) }
+    }
+
+    /// Every link in an answer. A teen's links have the same id at both ends, so the parents are
+    /// only in the list of people beside them. Who is who is filled in where it can't be wrong:
+    /// with as many people as links, all of them alike.
+    fn all(v: &Value, me: &str) -> Vec<Self> {
+        let mut links: Vec<Self> = list(v, "linked_users").map(|l| Self::of(l, me)).collect();
+        let mut seen = HashSet::new();
+        let people = list(v, "users").filter_map(|u| u["id"].as_str()).filter(|id| *id != me && links.iter().all(|l| l.other.as_deref() != Some(*id)));
+        let people: Vec<&str> = people.filter(|id| seen.insert(*id)).collect();
+        let mut nameless: Vec<&mut Self> = links.iter_mut().filter(|l| !l.parent && l.other.is_none()).collect();
+        if nameless.len() == people.len() && nameless.windows(2).all(|two| two[0].state == two[1].state) {
+            for (link, id) in nameless.iter_mut().zip(people) {
+                link.other = Some(id.to_owned());
+            }
+        }
+        links
     }
 }
 
@@ -168,10 +188,8 @@ impl Activity {
 
 impl Overview {
     fn of(v: &Value, me: &str) -> Self {
-        let named: Vec<&str> = list(v, "users").filter_map(|u| u["id"].as_str()).filter(|id| *id != me).collect();
-        let only = if let [one] = named[..] { Some(one) } else { None };
-        let links: Vec<Link> = list(v, "linked_users").filter_map(|l| Link::of(l, me, only)).collect();
-        let connected = |parent: bool, id: Option<&str>| links.iter().any(|l| l.state == CONNECTED && l.parent == parent && id.is_none_or(|id| l.other == id));
+        let links = Link::all(v, me);
+        let connected = |parent: bool, id: Option<&str>| links.iter().any(|l| l.state == CONNECTED && l.parent == parent && (id.is_none() || l.other.as_deref() == id));
         // A summary without a link that allows it isn't ours to keep.
         let activity = Activity::of(&v["teen_audit_log"]).filter(|a| if a.teen == me { connected(false, None) } else { connected(true, Some(&a.teen)) });
         Self { activity, names: names(v).chain(names(&v["teen_audit_log"])).collect(), links }
@@ -181,6 +199,10 @@ impl Overview {
         self.names.get(id).cloned().unwrap_or_else(|| tf!("Account {id}", id = id))
     }
 
+    fn other(&self, l: &Link) -> String {
+        l.other.as_ref().map_or_else(|| tr("Someone Discord didn't name").to_owned(), |id| self.name(id))
+    }
+
     fn connected(&self) -> impl Iterator<Item = &Link> {
         self.links.iter().filter(|l| l.state == CONNECTED)
     }
@@ -188,15 +210,29 @@ impl Overview {
 
 impl Family {
     fn role(&self) -> Role {
-        let links = self.overview.iter().flatten().flat_map(|o| &o.links);
-        let live = links.filter(|l| matches!(l.state, ASKED | CONNECTED)).max_by_key(|l| l.state);
-        match (live, self.age) {
-            (Some(l), _) if l.parent => Role::Parent,
-            (Some(_), _) => Role::Teen,
-            (None, Age::Asking) => Role::Asking,
-            (None, Age::Adult) => Role::Adult,
-            (None, Age::Minor) => Role::Minor,
-            (None, Age::Unknown) => Role::Unknown,
+        let has = |state: u64, parent: bool| self.overview.iter().flatten().flat_map(|o| &o.links).any(|l| l.state == state && l.parent == parent);
+        match self.age {
+            _ if has(CONNECTED, true) => Role::Parent,
+            _ if has(CONNECTED, false) => Role::Teen,
+            _ if has(ASKED, false) => Role::Asked,
+            _ if has(ASKED, true) => Role::Waiting,
+            Age::Asking => Role::Asking,
+            Age::Adult => Role::Adult,
+            Age::Minor => Role::Minor,
+            Age::Unknown => Role::Unknown,
+        }
+    }
+}
+
+impl Age {
+    /// From our own account. A verified age counts before the date of birth we once entered, which
+    /// `nsfw_allowed` follows. An adult by Discord's inference alone isn't one against that date.
+    fn of(v: &Value) -> Self {
+        match (v["age_verification_status"].as_u64(), v["nsfw_allowed"].as_bool()) {
+            (Some(2), _) => Self::Minor,
+            (Some(3), _) | (Some(4), None) | (_, Some(true)) => Self::Adult,
+            (Some(4), _) | (_, None) => Self::Unknown,
+            (_, Some(false)) => Self::Minor,
         }
     }
 }
@@ -204,11 +240,8 @@ impl Family {
 /// The teen's id and the code in a link from their device.
 fn parse_link(text: &str) -> Option<(String, String)> {
     let text = text.trim();
-    let rest = match text.split_once("discord.com/feature/family-center/my-family/") {
-        Some((_, rest)) => rest,
-        None if text.contains("://") => return None,
-        None => text,
-    };
+    // Also as browsers show it, without the scheme, or just its end.
+    let rest = text.strip_prefix(INVITE).or_else(|| text.strip_prefix(INVITE.trim_start_matches("https://"))).unwrap_or(text);
     let (id, code) = rest.split(['?', '#']).next()?.trim_end_matches('/').split_once('/')?;
     let whole = !id.is_empty() && id.bytes().all(|b| b.is_ascii_digit()) && !code.is_empty() && code.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_.~".contains(&b));
     whole.then(|| (id.to_owned(), code.to_owned()))
@@ -243,12 +276,7 @@ impl State {
             s.account.family.overview = Some(result.map(|v| Overview::of(&v, &me)));
         });
         self.family_call(Request::get("/users/@me"), |s, result, _| {
-            // Discord sets this from the date of birth.
-            s.account.family.age = match result.map(|v| v["nsfw_allowed"].as_bool()) {
-                Ok(Some(true)) => Age::Adult,
-                Ok(Some(false)) => Age::Minor,
-                _ => Age::Unknown,
-            };
+            s.account.family.age = result.map_or(Age::Unknown, |v| Age::of(&v));
         });
         self.family_call(Request::get("/users/@me/email-settings"), |s, result, _| {
             s.account.family.digest = result.ok().and_then(|v| v["categories"]["family_center_digest"].as_bool());
@@ -338,9 +366,10 @@ impl State {
         }), tx);
     }
 
-    /// Loads again after a change, if the page is still there to show it.
+    /// Loads again after a change, if the page is still there to show it. One that was cleared
+    /// stays so: its account may be behind another by now.
     fn family_changed(&mut self) {
-        if self.settings_page() == Some(SettingsPage::Family) {
+        if !self.account.family.idle && self.settings_page() == Some(SettingsPage::Family) {
             self.load_family();
         }
     }
@@ -372,8 +401,10 @@ impl State {
     }
 
     fn ask_accept_link(&mut self, other: String, name: &str, tx: &mut Tx) {
+        let shared = GROUPS.iter().map(|g| tr(g.1)).collect::<Vec<_>>().join("\n");
         let fields = vec![
-            Field::note(tf!("{name} will see who you message and call, the friends you add, and the servers you join and write in, for the last 7 days.", name = name)),
+            Field::note(tf!("{name} will see this about your last 7 days:", name = name)),
+            Field::note(shared),
             Field::note(tr("They can't read what you write. Either of you can disconnect at any time.")),
         ];
         self.open_dialog(Dialog::new(tf!("Connect with {name}?", name = name), tr("Accept"), fields, move |s, _, _| {
@@ -414,8 +445,8 @@ fn part(name: &str, body: impl IntoIterator<Item = El>, p: &Pal) -> El {
     col().w_full().gap(sc(8.0)).child(strong(name, p)).children(body)
 }
 
-fn web_button(p: &Pal) -> El {
-    button("family-web", tr("Open on Discord"), Tone::Plain, p, |s, tx| s.open_family_web(tx))
+fn web_button(key: impl Into<String>, p: &Pal) -> El {
+    button(key, tr("Open on Discord"), Tone::Plain, p, |s, tx| s.open_family_web(tx))
 }
 
 pub(in crate::app) fn page(s: &State, p: &Pal) -> El {
@@ -428,7 +459,7 @@ pub(in crate::app) fn page(s: &State, p: &Pal) -> El {
         Some(Err(e)) if revoked(e) => {
             return sheet()
                 .child(para(tr("Discord doesn't share Family Center with this account, or no longer does. Nothing of it is kept here."), p))
-                .child(row().gap(sc(8.0)).child(again(tr("Try again"))).child(web_button(p)));
+                .child(row().gap(sc(8.0)).child(again(tr("Try again"))).child(web_button("family-web", p)));
         }
         Some(Err(e)) => {
             return sheet()
@@ -452,6 +483,8 @@ fn role_view(role: Role, p: &Pal) -> El {
     let (title, words) = match role {
         Role::Parent => (tr("You're a parent or guardian"), tr("You see who your teen is in touch with, never what they write.")),
         Role::Teen => (tr("You're a connected teen"), tr("Your family sees who you're in touch with, never what you write.")),
+        Role::Asked => (tr("Someone wants to connect with you"), tr("They see nothing of yours unless you accept.")),
+        Role::Waiting => (tr("Your request is waiting"), tr("You see nothing of theirs unless they accept.")),
         Role::Adult => (tr("No one is connected yet"), tr("You can connect to a teen with the code their device shows.")),
         Role::Minor => (tr("No one is connected yet"), tr("You can connect to a parent or guardian by showing them your code.")),
         Role::Asking => (tr("No one is connected yet"), tr("Loading…")),
@@ -467,31 +500,38 @@ fn shared(s: &State, name: String) -> String {
 
 fn people_view(s: &State, overview: &Overview, p: &Pal) -> Vec<El> {
     let busy = s.account.family.busy;
-    let line = |l: &Link, under: &str, actions: Vec<El>| entry(&format!("family-{}-{}", l.state, l.other), &shared(s, overview.name(&l.other)), under, p, actions);
-    let of = |state: u64, parent: bool| overview.links.iter().filter(move |l| l.state == state && l.parent == parent);
+    let line = |(at, l): (usize, &Link), under: &str, actions: Vec<El>| entry(&format!("family-link-{at}"), &shared(s, overview.other(l)), under, p, actions);
+    let of = |state: u64, parent: bool| overview.links.iter().enumerate().filter(move |(_, l)| l.state == state && l.parent == parent);
+    // Without knowing who it is, nothing can be said or sent about them.
+    let elsewhere = |at: usize| vec![web_button(format!("family-web-{at}"), p)];
     let mut out = Vec::new();
     let asked: Vec<El> = of(ASKED, false)
-        .map(|l| {
-            let (yes, no, name) = (l.other.clone(), l.other.clone(), shared(s, overview.name(&l.other)));
-            let accept = button(format!("family-accept-{yes}"), tr("Accept"), Tone::Primary, p, {
+        .map(|(at, l)| {
+            let asks = tr("Wants to be your parent or guardian");
+            let Some(id) = &l.other else { return line((at, l), asks, elsewhere(at)) };
+            let (yes, no, name) = (id.clone(), id.clone(), shared(s, overview.name(id)));
+            let accept = button(format!("family-accept-{at}"), tr("Accept"), Tone::Primary, p, {
                 let name = name.clone();
                 move |s: &mut State, tx: &mut Tx| s.ask_accept_link(yes.clone(), &name, tx)
             });
-            let decline = button(format!("family-decline-{no}"), tr("Decline"), Tone::Plain, p, move |s, _| s.change_link(&no, DECLINED, tr("Request declined")));
-            line(l, tr("Wants to be connected as your parent or guardian"), vec![accept.label(tf!("Accept {name}", name = name)).disabled(busy), decline.label(tf!("Decline {name}", name = name)).disabled(busy)])
+            let decline = button(format!("family-decline-{at}"), tr("Decline"), Tone::Plain, p, move |s, _| s.change_link(&no, DECLINED, tr("Request declined")));
+            line((at, l), asks, vec![accept.label(tf!("Accept {name}", name = name)).disabled(busy), decline.label(tf!("Decline {name}", name = name)).disabled(busy)])
         })
         .chain(of(ASKED, true).map(|l| line(l, tr("Waiting for them to accept"), Vec::new())))
         .collect();
     if !asked.is_empty() {
         out.push(part(tr("Requests"), asked, p));
     }
-    let connected: Vec<El> = overview
-        .connected()
-        .map(|l| {
-            let (id, name, parent) = (l.other.clone(), shared(s, overview.name(&l.other)), l.parent);
+    let connected: Vec<El> = of(CONNECTED, true)
+        .chain(of(CONNECTED, false))
+        .map(|(at, l)| {
+            let parent = l.parent;
+            let whose = if parent { tr("Your teen") } else { tr("Your parent or guardian") };
+            let Some(id) = l.other.clone() else { return line((at, l), whose, elsewhere(at)) };
+            let name = shared(s, overview.name(&id));
             let label = tf!("Disconnect {name}", name = name);
-            let end = button(format!("family-unlink-{id}"), tr("Disconnect"), Tone::Plain, p, move |s, tx| s.ask_unlink(id.clone(), &name, parent, tx));
-            line(l, if parent { tr("Your teen") } else { tr("Your parent or guardian") }, vec![end.label(label).disabled(busy)])
+            let end = button(format!("family-unlink-{at}"), tr("Disconnect"), Tone::Plain, p, move |s, tx| s.ask_unlink(id.clone(), &name, parent, tx));
+            line((at, l), whose, vec![end.label(label).disabled(busy)])
         })
         .collect();
     if !connected.is_empty() {
@@ -500,15 +540,16 @@ fn people_view(s: &State, overview: &Overview, p: &Pal) -> Vec<El> {
     let past: Vec<El> = overview
         .links
         .iter()
-        .filter(|l| !matches!(l.state, ASKED | CONNECTED))
-        .map(|l| {
+        .enumerate()
+        .filter(|(_, l)| !matches!(l.state, ASKED | CONNECTED))
+        .map(|(at, l)| {
             let state = match l.state {
                 DISCONNECTED => tr("Disconnected"),
                 DECLINED => tr("Request declined"),
-                5 => tr("Request expired"),
+                EXPIRED => tr("Request expired"),
                 _ => tr("Unknown"),
             };
-            line(l, state, Vec::new())
+            line((at, l), state, Vec::new())
         })
         .collect();
     if !past.is_empty() {
@@ -546,7 +587,7 @@ fn link_view(s: &State, role: Role, overview: &Overview, p: &Pal) -> Option<El> 
                 choices()
                     .child(button("family-copy", tr("Copy link"), Tone::Plain, p, move |s, tx| {
                         tx.copy(link.clone());
-                        s.toast(tr("Copied"));
+                        s.toast(tr("Copied. The link stays on your clipboard after it expires."));
                     }))
                     .child(button("family-code", tr("Get a new code"), Tone::Plain, p, |s, _| s.get_family_code())),
             ]
@@ -587,8 +628,8 @@ fn activity_view(s: &State, role: Role, overview: &Overview, p: &Pal) -> Option<
                 .children((!people.is_empty()).then(|| para(people, p)))
         }));
     }
-    if overview.connected().any(|l| l.parent && l.other != a.teen) {
-        body.push(para(tr("Discord sends one teen's summary at a time. The others' are in its own app."), p));
+    if overview.connected().any(|l| l.parent && l.other.as_ref() != Some(&a.teen)) {
+        body.push(para(tr("This page shows the one summary Discord sent, not those of your other teens."), p));
     }
     Some(part(&title, body, p))
 }
@@ -598,8 +639,7 @@ fn settings_view(s: &State, role: Role, p: &Pal) -> El {
         let flip = switch("family-digest", tr("Weekly summary by email"), on, move |s, _| s.set_family_digest(!on));
         setting_row(tr("Weekly summary by email"), tr("Discord mails you the week's activity."), p, flip.disabled(s.account.family.busy))
     });
-    let words = if role == Role::Parent { tr("Anything else a parent can set for a teen is changed in Discord's own app.") } else { tr("Discord explains Family Center and has its other settings.") };
-    let rows = digest.into_iter().chain([setting_row(tr("More on Discord"), words, p, web_button(p))]);
+    let rows = digest.into_iter().chain([setting_row(tr("More on Discord"), tr("This page shows no other settings."), p, web_button("family-web", p))]);
     setting_list(rows, p)
 }
 
@@ -611,8 +651,14 @@ fn demo(s: &mut State, overview: Value, age: Age) {
     s.account.family = Family { turn, overview: Some(Ok(Overview::of(&overview, &me))), age, digest: Some(true), ..Family::default() };
 }
 
-fn demo_link(other: &str, kind: u64, state: u64) -> Value {
-    json!({"user_id": other, "requestor_id": if kind == 1 { other } else { "1" }, "link_type": kind, "link_status": state})
+/// A link we sent to `teen`.
+fn demo_sent(teen: &str, state: u64) -> Value {
+    json!({"user_id": teen, "requestor_id": "1", "link_type": 2, "link_status": state})
+}
+
+/// A link someone sent us, which has our id at both ends.
+fn demo_received(state: u64) -> Value {
+    json!({"user_id": "1", "requestor_id": "1", "link_type": 1, "link_status": state})
 }
 
 fn demo_log(teen: &str) -> Value {
@@ -626,13 +672,13 @@ fn demo_log(teen: &str) -> Value {
 }
 
 fn demo_parent() -> Value {
-    json!({"linked_users": [demo_link("40", 2, CONNECTED), demo_link("41", 2, ASKED), demo_link("42", 2, 5)],
+    json!({"linked_users": [demo_sent("40", CONNECTED), demo_sent("41", ASKED), demo_sent("42", EXPIRED)],
         "users": [{"id": "40", "username": "kit", "global_name": "Kit"}, {"id": "41", "username": "robin", "global_name": "Robin"}],
         "teen_audit_log": demo_log("40")})
 }
 
 fn demo_teen(state: u64) -> Value {
-    json!({"linked_users": [demo_link("50", 1, state)], "users": [{"id": "50", "username": "sam", "global_name": "Sam"}], "teen_audit_log": demo_log("1")})
+    json!({"linked_users": [demo_received(state)], "users": [{"id": "50", "username": "sam", "global_name": "Sam"}], "teen_audit_log": demo_log("1")})
 }
 
 pub(in crate::app) fn scene_parent(s: &mut State) {
@@ -645,6 +691,15 @@ pub(in crate::app) fn scene_teen(s: &mut State) {
 
 pub(in crate::app) fn scene_request(s: &mut State) {
     demo(s, demo_teen(ASKED), Age::Minor);
+}
+
+pub(in crate::app) fn scene_waiting(s: &mut State) {
+    demo(s, json!({"linked_users": [demo_sent("41", ASKED)], "users": [{"id": "41", "username": "robin", "global_name": "Robin"}]}), Age::Adult);
+}
+
+/// Two links to the same kind of person, and only one of them named.
+pub(in crate::app) fn scene_unnamed(s: &mut State) {
+    demo(s, json!({"linked_users": [demo_received(CONNECTED), demo_received(ASKED)], "users": [{"id": "50", "username": "sam", "global_name": "Sam"}]}), Age::Minor);
 }
 
 pub(in crate::app) fn scene_code(s: &mut State) {
@@ -706,10 +761,11 @@ mod tests {
     #[test]
     fn each_role_is_offered_only_what_it_may_do() {
         type Case = (fn(&mut State), Role, bool, bool, bool);
-        let cases: [Case; 6] = [
+        let cases: [Case; 7] = [
             (scene_parent, Role::Parent, true, false, true),
             (scene_teen, Role::Teen, false, true, false),
-            (scene_request, Role::Teen, false, true, false),
+            (scene_request, Role::Asked, false, true, false),
+            (scene_waiting, Role::Waiting, true, false, false),
             (scene_adult, Role::Adult, true, false, false),
             (|s| demo(s, json!({}), Age::Minor), Role::Minor, false, true, false),
             (scene_unknown, Role::Unknown, false, false, false),
@@ -732,11 +788,70 @@ mod tests {
         assert!(Activity::of(&json!({"teen_user_id": null, "actions": []})).is_none());
         // Discord's log comes without a link that allows it.
         assert!(Overview::of(&demo_teen(ASKED), "1").activity.is_none());
-        assert!(Overview::of(&json!({"linked_users": [demo_link("41", 2, CONNECTED)], "teen_audit_log": demo_log("40")}), "1").activity.is_none());
+        assert!(Overview::of(&json!({"linked_users": [demo_sent("41", CONNECTED)], "teen_audit_log": demo_log("40")}), "1").activity.is_none());
         assert!(Overview::of(&demo_teen(CONNECTED), "1").activity.is_some());
-        // A link that names only us is with the one person listed.
-        let mine = json!({"linked_users": [{"user_id": "1", "requestor_id": "1", "link_type": 1, "link_status": 1}], "users": [{"id": "50", "username": "sam"}]});
-        assert_eq!(Overview::of(&mine, "1").links[0].other, "50");
+    }
+
+    #[test]
+    fn a_link_is_shown_even_when_discord_doesnt_say_with_whom() {
+        let others = |links: Value, users: Value| -> Vec<Option<String>> { Link::all(&json!({"linked_users": links, "users": users}), "1").into_iter().map(|l| l.other).collect() };
+        let some = |id: &str| Some(id.to_owned());
+        let (sam, alex) = (json!({"id": "50"}), json!({"id": "51"}));
+        assert_eq!(others(json!([demo_received(ASKED)]), json!([sam])), [some("50")]);
+        assert_eq!(others(json!([demo_received(ASKED), demo_received(ASKED)]), json!([sam, alex])), [some("50"), some("51")]);
+        // Which of them asked and which is connected would be a guess.
+        assert_eq!(others(json!([demo_received(ASKED), demo_received(CONNECTED)]), json!([sam, alex])), [None, None]);
+        assert_eq!(others(json!([demo_received(ASKED), demo_received(ASKED)]), json!([sam])), [None, None]);
+        assert_eq!(others(json!([demo_received(ASKED)]), json!([])), [None]);
+        // Where the ends do differ, they say it.
+        let told = json!({"user_id": "1", "requestor_id": "50", "link_type": 1, "link_status": 1});
+        assert_eq!(others(json!([told, demo_received(CONNECTED)]), json!([sam, alex])), [some("50"), some("51")]);
+
+        let (mut s, _rx) = testing::state();
+        scene_unnamed(&mut s);
+        let keys = shown(s, 2400.0);
+        let has = |key: &str| keys.iter().any(|k| k == key);
+        assert!(has("family-link-0") && has("family-link-1") && has("family-web-0") && has("family-web-1"));
+        assert!(!has("family-accept-1") && !has("family-unlink-0"), "nobody to send it about");
+    }
+
+    #[test]
+    fn only_what_discord_knows_of_our_age_counts() {
+        let age = |status: Value, nsfw: Value| Age::of(&json!({"age_verification_status": status, "nsfw_allowed": nsfw}));
+        assert!(age(json!(1), json!(true)) == Age::Adult && age(json!(1), json!(false)) == Age::Minor);
+        assert!(age(json!(2), json!(true)) == Age::Minor && age(json!(3), json!(false)) == Age::Adult);
+        assert!(age(json!(4), Value::Null) == Age::Adult && age(json!(4), json!(false)) == Age::Unknown);
+        assert!(age(json!(1), Value::Null) == Age::Unknown && Age::of(&json!({})) == Age::Unknown);
+    }
+
+    #[test]
+    fn an_answer_for_an_account_now_behind_loads_nothing_there() {
+        let ways: [fn(&mut State, &mut Tx); 2] = [
+            |s, _| s.change_link("40", DISCONNECTED, ""),
+            |s, tx| {
+                s.ask_family_link(tx);
+                s.overlays.dialog.as_mut().unwrap().fields[2] = Field::text("link", "", "80/abc");
+                s.submit_dialog(tx);
+            },
+        ];
+        for way in ways {
+            let (mut s, mut rx) = testing::state();
+            let mut tx = Tx::default();
+            scene_parent(&mut s);
+            calls(&mut rx);
+            way(&mut s, &mut tx);
+            let (id, _) = testing::next_call(&mut rx).unwrap();
+            s.account.spawn = Some(std::rc::Rc::new(|| {
+                let (cmds, _) = tokio::sync::mpsc::unbounded_channel();
+                let (_, events) = std::sync::mpsc::channel();
+                Handle { cmds, events }
+            }));
+            s.add_account(&mut tx);
+            calls(&mut rx);
+            let behind = &mut s.account.others[0];
+            behind.answer_call(id, Ok(json!([])), &mut tx);
+            assert!(calls(&mut rx).is_empty() && behind.account.family.idle);
+        }
     }
 
     #[test]
@@ -851,7 +966,11 @@ mod tests {
         scene_request(&mut s);
         calls(&mut rx);
         s.ask_accept_link("50".into(), "Sam", &mut tx);
-        assert!(s.overlays.dialog.as_ref().unwrap().fields[0].label.contains("Sam") && calls(&mut rx).is_empty());
+        let said: String = s.overlays.dialog.as_ref().unwrap().fields.iter().map(|f| f.label.as_str()).collect();
+        assert!(said.contains("Sam") && calls(&mut rx).is_empty());
+        for (_, kind) in GROUPS {
+            assert!(said.contains(kind), "{kind}");
+        }
         s.submit_dialog(&mut tx);
         let (id, r) = testing::next_call(&mut rx).unwrap();
         assert_eq!(r.body.unwrap(), json!({"link_status": 2, "linked_user_id": "50"}));
@@ -866,7 +985,8 @@ mod tests {
         let pair = Some(("80".to_owned(), "a-B_1".to_owned()));
         assert_eq!(parse_link(" https://discord.com/feature/family-center/my-family/80/a-B_1/?x=1 "), pair);
         assert_eq!(parse_link("80/a-B_1"), pair);
-        for bad in ["", "80", "a-B_1", "80/", "x/y", "https://evil.example/80/abc", "https://discord.com/feature/family-center/my-family/80/a/b"] {
+        assert_eq!(parse_link("discord.com/feature/family-center/my-family/80/a-B_1"), pair);
+        for bad in ["", "80", "a-B_1", "80/", "x/y", "https://evil.example/80/abc", "https://evil.example/discord.com/feature/family-center/my-family/80/abc", "https://notdiscord.com/feature/family-center/my-family/80/abc", "https://discord.com/feature/family-center/my-family/80/a/b"] {
             assert_eq!(parse_link(bad), None, "{bad}");
         }
         let (mut s, mut rx) = testing::state();
