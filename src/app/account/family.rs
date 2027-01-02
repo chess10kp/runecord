@@ -275,7 +275,7 @@ impl State {
     }
 
     pub(in crate::app) fn family_refocused(&mut self) {
-        if self.account.family.away && self.settings_page() == Some(SettingsPage::Family) {
+        if std::mem::take(&mut self.account.family.away) && self.settings_page() == Some(SettingsPage::Family) {
             self.load_family();
         }
     }
@@ -440,6 +440,8 @@ pub(in crate::app) fn page(s: &State, p: &Pal) -> El {
     let role = f.role();
     sheet()
         .child(role_view(role, p))
+        // For a look back before things were finished on Discord's page.
+        .child(again(tr("Refresh")))
         .children(people_view(s, overview, p))
         .children(link_view(s, role, overview, p))
         .children(activity_view(s, role, overview, p))
@@ -784,6 +786,18 @@ mod tests {
         s.answer_call(sent[0].0, Ok(demo_parent()), &mut tx);
         s.answer_call(sent[1].0, Ok(json!({"nsfw_allowed": null})), &mut tx);
         assert!(holds_summary(&s) && s.account.family.age == Age::Unknown);
+    }
+
+    #[test]
+    fn coming_back_from_discords_page_loads_once() {
+        let (mut s, mut rx) = testing::state();
+        scene_parent(&mut s);
+        calls(&mut rx);
+        s.open_family_web(&mut Tx::default());
+        s.window_focus(true);
+        assert_eq!(calls(&mut rx).len(), 3);
+        s.window_focus(true);
+        assert!(calls(&mut rx).is_empty());
     }
 
     #[test]
