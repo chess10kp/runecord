@@ -2645,7 +2645,6 @@ age-restricted commands aren't allowed here	les commandes soumises à une limite
 your account doesn't meet the server's verification level	ton compte ne remplit pas le niveau de vérification du serveur
 you don't have permission to use it	tu n’as pas la permission de l’utiliser
 Discord reported a failure	Discord a signalé un échec
-network error: {e}	erreur réseau : {e}
 rate limited	trop de requêtes, réessaie plus tard
 Login failed.	Échec de la connexion.
 Discord rejected that token.	Discord a refusé ce token.
@@ -2985,3 +2984,21 @@ This page shows no other settings.	Cette page n’affiche aucun autre réglage.
 Discord wants a captcha, which can't be shown here	Discord demande un captcha, qui ne peut pas être affiché ici
 Quest expired	Quête expirée
 Connected people	Personnes connectées
+Discord no longer accepts this login. Log in again.	Discord n’accepte plus cette connexion. Reconnecte-toi.
+Discord can't be reached ({e})	Impossible de joindre Discord ({e})
+Discord's answer can't be read ({e})	La réponse de Discord est illisible ({e})
+Discord has a problem right now ({e})	Discord rencontre un problème en ce moment ({e})
+Discord refused this ({e})	Discord a refusé ({e})
+A group needs 2 to {most} different people.	Un groupe doit compter de 2 à {most} personnes différentes.
+/{command} needs some text	/{command} a besoin d’un texte
+/{command}: Discord never said whether it ran	/{command} : Discord n’a pas indiqué si la commande a été exécutée
+no home directory	aucun dossier personnel
+the camera stopped	la caméra s’est arrêtée
+the camera stopped ({status})	la caméra s’est arrêtée ({status})
+this call takes no video	cet appel n’accepte pas la vidéo
+no microphone or speaker is available	aucun micro ni haut-parleur disponible
+no microphone is available	aucun micro disponible
+no speaker is available	aucun haut-parleur disponible
+the speaker went away	le haut-parleur n’est plus disponible
+GStreamer is needed for this: install gst-launch-1.0 with the good and ugly plugins	GStreamer est nécessaire : installe gst-launch-1.0 avec les plugins good et ugly
+screen sharing requires a Wayland portal or X11 display	le partage d’écran nécessite un portail Wayland ou un affichage X11

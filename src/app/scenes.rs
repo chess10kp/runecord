@@ -440,7 +440,7 @@ fn scene_chat_empty(s: &mut State) {
 
 fn scene_chat_error(s: &mut State) {
     scene_chat_loading(s);
-    s.history_failed("network error: connection refused".into());
+    s.history_failed(crate::api::ApiError::Net("connection refused".into()).to_string());
 }
 
 fn scene_profile_loading(s: &mut State) {

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""How much of the interface each language covers.
+"""How much of the interface each language has, as far as the source tells.
 
 usage: scripts/languages.py [--missing CODE] [--write]
 
@@ -11,8 +11,9 @@ src/ no longer has.
 --write         puts the table in lang/README.md
 
 The strings are those given to tr, tf!, fill and date, and those any catalog translates: text kept
-in a table in the source and translated later is only known by its rows. lang/reviewed.tsv lists
-the languages a native speaker has read through.
+in a table in the source and translated later is only known by its rows. Text that never goes
+through these shows in English everywhere and isn't counted. lang/reviewed.tsv lists the languages
+a native speaker has read through.
 """
 
 import argparse
@@ -60,9 +61,11 @@ def without_tests(code):
 
 
 def source(files):
-    """Every string literal of the files, and those that are surely shown translated."""
+    """The string literals outside tests, and those that are surely shown translated."""
     literals, shown = set(), set()
     for path in files:
+        if path.name == "tests.rs":
+            continue
         strings = []
 
         def mark(token):
@@ -75,11 +78,8 @@ def source(files):
             strings.append(words)
             return f"\0{len(strings) - 1}\0"
 
-        code = TOKEN.sub(mark, path.read_text(encoding="utf-8"))
-        literals.update(strings)
-        if path.name == "tests.rs":
-            continue
-        code = without_tests(code)
+        code = without_tests(TOKEN.sub(mark, path.read_text(encoding="utf-8")))
+        literals.update(strings[int(m[1])] for m in MARK.finditer(code))
         for call in CALL.finditer(code):
             given = code[call.end() : closing(code, call.end() - 1)]
             if call[1] in ("tf!", "fill"):
@@ -137,7 +137,7 @@ def main():
     strings = shown.union(*catalogs.values()) & literals
 
     table = [
-        "| Language | Translated | Missing | Same as English | Covered | Read by a native speaker |",
+        "| Language | Translated | Missing | Same as English | Of the known strings | Read by a native speaker |",
         "| --- | ---: | ---: | ---: | ---: | --- |",
     ]
     for code, rows in catalogs.items():

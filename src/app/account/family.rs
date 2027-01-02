@@ -112,7 +112,7 @@ pub(super) struct Family {
     turn: u64,
     /// Nothing was asked for since the page was cleared.
     idle: bool,
-    overview: Option<Result<Overview, String>>,
+    overview: Option<Result<Overview, Failure>>,
     age: Age,
     /// Whether Discord sends the weekly email.
     digest: Option<bool>,
@@ -123,8 +123,8 @@ pub(super) struct Family {
 }
 
 /// The end of access, as opposed to a passing problem.
-fn revoked(error: &str) -> bool {
-    error.starts_with("HTTP 403") || error.starts_with("HTTP 404")
+fn revoked(e: &Failure) -> bool {
+    matches!(e.status, Some(403 | 404))
 }
 
 fn now_ms() -> i64 {
@@ -268,7 +268,7 @@ impl State {
         self.account.family.away = away;
         let Some(me) = self.session.me.as_ref().map(|m| m.id.clone()) else { return };
         self.family_call(Request::get("/family-center/@me"), move |s, result, _| {
-            if result.as_ref().is_err_and(|e| revoked(e)) {
+            if result.as_ref().is_err_and(revoked) {
                 // Nothing of it stays, not even a code to link with.
                 s.drop_family();
                 s.account.family.idle = false;
@@ -284,9 +284,9 @@ impl State {
     }
 
     /// A request whose answer is dropped once the page was left or loaded again.
-    fn family_call(&mut self, request: Request, then: impl FnOnce(&mut State, Result<Value, String>, &mut Tx) + 'static) {
+    fn family_call(&mut self, request: Request, then: impl FnOnce(&mut State, Result<Value, Failure>, &mut Tx) + 'static) {
         let turn = self.account.family.turn;
-        self.call(request, move |s, result, tx| {
+        self.call_typed(request, move |s, result, tx| {
             if s.account.family.turn == turn {
                 then(s, result, tx);
             }
@@ -336,7 +336,7 @@ impl State {
                     (Some(code), Some(expires)) => Invite::Shown(Code { link: format!("{INVITE}{me}/{code}"), expires }),
                     _ => Invite::Failed(tr("Discord sent no code.").into()),
                 },
-                Err(e) => Invite::Failed(e),
+                Err(e) => Invite::Failed(e.why),
             };
         });
     }
@@ -376,7 +376,7 @@ impl State {
         }
         let turn = self.account.family.turn;
         let body = json!({"link_status": state, "linked_user_id": other});
-        self.call(Request::patch("/users/@me/linked-users", body), move |s, result, _| {
+        self.call_typed(Request::patch("/users/@me/linked-users", body), move |s, result, _| {
             if s.account.family.turn == turn {
                 s.account.family.busy = false;
             }
@@ -386,7 +386,7 @@ impl State {
                     s.family_changed();
                 }
                 Err(e) => {
-                    s.overlays.notice = Some(tf!("Could not change the connection: {e}", e = e));
+                    s.overlays.notice = Some(tf!("Could not change the connection: {e}", e = e.why));
                     // The other side may have ended it: what we hold of it goes too.
                     if revoked(&e) {
                         s.family_changed();
@@ -457,7 +457,7 @@ pub(in crate::app) fn page(s: &State, p: &Pal) -> El {
                 .child(para(tr("Discord doesn't share Family Center with this account, or no longer does. Nothing of it is kept here."), p))
                 .child(row().gap(sc(8.0)).child(again(tr("Try again"))).child(web_button("family-web", p)));
         }
-        Some(Err(e)) => return failed("family-retry", tf!("Could not load this: {e}", e = e), p, |s, _| s.load_family()),
+        Some(Err(e)) => return failed("family-retry", tf!("Could not load this: {e}", e = e.why), p, |s, _| s.load_family()),
         Some(Ok(overview)) => overview,
     };
     let role = f.role();
@@ -714,12 +714,12 @@ pub(in crate::app) fn scene_loading(s: &mut State) {
 
 pub(in crate::app) fn scene_error(s: &mut State) {
     scene_adult(s);
-    s.account.family.overview = Some(Err("HTTP 503: upstream connect error".into()));
+    s.account.family.overview = Some(Err(Failure { why: "HTTP 503: upstream connect error".into(), status: Some(503), ..Default::default() }));
 }
 
 pub(in crate::app) fn scene_revoked(s: &mut State) {
     scene_adult(s);
-    s.account.family.overview = Some(Err("HTTP 403: Missing Access".into()));
+    s.account.family.overview = Some(Err(Failure { why: "Missing Access (HTTP 403)".into(), status: Some(403), ..Default::default() }));
 }
 
 pub(in crate::app) fn scene_cleared(s: &mut State) {
@@ -906,7 +906,7 @@ mod tests {
 
     #[test]
     fn revoked_access_keeps_nothing() {
-        for error in ["HTTP 403: Missing Access", "HTTP 404: Not Found", "HTTP 500: no"] {
+        for (status, ended) in [(403, true), (404, true), (500, false)] {
             let (mut s, mut rx) = testing::state();
             let mut tx = Tx::default();
             scene_parent(&mut s);
@@ -914,7 +914,9 @@ mod tests {
             s.load_family();
             assert!(!holds_summary(&s), "a new load starts empty");
             let sent = calls(&mut rx);
-            s.answer_call(sent[0].0, Err(error.into()), &mut tx);
+            let e = Failure { why: "Nein".into(), status: Some(status), ..Default::default() };
+            assert_eq!(revoked(&e), ended, "{status}");
+            s.finish_call(sent[0].0, Err(e), &mut tx);
             assert!(!holds_summary(&s) && matches!(s.account.family.overview, Some(Err(_))));
         }
     }

@@ -262,9 +262,9 @@ fn refused(e: Failure) -> Refused {
         Some(40002) => tr("Confirm your email address or phone number with Discord first."),
         // Without a reason of Discord's own the code may be fine.
         _ => {
-            let why = if e.why.starts_with("HTTP 429") {
+            let why = if e.status == Some(429) {
                 tr("Discord wants you to wait before trying another code.").to_owned()
-            } else if e.why.contains("captcha") {
+            } else if e.captcha {
                 tr("Discord wants to see a captcha first. Claim the gift on its page.").to_owned()
             } else {
                 tf!("Discord didn't answer as expected: {e}", e = e.why)
@@ -450,7 +450,7 @@ mod tests {
     const REDEEM: &str = "/entitlements/gift-codes/SECRET1/redeem";
 
     fn refuse(s: &mut State, id: u64, code: Option<u64>, error: &str, tx: &mut Tx) {
-        s.apply(Event::Called { id, result: Err(Failure { why: error.into(), invalid: false, code }) }, tx);
+        s.apply(Event::Called { id, result: Err(Failure { why: error.into(), code, ..Default::default() }) }, tx);
     }
 
     fn error(s: &State) -> Option<&str> {
@@ -520,6 +520,15 @@ mod tests {
         let (id, _) = asked(&mut rx);
         s.answer_call(id, Err("HTTP 503: busy".into()), &mut tx);
         assert!(error(&s).unwrap().contains("HTTP 503: busy"));
+    }
+
+    #[test]
+    fn a_captcha_or_a_wait_is_known_by_its_kind_not_its_words() {
+        let why = |e: Failure| refused(e).why;
+        assert!(why(Failure { why: "Nein".into(), captcha: true, ..Default::default() }).contains("captcha first"));
+        assert!(why(Failure { why: "Nein".into(), status: Some(429), ..Default::default() }).contains("wait before"));
+        let worded = why(Failure { why: "HTTP 429: captcha".into(), ..Default::default() });
+        assert_eq!(worded, "Discord didn't answer as expected: HTTP 429: captcha");
     }
 
     #[test]

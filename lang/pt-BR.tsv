@@ -2645,7 +2645,6 @@ age-restricted commands aren't allowed here	comandos com restrição de idade n�
 your account doesn't meet the server's verification level	sua conta não atende ao nível de verificação do servidor
 you don't have permission to use it	você não tem permissão para usá-lo
 Discord reported a failure	o Discord informou uma falha
-network error: {e}	erro de rede: {e}
 rate limited	muitas solicitações em pouco tempo
 Login failed.	Falha no login.
 Discord rejected that token.	O Discord recusou esse token.
@@ -2985,3 +2984,21 @@ This page shows no other settings.	Esta página não mostra outras configuraçõ
 Discord wants a captcha, which can't be shown here	O Discord exige um captcha, que não pode ser mostrado aqui
 Quest expired	Missão expirada
 Connected people	Pessoas conectadas
+Discord no longer accepts this login. Log in again.	O Discord não aceita mais este login. Entre de novo.
+Discord can't be reached ({e})	Não foi possível acessar o Discord ({e})
+Discord's answer can't be read ({e})	Não foi possível ler a resposta do Discord ({e})
+Discord has a problem right now ({e})	O Discord está com um problema no momento ({e})
+Discord refused this ({e})	O Discord recusou isto ({e})
+A group needs 2 to {most} different people.	Um grupo precisa de 2 a {most} pessoas diferentes.
+/{command} needs some text	/{command} precisa de um texto
+/{command}: Discord never said whether it ran	/{command}: o Discord não informou se o comando foi executado
+no home directory	nenhuma pasta pessoal
+the camera stopped	a câmera parou
+the camera stopped ({status})	a câmera parou ({status})
+this call takes no video	esta chamada não aceita vídeo
+no microphone or speaker is available	nenhum microfone ou alto-falante disponível
+no microphone is available	nenhum microfone disponível
+no speaker is available	nenhum alto-falante disponível
+the speaker went away	o alto-falante não está mais disponível
+GStreamer is needed for this: install gst-launch-1.0 with the good and ugly plugins	É preciso ter o GStreamer: instale o gst-launch-1.0 com os plugins good e ugly
+screen sharing requires a Wayland portal or X11 display	o compartilhamento de tela exige um portal do Wayland ou uma tela X11

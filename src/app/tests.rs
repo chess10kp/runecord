@@ -1949,6 +1949,11 @@ fn the_upload_limit_follows_the_account_and_the_boosts_of_the_server() {
     assert!(says(&s, "100 MiB this server"));
     s.session.me.as_mut().unwrap().premium_type = 2;
     assert_eq!(s.attachment_error(&file), None);
+    let waiting = PendingAttachment { size: None, loading: true, ..file };
+    i18n::in_language("de", || {
+        assert!(s.attachment_error(&waiting).is_some(), "it can't be sent yet");
+        assert_eq!(s.attachment_fault(&waiting), None, "but nothing is wrong with it");
+    });
 }
 
 #[test]

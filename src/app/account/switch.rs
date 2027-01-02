@@ -197,11 +197,11 @@ impl State {
         (self.account.behind || self.has_other_accounts()).then(|| self.session.me.as_ref().map(User::display)).flatten()
     }
 
-    /// A refused login isn't tried again.
-    pub(in crate::app) fn login_refused(&mut self, why: &str) {
+    /// A login came to nothing. One with a rejected token isn't tried again.
+    pub(in crate::app) fn login_refused(&mut self, rejected: bool) {
         self.account.renewing = false;
         self.account.connecting = None;
-        if why.contains("rejected") || why == tr("Discord rejected that token.") {
+        if rejected {
             self.account.stored = None;
         }
     }
@@ -401,8 +401,19 @@ mod tests {
         assert!(s.location.screen == Screen::Main && s.account.connecting.is_none());
         s.session.me = None;
         s.apply(Event::Unreachable("network error".into()), &mut tx);
-        s.apply(Event::LoginFailed("Discord rejected that token.".into()), &mut tx);
+        s.apply(Event::LoginFailed { why: "Discord rejected that token.".into(), rejected: true }, &mut tx);
         assert!(s.account.connecting.is_none() && s.login.error().is_some() && s.location.screen == Screen::Login);
+    }
+
+    #[test]
+    fn only_a_rejected_token_forgets_the_account_whatever_the_words() {
+        for (why, rejected) in [("Discord hat dieses Token abgelehnt.", true), ("The proxy rejected the connection", false)] {
+            let (mut s, _rx) = testing::state();
+            s.account.stored = Some(auth::Account { id: "1".into(), name: "Ann".into() });
+            s.apply(Event::LoginFailed { why: why.into(), rejected }, &mut Tx::default());
+            assert_eq!(s.account.stored.is_none(), rejected, "{why}");
+            assert_eq!(s.login.error(), Some(why));
+        }
     }
 
     #[test]

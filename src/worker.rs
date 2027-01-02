@@ -302,7 +302,11 @@ pub enum Event {
         user: User,
         token: String,
     },
-    LoginFailed(String),
+    LoginFailed {
+        why: String,
+        /// The token is no good, as opposed to a login that may work when tried again.
+        rejected: bool,
+    },
     /// Discord couldn't be asked about the login; the worker keeps trying.
     Unreachable(String),
     /// Email/password were right but a second factor is needed.
@@ -713,7 +717,7 @@ pub fn start(wake: Waker, api_base: String, gateway_url: String) -> Handle {
                                     Ok(LoginStep::Mfa { ticket, totp, sms, backup, webauthn }) => {
                                         out.send(Event::MfaRequired { ticket, totp, sms, backup, webauthn })
                                     }
-                                    Err(e) => out.send(Event::LoginFailed(e.to_string())),
+                                    Err(e) => out.send(login_failed(&e)),
                                 }
                             });
                         }
@@ -725,7 +729,7 @@ pub fn start(wake: Waker, api_base: String, gateway_url: String) -> Handle {
                                     Ok(t) => {
                                         send_back(&back, Cmd::Login(t));
                                     }
-                                    Err(e) => out.send(Event::LoginFailed(e.to_string())),
+                                    Err(e) => out.send(login_failed(&e)),
                                 }
                             });
                         }
@@ -753,7 +757,7 @@ pub fn start(wake: Waker, api_base: String, gateway_url: String) -> Handle {
                             tokio::spawn(async move {
                                 match a.mfa_send_sms(&ticket).await {
                                     Ok(()) => out.send(Event::SmsSent),
-                                    Err(e) => out.send(Event::LoginFailed(e.to_string())),
+                                    Err(e) => out.send(login_failed(&e)),
                                 }
                             });
                         }
@@ -909,7 +913,7 @@ async fn login(
         }
         match answer {
             Ok(u) => break u,
-            Err(ApiError::Unauthorized) => return out.send(Event::LoginFailed(tr("Discord rejected that token.").into())),
+            Err(ApiError::Unauthorized) => return out.send(Event::LoginFailed { why: tr("Discord rejected that token.").into(), rejected: true }),
             Err(e) => {
                 gateway_debug("login has no answer yet");
                 out.send(Event::Unreachable(e.to_string()));
@@ -1650,8 +1654,8 @@ async fn handle(api: Api, cmd: Cmd, out: Out) {
             let encoded = tokio::task::spawn_blocking(move || recorder::encode(&pcm)).await;
             let result = match encoded {
                 Ok(Ok(message)) => api.send_voice_message(&channel, message, reply_to.as_deref(), &nonce).await,
-                Ok(Err(e)) => Err(ApiError::UploadLimit(e)),
-                Err(e) => Err(ApiError::UploadLimit(e.to_string())),
+                Ok(Err(e)) => Err(ApiError::Unsent(e)),
+                Err(e) => Err(ApiError::Unsent(e.to_string())),
             };
             match result {
                 Ok(message) => out.send(Event::Sent { nonce, message }),
@@ -1831,6 +1835,11 @@ fn inspect_file(file: FileRequest, max_file_bytes: u64) -> InspectedFile {
     info
 }
 
+/// A login step that Discord refused, or that didn't reach it.
+fn login_failed(e: &ApiError) -> Event {
+    Event::LoginFailed { why: e.to_string(), rejected: false }
+}
+
 async fn read_upload_files(
     files: Vec<UploadFile>,
     max_file_bytes: u64,
@@ -1844,23 +1853,21 @@ async fn read_upload_files(
             let size = match &file.source {
                 FileSource::Path(path) => std::fs::metadata(path)
                     .map_err(|e| {
-                        ApiError::UploadLimit(tf!("{name} could not be read: {e}", name = file.filename, e = e))
+                        ApiError::Unsent(tf!("{name} could not be read: {e}", name = file.filename, e = e))
                     })?
                     .len(),
                 FileSource::Memory(data) => data.len() as u64,
             };
             if size > max_file_bytes {
-                return Err(ApiError::UploadLimit(tf!(
+                return Err(ApiError::Unsent(tf!(
                     "{name} is larger than the {mb} MiB per-file limit.",
                     name = file.filename,
                     mb = max_file_bytes.div_ceil(1024 * 1024)
                 )));
             }
-            total = total.checked_add(size).ok_or_else(|| {
-                ApiError::UploadLimit("Combined attachment size overflowed.".into())
-            })?;
+            total = total.saturating_add(size);
             if total > max_total_bytes {
-                return Err(ApiError::UploadLimit(tf!(
+                return Err(ApiError::Unsent(tf!(
                     "Attachments exceed the {mb} MiB combined limit.",
                     mb = max_total_bytes.div_ceil(1024 * 1024)
                 )));
@@ -1871,15 +1878,15 @@ async fn read_upload_files(
                     let mut bytes = Vec::new();
                     std::fs::File::open(path)
                         .map_err(|e| {
-                            ApiError::UploadLimit(tf!("{name} could not be opened: {e}", name = file.filename, e = e))
+                            ApiError::Unsent(tf!("{name} could not be opened: {e}", name = file.filename, e = e))
                         })?
                         .take(max_file_bytes.saturating_add(1))
                         .read_to_end(&mut bytes)
                         .map_err(|e| {
-                            ApiError::UploadLimit(tf!("{name} could not be read: {e}", name = file.filename, e = e))
+                            ApiError::Unsent(tf!("{name} could not be read: {e}", name = file.filename, e = e))
                         })?;
                     if bytes.len() as u64 > max_file_bytes {
-                        return Err(ApiError::UploadLimit(tf!(
+                        return Err(ApiError::Unsent(tf!(
                             "{name} grew beyond the {mb} MiB per-file limit.",
                             name = file.filename,
                             mb = max_file_bytes.div_ceil(1024 * 1024)
@@ -1897,7 +1904,7 @@ async fn read_upload_files(
         Ok(parts)
     })
     .await
-    .map_err(|e| ApiError::Net(format!("file reader failed: {e}")))?
+    .map_err(|e| ApiError::Unsent(e.to_string()))?
 }
 
 /// Discord's CDN, and the album pictures Spotify activities name.

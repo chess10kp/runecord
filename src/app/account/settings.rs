@@ -195,11 +195,11 @@ impl State {
         let fields = vec![Field::secret("password", tr("Password"))];
         self.open_dialog(Dialog::new(tr("Turn on two-factor login"), tr("Next"), fields, |s, v, _| {
             let password = v.text("password").to_owned();
-            s.call(Request::post("/users/@me/mfa/totp/enable", json!({"password": password})), move |s, result, tx| {
+            s.call_typed(Request::post("/users/@me/mfa/totp/enable", json!({"password": password})), move |s, result, tx| {
                 match result {
                     // A right password still fails, for want of the code.
-                    Err(e) if e.contains("60005") || e.to_lowercase().contains("secret") => s.ask_totp_code(password, new_secret(), tx),
-                    Err(e) => s.dialog_error(e),
+                    Err(e) if e.code == Some(60005) => s.ask_totp_code(password, new_secret(), tx),
+                    Err(e) => s.dialog_error(e.why),
                     Ok(v) => s.account_changed(&v),
                 }
             });
@@ -627,7 +627,7 @@ mod tests {
         assert!(s.overlays.dialog.as_ref().unwrap().error.is_some());
         s.submit_dialog(&mut tx);
         let (id, _) = testing::next_call(&mut rx).unwrap();
-        s.answer_call(id, Err("Invalid two-factor secret".into()), &mut tx);
+        s.finish_call(id, Err(Failure { why: "Nein".into(), code: Some(60005), ..Default::default() }), &mut tx);
         s.submit_dialog(&mut tx);
         assert!(testing::next_call(&mut rx).is_none(), "the code is missing");
         let secret = new_secret();

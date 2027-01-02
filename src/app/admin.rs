@@ -187,11 +187,11 @@ impl State {
     /// Fetches a settings list again; the last one stays on screen meanwhile.
     fn load_list(&mut self, path: impl Into<String>) {
         let path = path.into();
-        self.call(Request::get(path.clone()), move |s, result, _| {
+        self.call_typed(Request::get(path.clone()), move |s, result, _| {
             let result = match result {
                 // A server that never had rules has no form.
-                Err(e) if path.ends_with("/member-verification") && e.starts_with("HTTP 404") => Ok(Value::Null),
-                r => r,
+                Err(e) if path.ends_with("/member-verification") && e.status == Some(404) => Ok(Value::Null),
+                r => r.map_err(|e| e.why),
             };
             s.admin.lists.insert(path, result);
             s.settle_draft();

@@ -1102,7 +1102,7 @@ impl State {
                 // Nothing before `start` can be a mention, so it is the same place in both.
                 let content = builtin.apply(&composing::written(self.composing.draft())[start..]);
                 if content.is_none() {
-                    self.overlays.notice = Some(format!("/{} needs some text", builtin.name()));
+                    self.overlays.notice = Some(tf!("/{command} needs some text", command = builtin.name()));
                 }
                 content
             }
@@ -1237,7 +1237,7 @@ impl State {
         let now = self.now;
         let before = self.slash.pending.len();
         if let Some(p) = self.slash.pending.iter().find(|p| p.expires <= now) {
-            self.overlays.notice = Some(format!("/{}: Discord never said whether it ran", p.path));
+            self.overlays.notice = Some(tf!("/{command}: Discord never said whether it ran", command = p.path));
         }
         self.slash.pending.retain(|p| p.expires > now);
         if let Some(next) = self.slash.pending.iter().map(|p| p.expires).reduce(f64::min) {

@@ -2645,7 +2645,6 @@ age-restricted commands aren't allowed here	aquí no se permiten comandos con re
 your account doesn't meet the server's verification level	tu cuenta no cumple el nivel de verificación del servidor
 you don't have permission to use it	no tienes permiso para usarlo
 Discord reported a failure	Discord informó de un fallo
-network error: {e}	error de red: {e}
 rate limited	demasiadas solicitudes seguidas
 Login failed.	No se pudo iniciar sesión.
 Discord rejected that token.	Discord rechazó ese token.
@@ -2985,3 +2984,21 @@ This page shows no other settings.	Esta página no muestra más ajustes.
 Discord wants a captcha, which can't be shown here	Discord pide un captcha, que no se puede mostrar aquí
 Quest expired	Misión caducada
 Connected people	Personas conectadas
+Discord no longer accepts this login. Log in again.	Discord ya no acepta esta sesión. Vuelve a iniciar sesión.
+Discord can't be reached ({e})	No se puede conectar con Discord ({e})
+Discord's answer can't be read ({e})	No se puede leer la respuesta de Discord ({e})
+Discord has a problem right now ({e})	Discord tiene un problema en este momento ({e})
+Discord refused this ({e})	Discord lo rechazó ({e})
+A group needs 2 to {most} different people.	Un grupo necesita entre 2 y {most} personas distintas.
+/{command} needs some text	/{command} necesita algo de texto
+/{command}: Discord never said whether it ran	/{command}: Discord no dijo si se ejecutó
+no home directory	no hay carpeta personal
+the camera stopped	la cámara se detuvo
+the camera stopped ({status})	la cámara se detuvo ({status})
+this call takes no video	esta llamada no admite vídeo
+no microphone or speaker is available	no hay ningún micrófono ni altavoz disponible
+no microphone is available	no hay ningún micrófono disponible
+no speaker is available	no hay ningún altavoz disponible
+the speaker went away	el altavoz ya no está disponible
+GStreamer is needed for this: install gst-launch-1.0 with the good and ugly plugins	Hace falta GStreamer: instala gst-launch-1.0 con los complementos good y ugly
+screen sharing requires a Wayland portal or X11 display	compartir pantalla requiere un portal de Wayland o una pantalla X11

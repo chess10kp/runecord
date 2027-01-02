@@ -1323,11 +1323,15 @@ mod tests {
         let closed = message(json!({"type": 46, "embeds": [{"type": "poll_result", "fields": [
             {"name": "poll_question_text", "value": "Lunch?"}, {"name": "victor_answer_text", "value": "Soup"},
             {"name": "victor_answer_votes", "value": "3"}, {"name": "total_votes", "value": "4"}]}]}));
-        assert_eq!(summary(&closed).unwrap(), "poll “Lunch?” has closed. The winner is Soup with 3 of 4 votes.");
+        let english = summary(&closed).unwrap();
+        assert_eq!(english, "poll “Lunch?” has closed. The winner is Soup with 3 of 4 votes.");
         assert!(notice_text(&closed).starts_with("'s poll “Lunch?” has closed. The winner"));
         for l in i18n::LANGUAGES.iter().filter(|l| l.code != "en") {
             let alone = i18n::in_language(l.code, || summary(&closed).unwrap());
             assert!(alone.starts_with(char::is_alphabetic), "{}: {alone}", l.code);
+            for left in ["has closed", "The winner", "votes"] {
+                assert!(!alone.contains(left), "{}: still English: {alone}", l.code);
+            }
         }
     }
 

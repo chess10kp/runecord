@@ -9,6 +9,7 @@ use std::{
 use tokio::{io::AsyncReadExt, time::{Duration, timeout}};
 use ashpd::desktop::{PersistMode, Session, screencast::{CursorMode, Screencast, SelectSourcesOptions, SourceType}};
 use tokio::process::{Child, ChildStdout, Command};
+use crate::i18n::tr;
 
 /// How a video is sent.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -107,7 +108,7 @@ fn gst(pipeline: &[String]) -> std::process::Command {
 
 pub(super) fn not_started(e: std::io::Error) -> String {
     if e.kind() == std::io::ErrorKind::NotFound {
-        "GStreamer is needed for this: install gst-launch-1.0 with the good and ugly plugins".to_owned()
+        tr("GStreamer is needed for this: install gst-launch-1.0 with the good and ugly plugins").to_owned()
     } else {
         format!("start GStreamer: {e}")
     }
@@ -134,7 +135,7 @@ impl CaptureSession {
         } else if std::env::var_os("DISPLAY").is_some() {
             Self::start_x11(quality)
         } else {
-            Err("screen sharing requires a Wayland portal or X11 display".into())
+            Err(tr("screen sharing requires a Wayland portal or X11 display").into())
         }
     }
 

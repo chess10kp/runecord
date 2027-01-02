@@ -28,8 +28,12 @@ pub struct Api {
 pub enum ApiError {
     Unauthorized,
     Http(u16, String),
+    /// No answer came; what the connection said about it.
     Net(String),
-    UploadLimit(String),
+    /// An answer that isn't what it should be, and how.
+    Garbled(String),
+    /// Not sent, for a reason already in the user's words.
+    Unsent(String),
     /// Discord asked for a captcha, which a native client can't solve.
     Captcha,
     /// Discord wants a confirmation of who we are; its ticket and methods.
@@ -84,24 +88,49 @@ impl ApiError {
         }
     }
 
+    /// The HTTP status of a refusal.
+    pub fn status(&self) -> Option<u16> {
+        match self {
+            Self::Unauthorized | Self::MfaNeeded(_) => Some(401),
+            Self::Http(status, _) => Some(*status),
+            _ => None,
+        }
+    }
+
+    /// Whether Discord asked for a captcha to go on.
+    pub fn wants_captcha(&self) -> bool {
+        match self {
+            Self::Captcha => true,
+            Self::Http(_, body) => asks_captcha(body),
+            _ => false,
+        }
+    }
+
     /// The error of a request to `path`, without the gift code the path holds.
     fn without_gift(self, path: &str) -> Self {
         match self {
             Self::Http(status, body) => Self::Http(status, crate::gift::answer_without_code_of(path, body)),
             Self::Net(e) => Self::Net(crate::gift::without_code_of(path, &e).into_owned()),
+            Self::Garbled(e) => Self::Garbled(crate::gift::without_code_of(path, &e).into_owned()),
             other => other,
         }
     }
 }
 
+/// A sentence for the user, with the technical part in parentheses after it.
 impl std::fmt::Display for ApiError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::Unauthorized => write!(f, "token rejected (401)"),
-            Self::Http(code, body) if *code == 400 => write!(f, "{}", readable(body)),
-            Self::Http(code, body) => write!(f, "HTTP {code}: {}", readable(body)),
-            Self::Net(e) => f.write_str(&tf!("network error: {e}", e = e)),
-            Self::UploadLimit(e) => write!(f, "{e}"),
+            Self::Unauthorized => f.write_str(tr("Discord no longer accepts this login. Log in again.")),
+            Self::Http(status @ 500.., _) => f.write_str(&tf!("Discord has a problem right now ({e})", e = format!("HTTP {status}"))),
+            Self::Http(status, body) => match said(body) {
+                Some(why) if *status == 400 => f.write_str(&why),
+                Some(why) => write!(f, "{why} (HTTP {status})"),
+                None => f.write_str(&tf!("Discord refused this ({e})", e = format!("HTTP {status}"))),
+            },
+            Self::Net(e) => f.write_str(&tf!("Discord can't be reached ({e})", e = e)),
+            Self::Garbled(e) => f.write_str(&tf!("Discord's answer can't be read ({e})", e = e)),
+            Self::Unsent(why) => f.write_str(why),
             Self::Captcha => f.write_str(tr("Discord wants a captcha. Log in elsewhere and paste a token instead")),
             Self::MfaNeeded(_) => f.write_str(tr("Discord wants you to confirm who you are")),
         }
@@ -140,15 +169,16 @@ pub enum LoginStep {
     },
 }
 
-/// Said where Discord asks for a captcha to go on.
-pub const CAPTCHA: &str = "Discord wants a captcha, which can't be shown here";
+/// The body may have been cut short, so it isn't parsed for this.
+fn asks_captcha(body: &str) -> bool {
+    body.contains("\"captcha_key\"")
+}
 
-/// What a Discord error body says: its first field error, however deeply nested, else its
-/// message. Bodies of another shape are shown as they are, shortened.
-fn readable(body: &str) -> String {
-    // The body may have been cut short, so it isn't parsed for this.
-    if body.contains("\"captcha_key\"") {
-        return tr(CAPTCHA).to_owned();
+/// What an error body says to people: its first field error, however deeply nested, else its
+/// message. Plain text is taken as it is, shortened; other shapes say nothing.
+fn said(body: &str) -> Option<String> {
+    if asks_captcha(body) {
+        return Some(tr("Discord wants a captcha, which can't be shown here").to_owned());
     }
     fn field_error(v: &serde_json::Value) -> Option<&str> {
         let fields = v.as_object()?;
@@ -159,8 +189,8 @@ fn readable(body: &str) -> String {
     }
     let v: serde_json::Value = serde_json::from_str(body).unwrap_or_default();
     match field_error(&v["errors"]).or_else(|| v["message"].as_str()) {
-        Some(message) => message.to_owned(),
-        None => body.chars().take(200).collect(),
+        Some(message) => Some(message.to_owned()),
+        None => Some(body.trim()).filter(|b| !b.is_empty() && !b.starts_with(['{', '[', '<'])).map(|b| b.chars().take(200).collect()),
     }
 }
 
@@ -240,7 +270,7 @@ impl Api {
                 .await
                 .map_err(unreachable)?;
             if let Some(path) = path {
-                let why = readable(&body);
+                let why = said(&body).unwrap_or_else(|| body.chars().take(200).collect());
                 eprintln!("{} refused HTTP {status} {}: {}", chrono::Local::now().format("%H:%M:%S"), crate::gift::path_without_code(&path), crate::gift::without_code_of(&path, &why));
             }
             match status {
@@ -264,7 +294,7 @@ impl Api {
     async fn get<T: DeserializeOwned>(&self, path: &str) -> Result<T, ApiError> {
         let url = format!("{}{}", self.base, path);
         let body = self.send(|| self.http.get(&url)).await?;
-        serde_json::from_str(&body).map_err(|e| ApiError::Net(format!("decode {path}: {e}")))
+        serde_json::from_str(&body).map_err(|e| ApiError::Garbled(format!("decode {path}: {e}")))
     }
 
     async fn post<T: DeserializeOwned>(
@@ -274,7 +304,7 @@ impl Api {
     ) -> Result<T, ApiError> {
         let url = format!("{}{}", self.base, path);
         let body = self.send(|| self.http.post(&url).json(payload)).await?;
-        serde_json::from_str(&body).map_err(|e| ApiError::Net(format!("decode {path}: {e}")))
+        serde_json::from_str(&body).map_err(|e| ApiError::Garbled(format!("decode {path}: {e}")))
     }
 
     async fn delete(&self, path: &str) -> Result<(), ApiError> {
@@ -309,7 +339,7 @@ impl Api {
         serde_json::from_str::<serde_json::Value>(body)
             .ok()
             .and_then(|v| v["token"].as_str().map(str::to_owned))
-            .ok_or_else(|| ApiError::Net("login response had no token".into()))
+            .ok_or_else(|| ApiError::Garbled("login response had no token".into()))
     }
 
     pub async fn password_login(&self, email: &str, password: &str) -> Result<LoginStep, ApiError> {
@@ -424,7 +454,7 @@ impl Api {
             }
             let more = answer["has_more"] == true;
             let page: ActiveThreadResponse =
-                serde_json::from_value(answer).map_err(|e| ApiError::Net(format!("decode {path}: {e}")))?;
+                serde_json::from_value(answer).map_err(|e| ApiError::Garbled(format!("decode {path}: {e}")))?;
             // One bumped between two pages comes twice.
             for thread in page.threads.into_iter().filter(Channel::is_thread) {
                 if !threads.iter().any(|t| t.id == thread.id) {
@@ -464,9 +494,9 @@ impl Api {
             self.post_files(forum, &url, payload, files, limits).await?
         };
         let mut thread: Channel = serde_json::from_str(&body)
-            .map_err(|e| ApiError::Net(format!("decode created forum post: {e}")))?;
+            .map_err(|e| ApiError::Garbled(format!("decode created forum post: {e}")))?;
         if thread.id.is_empty() || !thread.is_thread() {
-            return Err(ApiError::Net("forum post response did not contain a thread".into()));
+            return Err(ApiError::Garbled("forum post response did not contain a thread".into()));
         }
         thread.parent_id.get_or_insert_with(|| forum.to_owned());
         thread.name.get_or_insert_with(|| title.to_owned());
@@ -496,7 +526,7 @@ impl Api {
         let value: serde_json::Value = self.get(&path).await?;
         let user_value = value.get("user").cloned().unwrap_or_else(|| value.clone());
         let mut user: User = serde_json::from_value(user_value.clone())
-            .map_err(|e| ApiError::Net(format!("decode profile user: {e}")))?;
+            .map_err(|e| ApiError::Garbled(format!("decode profile user: {e}")))?;
         let details = value
             .get("user_profile")
             .or_else(|| value.get("profile"))
@@ -575,11 +605,7 @@ impl Api {
             || user_ids.iter().any(String::is_empty)
             || unique.len() != user_ids.len()
         {
-            return Err(ApiError::Net(
-                format!(
-                    "group DM requires 2–{MAX_GROUP_DM_RECIPIENTS} distinct recipients"
-                ),
-            ));
+            return Err(ApiError::Unsent(tf!("A group needs 2 to {most} different people.", most = MAX_GROUP_DM_RECIPIENTS)));
         }
         self.post(
             "/users/@me/channels",
@@ -666,7 +692,7 @@ impl Api {
             let answer: serde_json::Value = self.get(&path).await?;
             if answer["code"] != 110_000 {
                 return serde_json::from_value(answer)
-                    .map_err(|e| ApiError::Net(format!("decode {path}: {e}")));
+                    .map_err(|e| ApiError::Garbled(format!("decode {path}: {e}")));
             }
             let wait = answer["retry_after"].as_f64().unwrap_or(2.0).clamp(0.5, 15.0);
             tokio::time::sleep(Duration::from_secs_f64(wait)).await;
@@ -693,7 +719,7 @@ impl Api {
                 .get("items")
                 .and_then(serde_json::Value::as_array)
                 .or_else(|| value.as_array())
-                .ok_or_else(|| ApiError::Net("decode pinned messages: missing items".into()))?;
+                .ok_or_else(|| ApiError::Garbled("decode pinned messages: missing items".into()))?;
             let has_more = value
                 .get("has_more")
                 .and_then(serde_json::Value::as_bool)
@@ -706,7 +732,7 @@ impl Api {
             for item in items {
                 let message = item.get("message").cloned().unwrap_or_else(|| item.clone());
                 let message: Message = serde_json::from_value(message)
-                    .map_err(|e| ApiError::Net(format!("decode pinned message: {e}")))?;
+                    .map_err(|e| ApiError::Garbled(format!("decode pinned message: {e}")))?;
                 if seen_ids.insert(message.id.clone()) {
                     messages.push(message);
                 }
@@ -715,18 +741,18 @@ impl Api {
                 return Ok(messages);
             }
             let Some(next_cursor) = next_cursor.filter(|cursor| !cursor.is_empty()) else {
-                return Err(ApiError::Net(
+                return Err(ApiError::Garbled(
                     "decode pinned messages: has_more without a pinned_at cursor".into(),
                 ));
             };
             if !seen_cursors.insert(next_cursor.clone()) {
-                return Err(ApiError::Net(
+                return Err(ApiError::Garbled(
                     "decode pinned messages: repeated pagination cursor".into(),
                 ));
             }
             before = Some(next_cursor);
         }
-        Err(ApiError::Net(
+        Err(ApiError::Garbled(
             "decode pinned messages: page limit exceeded".into(),
         ))
     }
@@ -765,7 +791,7 @@ impl Api {
         }
         merge(&mut payload, extra);
         let body = self.send(|| self.http.post(&url).json(&payload)).await?;
-        serde_json::from_str(&body).map_err(|e| ApiError::Net(format!("decode send: {e}")))
+        serde_json::from_str(&body).map_err(|e| ApiError::Garbled(format!("decode send: {e}")))
     }
 
     /// Uploads a message exactly once: unlike ordinary requests, an upload is not retried after
@@ -781,7 +807,7 @@ impl Api {
         limits: UploadLimits,
     ) -> Result<Message, ApiError> {
         if files.is_empty() {
-            return Err(ApiError::UploadLimit(
+            return Err(ApiError::Unsent(
                 tr("Choose at least one file to upload.").into(),
             ));
         }
@@ -799,7 +825,7 @@ impl Api {
         );
         merge(&mut payload, extra);
         let body = self.post_files(channel, &url, payload, files, limits).await?;
-        serde_json::from_str(&body).map_err(|e| ApiError::Net(format!("decode upload: {e}")))
+        serde_json::from_str(&body).map_err(|e| ApiError::Garbled(format!("decode upload: {e}")))
     }
 
     /// The commands installed for a server, a conversation or this account.
@@ -817,7 +843,7 @@ impl Api {
             ("limit", "20"),
         ];
         let body = self.send(|| self.http.get(&url).query(&params)).await?;
-        serde_json::from_str(&body).map_err(|e| ApiError::Net(format!("decode GIFs: {e}")))
+        serde_json::from_str(&body).map_err(|e| ApiError::Garbled(format!("decode GIFs: {e}")))
     }
 
     /// Runs or autocompletes an application command. Discord answers 204 and reports the
@@ -849,18 +875,16 @@ impl Api {
         for file in &files {
             let size = file.bytes.len() as u64;
             if size > limits.per_file_bytes {
-                return Err(ApiError::UploadLimit(tf!(
+                return Err(ApiError::Unsent(tf!(
                     "{name} is larger than the {mb} MiB per-file limit.",
                     name = file.filename,
                     mb = limits.per_file_bytes.div_ceil(1024 * 1024)
                 )));
             }
-            total = total.checked_add(size).ok_or_else(|| {
-                ApiError::UploadLimit("Combined attachment size overflowed.".into())
-            })?;
+            total = total.saturating_add(size);
         }
         if total > limits.total_bytes {
-            return Err(ApiError::UploadLimit(tf!(
+            return Err(ApiError::Unsent(tf!(
                 "Attachments exceed the {mb} MiB combined limit.",
                 mb = limits.total_bytes.div_ceil(1024 * 1024)
             )));
@@ -937,7 +961,7 @@ impl Api {
         for (i, file) in files.into_iter().enumerate() {
             let slot = &slots["attachments"][i];
             let (Some(url), Some(name)) = (slot["upload_url"].as_str(), slot["upload_filename"].as_str()) else {
-                return Err(ApiError::Net(tf!("Discord gave no place to upload {name}", name = file.filename)));
+                return Err(ApiError::Unsent(tf!("Discord gave no place to upload {name}", name = file.filename)));
             };
             // The storage host authorizes by the URL itself; the account token stays out of it.
             let stored = self
@@ -1026,7 +1050,7 @@ impl Api {
         if text.trim().is_empty() {
             return Ok(serde_json::Value::Null);
         }
-        serde_json::from_str(&text).map_err(|e| ApiError::Net(format!("decode {path}: {e}")).without_gift(path))
+        serde_json::from_str(&text).map_err(|e| ApiError::Garbled(format!("decode {path}: {e}")).without_gift(path))
     }
 
     /// `keep` lists the attachments that stay; without it they all do.
@@ -1043,7 +1067,7 @@ impl Api {
             payload["attachments"] = keep.iter().map(|id| serde_json::json!({ "id": id })).collect();
         }
         let body = self.send(|| self.http.patch(&url).json(&payload)).await?;
-        serde_json::from_str(&body).map_err(|e| ApiError::Net(format!("decode edit: {e}")))
+        serde_json::from_str(&body).map_err(|e| ApiError::Garbled(format!("decode edit: {e}")))
     }
 
     pub async fn delete_message(&self, channel: &str, id: &str) -> Result<(), ApiError> {
@@ -1138,7 +1162,7 @@ impl Api {
         let body = resp.text().await.map_err(|e| ApiError::Net(e.to_string()))?;
         if !(200..300).contains(&status) { return Err(ApiError::Http(status, body.chars().take(2000).collect())); }
         let value: serde_json::Value = serde_json::from_str(&body)
-            .map_err(|e| ApiError::Net(format!("decode stream preview: {e}")))?;
+            .map_err(|e| ApiError::Garbled(format!("decode stream preview: {e}")))?;
         Ok(value["url"].as_str().map(str::to_owned))
     }
 
@@ -1245,12 +1269,37 @@ mod tests {
         let (base, _) = ack_server(answers).await;
         let api = Api::new(base, "mock-auth");
         let refused = api.call(&request, Vec::new(), limits).await.unwrap_err();
-        assert_eq!((refused.code(), refused.to_string().as_str()), (Some(10038), "HTTP 404: Unknown Gift Code …"));
+        assert_eq!((refused.code(), refused.to_string().as_str()), (Some(10038), "Unknown Gift Code … (HTTP 404)"));
         let garbled = api.call(&request, Vec::new(), limits).await.unwrap_err();
         // Nothing listens there, and the error would name the address.
         let unreachable = Api::new("http://127.0.0.1:1", "mock-auth").call(&request, Vec::new(), limits).await.unwrap_err();
         for e in [garbled, unreachable] {
             assert!(!e.to_string().contains("SECRET1") && !format!("{e:?}").contains("SECRET1"), "{e}");
+        }
+    }
+
+    #[test]
+    fn errors_are_sentences_with_the_technical_part_apart() {
+        let http = |status, body: &str| ApiError::Http(status, body.into());
+        let said = [
+            (http(403, r#"{"message":"Missing Access","code":50001}"#), "Missing Access (HTTP 403)"),
+            (http(400, r#"{"errors":{"name":{"_errors":[{"message":"Too long."}]}}}"#), "Too long."),
+            (http(403, "<html>blocked</html>"), "Discord refused this (HTTP 403)"),
+            (http(503, "upstream connect error"), "Discord has a problem right now (HTTP 503)"),
+            (ApiError::Net("timed out".into()), "Discord can't be reached (timed out)"),
+            (ApiError::Garbled("EOF".into()), "Discord's answer can't be read (EOF)"),
+        ];
+        for (e, words) in &said {
+            assert_eq!(e.to_string(), *words);
+        }
+        for l in i18n::LANGUAGES.iter().filter(|l| l.code != "en") {
+            i18n::in_language(l.code, || {
+                for (e, words) in &said[2..] {
+                    let detail = &words[words.find('(').unwrap()..];
+                    assert!(e.to_string().ends_with(detail) && e.to_string() != *words, "{}: {e}", l.code);
+                }
+                assert_ne!(ApiError::Unauthorized.to_string(), "Discord no longer accepts this login. Log in again.");
+            });
         }
     }
 

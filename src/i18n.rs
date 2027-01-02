@@ -413,13 +413,23 @@ mod tests {
             found.sort();
             found
         };
+        // What only tests say isn't shown.
+        fn shown(file: &str, out: &mut String) {
+            let mut rest = file;
+            while let Some((code, tested)) = rest.split_once("\n#[cfg(test)]\n") {
+                out.push_str(code);
+                let module = tested.lines().next().is_some_and(|l| l.contains("mod ") && l.ends_with('{'));
+                rest = if module { tested.split_once("\n}\n").map_or("", |t| t.1) } else { tested };
+            }
+            out.push_str(rest);
+        }
         fn read(dir: &std::path::Path, out: &mut String) {
             for entry in std::fs::read_dir(dir).unwrap().flatten() {
                 let path = entry.path();
                 if path.is_dir() {
                     read(&path, out);
-                } else if path.extension().is_some_and(|e| e == "rs") {
-                    out.push_str(&std::fs::read_to_string(path).unwrap());
+                } else if path.extension().is_some_and(|e| e == "rs") && path.file_name().is_some_and(|n| n != "tests.rs") {
+                    shown(&std::fs::read_to_string(path).unwrap(), out);
                 }
             }
         }

@@ -8,21 +8,26 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 type Answer = Box<dyn FnOnce(&mut State, Result<Value, Failure>, &mut Tx)>;
 
-/// A request that came to nothing.
-#[derive(Clone, Debug, PartialEq)]
+/// A request that came to nothing. `why` is for people; what to do about it goes by the rest.
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Failure {
     pub why: String,
     /// Discord read what was sent and won't have it, so asking again needs other values.
     pub invalid: bool,
     /// Discord's number for why it refused, when it gave one.
     pub code: Option<u64>,
+    /// The HTTP status, when Discord answered.
+    pub status: Option<u16>,
+    /// Discord wants a captcha first.
+    pub captcha: bool,
 }
 
 impl From<ApiError> for Failure {
     fn from(e: ApiError) -> Self {
+        let captcha = e.wants_captcha();
         // Wanting a captcha has the same status, but is not about what was sent.
-        let invalid = matches!(&e, ApiError::Http(400, body) if serde_json::from_str::<Value>(body).is_ok_and(|v| v.get("captcha_key").is_none()));
-        Self { why: e.to_string(), invalid, code: e.code() }
+        let invalid = !captcha && matches!(&e, ApiError::Http(400, body) if serde_json::from_str::<Value>(body).is_ok());
+        Self { why: e.to_string(), invalid, code: e.code(), status: e.status(), captcha }
     }
 }
 
@@ -140,7 +145,7 @@ impl State {
     }
 
     pub(super) fn answer_call(&mut self, id: u64, result: Result<Value, String>, tx: &mut Tx) {
-        self.finish_call(id, result.map_err(|why| Failure { why, invalid: false, code: None }), tx);
+        self.finish_call(id, result.map_err(|why| Failure { why, ..Default::default() }), tx);
     }
 
     pub(super) fn finish_call(&mut self, id: u64, result: Result<Value, Failure>, tx: &mut Tx) {
@@ -261,11 +266,26 @@ mod tests {
     fn only_refused_values_count_as_invalid() {
         let of = |e: ApiError| Failure::from(e).invalid;
         let taken = r#"{"code": 50020, "message": "That link is taken"}"#;
-        assert_eq!(Failure::from(ApiError::Http(400, taken.into())), Failure { why: "That link is taken".into(), invalid: true, code: Some(50020) });
+        let refused = Failure { why: "That link is taken".into(), invalid: true, code: Some(50020), status: Some(400), captcha: false };
+        assert_eq!(Failure::from(ApiError::Http(400, taken.into())), refused);
         assert!(!of(ApiError::Http(400, r#"{"captcha_key": ["captcha-required"]}"#.into())));
         assert!(!of(ApiError::Http(403, taken.into())) && !of(ApiError::Http(429, taken.into())));
-        assert!(!of(ApiError::Captcha) && !of(ApiError::MfaNeeded(Value::Null)) && !of(ApiError::UploadLimit("big".into())));
+        assert!(!of(ApiError::Captcha) && !of(ApiError::MfaNeeded(Value::Null)) && !of(ApiError::Unsent("big".into())));
         assert!(!of(ApiError::Net("timed out".into())) && !of(ApiError::Unauthorized));
+    }
+
+    #[test]
+    fn a_failure_keeps_its_kind_in_every_language() {
+        for l in &i18n::LANGUAGES {
+            i18n::in_language(l.code, || {
+                let of = |e: ApiError| Failure::from(e);
+                let captcha = of(ApiError::Http(400, r#"{"captcha_key": ["captcha-required"]}"#.into()));
+                assert!(captcha.captcha && captcha.status == Some(400) && of(ApiError::Captcha).captcha);
+                let gone = of(ApiError::Http(404, r#"{"message": "captcha"}"#.into()));
+                assert!(!gone.captcha && gone.status == Some(404));
+                assert_eq!(of(ApiError::Net("HTTP 404".into())).status, None);
+            });
+        }
     }
 
     #[test]

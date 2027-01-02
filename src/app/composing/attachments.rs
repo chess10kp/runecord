@@ -33,7 +33,13 @@ impl State {
             .try_fold(0u64, |total, file| total.checked_add(file.size?))
     }
 
+    /// Why this file can't be sent yet.
     pub fn attachment_error(&self, file: &PendingAttachment) -> Option<String> {
+        self.attachment_fault(file).or_else(|| is_checking(file).then(|| tr("Checking file…").into()))
+    }
+
+    /// What is wrong with this file, as far as it is known.
+    pub(in crate::app) fn attachment_fault(&self, file: &PendingAttachment) -> Option<String> {
         let caps = self.upload_limits();
         if file.size.is_some_and(|size| size > caps.file_bytes()) {
             return Some(match caps.by {
@@ -45,16 +51,8 @@ impl State {
         if let Some(error) = &file.error {
             return Some(error.clone());
         }
-        if file.loading || file.size.is_none() {
-            return Some(tr("Checking file…").into());
-        }
-        if self
-            .attachment_total_size()
-            .is_some_and(|total| total > caps.total_bytes())
-        {
-            return Some(tf!("Combined attachments exceed the {total_mb} MiB limit.", total_mb = caps.total_mb));
-        }
-        None
+        let over = !is_checking(file) && self.attachment_total_size().is_some_and(|total| total > caps.total_bytes());
+        over.then(|| tf!("Combined attachments exceed the {total_mb} MiB limit.", total_mb = caps.total_mb))
     }
 
     pub fn can_send(&self) -> bool {
@@ -260,7 +258,7 @@ pub(in crate::app) fn composer_attachments(s: &State, p: &Pal) -> Option<El> {
         if s.is_narrow() {
             detail = detail.children(options.take());
         }
-        if let Some(error) = s.attachment_error(file).filter(|e| e != "Checking file…") {
+        if let Some(error) = s.attachment_fault(file) {
             detail = detail.child(
                 text(error)
                     .font(style(11.0, 500.0))
@@ -321,4 +319,8 @@ pub(in crate::app) fn composer_attachments(s: &State, p: &Pal) -> Option<El> {
         );
     }
     Some(list)
+}
+
+fn is_checking(file: &PendingAttachment) -> bool {
+    file.loading || file.size.is_none()
 }

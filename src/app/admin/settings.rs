@@ -1434,12 +1434,13 @@ mod tests {
         rt.click("draft-save");
         let (id, _) = calls::next_call(&mut rx).unwrap();
         // What Discord says about the only change belongs there too, but not a failing network.
-        rt.update(|s, tx| s.finish_call(id, Err(Failure { why: "This name is taken.".into(), invalid: true, code: None }), tx));
+        let taken = || Failure { why: "This name is taken.".into(), invalid: true, ..Default::default() };
+        rt.update(|s, tx| s.finish_call(id, Err(taken()), tx));
         settle(&mut rt);
         assert_eq!(find(&rt, "fault-name").unwrap().text.as_deref(), Some("This name is taken."));
         rt.update(|s, _| s.save_draft());
         let (id, _) = calls::next_call(&mut rx).unwrap();
-        rt.update(|s, tx| s.finish_call(id, Err(Failure { why: "Discord wants a captcha".into(), invalid: false, code: None }), tx));
+        rt.update(|s, tx| s.finish_call(id, Err(Failure { why: "Discord wants a captcha".into(), captcha: true, ..Default::default() }), tx));
         assert!(rt.state.admin.draft.fault("name").is_none());
         assert_eq!(rt.state.admin.draft.error.as_deref(), Some("Discord wants a captcha"));
         // Nor is a field at fault for a value it no longer has.
@@ -1447,7 +1448,7 @@ mod tests {
         let (id, _) = calls::next_call(&mut rx).unwrap();
         rt.update(|s, tx| {
             s.draft_edit("name").text = "Rune".into();
-            s.finish_call(id, Err(Failure { why: "This name is taken.".into(), invalid: true, code: None }), tx);
+            s.finish_call(id, Err(taken()), tx);
         });
         assert!(rt.state.admin.draft.fault("name").is_none() && rt.state.admin.draft.error.is_some());
     }
