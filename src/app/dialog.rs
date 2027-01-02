@@ -149,6 +149,8 @@ pub struct Dialog {
     tone: Tone,
     /// What the button that gives up says, where "Cancel" could be misread.
     way_out: Option<&'static str>,
+    /// Another way to get it done, offered once the request failed.
+    other_way: Option<(&'static str, Rc<dyn Fn(&mut State, &mut Tx)>)>,
     submit: Submit,
     pub error: Option<String>,
     pub busy: bool,
@@ -169,6 +171,7 @@ impl Dialog {
             action: action.into(),
             tone: Tone::Primary,
             way_out: None,
+            other_way: None,
             submit: Rc::new(submit),
             error: None,
             busy: false,
@@ -194,6 +197,11 @@ impl Dialog {
 
     pub fn way_out(mut self, label: &'static str) -> Self {
         self.way_out = Some(label);
+        self
+    }
+
+    pub fn other_way(mut self, label: &'static str, on: impl Fn(&mut State, &mut Tx) + 'static) -> Self {
+        self.other_way = Some((label, Rc::new(on)));
         self
     }
 
@@ -514,6 +522,10 @@ pub(super) fn dialog_view(d: &Dialog, p: &Pal, viewport_height: f32) -> El {
                 .w_full()
                 .wrap(),
         );
+        if let Some((label, on)) = &d.other_way {
+            let on = on.clone();
+            body = body.child(row().child(button("dialog-other-way", label, Tone::Plain, p, move |s, tx| on(s, tx))));
+        }
     }
     let action = if d.busy { tr("Working…") } else { &d.action };
     let card = col()

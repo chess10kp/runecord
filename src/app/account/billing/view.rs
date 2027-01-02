@@ -30,10 +30,9 @@ fn status(sub: &Subscription) -> (&'static str, bool, String) {
     let ends = sub.ends.map(day);
     match sub.status {
         Some(UNPAID) => (tr("Unpaid"), true, tr("Its first payment hasn't gone through.").into()),
-        Some(ACTIVE) if sub.in_trial() => (tr("Free trial"), false, match sub.trial_ends.or(sub.ends) {
-            Some(t) => tf!("The trial lasts until {day}. Unless you cancel before, you will be charged then.", day = day(t)),
-            None => String::new(),
-        }),
+        Some(ACTIVE) if sub.in_trial() => (tr("Free trial"), false, sub.trial_ends.map_or(String::new(), |t| {
+            tf!("The trial lasts until {day}. Unless you cancel before, you will be charged then.", day = day(t))
+        })),
         Some(ACTIVE) => (tr("Active"), false, String::new()),
         Some(PAST_DUE) => (tr("Past due"), true, match sub.grace {
             Some(t) => tf!("The last payment failed. Fix your payment method before {day} to keep it.", day = day(t)),
@@ -44,7 +43,7 @@ fn status(sub: &Subscription) -> (&'static str, bool, String) {
             Some(day) => tf!("It ended on {day}.", day = day),
             None => tr("You won't be charged again.").into(),
         }),
-        Some(ENDED) => (tr("Ended"), false, String::new()),
+        Some(ENDED) => (tr("Ended"), false, sub.ended.map_or(String::new(), |t| tf!("It ended on {day}.", day = day(t)))),
         Some(ON_HOLD) => (tr("On hold"), true, tr("A payment failed. Fix your payment method to get it back.").into()),
         Some(RETRYING) => (tr("Payment failed"), true, tr("Discord will try the payment again. Fix your payment method to keep it.").into()),
         Some(PAUSED) => (tr("Paused"), false, tr("Resume it on Discord's page.").into()),
@@ -135,19 +134,24 @@ pub(in crate::app) fn subscriptions_page(s: &State, p: &Pal) -> El {
         Ok(all) => all,
     };
     let out = col().w_full().gap(sc(12.0));
-    let out = if all.is_empty() {
+    let out = if all.iter().all(Subscription::over) {
         let nitro = match s.session.me.as_ref().map_or(0, |me| me.premium_type) {
             1 => Some("Nitro Classic"),
             2 => Some("Nitro"),
             3 => Some("Nitro Basic"),
             _ => None,
         };
-        out.child(para(tr("You have no subscriptions."), p))
-            .children(nitro.map(|name| para(tf!("Your account has {name}, but nothing that renews.", name = name), p)))
+        let none = if all.is_empty() { tr("You have no subscriptions.") } else { tr("You have no current subscription. This was the last one:") };
+        out.children(nitro.map(|name| para(tf!("Your account has {name}, but nothing that renews.", name = name), p)))
             .child(row().child(page_button("plans-open", tr("See Nitro plans"), PLANS_PAGE, p)))
+            .child(para(none, p))
     } else {
-        out.children(all.iter().map(|sub| subscription_view(s, sub, p)))
+        out
     };
+    let left_out = s.account.billing.left_out;
+    let out = out
+        .children(all.iter().map(|sub| subscription_view(s, sub, p)))
+        .children((left_out > 0).then(|| para(tf!("Ended subscriptions not listed: {n}", n = left_out), p)));
     out.children(credit_view(s, p))
         .child(para(tr("Plans and payment methods are changed on Discord's own pages, in your browser."), p))
 }
@@ -212,7 +216,7 @@ fn payment_view(v: &Payment, p: &Pal) -> El {
                 .w_full()
                 .gap(sc(8.0))
                 .child(text(v.what.clone()).font(style(15.0, 600.0)).color(p.text).w(0.0).grow(1.0).min_w(0.0).wrap_anywhere())
-                .child(text(v.money(v.amount)).font(style(15.0, 600.0)).color(p.text)),
+                .child(text(v.amount.map_or_else(|| tr("Amount unavailable").to_owned(), |n| v.money(n))).font(style(15.0, 600.0)).color(p.text)),
         )
         .child(tag(state, if failed { p.danger } else { p.muted }))
         .children((!about.is_empty()).then(|| para(about.join(" · "), p)))
@@ -300,7 +304,9 @@ fn scene_with(s: &mut State, subscriptions: Value) {
     }
     let invoice = Invoice::read(&demo_invoice(1997, &[("31", "310", 999), ("32", "320", 499)]));
     b.upcoming.extend(invoice.map(|i| ("300".to_owned(), Ok(i))));
-    b.subscriptions = Some(list(&subscriptions, Subscription::read));
+    let read = list(&subscriptions, Subscription::read).map(current);
+    b.left_out = read.as_ref().map_or(0, |r| r.1);
+    b.subscriptions = Some(read.map(|r| r.0));
     b.methods = Some(list(&demo_methods(), Method::read));
     b.credit = Some(Ok(vec![("Nitro Monthly".into(), 2)]));
 }
@@ -332,6 +338,14 @@ pub(in crate::app) fn scene_store(s: &mut State) {
 
 pub(in crate::app) fn scene_none(s: &mut State) {
     scene_with(s, json!([]));
+    s.account.billing.credit = Some(Ok(Vec::new()));
+}
+
+pub(in crate::app) fn scene_ended(s: &mut State) {
+    let ended = |id: &str, status: u64, days: i64| {
+        demo_subscription(json!({"id": id, "status": status, "current_period_end": from_now(-days), "metadata": {"ended_at": from_now(-days)}}))
+    };
+    scene_with(s, json!([ended("301", 4, 40), ended("302", 3, 400), ended("303", 4, 800)]));
     s.account.billing.credit = Some(Ok(Vec::new()));
 }
 
@@ -382,7 +396,8 @@ pub(in crate::app) fn scene_billing(s: &mut State) {
             "currency": "jpy", "amount_refunded": 499_999, "status": 1, "created_at": "2026-10-02T10:00:00+00:00",
             "downloadable_invoice": "https://example.com/a", "downloadable_refund_invoices": ["https://example.com/b"]},
         {"id": "502", "description": "Avatar decoration", "amount": 700, "tax": 0, "tax_inclusive": true, "currency": "discord_orb", "amount_refunded": 0, "status": 4, "created_at": "2026-09-01T10:00:00+00:00"},
-        {"id": "501", "description": "Nitro Monthly", "amount": 999, "tax": 80, "tax_inclusive": false, "currency": "usd", "amount_refunded": 0, "status": 2, "created_at": "2026-08-20T10:00:00+00:00"}]);
+        {"id": "501", "description": "Nitro Monthly", "amount": 999, "tax": 80, "tax_inclusive": false, "currency": "usd", "amount_refunded": 0, "status": 2, "created_at": "2026-08-20T10:00:00+00:00"},
+        {"id": "500", "description": "Server Boost Monthly", "amount": null, "currency": "usd", "status": 1, "created_at": "2026-07-20T10:00:00+00:00"}]);
     let b = &mut s.account.billing;
     b.methods = Some(list(&demo_methods(), Method::read));
     b.payments = Some(list(&payments, Payment::read));

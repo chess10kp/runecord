@@ -2042,7 +2042,7 @@ Resume this subscription?	¿Reanudar esta suscripción?
 Resume	Reanudar
 Subscription cancelled	Suscripción cancelada
 Subscription resumed	Suscripción reanudada
-Discord didn't change the subscription. Change it on Discord's page instead.	Discord no cambió la suscripción. Cámbiala en la página de Discord.
+Discord's answer doesn't confirm the change. Check the subscription on Discord's page, and change it there if needed.	La respuesta de Discord no confirma el cambio. Comprueba la suscripción en la página de Discord y cámbiala allí si hace falta.
 Could not get the invoice: {e}	No se pudo obtener la factura: {e}
 Discord has no invoice for that payment.	Discord no tiene factura de ese pago.
 $	US$
@@ -2112,3 +2112,7 @@ Billing history	Historial de pagos
 No payments yet.	Aún no hay pagos.
 Show older payments	Mostrar pagos anteriores
 Could not load older payments: {e}	No se pudieron cargar los pagos anteriores: {e}
+The subscription may not have changed	Puede que la suscripción no haya cambiado
+You have no current subscription. This was the last one:	No tienes ninguna suscripción vigente. Esta fue la última:
+Ended subscriptions not listed: {n}	Suscripciones terminadas que no se muestran: {n}
+Amount unavailable	Importe no disponible

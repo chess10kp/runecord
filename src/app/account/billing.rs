@@ -12,6 +12,9 @@ use super::*;
 use money::{every, money};
 
 const SUBSCRIPTIONS: &str = "/users/@me/billing/subscriptions";
+/// Discord leaves "inactive" ones out unless asked, without saying which those are. One that is
+/// paused or unpaid must not be missing.
+const ALL_SUBSCRIPTIONS: &str = "/users/@me/billing/subscriptions?include_inactive=true";
 /// The application Nitro belongs to, which credit for it is kept under.
 const NITRO_APP: &str = "521842831262875670";
 /// Discord counts "no Nitro" as a plan too, in a subscription to boosts alone.
@@ -41,6 +44,8 @@ type Loaded<T> = Option<Result<T, String>>;
 #[derive(Default)]
 pub(in crate::app) struct Billing {
     subscriptions: Loaded<Vec<Subscription>>,
+    /// How many that are over were left out of those.
+    left_out: usize,
     /// The next invoice of each subscription that goes on.
     upcoming: HashMap<String, Result<Invoice, String>>,
     plans: HashMap<String, Plan>,
@@ -89,8 +94,8 @@ struct Subscription {
     next: Vec<Item>,
     /// When the paid time ends.
     ends: Option<i64>,
-    trial: bool,
     trial_ends: Option<i64>,
+    ended: Option<i64>,
     /// How long it lasts although its payment failed.
     grace: Option<i64>,
     method: Option<String>,
@@ -123,7 +128,7 @@ struct Method {
 struct Payment {
     id: String,
     what: String,
-    amount: i64,
+    amount: Option<i64>,
     tax: i64,
     tax_included: bool,
     refunded: i64,
@@ -214,8 +219,8 @@ impl Subscription {
             items: Item::all(&v["items"]),
             next: Item::all(&v["renewal_mutations"]["items"]),
             ends: time(&v["current_period_end"]),
-            trial: v["trial_id"].is_string(),
             trial_ends: time(&v["trial_ends_at"]),
+            ended: time(&meta["ended_at"]),
             grace: ["grace_period_expires_date", "apple_grace_period_expires_date", "google_grace_period_expires_date"].iter().find_map(|k| time(&meta[*k])),
             method: v["payment_source_id"].as_str().map(str::to_owned),
             price: v["price"].as_i64(),
@@ -223,8 +228,13 @@ impl Subscription {
         })
     }
 
+    /// Only while its end is known: one that came from a trial keeps naming it afterwards.
     fn in_trial(&self) -> bool {
-        self.status == Some(ACTIVE) && self.trial_ends.map_or(self.trial, |t| t > now())
+        self.status == Some(ACTIVE) && self.trial_ends.is_some_and(|t| t > now())
+    }
+
+    fn over(&self) -> bool {
+        self.status == Some(ENDED) || (self.status == Some(CANCELED) && self.ends.is_some_and(|t| t <= now()))
     }
 
     /// Its payment failed, so the paid time may be over already.
@@ -245,6 +255,18 @@ impl Subscription {
     fn goes_on(&self) -> bool {
         !matches!(self.status, Some(CANCELED | ENDED | PAUSED | UNPAID))
     }
+}
+
+/// Those to show, and how many that are over were left out. When nothing else is there, the last
+/// one that ended stays.
+fn current(all: Vec<Subscription>) -> (Vec<Subscription>, usize) {
+    let (mut over, mut shown): (Vec<_>, Vec<_>) = all.into_iter().partition(Subscription::over);
+    if shown.is_empty()
+        && let Some(last) = (0..over.len()).max_by_key(|i| over[*i].ended.or(over[*i].ends))
+    {
+        shown.push(over.swap_remove(last));
+    }
+    (shown, over.len())
 }
 
 impl Method {
@@ -302,7 +324,7 @@ impl Payment {
         Some(Self {
             id: v["id"].as_str().filter(|id| is_id(id))?.to_owned(),
             what: what.unwrap_or_else(|| tr("Payment").to_owned()),
-            amount: v["amount"].as_i64()?,
+            amount: v["amount"].as_i64(),
             tax: v["tax"].as_i64().unwrap_or_default(),
             tax_included: v["tax_inclusive"] == true,
             refunded: v["amount_refunded"].as_i64().unwrap_or_default(),
@@ -353,12 +375,13 @@ impl State {
         forget_error(&mut b.subscriptions);
         forget_error(&mut b.credit);
         self.load_methods();
-        self.call(Request::get(SUBSCRIPTIONS), |s, result, _| {
-            let read = result.and_then(|v| list(&v, Subscription::read));
-            if let Ok(all) = &read {
-                s.load_invoices(all);
+        self.call(Request::get(ALL_SUBSCRIPTIONS), |s, result, _| {
+            let read = result.and_then(|v| list(&v, Subscription::read)).map(current);
+            if let Ok((shown, _)) = &read {
+                s.load_invoices(shown);
             }
-            s.account.billing.subscriptions = Some(read);
+            s.account.billing.left_out = read.as_ref().map_or(0, |r| r.1);
+            s.account.billing.subscriptions = Some(read.map(|r| r.0));
         });
         let path = format!("/users/@me/applications/{NITRO_APP}/entitlements?exclude_consumed=true");
         self.call(Request::get(path), |s, result, _| s.account.billing.credit = Some(result.and_then(|v| read_credit(&v))));
@@ -533,7 +556,7 @@ impl State {
         let ask = Dialog::new(tr("Cancel this subscription?"), tr("Cancel subscription"), fields, move |s, _, _| {
             s.change_subscription(&id, CANCELED);
         });
-        self.open_dialog(ask.danger().way_out(tr("Keep it")), tx);
+        self.open_dialog(ask.danger().way_out(tr("Keep it")).other_way(tr("Change on Discord"), Self::leave_for_discord), tx);
     }
 
     fn ask_resume(&mut self, id: &str, tx: &mut Tx) {
@@ -549,18 +572,33 @@ impl State {
             fields.push(Field::note(tf!("The last invoice was {total}. The price may have changed since.", total = last.total())));
         }
         let id = id.to_owned();
-        self.open_dialog(Dialog::new(tr("Resume this subscription?"), tr("Resume"), fields, move |s, _, _| s.change_subscription(&id, ACTIVE)), tx);
+        let ask = Dialog::new(tr("Resume this subscription?"), tr("Resume"), fields, move |s, _, _| s.change_subscription(&id, ACTIVE));
+        self.open_dialog(ask.other_way(tr("Change on Discord"), Self::leave_for_discord), tx);
+    }
+
+    fn leave_for_discord(&mut self, tx: &mut Tx) {
+        self.close_dialog();
+        self.open_checkout(MANAGE_PAGE, tx);
     }
 
     fn change_subscription(&mut self, id: &str, status: u64) {
         let request = Request::patch(format!("{SUBSCRIPTIONS}/{id}"), json!({"status": status}));
-        self.submit_call(request, move |s, v, _| {
+        self.submit_call(request, move |s, v, tx| {
             // Discord may take the request and still leave the subscription as it was.
             match v["status"].as_u64() {
-                Some(now) if now == status && status == CANCELED => s.toast(tr("Subscription cancelled")),
+                // One whose payment failed may end at once.
+                Some(CANCELED | ENDED) if status == CANCELED => s.toast(tr("Subscription cancelled")),
                 Some(now) if now == status => s.toast(tr("Subscription resumed")),
-                Some(_) => s.overlays.notice = Some(tr("Discord didn't change the subscription. Change it on Discord's page instead.").into()),
-                None => {}
+                _ => {
+                    let why = tr("Discord's answer doesn't confirm the change. Check the subscription on Discord's page, and change it there if needed.");
+                    // Another dialog may have been opened meanwhile.
+                    if s.overlays.dialog.is_some() {
+                        s.overlays.notice = Some(why.into());
+                    } else {
+                        let ask = Dialog::new(tr("The subscription may not have changed"), tr("Change on Discord"), vec![Field::note(why)], |s, _, tx| s.leave_for_discord(tx));
+                        s.open_dialog(ask.way_out(tr("Close")), tx);
+                    }
+                }
             }
             let shown = &mut s.account.billing.subscriptions;
             if let (Some(Ok(all)), Some(new)) = (shown, Subscription::read(&v))
@@ -651,7 +689,7 @@ mod tests {
         let first = calls(&mut rx);
         let one = json!({"id": "300", "type": 1, "status": 1, "currency": "usd", "payment_source_id": "400",
             "items": [{"plan_id": "31", "quantity": 1}, {"plan_id": "99", "quantity": 1}], "current_period_end": "2099-03-04T12:00:00+00:00"});
-        s.answer_call(to(&first, SUBSCRIPTIONS).0, Ok(json!([one])), &mut tx);
+        s.answer_call(to(&first, ALL_SUBSCRIPTIONS).0, Ok(json!([one])), &mut tx);
         s.answer_call(to(&first, "/users/@me/billing/payment-sources").0, Ok(json!([{"id": "400", "type": 1, "brand": "visa", "last_4": "4242"}])), &mut tx);
         let credit = json!([{"subscription_plan": {"name": "Nitro Basic Monthly"}}, {"subscription_plan": {"name": "Nitro Basic Monthly"}},
             {"subscription_plan": {"name": "Nitro Yearly"}, "consumed": true}]);
@@ -693,7 +731,7 @@ mod tests {
         s.answer_call(id, Ok(demo_subscription(json!({"status": 3}))), &mut tx);
         let sub = s.subscription("300").unwrap();
         assert!(!sub.may_cancel() && sub.may_resume());
-        assert!(calls(&mut rx).iter().any(|c| c.1.path == SUBSCRIPTIONS), "the list is fetched again");
+        assert!(calls(&mut rx).iter().any(|c| c.1.path == ALL_SUBSCRIPTIONS), "the list is fetched again");
 
         s.ask_resume("300", &mut tx);
         s.submit_dialog(&mut tx);
@@ -702,7 +740,56 @@ mod tests {
         // An answer that says otherwise isn't taken for success.
         s.overlays.toast = None;
         s.answer_call(id, Ok(demo_subscription(json!({"status": 3}))), &mut tx);
-        assert!(s.overlays.toast.is_none() && s.overlays.notice.is_some());
+        assert!(s.overlays.toast.is_none() && !s.account.billing.away);
+        s.submit_dialog(&mut tx);
+        assert!(s.account.billing.away && s.overlays.dialog.is_none(), "Discord's page is offered instead");
+    }
+
+    #[test]
+    fn a_refused_cancellation_offers_discords_page() {
+        let mut s = State::default();
+        view::scene_cancel_refused(&mut s);
+        let mut rt = rune::Runtime::new(s, crate::app::view, (1040.0, 900.0), rune::Env::new(true, 1.0));
+        rt.settle_all();
+        rt.click("dialog-other-way");
+        assert_eq!(rt.take_url_requests(), [MANAGE_PAGE]);
+        assert!(rt.state.overlays.dialog.is_none() && rt.state.account.billing.away);
+    }
+
+    #[test]
+    fn a_trial_is_named_only_while_its_end_is_ahead() {
+        let read = |change: Value| Subscription::read(&demo_subscription(change)).unwrap();
+        assert!(!read(json!({"trial_id": "9"})).in_trial());
+        assert!(!read(json!({"trial_id": "9", "trial_ends_at": "2020-01-01T00:00:00+00:00"})).in_trial());
+        assert!(read(json!({"trial_id": "9", "trial_ends_at": "2099-01-01T00:00:00+00:00"})).in_trial());
+    }
+
+    #[test]
+    fn subscriptions_that_are_over_are_counted_and_the_last_one_shows_when_it_is_alone() {
+        let read = |id: &str, status: u64, end: &str| Subscription::read(&demo_subscription(json!({"id": id, "status": status, "current_period_end": end}))).unwrap();
+        let (past, later, ahead) = ("2020-01-01T00:00:00+00:00", "2021-01-01T00:00:00+00:00", "2099-01-01T00:00:00+00:00");
+        let ids = |all: &[Subscription]| all.iter().map(|s| s.id.clone()).collect::<Vec<_>>();
+        let mut all: Vec<Subscription> = [UNPAID, ACTIVE, PAST_DUE, CANCELED, ON_HOLD, RETRYING, PAUSED, PAUSING].iter().map(|n| read(&format!("1{n}"), *n, ahead)).collect();
+        all.extend([read("20", ENDED, past), read("21", CANCELED, later)]);
+        let (shown, left_out) = current(all);
+        assert_eq!((ids(&shown).join(" ").as_str(), left_out), ("10 11 12 13 16 17 18 19", 2));
+        let (shown, left_out) = current(vec![read("20", ENDED, past), read("21", CANCELED, later)]);
+        assert_eq!((ids(&shown).join(" ").as_str(), left_out), ("21", 1));
+
+        let mut s = State::default();
+        view::scene_ended(&mut s);
+        let shown = texts(s);
+        for words in ["You have no current subscription", "It ended on", "Ended subscriptions not listed: 2"] {
+            assert!(has(&shown, words), "{words}: {shown:?}");
+        }
+    }
+
+    #[test]
+    fn a_payment_without_an_amount_stays_in_the_history() {
+        let mut s = State::default();
+        view::scene_billing(&mut s);
+        let shown = texts(s);
+        assert!(has(&shown, "Server Boost Monthly") && has(&shown, "Amount unavailable"), "{shown:?}");
     }
 
     #[test]

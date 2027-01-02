@@ -984,6 +984,7 @@ pub(super) const SCENES: &[(&str, fn(&mut State))] = &[
     ("settings-subscriptions-trial", account::billing::scene_trial),
     ("settings-subscriptions-store", account::billing::scene_store),
     ("settings-subscriptions-none", account::billing::scene_none),
+    ("settings-subscriptions-ended", account::billing::scene_ended),
     ("settings-subscriptions-loading", account::billing::scene_subscriptions_loading),
     ("settings-subscriptions-error", account::billing::scene_subscriptions_error),
     ("settings-subscriptions-hidden", account::billing::scene_subscriptions_hidden),
