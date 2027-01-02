@@ -2,6 +2,7 @@
 
 pub(super) mod apps;
 pub(super) mod billing;
+pub(super) mod family;
 mod scopes;
 pub(super) mod session;
 
@@ -37,17 +38,19 @@ pub struct AccountState {
     /// The apps that may use the account.
     apps: Option<Result<Vec<apps::Grant>, String>>,
     billing: billing::Billing,
+    family: family::Family,
 }
 
 impl State {
-    pub(super) fn account_dispatch(&mut self, kind: &str, _data: &Value, _tx: &mut Tx) -> bool {
+    pub(super) fn account_dispatch(&mut self, kind: &str, data: &Value, _tx: &mut Tx) -> bool {
         self.apps_dispatch(kind);
         self.billing_dispatch(kind);
-        false
+        self.family_dispatch(kind, data)
     }
 
-    pub(super) fn account_tick(&mut self, _tx: &mut Tx) -> bool {
-        self.tick_others()
+    pub(super) fn account_tick(&mut self, tx: &mut Tx) -> bool {
+        let family = self.family_tick(tx);
+        self.tick_others() || family
     }
 
     pub(super) fn account_message_items(&self, _m: &Message, _items: &mut Vec<MenuItem>) {}

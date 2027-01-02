@@ -55,6 +55,7 @@ impl State {
         self.stop_qr();
         // Nothing looks after a preview behind another account, and the camera would stay on.
         self.leave_camera_page();
+        self.drop_family();
         let mut others = std::mem::take(&mut self.account.others);
         let spawn = self.account.spawn.clone();
         // With no channel open, new messages there count as unread and aren't marked read.

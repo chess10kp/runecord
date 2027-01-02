@@ -195,6 +195,7 @@ impl State {
             self.back_from_gift_page();
             self.shop_refocused();
             self.quests_refocused();
+            self.family_refocused();
         }
     }
 

@@ -96,6 +96,7 @@ pub(super) enum SettingsPage {
     #[default]
     Account,
     Privacy,
+    Family,
     Devices,
     Connections,
     Apps,
@@ -125,6 +126,7 @@ static GROUPS: [(&str, &[(SettingsPage, &str, &[&str])]); 3] = [
             "Activity from local apps",
             "Find running games",
         ]),
+        (SettingsPage::Family, "Family Center", &["Connect to a teen", "Connect a parent or guardian", "Weekly summary by email"]),
         (SettingsPage::Devices, "Devices", &["Log out everywhere"]),
         (SettingsPage::Connections, "Connections", &["Connect a service"]),
         (SettingsPage::Apps, "Authorized apps", &["Deauthorize"]),
@@ -221,6 +223,7 @@ impl State {
         }
         self.settings.page = page;
         self.settings.list_open = false;
+        self.left_family();
         match page {
             SettingsPage::Voice => self.list_audio_devices(),
             page => self.load_account_page(page),
@@ -473,6 +476,7 @@ fn view(s: &State, p: &Pal) -> El {
     let body = match open {
         SettingsPage::Account => account::settings::login_page(s, p),
         SettingsPage::Privacy => account::settings::privacy_page(s, p),
+        SettingsPage::Family => account::family::page(s, p),
         SettingsPage::Devices => account::settings::devices_page(s, p),
         SettingsPage::Connections => account::settings::connections_page(s, p),
         SettingsPage::Apps => account::apps::page(s, p),

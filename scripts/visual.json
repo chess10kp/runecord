@@ -359,6 +359,24 @@
       "client": "",
       "shows": "Quests as cards under each other, each with a picture, who it is from, when it ends, the reward with what to do for it, and one wide button: start, accept or claim.",
       "differs": "Opened from the list above the conversations, not from Discover. No banner or trailer. Cards also say how far along each task is and what runecord can't do."
+    },
+    "family-parents": {
+      "title": "Family Center for Parents and Guardians",
+      "url": "https://support.discord.com/hc/en-us/articles/14155043715735-Family-Center-for-Parents-and-Guardians",
+      "edited": "2026-12-21",
+      "read": "2027-01-02",
+      "client": "",
+      "shows": "Family Center in the account settings; a summary of 7 days with numbers on tiles, then lists of new friends and servers, and a button to connect with a teen.",
+      "differs": "One page without tabs. Numbers and names are in one list, without pictures, which would stay on disk. The controls for a teen's settings are left to Discord."
+    },
+    "family-teens": {
+      "title": "Family Center for Teens",
+      "url": "https://support.discord.com/hc/en-us/articles/14155060633623-Family-Center-for-Teens",
+      "edited": "2026-12-21",
+      "read": "2027-01-02",
+      "client": "",
+      "shows": "What a teen sees: that messages stay private, a code to scan with when it runs out and a link to copy, and the same summary their guardian gets.",
+      "differs": "The code is on the page instead of in a dialog. The summary is a list without tiles or pictures."
     }
   },
   "views": [
@@ -484,6 +502,10 @@
     {"name": "quests", "scene": "quests", "size": "1280x800", "reference": "quests"},
     {"name": "quests-narrow", "scene": "quests", "size": "360x700", "theme": "light", "reference": "quests"},
     {"name": "quests-spanish-narrow", "scene": "quests", "size": "360x700", "language": "es", "reference": "quests"},
-    {"name": "quests-claimed", "scene": "quests-claimed", "size": "1280x800", "reference": "quests"}
+    {"name": "quests-claimed", "scene": "quests-claimed", "size": "1280x800", "reference": "quests"},
+    {"name": "family-parent", "scene": "settings-family", "size": "1280x800", "reference": "family-parents"},
+    {"name": "family-parent-narrow", "scene": "settings-family", "size": "360x700", "theme": "light", "reference": "family-parents"},
+    {"name": "family-teen-spanish-narrow", "scene": "settings-family-teen", "size": "360x700", "language": "es", "reference": "family-teens"},
+    {"name": "family-code", "scene": "settings-family-code", "size": "1280x800", "reference": "family-teens"}
   ]
 }

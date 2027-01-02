@@ -402,6 +402,7 @@ impl State {
 
     pub fn close_page(&mut self) {
         self.overlays.pages.pop();
+        self.left_family();
     }
 
     fn dialog_field(&mut self, i: usize) -> Option<&mut FieldKind> {

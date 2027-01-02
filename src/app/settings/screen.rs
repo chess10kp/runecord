@@ -21,9 +21,10 @@ pub(in crate::app) struct Parts {
 }
 
 impl State {
-    fn show_settings_list(&mut self) {
+    pub(in crate::app) fn show_settings_list(&mut self) {
         if !self.keeps_draft() {
             self.settings.list_open = true;
+            self.drop_family();
         }
     }
 }
