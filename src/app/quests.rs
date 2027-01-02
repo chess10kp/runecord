@@ -3,7 +3,7 @@
 
 mod page;
 
-use super::dialog::{Dialog, Field};
+use super::dialog::{Dialog, Field, PageKind};
 use super::*;
 use crate::model::epoch_seconds;
 use serde_json::{Value, json};
@@ -41,7 +41,8 @@ struct Reward {
 struct Status {
     accepted: bool,
     completed: bool,
-    claimed: Option<i64>,
+    claimed: bool,
+    claimed_at: Option<i64>,
     tier: Option<usize>,
     /// By task: the value reached, and whether the task is done.
     progress: HashMap<String, (u64, bool)>,
@@ -62,7 +63,8 @@ struct Quest {
     /// We get one of the rewards, by how early we are.
     tiered: bool,
     platforms: Vec<u64>,
-    picture: Option<String>,
+    /// For light and for dark colours.
+    picture: [Option<String>; 2],
     /// Goes back to Discord with what we do about the quest.
     sealed: Option<String>,
     status: Status,
@@ -122,7 +124,8 @@ impl Status {
         Self {
             accepted: v["enrolled_at"].is_string(),
             completed: v["completed_at"].is_string(),
-            claimed: v["claimed_at"].is_string().then(|| time(v, "claimed_at").unwrap_or_default()),
+            claimed: v["claimed_at"].is_string(),
+            claimed_at: time(v, "claimed_at"),
             tier: v["claimed_tier"].as_u64().and_then(|t| usize::try_from(t).ok()),
             progress: progress.map(|(k, p)| (k.clone(), (p["value"].as_u64().unwrap_or(0), p["completed_at"].is_string()))).collect(),
         }
@@ -135,6 +138,12 @@ impl Quest {
         let id = v["id"].as_str().or(c["id"].as_str()).filter(|id| !id.is_empty())?.to_owned();
         let (rewards, tasks) = (&c["rewards_config"], &c["task_config_v2"]);
         let still = |name: &&str| [".png", ".jpg", ".jpeg", ".webp"].iter().any(|end| name.to_lowercase().ends_with(end));
+        let picture = |theme: &str| {
+            let name = |key: &str| c["assets"][key].as_str().filter(still);
+            // The plain name is that of a file each theme has in its own folder.
+            let themed = || name("game_tile").map(|name| format!("{CDN}/{id}/{theme}/{name}"));
+            name(&format!("game_tile_{theme}")).map(|name| format!("{CDN}/{id}/{name}")).or_else(themed)
+        };
         Some(Self {
             name: words(&c["messages"], "quest_name"),
             game: words(&c["messages"], "game_title"),
@@ -152,7 +161,7 @@ impl Quest {
             rewards: list(rewards, "rewards").chain(list(c, "rewards")).map(Reward::of).collect(),
             tiered: rewards["assignment_method"] == 2,
             platforms: list(rewards, "platforms").filter_map(Value::as_u64).collect(),
-            picture: c["assets"]["game_tile"].as_str().filter(still).map(|name| format!("{CDN}/{id}/{name}")),
+            picture: [picture("light"), picture("dark")],
             sealed: v["traffic_metadata_sealed"].as_str().map(str::to_owned),
             status: Status::of(&v["user_status"]),
             id,
@@ -161,7 +170,7 @@ impl Quest {
 
     fn stage(&self, now: i64) -> Stage {
         let over = |t: Option<i64>| t.is_some_and(|t| t <= now);
-        if self.status.claimed.is_some() {
+        if self.status.claimed {
             Stage::Claimed
         } else if self.status.completed {
             if over(self.claim_by) { Stage::TooLate } else { Stage::Earned }
@@ -235,6 +244,12 @@ impl Quests {
         found
     }
 
+    fn note_claimed(&mut self, id: &str, at: Option<i64>) {
+        for q in self.now.iter_mut().chain(&mut self.claimed).flatten().flatten().filter(|q| q.id == id) {
+            (q.status.claimed, q.status.claimed_at) = (true, at);
+        }
+    }
+
     fn blocked(&self, now: i64) -> Option<i64> {
         self.blocked_until.filter(|t| *t > now)
     }
@@ -244,8 +259,13 @@ impl State {
     pub(super) fn open_quests(&mut self) {
         self.quests.tab = Tab::Now;
         self.quests.away = false;
-        self.open_page(tr("Quests"), page::view);
+        self.push_page(tr("Quests").into(), PageKind::Quests, Rc::new(page::view));
         self.load_quests();
+    }
+
+    /// The quests of an answer that Discord wants shown.
+    fn shown_quests(v: &Value) -> Vec<Quest> {
+        list(v, "quests").filter(|q| !list(&q["config"], "features").any(|f| *f == HIDDEN)).filter_map(Quest::of).collect()
     }
 
     /// What came last time stays on screen meanwhile.
@@ -258,8 +278,7 @@ impl State {
         }
         self.call(Request::get("/quests/@me"), |s, result, _| match result {
             Ok(v) => {
-                let shown = list(&v, "quests").filter(|q| !list(&q["config"], "features").any(|f| *f == HIDDEN));
-                s.quests.now = Some(Ok(shown.filter_map(Quest::of).collect()));
+                s.quests.now = Some(Ok(Self::shown_quests(&v)));
                 s.quests.excluded = list(&v, "excluded_quests").count();
                 s.quests.blocked_until = time(&v, "quest_enrollment_blocked_until");
             }
@@ -267,10 +286,10 @@ impl State {
         });
         self.call(Request::get("/quests/@me/claimed"), |s, result, _| match result {
             Ok(v) => {
-                let mut quests: Vec<Quest> = list(&v, "quests").filter_map(Quest::of).collect();
+                let mut quests = Self::shown_quests(&v);
                 // Being in this list is what says so; its entries may lack a status.
                 for q in &mut quests {
-                    q.status.claimed.get_or_insert_default();
+                    q.status.claimed = true;
                 }
                 s.quests.claimed = Some(Ok(quests));
             }
@@ -288,13 +307,22 @@ impl State {
     }
 
     pub(super) fn quests_dispatch(&mut self, kind: &str, data: &Value) -> bool {
-        let status = &data["user_status"];
-        kind == "QUESTS_USER_STATUS_UPDATE" && status["quest_id"].as_str().is_some_and(|id| self.quests.note(id, status))
+        match kind {
+            "QUESTS_USER_STATUS_UPDATE" => {
+                let status = &data["user_status"];
+                status["quest_id"].as_str().is_some_and(|id| self.quests.note(id, status))
+            }
+            "QUESTS_USER_COMPLETION_UPDATE" if data.get("quest_enrollment_blocked_until").is_some() => {
+                self.quests.blocked_until = time(data, "quest_enrollment_blocked_until");
+                true
+            }
+            _ => false,
+        }
     }
 
     /// Something may have been done while Discord's page had the focus.
     pub(super) fn quests_refocused(&mut self) {
-        if std::mem::take(&mut self.quests.away) && !self.overlays.pages.is_empty() {
+        if std::mem::take(&mut self.quests.away) && self.overlays.pages.iter().any(|p| p.kind == PageKind::Quests) {
             self.load_quests();
         }
     }
@@ -370,17 +398,19 @@ impl State {
         self.call(Request::post(format!("/quests/{id}/claim-reward"), body), move |s, result, tx| {
             s.quests.busy.remove(&id);
             match result {
-                Ok(v) => match list(&v, "errors").next() {
-                    Some(e) => s.quest_refused(&id, e["message"].as_str().unwrap_or(tr("It gave no reason.")).to_owned(), tx),
-                    None if v["claimed_at"].is_string() => {
-                        s.toast(tr("Reward claimed"));
-                        s.load_quests();
+                Ok(v) => {
+                    let claimed = v["claimed_at"].is_string();
+                    if claimed {
+                        // Before the new list comes, so that it isn't claimed twice.
+                        s.quests.note_claimed(&id, time(&v, "claimed_at"));
                     }
-                    None => {
-                        s.toast(tr("Discord is still working on the reward"));
-                        s.load_quests();
+                    match list(&v, "errors").next() {
+                        Some(e) => s.quest_refused(&id, e["message"].as_str().unwrap_or(tr("It gave no reason.")).to_owned(), tx),
+                        None if claimed => s.toast(tr("Reward claimed")),
+                        None => s.toast(tr("Discord is still working on the reward")),
                     }
-                },
+                    s.load_quests();
+                }
                 Err(e) => s.quest_refused(&id, e, tx),
             }
         });
@@ -437,13 +467,14 @@ fn demo_quests(s: &mut State) {
         demo_quest("80", "Kill the Aliens", "Cyberalien 2077", 5, play.clone(), demo_status(json!({"PLAY_ON_DESKTOP": {"value": 405}}), false, false)),
         demo_quest("81", "A Long Evening With Every Friend You Have", "Lantern Festival of the Northern Reaches", 12, json!({"WATCH_VIDEO": {"target": 30}, "STREAM_ON_DESKTOP": {"target": 900}}), Value::Null),
         demo_quest("82", "First Harvest", "Tiny Farm", 2, json!({"ACHIEVEMENT_IN_GAME": {"target": 3, "messages": {"task_description": "Bring in three harvests."}}}), demo_status(json!({"ACHIEVEMENT_IN_GAME": {"value": 3, "completed_at": "2026-12-20T10:00:00+00:00"}}), true, false)),
+        demo_quest("86", "High Score", "Word Garden", 6, json!({"ACHIEVEMENT_IN_ACTIVITY": {"target": 1}}), demo_status(json!({}), false, false)),
         demo_quest("83", "Night Race", "Drift City", -3, play.clone(), demo_status(json!({}), false, false)),
         demo_quest("84", "Old Times", "Retro Box", -40, play.clone(), demo_status(played.clone(), true, false)),
     ];
     let claimed = demo_quest("85", "Deep Dive", "Sea of Glass", -8, play, demo_status(played, true, true));
     s.quests.now = Some(Ok(quests.iter().filter_map(Quest::of).collect()));
     s.quests.claimed = Some(Ok(Quest::of(&claimed).into_iter().collect()));
-    s.open_page(tr("Quests"), page::view);
+    s.push_page(tr("Quests").into(), PageKind::Quests, Rc::new(page::view));
 }
 
 pub(super) fn scene_quests(s: &mut State) {
@@ -504,6 +535,31 @@ mod tests {
         assert!(Quest::of(&json!({"config": 3})).is_none());
         let bare = Quest::of(&json!({"id": "1", "config": {"starts_at": "2999-01-01T00:00:00+00:00"}})).unwrap();
         assert!(bare.stage(now()) == Upcoming && bare.tasks.is_empty());
+        let odd = Quest::of(&json!({"id": "1", "config": {}, "user_status": {"claimed_at": "soon"}})).unwrap();
+        assert!(odd.stage(now()) == Claimed && odd.status.claimed_at.is_none(), "claimed, at a time we can't tell");
+    }
+
+    #[test]
+    fn a_picture_is_looked_for_in_its_themes_folder() {
+        let picture = |assets: Value| Quest::of(&json!({"id": "7", "config": {"assets": assets}})).unwrap().picture;
+        let at = |path: &str| Some(format!("https://cdn.discordapp.com/assets/quests/7/{path}"));
+        assert_eq!(picture(json!({"game_tile": "tile.jpg"})), [at("light/tile.jpg"), at("dark/tile.jpg")]);
+        assert_eq!(picture(json!({"game_tile": "tile.jpg", "game_tile_dark": "night.png"})), [at("light/tile.jpg"), at("night.png")]);
+        assert_eq!(picture(json!({"game_tile": "tile.mp4"})), [None, None]);
+    }
+
+    #[test]
+    fn a_block_on_accepting_comes_and_goes_over_the_gateway() {
+        let (mut s, mut rx) = testing::state();
+        demo_quests(&mut s);
+        let update = |s: &mut State, until: Value| s.quests_dispatch("QUESTS_USER_COMPLETION_UPDATE", &json!({"quest_enrollment_blocked_until": until}));
+        assert!(update(&mut s, json!("2999-01-01T00:00:00+00:00")));
+        s.accept_quest("81");
+        assert!(calls(&mut rx).is_empty());
+        assert!(!s.quests_dispatch("QUESTS_USER_COMPLETION_UPDATE", &json!({})) && s.quests.blocked(now()).is_some());
+        assert!(update(&mut s, Value::Null));
+        s.accept_quest("81");
+        assert_eq!(calls(&mut rx).len(), 1);
     }
 
     #[test]
@@ -560,11 +616,15 @@ mod tests {
         assert_eq!((r.path.as_str(), r.body.unwrap()), ("/quests/82/claim-reward", json!({"location": 11, "platform": 0})));
         s.answer_call(id, Ok(json!({"claimed_at": null, "errors": [{"message": "Out of codes"}]})), &mut tx);
         assert!(s.overlays.notice.as_ref().unwrap().contains("Out of codes") && stage(&s, "82") == Stage::Earned);
+        calls(&mut rx);
         s.ask_claim("82", &mut tx);
         let (id, _) = testing::next_call(&mut rx).unwrap();
         s.answer_call(id, Ok(json!({"claimed_at": "2027-01-01T00:00:00+00:00", "errors": []})), &mut tx);
         let again: Vec<String> = calls(&mut rx).into_iter().map(|(_, r)| r.path).collect();
         assert_eq!(again, ["/quests/@me", "/quests/@me/claimed"]);
+        assert_eq!(stage(&s, "82"), Stage::Claimed);
+        s.ask_claim("82", &mut tx);
+        assert!(calls(&mut rx).is_empty(), "not twice, even before the new list is here");
     }
 
     #[test]
@@ -603,7 +663,13 @@ mod tests {
         s.window_focus(true);
         assert!(calls(&mut rx).is_empty(), "once for each visit");
         s.open_quest_web(None, &mut tx);
+        s.open_page("Above", |_, _| el());
+        s.window_focus(true);
+        assert_eq!(calls(&mut rx).len(), 2, "the quests are still open underneath");
         s.close_page();
+        s.open_quest_web(None, &mut tx);
+        s.close_page();
+        s.open_page("Another", |_, _| el());
         s.window_focus(true);
         assert!(calls(&mut rx).is_empty() && !s.quests.away);
     }
@@ -620,6 +686,13 @@ mod tests {
         let notes: Vec<&str> = s.overlays.dialog.as_ref().unwrap().fields.iter().map(|f| f.label.as_str()).collect();
         assert_eq!(notes, ["111-1111111", "Enter the code at alien.studios/redeem"]);
         s.close_dialog();
+        // Sharing the screen turns streamer mode on.
+        s.voice_call.note_own_state(Some("100".into()), Some("12".into()), true, false, true, true);
+        s.show_reward_code("85");
+        let (id, _) = testing::next_call(&mut rx).unwrap();
+        s.answer_call(id, Ok(json!({"code": "111-1111111", "platform": 0})), &mut tx);
+        assert!(s.overlays.dialog.as_ref().unwrap().fields.iter().all(|f| !f.label.contains("111")));
+        s.close_dialog();
         s.show_reward_code("85");
         let (id, _) = testing::next_call(&mut rx).unwrap();
         s.answer_call(id, Ok(json!({"code": null})), &mut tx);
@@ -634,7 +707,8 @@ mod tests {
         let sent = calls(&mut rx);
         s.answer_call(sent[0].0, Ok(json!({"quests": [{"id": "1", "config": {"features": [21]}}, {"id": "2", "config": {}}], "excluded_quests": [{"id": "3"}], "quest_enrollment_blocked_until": null})), &mut tx);
         assert!(s.quests.get("1").is_none() && s.quests.get("2").is_some() && s.quests.excluded == 1);
-        s.answer_call(sent[1].0, Ok(json!({"quests": [{"id": "9", "user_status": null, "config": {"rewards": [{"type": 4, "name": "Orbs", "orb_quantity": 700}]}}]})), &mut tx);
+        s.answer_call(sent[1].0, Ok(json!({"quests": [{"id": "9", "user_status": null, "config": {"rewards": [{"type": 4, "name": "Orbs", "orb_quantity": 700}]}}, {"id": "10", "config": {"features": [21]}}]})), &mut tx);
+        assert!(s.quests.get("10").is_none(), "Discord wants it out of sight");
         let q = s.quests.get("9").unwrap();
         assert!(q.stage(now()) == Stage::Claimed && q.rewards[0].orbs == Some(700));
         s.load_quests();
@@ -664,6 +738,7 @@ mod tests {
             if *name == "quests" {
                 let has = |key: &str| page.iter().any(|e| e.key.as_deref() == Some(key));
                 assert!(has("quest-unsupported-80") && has("quest-unsupported-81") && !has("quest-unsupported-82"));
+                assert!(has("quest-web-86") && !has("quest-unsupported-86"), "the activity reports by itself, but runs on Discord");
                 assert!(has("quest-accept-81") && has("quest-claim-82") && !has("quest-accept-83") && !has("quest-claim-84"));
             }
         }

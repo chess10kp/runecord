@@ -81,7 +81,7 @@ fn stage_words(stage: Stage, q: &Quest) -> Vec<String> {
         Stage::Ended => vec![tr("Expired").to_owned()],
         Stage::TooLate => vec![tr("The time to claim this reward has run out").to_owned()],
         Stage::Claimed => {
-            let day = q.status.claimed.filter(|t| *t > 0).map(|t| tf!("Claimed on {when}", when = moment(t)));
+            let day = q.status.claimed_at.map(|t| tf!("Claimed on {when}", when = moment(t)));
             vec![day.unwrap_or_else(|| tr("Claimed").to_owned())]
         }
     }
@@ -90,7 +90,7 @@ fn stage_words(stage: Stage, q: &Quest) -> Vec<String> {
 fn quest(s: &State, stage: Stage, q: &Quest, p: &Pal) -> El {
     let small = |t: String, color| text(t).font(style(13.0, 500.0)).color(color).w_full().wrap();
     let tile = el().size(sc(56.0), sc(56.0)).radius(sc(8.0)).fill(p.panel).a11y_hidden();
-    let tile = match &q.picture {
+    let tile = match &q.picture[usize::from(s.settings.dark.get())] {
         Some(url) => {
             let tile = match s.assets.images.get(url) {
                 Some(img) => tile.pixels_fit(img.pixels(), SurfaceFit::Fill),
@@ -150,15 +150,20 @@ fn timed(kind: &str) -> bool {
     !kind.starts_with("ACHIEVEMENT")
 }
 
-/// The game itself tells Discord about these, whatever client is used.
-fn own_report(kind: &str) -> bool {
-    kind == "ACHIEVEMENT_IN_GAME"
+/// What to say of a task whose game tells Discord about it, whatever client is used.
+fn own_report(kind: &str) -> Option<&'static str> {
+    match kind {
+        "ACHIEVEMENT_IN_GAME" => Some(tr("The game reports this to Discord itself.")),
+        "ACHIEVEMENT_IN_ACTIVITY" => Some(tr("The activity reports this to Discord itself. It runs in Discord's own app.")),
+        _ => None,
+    }
 }
 
-fn task_words(t: &Task, game: &str) -> String {
+/// `None` for a kind we don't know.
+fn task_words(t: &Task, game: &str) -> Option<String> {
     let game = if game.is_empty() { tr("the game") } else { game };
     let time = span(i64::try_from(t.target).unwrap_or(i64::MAX));
-    match t.kind.as_str() {
+    Some(match t.kind.as_str() {
         "STREAM_ON_DESKTOP" => tf!("Stream {game} to someone for {time}", game = game, time = time),
         "PLAY_ON_DESKTOP" | "PLAY_ON_DESKTOP_V2" => tf!("Play {game} on a computer for {time}", game = game, time = time),
         "PLAY_ON_XBOX" => tf!("Play {game} on Xbox for {time}", game = game, time = time),
@@ -168,13 +173,8 @@ fn task_words(t: &Task, game: &str) -> String {
         "PLAY_ACTIVITY" => tf!("Play the activity {game} for {time}", game = game, time = time),
         "ACHIEVEMENT_IN_GAME" => tf!("Earn an achievement in {game}", game = game),
         "ACHIEVEMENT_IN_ACTIVITY" => tf!("Earn an achievement in the activity {game}", game = game),
-        _ => tr("A kind of task runecord doesn't know").to_owned(),
-    }
-}
-
-fn known(kind: &str) -> bool {
-    let kinds = ["STREAM_ON_DESKTOP", "PLAY_ON_DESKTOP", "PLAY_ON_DESKTOP_V2", "PLAY_ON_XBOX", "PLAY_ON_PLAYSTATION", "WATCH_VIDEO", "WATCH_VIDEO_ON_MOBILE", "PLAY_ACTIVITY", "ACHIEVEMENT_IN_GAME", "ACHIEVEMENT_IN_ACTIVITY"];
-    kinds.contains(&kind)
+        _ => return None,
+    })
 }
 
 fn tasks(stage: Stage, q: &Quest, p: &Pal) -> El {
@@ -187,34 +187,41 @@ fn tasks(stage: Stage, q: &Quest, p: &Pal) -> El {
     let lines = q.tasks.iter().map(|t| {
         let reached = q.status.progress.get(&t.kind);
         let done = reached.is_some_and(|r| r.1);
+        let words = task_words(t, &q.game);
+        let known = words.is_some();
+        let words = words.unwrap_or_else(|| tr("A kind of task runecord doesn't know").to_owned());
         let mut line = col()
             .w_full()
             .gap(sc(4.0))
-            .child(text(task_words(t, &q.game)).font(style(14.0, 500.0)).color(p.text).w_full().wrap())
+            .child(text(words).font(style(14.0, 500.0)).color(p.text).w_full().wrap())
             .children((!t.about.is_empty()).then(|| para(t.about.clone(), p)));
         if q.status.accepted {
-            line = line.child(progress(t, reached.map_or(0, |r| r.0), done, p));
+            line = line.child(progress(t, known, reached.map_or(0, |r| r.0), done, p));
         }
-        line.children((active && !done && !own_report(&t.kind)).then(|| text(tr("Not supported here")).font(style(12.0, 600.0)).color(p.danger).w_full().wrap()))
-            .children((active && !done && own_report(&t.kind)).then(|| para(tr("The game reports this to Discord itself."), p)))
+        line.children((active && !done).then(|| match own_report(&t.kind) {
+            Some(words) => para(words, p),
+            None => text(tr("Not supported here")).font(style(12.0, 600.0)).color(p.danger).w_full().wrap(),
+        }))
     });
     let mut out = col().w_full().gap(sc(8.0)).child(text(title).font(style(12.0, 600.0)).color(p.muted)).children(lines);
-    if active && q.tasks.iter().any(|t| !own_report(&t.kind)) {
+    if active && q.tasks.iter().any(|t| own_report(&t.kind).is_none()) {
+        out = out.child(para(tr("runecord can't play, stream or watch for a quest. Do it in Discord's own app."), p).key(format!("quest-unsupported-{}", q.id)));
+    }
+    // An activity isn't started from here either.
+    if active && q.tasks.iter().any(|t| t.kind != "ACHIEVEMENT_IN_GAME") {
         let id = q.id.clone();
-        out = out
-            .child(para(tr("runecord can't play, stream or watch for a quest. Do it in Discord's own app."), p).key(format!("quest-unsupported-{}", q.id)))
-            .child(row().child(button(format!("quest-web-{}", q.id), tr("Open on Discord"), Tone::Plain, p, move |s, tx| s.open_quest_web(Some(&id), tx)).label(tf!("Open {name} on Discord", name = q.name))));
+        out = out.child(row().child(button(format!("quest-web-{}", q.id), tr("Open on Discord"), Tone::Plain, p, move |s, tx| s.open_quest_web(Some(&id), tx)).label(tf!("Open {name} on Discord", name = q.name))));
     }
     out
 }
 
 /// What Discord last reported, as a bar and in numbers.
-fn progress(t: &Task, value: u64, done: bool, p: &Pal) -> El {
+fn progress(t: &Task, known: bool, value: u64, done: bool, p: &Pal) -> El {
     let time = |n: u64| span(i64::try_from(n).unwrap_or(i64::MAX));
     let words = match t.target {
         // Without a target there is nothing to measure against.
         0 if done => tr("Done").to_owned(),
-        _ if !known(&t.kind) || t.target == 0 => tf!("Discord reports {value}", value = value),
+        _ if !known || t.target == 0 => tf!("Discord reports {value}", value = value),
         all if timed(&t.kind) => tf!("{done} of {all}", done = time(value), all = time(all)),
         all => tf!("{done} of {all}", done = value, all = all),
     };

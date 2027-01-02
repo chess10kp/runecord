@@ -256,7 +256,7 @@ fn main_view(s: &State, dark: bool, layout: ResponsiveLayout) -> El {
     };
     let mut footer = col().w_full().px(sc(16.0)).gap(sc(8.0)).children(admin::moderation::selection_bar(s, &p));
     // The settings show these themselves, as they cover this.
-    if s.overlays.pages.last().is_none_or(|page| page.kind == dialog::PageKind::Titled) {
+    if s.overlays.pages.last().is_none_or(|page| page.kind.titled()) {
         footer = footer.children(notification_banner(s, &p)).children(notice_view(s, &p));
     }
     let can_send = s.can_send() && !read_only;

@@ -224,9 +224,17 @@ pub(super) const BARE_WIDTH: f32 = 1018.0;
 pub(super) enum PageKind {
     /// Has the plain title bar.
     Titled,
+    /// The quests, titled too; told apart to load it again while it is open.
+    Quests,
     /// These draw their own title and way out.
     UserSettings,
     ServerSettings,
+}
+
+impl PageKind {
+    pub(super) fn titled(self) -> bool {
+        matches!(self, Self::Titled | Self::Quests)
+    }
 }
 
 /// A page covering the main window, under dialogs and menus.
@@ -317,7 +325,7 @@ impl State {
         self.push_page(title.into(), kind, Rc::new(view));
     }
 
-    fn push_page(&mut self, title: String, kind: PageKind, view: Rc<dyn Fn(&State, &Pal) -> El>) {
+    pub(super) fn push_page(&mut self, title: String, kind: PageKind, view: Rc<dyn Fn(&State, &Pal) -> El>) {
         self.overlays.menu = None;
         self.overlays.pages.push(Page { title, kind, view });
     }
@@ -560,7 +568,7 @@ pub(super) fn page_view(s: &State, page: &Page, p: &Pal, width: f32) -> El {
         .fill(p.chat)
         .modal_trap()
         .on_press(|_: &mut State| {});
-    if page.kind != PageKind::Titled {
+    if !page.kind.titled() {
         // The pages keep their widths; what is left over goes to both sides.
         let spare = ((width - sc(BARE_WIDTH)) / 2.0).max(0.0);
         let side = el().w(spare).h_full().fill(p.side);
