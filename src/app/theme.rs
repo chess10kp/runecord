@@ -170,20 +170,25 @@ fn mini(p: &Pal, width: f32) -> El {
         )
 }
 
-/// A colour scheme, previewed as a small window.
-fn tile(mode: Mode, label: &str, selected: bool, p: &Pal) -> El {
-    let preview = row().child(mini(&pal(mode, is_dark(mode, true)), 122.0));
+fn theme_choice(mode: Mode, label: &str, selected: bool, p: &Pal) -> El {
     el().key(format!("theme-preview-{mode:?}").to_lowercase())
         .role("radio")
         .a11y_selected(selected)
         .focusable(true)
         .label(tf!("Select {label} theme", label = label))
+        .hover(p.hover)
+        .on_press(move |s: &mut State| s.set_theme(mode))
+}
+
+/// A colour scheme, previewed as a small window.
+fn tile(mode: Mode, label: &str, selected: bool, p: &Pal) -> El {
+    let preview = row().child(mini(&pal(mode, is_dark(mode, true)), 122.0));
+    theme_choice(mode, label, selected, p)
         .w(sc(134.0))
         .h(sc(70.0))
         .padding(sc(5.0))
         .radius(sc(5.0))
         .fill(p.panel)
-        .hover(p.hover)
         .border(if selected { 2.0 } else { 1.0 }, if selected { p.blurple } else { p.edge })
         .child(
             col()
@@ -193,7 +198,6 @@ fn tile(mode: Mode, label: &str, selected: bool, p: &Pal) -> El {
                 .child(text(label.to_owned()).font(style(12.0, 600.0)).color(p.text).max_lines(1))
                 .child(preview),
         )
-        .on_press(move |s: &mut State| s.set_theme(mode))
 }
 
 /// Base themes use their chat colour rather than a miniature layout.
@@ -215,18 +219,12 @@ fn swatch(mode: Mode, label: &str, selected: bool, p: &Pal) -> El {
         }
     };
     let face = face.border(1.0, p.edge);
-    el().key(format!("theme-preview-{mode:?}").to_lowercase())
-        .role("radio")
-        .a11y_selected(selected)
-        .focusable(true)
-        .label(tf!("Select {label} theme", label = label))
+    theme_choice(mode, label, selected, p)
         .help(label.to_owned())
         .padding(sc(3.0))
         .radius(sc(size / 2.0 + 3.0))
-        .hover(p.hover)
         .border(2.0, if selected { p.blurple } else { Color::TRANSPARENT })
         .child(face)
-        .on_press(move |s: &mut State| s.set_theme(mode))
 }
 
 /// The theme and accent rows of the settings.

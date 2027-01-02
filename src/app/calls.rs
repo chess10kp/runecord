@@ -512,7 +512,7 @@ fn small_link(key: String, label: &str, p: &Pal, press: impl Fn(&mut State, &mut
         .h(sc(28.0))
         .ml(sc(26.0))
         .center_y()
-        .radius(sc(4.0))
+        .radius(control_radius())
         .hover(p.hover)
         .child(text(label.to_owned()).font(style(12.0, 600.0)).color(p.link))
         .on_press(press)
@@ -544,7 +544,7 @@ fn participant(s: &State, channel: &str, user: &str, muted: bool, deafened: bool
         .pr(sc(8.0))
         .gap(sc(8.0))
         .center_y()
-        .radius(sc(4.0))
+        .radius(control_radius())
         .hover(p.hover)
         .child(
             avatar(s, person.display(), user, 20.0, person.avatar_url(), p)
@@ -586,7 +586,7 @@ pub(super) fn voice_channel_view(s: &State, ch: &Channel, p: &Pal) -> Vec<El> {
             .py(sc(4.0))
             .gap(sc(8.0))
             .center_y()
-            .radius(sc(4.0))
+            .radius(control_radius())
             .hover(p.hover)
             .child(text(if active { "◉" } else if stage { "◖" } else { "♪" }).font(style(18.0, 500.0)).color(if active { p.green } else { p.muted }).w(sc(22.0)))
             .child(
