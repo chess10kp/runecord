@@ -21,6 +21,7 @@ pub(in crate::app) enum Tab {
     Invites,
     Access,
     Integrations,
+    Apps,
     Safety,
     AutoMod,
     Log,
@@ -52,7 +53,10 @@ const GROUPS: [(&str, &[(Tab, &str, u64)]); 7] = [
         (Tab::Invites, "Invites", perm::MANAGE_GUILD),
         (Tab::Access, "Access", perm::MANAGE_GUILD),
     ]),
-    ("Apps", &[(Tab::Integrations, "Integrations", perm::MANAGE_GUILD | perm::MANAGE_WEBHOOKS)]),
+    ("Apps", &[
+        (Tab::Integrations, "Integrations", perm::MANAGE_GUILD | perm::MANAGE_WEBHOOKS),
+        (Tab::Apps, "App Directory", perm::MANAGE_GUILD | perm::MANAGE_WEBHOOKS),
+    ]),
     ("Moderation", &[
         (Tab::Safety, "Safety Setup", perm::MANAGE_GUILD),
         (Tab::AutoMod, "AutoMod", perm::MANAGE_GUILD),
@@ -88,6 +92,8 @@ fn sources(tab: Tab, guild: &str, powers: u64) -> Vec<String> {
             let lists = [("webhooks", perm::MANAGE_WEBHOOKS), ("integrations", perm::MANAGE_GUILD)];
             lists.iter().filter(|l| powers & l.1 != 0).flat_map(|l| of(l.0)).collect()
         }
+        // Which apps are in the server already.
+        Tab::Apps if powers & perm::MANAGE_GUILD != 0 => of("integrations"),
         Tab::AutoMod => of("auto-moderation/rules"),
         Tab::Bans => vec![log::bans_path(guild)],
         Tab::Welcome => of("welcome-screen"),
@@ -95,7 +101,7 @@ fn sources(tab: Tab, guild: &str, powers: u64) -> Vec<String> {
         Tab::Widget => of("widget"),
         Tab::Template => of("templates"),
         Tab::Vanity => of("vanity-url"),
-        Tab::Engagement | Tab::Boosts | Tab::Members | Tab::Safety | Tab::Log | Tab::Community => Vec::new(),
+        Tab::Engagement | Tab::Boosts | Tab::Members | Tab::Apps | Tab::Safety | Tab::Log | Tab::Community => Vec::new(),
     }
 }
 
@@ -290,7 +296,7 @@ impl State {
         GROUPS.iter().flat_map(|g| g.1).any(|t| t.0 == self.admin.tab && opens(t.0, t.2, powers))
     }
 
-    fn open_settings(&mut self, guild: &str, tab: Tab, tx: &mut Tx) {
+    pub(super) fn open_settings(&mut self, guild: &str, tab: Tab, tx: &mut Tx) {
         // Member menus on these pages act in the open server.
         if self.location.guild.as_deref() != Some(guild) {
             self.visit_guild(guild, tx);
@@ -298,6 +304,7 @@ impl State {
         self.admin.guild = guild.to_owned();
         self.admin.draft = Draft::default();
         self.admin.lists.clear();
+        self.forget_apps();
         self.load_list(format!("/guilds/{guild}"));
         self.open_tab(tab);
         let g = guild.to_owned();
@@ -325,6 +332,7 @@ impl State {
         match tab {
             Tab::Members => self.search_members(),
             Tab::Log => self.load_log(false),
+            Tab::Apps => self.open_apps(),
             _ => {}
         }
         self.settle_draft();
@@ -747,9 +755,6 @@ fn view(s: &State, guild: &str, p: &Pal) -> El {
         for &&(tab, name, _) in &open {
             let name = if tab == Tab::Community && !community { tr("Enable Community") } else { tr(name) };
             nav.push(screen::section(format!("server-tab-{tab:?}"), name, a.tab == tab, p, move |s| s.open_tab(tab)));
-            if tab == Tab::Integrations {
-                nav.push(web("app-directory", tr("App Directory"), "https://discord.com/application-directory".into()));
-            }
         }
     }
     nav.push(screen::line(p));
@@ -780,6 +785,7 @@ fn view(s: &State, guild: &str, p: &Pal) -> El {
         Tab::Invites => pages::invites(s, guild, p),
         Tab::Access => pages::access(s, guild, p),
         Tab::Integrations => pages::integrations(s, guild, p),
+        Tab::Apps => apps::view(s, guild, p),
         Tab::Safety => pages::safety(s, guild, p),
         Tab::AutoMod => pages::automod(s, guild, p),
         Tab::Log => log::log_view(s, guild, p),
@@ -793,7 +799,7 @@ fn view(s: &State, guild: &str, p: &Pal) -> El {
     };
     let parts = screen::Parts {
         title: tr("Server settings"),
-        section: format!("{:?}{}{}", a.tab, if a.sub { "-sub" } else { "" }, a.role.as_ref().map_or(String::new(), |r| format!("-{r}-{:?}", a.role_tab))),
+        section: format!("{:?}{}{}{}", a.tab, if a.tab == Tab::Apps { a.apps.section() } else { String::new() }, if a.sub { "-sub" } else { "" }, a.role.as_ref().map_or(String::new(), |r| format!("-{r}-{:?}", a.role_tab))),
         search: None,
         list: nav,
         body,
@@ -1157,7 +1163,7 @@ pub(in crate::app) fn scene_lost(s: &mut State) {
 }
 
 /// Another's server, where our only role is under one with a long name and over "Artist".
-fn scene_restricted(s: &mut State, tab: Tab, powers: u64) {
+pub(super) fn scene_restricted(s: &mut State, tab: Tab, powers: u64) {
     scene_open(s, tab);
     let info = s.guilds.info_mut("100").expect("the scene's server");
     info.owner_id = Some("9".into());

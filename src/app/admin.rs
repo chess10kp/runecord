@@ -1,5 +1,6 @@
 //! Moderation, and server, channel and role settings.
 
+pub(super) mod apps;
 pub(super) mod channels;
 pub(super) mod log;
 mod members;
@@ -24,6 +25,7 @@ pub struct Admin {
     /// The server whose settings are open.
     guild: String,
     draft: settings::Draft,
+    apps: apps::Apps,
     /// The bar flashes until then: leaving would lose changes.
     nag_until: f64,
     /// The open page's search box.
@@ -53,7 +55,10 @@ pub struct Admin {
 }
 
 impl State {
-    pub(super) fn admin_dispatch(&mut self, _kind: &str, _data: &Value, _tx: &mut Tx) -> bool {
+    pub(super) fn admin_dispatch(&mut self, kind: &str, data: &Value, _tx: &mut Tx) -> bool {
+        if kind == "GUILD_INTEGRATIONS_UPDATE" {
+            self.apps_changed(&data["guild_id"]);
+        }
         false
     }
 

@@ -2163,3 +2163,52 @@ Your connections changed. Try again.	Tus conexiones han cambiado. Inténtalo de 
 {name} is listening along with you.	{name} ya escucha a la vez que tú.
 {name} isn't listening to Spotify right now.	{name} no está escuchando Spotify ahora mismo.
 {name} stopped listening to Spotify	{name} dejó de escuchar Spotify
+Only its owner can add this app to a server.	Solo su propietario puede añadir esta aplicación a un servidor.
+This app can only be added to an account, not to a server.	Esta aplicación solo puede añadirse a una cuenta, no a un servidor.
+This app doesn't say how it is added to a server.	Esta aplicación no indica cómo se añade a un servidor.
+Could not check which apps are installed: {e}	No se pudo comprobar qué aplicaciones están instaladas: {e}
+{name} was added	Se ha añadido {name}
+Installed	Instalada
+Verified	Verificada
+In {n} servers	En {n} servidores
+Search apps	Buscar aplicaciones
+Find apps for your server and see what they ask for before you add them.	Encuentra aplicaciones para tu servidor y mira qué piden antes de añadirlas.
+No apps match.	Ninguna aplicación coincide.
+{page} of {pages}	{page} de {pages}
+You need the Manage Server permission to add apps to this server.	Necesitas el permiso Gestionar servidor para añadir aplicaciones a este servidor.
+This app is in your server.	Esta aplicación está en tu servidor.
+Manage in Integrations	Gestionar en Integraciones
+Discord's page opens in your browser. Nothing is added until you agree there.	La página de Discord se abre en tu navegador. No se añade nada hasta que aceptes allí.
+This app has its own page for being added. Choose this server there.	Esta aplicación tiene su propia página para añadirla. Elige este servidor allí.
+Discord doesn't list all of this server's apps, so this one may be in it already.	Discord no muestra todas las aplicaciones de este servidor, así que puede que esta ya esté en él.
+Finish in your browser. Your apps are checked again when you come back.	Termina en tu navegador. Tus aplicaciones se comprueban de nuevo cuando vuelvas.
+Open the page again	Abrir la página de nuevo
+Add to Server	Añadir al servidor
+Check now	Comprobar ahora
+Adds its bot to the server	Añade su bot al servidor
+Adds its commands to the server	Añade sus comandos al servidor
+Sees your username and picture	Ve tu nombre de usuario y tu imagen
+Sees your email address	Ve tu dirección de correo
+Sees which servers you are in	Ve en qué servidores estás
+Can put you in servers	Puede meterte en servidores
+Sees your connected accounts	Ve tus cuentas conectadas
+Makes a webhook that posts in a channel	Crea un webhook que publica en un canal
+The app's own page says what it asks for.	La página de la aplicación indica qué pide.
+Asks for no permissions in the server	No pide permisos en el servidor
+In the server it may	En el servidor podrá
+{n} newer permissions runecord can't name	{n} permisos más nuevos que runecord no sabe nombrar
+Picture {n}	Imagen {n}
+‹ App Directory	‹ Directorio de aplicaciones
+What it asks for	Qué pide
+Popular commands	Comandos populares
+Watch a video	Ver un vídeo
+Terms of Service	Términos del servicio
+Privacy Policy	Política de privacidad
+Open on Discord's website	Abrir en la web de Discord
+Links	Enlaces
+View Server Subscription Insights	Ver estadísticas de suscripciones al servidor
+Use Clyde AI	Usar Clyde AI
+Mark Messages as Official	Marcar mensajes como oficiales
+In 1 server	En 1 servidor
+Checking which apps are installed…	Comprobando qué aplicaciones están instaladas…
+This app isn't in the server yet. If you didn't finish, open the page again.	Esta aplicación aún no está en el servidor. Si no terminaste, abre la página de nuevo.

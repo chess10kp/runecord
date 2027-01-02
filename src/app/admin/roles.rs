@@ -115,6 +115,11 @@ const GROUPS: [(&str, &[(u64, &str, &str)]); 8] = [
     ("Advanced Permissions", &[(perm::ADMINISTRATOR, "Administrator", "Members with this permission will have every permission and will also bypass all channel specific permissions or restrictions (for example, these members would get access to all private channels). This is a dangerous permission to grant.")]),
 ];
 
+/// The permissions among `bits` that the page lists, in its order.
+pub(super) fn named_permissions(bits: u64) -> Vec<(u64, &'static str)> {
+    GROUPS.iter().flat_map(|g| g.1).filter(|e| bits & e.0 != 0).map(|e| (e.0, e.1)).collect()
+}
+
 /// The colours offered beside the default one.
 const SWATCHES: [&str; 20] = [
     "#1abc9c", "#2ecc71", "#3498db", "#9b59b6", "#e91e63", "#f1c40f", "#e67e22", "#e74c3c", "#95a5a6", "#607d8b",

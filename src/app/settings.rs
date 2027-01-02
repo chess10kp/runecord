@@ -203,6 +203,7 @@ impl State {
 fn set_language(s: &mut State, code: &'static str) {
     tweak(s, move |c| c.language = code.to_owned());
     i18n::choose(code);
+    s.apps_language(i18n::locale());
 }
 
 /// A setting's name and what it does, with its control beside them, or below where that is too wide.
