@@ -1,0 +1,60 @@
+name: Visual review
+
+on:
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      base:
+        description: Revision to compare with
+        default: origin/master
+
+permissions:
+  contents: read
+
+concurrency:
+  group: visual-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  visual:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      CARGO_INCREMENTAL: 0
+      # Small and quick to build, yet fast enough to draw every view twice.
+      CARGO_PROFILE_DEV_DEBUG: 0
+      CARGO_PROFILE_DEV_OPT_LEVEL: 1
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libudev-dev libasound2-dev libpulse-dev libdbus-1-dev libxkbcommon-x11-dev libfontconfig1 nasm
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target/debug
+          key: visual-${{ runner.os }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
+      - name: Check the comparison
+        run: python3 scripts/visual_test.py
+      - name: Draw and compare
+        env:
+          # A pull request is checked out merged, with the branch it goes into as first parent.
+          BASE: ${{ github.event_name == 'pull_request' && 'HEAD^1' || inputs.base }}
+        run: python3 scripts/visual.py --base "$BASE"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: visual-${{ github.sha }}
+          path: |
+            target/visual/index.html
+            target/visual/before/
+            target/visual/after/
+            target/visual/difference/
+          if-no-files-found: ignore
+          retention-days: 30

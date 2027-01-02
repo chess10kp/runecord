@@ -856,6 +856,10 @@ impl State {
         }
     }
 
+    pub(super) fn gif_previews(&self) -> impl Iterator<Item = &Image> {
+        self.slash.gifs.iter().flat_map(|g| g.previews.values())
+    }
+
     /// Posts the highlighted `/gif` result, or says why there's none to post yet. Without a
     /// search, opens the favourites.
     fn send_picked_gif(&mut self, start: usize, tx: &mut Tx) {

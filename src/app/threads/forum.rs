@@ -311,7 +311,7 @@ fn post_card(s: &State, forum: &Channel, t: &Channel, width: Option<f32>, p: &Pa
     let meta = t.thread_metadata.clone().unwrap_or_default();
     // The order says which time matters.
     let at = if s.forum_look(forum).0 { &t.id } else { t.last_message_id.as_ref().unwrap_or(&t.id) };
-    let ago = people::profile::made(at).map(|at| markdown::relative(at.timestamp() - chrono::Utc::now().timestamp()));
+    let ago = people::profile::made(at).map(|at| markdown::relative(at.timestamp() - crate::clock::seconds()));
     let marks = [(t.flags & PINNED != 0, tr("Pinned")), (meta.locked, tr("Locked")), (meta.archived, tr("Archived"))];
     let facts: Vec<String> = ago.into_iter().chain(marks.into_iter().filter(|m| m.0).map(|m| m.1.to_owned())).collect();
     let small = |words: String| text(words).font(style(12.0, 500.0)).color(p.muted);
@@ -422,7 +422,7 @@ pub(in crate::app) fn posts_view(s: &State, forum: &Channel, posts: &[&Channel],
 
 /// A message id from this long ago.
 fn minutes_ago(minutes: i64) -> String {
-    let ms = chrono::Utc::now().timestamp_millis() - 1_420_070_400_000 - minutes * 60_000;
+    let ms = crate::clock::now().timestamp_millis() - 1_420_070_400_000 - minutes * 60_000;
     ((ms as u64) << 22).to_string()
 }
 

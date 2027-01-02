@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::app::dialog::{Dialog, Field};
+use crate::clock::seconds as now;
 use serde_json::json;
 
 /// What a server or channel notifies about.
@@ -67,10 +68,6 @@ const DURATIONS: [(&str, Option<i64>); 6] = [
     ("For 24 hours", Some(86_400)),
     ("Until I turn it back on", None),
 ];
-
-fn now() -> i64 {
-    chrono::Utc::now().timestamp()
-}
 
 /// The `muted` and `mute_config` fields for a mute, or for lifting one.
 fn mute_fields(on: bool, seconds: Option<i64>) -> Value {

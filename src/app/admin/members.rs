@@ -116,7 +116,7 @@ impl State {
 }
 
 fn since(at: i64) -> String {
-    let days = (chrono::Utc::now().timestamp() - at) / 86400;
+    let days = (crate::clock::seconds() - at) / 86400;
     match days {
         ..=0 => tr("Today").into(),
         1 => tr("1 day ago").into(),
@@ -186,7 +186,7 @@ pub(super) fn members_view(s: &State, guild: &str, p: &Pal) -> El {
         let color = roles.iter().find(|r| r.color != 0).map_or(p.text, |r| rgb(r.color));
         let joined = member["joined_at"].as_str().and_then(crate::model::epoch_seconds).map_or(String::new(), since);
         let made = user.id.parse::<u64>().map_or(String::new(), |id| since(((id >> 22) / 1000 + 1_420_070_400) as i64));
-        let quiet = member["communication_disabled_until"].as_str().and_then(crate::model::epoch_seconds).is_some_and(|t| t > chrono::Utc::now().timestamp());
+        let quiet = member["communication_disabled_until"].as_str().and_then(crate::model::epoch_seconds).is_some_and(|t| t > crate::clock::seconds());
         let name = member["nick"].as_str().unwrap_or(user.display()).to_owned();
         let role = roles.first().map(|r| {
             row()

@@ -185,19 +185,13 @@ impl Forward {
     }
 }
 
-fn now_seconds() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs() as i64)
-}
-
 fn poll_closed(poll: &Poll) -> bool {
     poll.results.is_finalized
         || poll
             .expiry
             .as_deref()
             .and_then(crate::model::epoch_seconds)
-            .is_some_and(|t| t <= now_seconds())
+            .is_some_and(|t| t <= crate::clock::seconds())
 }
 
 fn time_left(seconds: i64) -> String {
@@ -907,7 +901,7 @@ fn poll_view(s: &State, m: &Message, poll: &Poll, p: &Pal) -> El {
         .as_deref()
         .and_then(crate::model::epoch_seconds)
         .filter(|_| !closed)
-        .map(|t| format!(" · {}", time_left(t - now_seconds())));
+        .map(|t| format!(" · {}", time_left(t - crate::clock::seconds())));
     let mut foot = row().w_full().flex_wrap().gap(sc(8.0)).center_y().child(
         text(format!(
             "{total} {}{}",

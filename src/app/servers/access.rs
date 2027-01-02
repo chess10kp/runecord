@@ -1,14 +1,11 @@
 //! What we may see and do in a channel: visibility, slowmode, age gates, announcements.
 
 use super::*;
+use crate::clock::seconds as now;
 
 const NEWS: u8 = 5;
 /// The message was published to following channels.
 const CROSSPOSTED: u64 = 1;
-
-fn now() -> i64 {
-    chrono::Utc::now().timestamp()
-}
 
 impl State {
     /// Whether we may see the channel. A category shows for its visible channels.

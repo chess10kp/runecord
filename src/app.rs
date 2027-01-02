@@ -149,9 +149,7 @@ pub fn spec() -> AppSpec<State> {
             // the keyring is left alone then.
             let api = std::env::var("RUNECORD_API").ok();
             let gateway = std::env::var("RUNECORD_GATEWAY").ok();
-            // Headless scene snapshots (--scene/--snap) must never log in to a real account.
-            let headless = std::env::args().any(|a| a == "--scene" || a == "--snap");
-            i18n::choose(&crate::config::get().language);
+            let headless = crate::drawing_scene();
             composing::spelling::choose();
             s.session.persist_token = api.is_none() && gateway.is_none() && !headless;
             if !headless {
@@ -166,20 +164,23 @@ pub fn spec() -> AppSpec<State> {
                 s.navigation = navigation::Navigation::saved_to(Some(path));
             }
             s.assets.cache = Some(ImageCache::new(waker.clone()));
-            // Headless scene snapshots show stills and never start playback.
-            if !headless {
-                // The frame caps are for motion that can wait: a new video picture is drawn at once.
-                let picture: Waker = {
-                    let waker = waker.clone();
-                    Arc::new(move || match notify::tray::APP.get() {
-                        Some(app) => app.wake_urgent(),
-                        None => waker(),
-                    })
-                };
-                s.assets.players.set_waker(picture.clone());
-                worker::picture::on_picture(picture);
-                crate::presence::on_change(waker.clone());
+            // A scene shows stills of what it holds: nothing plays, and nothing is fetched.
+            if headless {
+                s.session.worker = Some(Handle::idle());
+                scenes::wait_for_pictures(s);
+                return;
             }
+            // The frame caps are for motion that can wait: a new video picture is drawn at once.
+            let picture: Waker = {
+                let waker = waker.clone();
+                Arc::new(move || match notify::tray::APP.get() {
+                    Some(app) => app.wake_urgent(),
+                    None => waker(),
+                })
+            };
+            s.assets.players.set_waker(picture.clone());
+            worker::picture::on_picture(picture);
+            crate::presence::on_change(waker.clone());
             // A closed window isn't polled: its events are taken in through the app's handle.
             let wake: Waker = Arc::new(move || {
                 waker();

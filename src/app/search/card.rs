@@ -121,7 +121,7 @@ pub(in crate::app) fn wanted_picture(s: &State, url: String, p: &Pal) -> El {
 fn stamp(m: &Message) -> String {
     let Ok(at) = chrono::DateTime::parse_from_rfc3339(&m.timestamp) else { return String::new() };
     let at = at.with_timezone(&chrono::Local);
-    let today = at.date_naive() == chrono::Local::now().date_naive();
+    let today = at.date_naive() == crate::clock::now().with_timezone(&chrono::Local).date_naive();
     i18n::date(&at, if today { "%H:%M" } else { "%b %-d, %Y %H:%M" })
 }
 

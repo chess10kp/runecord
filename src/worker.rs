@@ -616,6 +616,13 @@ pub struct Handle {
     pub events: Receiver<Event>,
 }
 
+impl Handle {
+    /// Takes commands but does nothing with them, for scenes.
+    pub fn idle() -> Self {
+        Self { cmds: unbounded_channel().0, events: channel().1 }
+    }
+}
+
 // The initial gateway snapshot leaves large free ranges in glibc's thread
 // arenas. Reclaim them off the UI thread on the next config watcher wakeup.
 #[cfg(target_env = "gnu")]
