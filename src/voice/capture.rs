@@ -309,4 +309,36 @@ mod tests {
         assert!(!first.is_empty() && !second.is_empty());
         assert!(!crate::worker::voice::video::packetize_h264(&first, 1100).unwrap().is_empty());
     }
+
+    /// `xvfb-run -a -s '-screen 0 1280x720x24 -noreset' cargo test an_x11_screen -- --ignored`
+    #[tokio::test]
+    #[ignore = "needs an X server of its own, xsetroot and GStreamer"]
+    async fn an_x11_screen_is_shared_as_it_looks() {
+        use openh264::formats::YUVSource;
+        let painted = Command::new("xsetroot").args(["-solid", "#2040c0"]).status().await.unwrap();
+        assert!(painted.success());
+        let quality = Quality { height: 720, fps: 30 };
+        let mut capture = CaptureSession::start_x11(quality).unwrap();
+        let mut decoder = openh264::decoder::Decoder::new().unwrap();
+        let mut pictures = 0;
+        let mut colour = (0, 0, 0);
+        while pictures < 60 {
+            let unit = timeout(Duration::from_secs(20), capture.next_access_unit()).await.expect("pictures keep coming").unwrap();
+            let Some(picture) = decoder.decode(&unit).unwrap() else { continue };
+            assert_eq!(picture.dimensions(), (1280, 720));
+            let mut rgb = vec![0; 1280 * 720 * 3];
+            picture.write_rgb8(&mut rgb);
+            // Away from the pointer, which waits in the middle.
+            let at = (100 * 1280 + 100) * 3;
+            colour = (rgb[at], rgb[at + 1], rgb[at + 2]);
+            pictures += 1;
+        }
+        let near = |a: u8, b: u8| a.abs_diff(b) <= 12;
+        assert!(near(colour.0, 0x20) && near(colour.1, 0x40) && near(colour.2, 0xc0), "{colour:?}");
+        let preview = std::fs::read(capture.preview_file()).unwrap();
+        assert!(preview.starts_with(&[0xff, 0xd8]), "a small picture for the others");
+        let file = capture.preview_file();
+        drop(capture);
+        assert!(!file.exists());
+    }
 }
