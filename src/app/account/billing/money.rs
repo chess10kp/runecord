@@ -6,7 +6,7 @@ use super::*;
 /// many decimals that is for some of them only.
 fn places(currency: &str) -> u32 {
     match currency {
-        "bif" | "clp" | "djf" | "gnf" | "jpy" | "kmf" | "krw" | "mga" | "pyg" | "rwf" | "ugx" | "vnd" | "vuv" | "xaf" | "xof" | "xpf" => 0,
+        "bif" | "clp" | "djf" | "gnf" | "isk" | "jpy" | "kmf" | "krw" | "pyg" | "rwf" | "ugx" | "vnd" | "vuv" | "xaf" | "xof" | "xpf" => 0,
         "bhd" | "iqd" | "jod" | "kwd" | "lyd" | "omr" | "tnd" => 3,
         _ => 2,
     }
@@ -67,6 +67,8 @@ mod tests {
         assert_eq!(money(1_100_000, "vnd", None), "1,100,000 VND");
         assert_eq!(money(1200, "jpy", None), "¥1,200");
         assert_eq!(money(1234, "kwd", None), "1.234 KWD");
+        assert_eq!(money(1200, "isk", None), "1,200 ISK");
+        assert_eq!(money(120_000, "mga", None), "1,200.00 MGA");
         assert_eq!(money(1999, "xyz", Some(1)), "199.9 XYZ");
         assert_eq!(money(700, "discord_orb", None), "700 Orbs");
     }
