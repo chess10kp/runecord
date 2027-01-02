@@ -33,10 +33,10 @@ pub(super) fn button(
         .h(sc(32.0))
         .px(sc(12.0))
         .center()
-        .radius(sc(4.0))
+        .radius(sc(8.0))
         .fill(fill)
         .hover(hover)
-        .child(text(label.to_owned()).font(style(13.0, 600.0)).color(color))
+        .child(text(label.to_owned()).font(style(13.0, 500.0)).color(color))
         .on_press(on)
 }
 

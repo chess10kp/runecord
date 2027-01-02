@@ -1978,3 +1978,7 @@ config.toml: ignored settings this version doesn't know or can't read: {names}	c
 Not saved until you fix the file. {e}	No se guarda hasta que arregles el archivo. {e}
 ‹ All settings	‹ Todos los ajustes
 All skin tones	Todos los tonos de piel
+Ash	Ceniza
+Onyx	Ónix
+Sync with system	Sincronizar con el sistema
+Colour schemes	Esquemas de color

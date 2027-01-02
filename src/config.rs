@@ -16,6 +16,10 @@ pub enum Mode {
     Amoled,
     Dark,
     Light,
+    /// A softer, lighter dark grey.
+    Ash,
+    /// Near-black surfaces, darker than dark.
+    Onyx,
     CatppuccinMocha,
     CatppuccinLatte,
     Dracula,
@@ -274,7 +278,7 @@ impl Config {
 
 pub const DEFAULT_FILE: &str = r##"# runecord configuration. Saved changes apply immediately, no restart needed.
 
-# "auto" follows the system, or force "dark", "amoled" or "light".
+# "auto" follows the system, or force "light", "ash", "dark", "onyx" or "amoled".
 # Or a colour scheme: "catppuccin-mocha", "catppuccin-latte", "dracula", "nord", "gruvbox-dark",
 # "gruvbox-light", "tokyo-night", "solarized-dark", "solarized-light", "one-dark", "rose-pine"
 # or "everforest".

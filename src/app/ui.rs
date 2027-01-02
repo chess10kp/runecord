@@ -130,7 +130,7 @@ pub(super) fn primary_button(
         .hover(if disabled { fill } else { p.blurple_hover })
         .child(
             text(label.to_owned())
-                .font(style(16.0, 600.0))
+                .font(style(16.0, 500.0))
                 .color(Color::WHITE),
         )
         .on_press(on)
@@ -141,7 +141,7 @@ pub(super) fn link_button(key: &str, label: &str, p: &Pal, on: impl Fn(&mut Stat
         .role("button")
         .h(sc(28.0))
         .center()
-        .radius(sc(4.0))
+        .radius(sc(8.0))
         .child(
             text(label.to_owned())
                 .font(style(14.0, 500.0))

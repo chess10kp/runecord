@@ -56,7 +56,7 @@ pub(super) fn icon_button(
         .focusable(true)
         .size(sc(32.0), sc(32.0))
         .center()
-        .radius(sc(4.0))
+        .radius(sc(8.0))
         .fill(if on { p.selected } else { Color::TRANSPARENT })
         .hover(p.hover)
         .child(icon(glyph, sc(20.0)).color(if on { p.link } else { p.muted }))

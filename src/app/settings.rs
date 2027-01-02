@@ -30,12 +30,12 @@ pub(super) fn segment(key: &str, label: &str, on: bool, p: &Pal, press: impl Fn(
         .h(sc(32.0))
         .px(sc(14.0))
         .center()
-        .radius(sc(4.0))
+        .radius(sc(8.0))
         .fill(if on { p.blurple } else { p.input })
         .hover(if on { p.blurple_hover } else { p.hover })
         .child(
             text(label.to_owned())
-                .font(style(14.0, 600.0))
+                .font(style(14.0, 500.0))
                 .color(if on { Color::WHITE } else { p.muted }),
         )
         .on_press(press)
@@ -79,7 +79,7 @@ pub(super) fn setting_row(label: &str, hint: &str, p: &Pal, control: El) -> El {
                 .gap(sc(2.0))
                 .child(
                     text(label.to_owned())
-                        .font(style(16.0, 600.0))
+                        .font(style(16.0, 500.0))
                         .color(p.text)
                         .w_full()
                         .wrap(),
@@ -290,10 +290,10 @@ pub(super) fn settings_view(s: &State, dark: bool) -> El {
                 .h(sc(32.0))
                 .px(sc(14.0))
                 .center()
-                .radius(sc(4.0))
+                .radius(sc(8.0))
                 .fill(p.danger.alpha(0.18))
                 .hover(p.danger.alpha(0.3))
-                .child(text(tr("Log out")).font(style(14.0, 600.0)).color(p.danger))
+                .child(text(tr("Log out")).font(style(14.0, 500.0)).color(p.danger))
                 .on_press(|s: &mut State| s.logout()),
         ))
         .child(el().h(sc(8.0)))
@@ -325,10 +325,10 @@ pub(super) fn settings_view(s: &State, dark: bool) -> El {
                         .h(sc(36.0))
                         .px(sc(18.0))
                         .center()
-                        .radius(sc(4.0))
+                        .radius(sc(8.0))
                         .fill(p.blurple)
                         .hover(p.blurple_hover)
-                        .child(text(tr("Done")).font(style(14.0, 600.0)).color(Color::WHITE))
+                        .child(text(tr("Done")).font(style(14.0, 500.0)).color(Color::WHITE))
                         .on_press(|s: &mut State| s.location.screen = Screen::Main),
                 ),
         )
@@ -338,5 +338,5 @@ pub(super) fn settings_view(s: &State, dark: bool) -> El {
         .h_full()
         .fill(p.chat)
         .justify_center()
-        .child(col().w_full().max_w(sc(620.0)).h_full().scroll(ScrollSpec::default()).child(page))
+        .child(col().w_full().max_w(sc(740.0)).h_full().scroll(ScrollSpec::default()).child(page))
 }

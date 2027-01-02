@@ -7,8 +7,10 @@ use super::*;
 /// accent when hovered, online, danger and link, each `0xRRGGBB`.
 type Colors = [u32; 17];
 
-const DARK: Colors = [0x1e1f22, 0x2b2d31, 0x313338, 0x232428, 0x1e1f22, 0x383a40, 0x35373c, 0x404249, 0xf2f3f5, 0xdbdee1, 0x949ba4, 0x1f2023, 0x5865f2, 0x4752c4, 0x23a55a, 0xfa777c, 0x00a8fc];
-const LIGHT: Colors = [0xe3e5e8, 0xf2f3f5, 0xffffff, 0xebedef, 0xe3e5e8, 0xebedef, 0xe3e5e8, 0xd7d9dc, 0x060607, 0x313338, 0x5c5e66, 0xe1e2e4, 0x5865f2, 0x4752c4, 0x23a55a, 0xd83c3e, 0x006ce7];
+const DARK: Colors = [0x121214, 0x121214, 0x1a1a1e, 0x161618, 0x121214, 0x222226, 0x242428, 0x2c2c31, 0xfbfbfb, 0xdbdee1, 0x94959c, 0x29292d, 0x5865f2, 0x4752c4, 0x23a55a, 0xfa777c, 0x00a8fc];
+const ASH: Colors = [0x202024, 0x28282d, 0x323339, 0x2a2a2f, 0x202024, 0x3b3c42, 0x3a3b41, 0x45464d, 0xfbfbfb, 0xdbdee1, 0xa5a7ae, 0x3e3f45, 0x5865f2, 0x4752c4, 0x23a55a, 0xfa777c, 0x00a8fc];
+const ONYX: Colors = [0x000000, 0x0a0a0c, 0x070709, 0x0c0c0e, 0x000000, 0x141417, 0x18181b, 0x222226, 0xfbfbfb, 0xdbdee1, 0x94959c, 0x202024, 0x5865f2, 0x4752c4, 0x23a55a, 0xfa777c, 0x00a8fc];
+const LIGHT: Colors = [0xf3f3f5, 0xf3f3f5, 0xffffff, 0xf9f9fa, 0xe8e8eb, 0xf1f1f3, 0xe8e8ec, 0xdddde2, 0x121214, 0x323237, 0x595960, 0xdcdce0, 0x5865f2, 0x4752c4, 0x198754, 0xc93238, 0x005fc7];
 const AMOLED: Colors = [0x000000, 0x000000, 0x000000, 0x08090b, 0x0b0c0e, 0x111214, 0x17181b, 0x202126, 0xf2f3f5, 0xdbdee1, 0x949ba4, 0x1b1c1f, 0x5865f2, 0x4752c4, 0x23a55a, 0xfa777c, 0x00a8fc];
 
 struct Scheme {
@@ -42,7 +44,7 @@ fn scheme(mode: Mode) -> Option<&'static Scheme> {
 pub(super) fn is_dark(mode: Mode, system: bool) -> bool {
     match mode {
         Mode::Auto => system,
-        Mode::Dark | Mode::Amoled => true,
+        Mode::Dark | Mode::Ash | Mode::Onyx | Mode::Amoled => true,
         Mode::Light => false,
         named => scheme(named).is_none_or(|s| s.dark),
     }
@@ -56,6 +58,8 @@ fn rgb_of(n: u32) -> Color {
 fn own(mode: Mode, dark: bool) -> Pal {
     let colors = match mode {
         Mode::Amoled => &AMOLED,
+        Mode::Ash => &ASH,
+        Mode::Onyx => &ONYX,
         named => match scheme(named) {
             Some(s) => &s.colors,
             None if dark => &DARK,
@@ -107,10 +111,14 @@ pub(super) fn pal(mode: Mode, dark: bool) -> Pal {
     p
 }
 
-/// Every theme with its name, the plain ones first.
+/// The default themes in Discord's order, "Auto" (following the system) last, then AMOLED.
+fn base() -> [(Mode, &'static str); 6] {
+    [(Mode::Light, tr("Light")), (Mode::Ash, tr("Ash")), (Mode::Dark, tr("Dark")), (Mode::Onyx, tr("Onyx")), (Mode::Auto, tr("Sync with system")), (Mode::Amoled, "AMOLED")]
+}
+
+/// Every theme with its name, the default ones first.
 fn all() -> impl Iterator<Item = (Mode, &'static str)> {
-    let plain = [(Mode::Auto, tr("Auto")), (Mode::Dark, tr("Dark")), (Mode::Light, tr("Light")), (Mode::Amoled, "AMOLED")];
-    plain.into_iter().chain(SCHEMES.iter().map(|s| (s.mode, s.name)))
+    base().into_iter().chain(SCHEMES.iter().map(|s| (s.mode, s.name)))
 }
 
 impl State {
@@ -162,11 +170,9 @@ fn mini(p: &Pal, width: f32) -> El {
         )
 }
 
+/// A colour scheme, previewed as a small window.
 fn tile(mode: Mode, label: &str, selected: bool, p: &Pal) -> El {
-    let preview = match mode {
-        Mode::Auto => row().gap(sc(2.0)).child(mini(&pal(Mode::Light, false), 60.0)).child(mini(&pal(Mode::Dark, true), 60.0)),
-        mode => row().child(mini(&pal(mode, is_dark(mode, true)), 122.0)),
-    };
+    let preview = row().child(mini(&pal(mode, is_dark(mode, true)), 122.0));
     el().key(format!("theme-preview-{mode:?}").to_lowercase())
         .role("radio")
         .a11y_selected(selected)
@@ -190,6 +196,39 @@ fn tile(mode: Mode, label: &str, selected: bool, p: &Pal) -> El {
         .on_press(move |s: &mut State| s.set_theme(mode))
 }
 
+/// Base themes use their chat colour rather than a miniature layout.
+fn swatch(mode: Mode, label: &str, selected: bool, p: &Pal) -> El {
+    let size = 44.0;
+    let disc = |d: f32, fill: Color| el().size(sc(d), sc(d)).radius(sc(d / 2.0)).fill(fill).center();
+    let check = || {
+        disc(18.0, p.blurple).child(text("✓").font(style(12.0, 700.0)).color(Color::WHITE))
+    };
+    let face = match mode {
+        Mode::Auto => disc(size, Color::WHITE).child(if selected {
+            check()
+        } else {
+            text("↻").font(style(22.0, 600.0)).color(rgb_of(LIGHT[8]))
+        }),
+        mode => {
+            let face = disc(size, pal(mode, is_dark(mode, true)).chat);
+            if selected { face.child(check()) } else { face }
+        }
+    };
+    let face = face.border(1.0, p.edge);
+    el().key(format!("theme-preview-{mode:?}").to_lowercase())
+        .role("radio")
+        .a11y_selected(selected)
+        .focusable(true)
+        .label(tf!("Select {label} theme", label = label))
+        .help(label.to_owned())
+        .padding(sc(3.0))
+        .radius(sc(size / 2.0 + 3.0))
+        .hover(p.hover)
+        .border(2.0, if selected { p.blurple } else { Color::TRANSPARENT })
+        .child(face)
+        .on_press(move |s: &mut State| s.set_theme(mode))
+}
+
 /// The theme and accent rows of the settings.
 pub(super) fn settings(p: &Pal, dark: bool) -> El {
     let now = crate::config::get().theme;
@@ -199,12 +238,14 @@ pub(super) fn settings(p: &Pal, dark: bool) -> El {
             .child(text(label.to_owned()).font(style(16.0, 600.0)).color(p.text))
             .child(text(hint.to_owned()).font(style(13.0, 400.0)).color(p.muted))
     };
-    let tiles = row().w_full().flex_wrap().gap(sc(6.0)).children(all().map(|(mode, name)| tile(mode, name, mode == now, p)));
+    let swatches = row().w_full().flex_wrap().gap(sc(12.0)).center_y()
+        .children(base().into_iter().map(|(mode, name)| swatch(mode, name, mode == now, p)));
+    let tiles = row().w_full().flex_wrap().gap(sc(6.0)).children(SCHEMES.iter().map(|s| tile(s.mode, s.name, s.mode == now, p)));
     let plain = own(now, dark).blurple;
     let mut accents = row().gap(sc(8.0)).center_y();
-    let swatches = [None, Some("#5865f2"), Some("#3ba55d"), Some("#eb459e"), Some("#faa61a"), Some("#ed4245"), Some("#00a8fc")];
+    let accent_options = [None, Some("#5865f2"), Some("#3ba55d"), Some("#eb459e"), Some("#faa61a"), Some("#ed4245"), Some("#00a8fc")];
     let chosen = changes(&crate::config::get(), now, dark).accent.clone();
-    for (i, hex) in swatches.into_iter().enumerate() {
+    for (i, hex) in accent_options.into_iter().enumerate() {
         // The first is the theme's own; Discord's blue is that already in the plain themes.
         if hex.is_some_and(|h| c(h) == plain) {
             continue;
@@ -238,7 +279,16 @@ pub(super) fn settings(p: &Pal, dark: bool) -> El {
     }
     col()
         .w_full()
-        .child(col().w_full().py(sc(12.0)).gap(sc(10.0)).child(words(tr("Theme"), tr("Auto follows the system."))).child(tiles))
+        .child(
+            col()
+                .w_full()
+                .py(sc(12.0))
+                .gap(sc(10.0))
+                .child(words(tr("Theme"), tr("Auto follows the system.")))
+                .child(swatches)
+                .child(text(tr("Colour schemes").to_owned()).font(style(12.0, 700.0)).color(p.muted))
+                .child(tiles),
+        )
         .child(divider(p.edge))
         .child(setting_row(tr("Accent colour"), tr("Buttons, selection and links."), p, accents))
 }
@@ -261,23 +311,50 @@ mod tests {
     }
 
     #[test]
-    fn every_scheme_is_readable_and_keeps_its_name_in_the_configuration() {
-        for s in &SCHEMES {
-            let [rail, side, chat, panel, input, composer, hover, selected, text, body, muted, _, accent, accent_hover, _, danger, link] = s.colors;
+    fn every_theme_is_readable_and_keeps_its_name_in_the_configuration() {
+        let plain = [(Mode::Light, false, LIGHT), (Mode::Ash, true, ASH), (Mode::Dark, true, DARK), (Mode::Onyx, true, ONYX), (Mode::Amoled, true, AMOLED)];
+        let named = SCHEMES.iter().map(|s| (s.mode, s.dark, s.colors));
+        for (mode, dark, colors) in plain.into_iter().chain(named) {
+            let [rail, side, chat, panel, input, composer, hover, selected, text, body, muted, _, accent, accent_hover, _, danger, link] = colors;
             for back in [rail, side, chat, panel, input, composer, hover, selected] {
-                assert!(contrast(text, back) >= 4.5, "{}: text on {back:06x}", s.name);
-                assert!(contrast(body, back) >= 4.0, "{}: body on {back:06x} {}", s.name, contrast(body, back));
+                assert!(contrast(text, back) >= 4.5, "{mode:?}: text on {back:06x}");
+                assert!(contrast(body, back) >= 4.0, "{mode:?}: body on {back:06x} {}", contrast(body, back));
             }
             for back in [side, chat, panel, input, composer] {
-                assert!(contrast(muted, back) >= 3.0, "{}: muted on {back:06x} {}", s.name, contrast(muted, back));
+                assert!(contrast(muted, back) >= 3.0, "{mode:?}: muted on {back:06x} {}", contrast(muted, back));
             }
-            assert!(contrast(danger, chat) >= 3.0 && contrast(link, chat) >= 4.0, "{}", s.name);
-            assert!(contrast(0xffffff, accent) >= 3.0 && contrast(0xffffff, accent_hover) >= 3.0, "{}: button text", s.name);
-            assert_eq!(s.dark, contrast(chat, 0xffffff) > contrast(chat, 0), "{}", s.name);
-            let saved = toml::to_string(&Config { theme: s.mode, ..Default::default() }).unwrap();
-            assert_eq!(toml::from_str::<Config>(&saved).unwrap().theme, s.mode);
+            assert!(contrast(danger, chat) >= 3.0 && contrast(link, chat) >= 4.0, "{mode:?}");
+            assert!(contrast(0xffffff, accent) >= 3.0 && contrast(0xffffff, accent_hover) >= 3.0, "{mode:?}: button text");
+            assert_eq!(dark, contrast(chat, 0xffffff) > contrast(chat, 0), "{mode:?}");
+            assert_eq!(is_dark(mode, !dark), dark, "{mode:?} ignores the system");
+            let saved = toml::to_string(&Config { theme: mode, ..Default::default() }).unwrap();
+            assert_eq!(toml::from_str::<Config>(&saved).unwrap().theme, mode);
         }
-        assert_eq!(toml::from_str::<Config>("theme = \"tokyo-night\"").unwrap().theme, Mode::TokyoNight);
-        assert_eq!(all().count(), SCHEMES.len() + 4);
+        for (name, mode) in [("tokyo-night", Mode::TokyoNight), ("ash", Mode::Ash), ("onyx", Mode::Onyx), ("amoled", Mode::Amoled)] {
+            assert_eq!(toml::from_str::<Config>(&format!("theme = \"{name}\"")).unwrap().theme, mode);
+        }
+        assert_eq!(all().count(), SCHEMES.len() + 6);
+    }
+
+    #[test]
+    fn the_dark_themes_step_from_ash_to_onyx_and_amoled_stays_black() {
+        let (ash, dark, onyx) = (contrast(ASH[2], 0), contrast(DARK[2], 0), contrast(ONYX[2], 0));
+        assert!(ash > dark && dark > onyx, "{ash} {dark} {onyx}");
+        assert_eq!(AMOLED[..3], [0; 3]);
+    }
+
+    #[test]
+    fn auto_follows_the_system_and_the_dark_overrides_reach_every_dark_base() {
+        assert!(is_dark(Mode::Auto, true) && !is_dark(Mode::Auto, false));
+        let [light, dark] = [false, true].map(|system| own(Mode::Auto, system).chat);
+        assert_eq!((light, dark), (rgb_of(LIGHT[2]), rgb_of(DARK[2])));
+        let cfg = Config::default();
+        assert!(std::ptr::eq(changes(&cfg, Mode::Auto, false), &cfg.light));
+        assert!(std::ptr::eq(changes(&cfg, Mode::Auto, true), &cfg.dark));
+        for mode in [Mode::Ash, Mode::Dark, Mode::Onyx, Mode::Amoled] {
+            // The system's preference doesn't pull a forced dark theme onto the light overrides.
+            assert!(std::ptr::eq(changes(&cfg, mode, false), &cfg.dark), "{mode:?}");
+        }
+        assert!(std::ptr::eq(changes(&cfg, Mode::Nord, true), &cfg.scheme));
     }
 }
