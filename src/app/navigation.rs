@@ -34,12 +34,24 @@ impl NavMetrics {
         }
     }
 
-    /// The configured density, read once per view.
+    /// The configured density in scaled pixels, read once per view.
     pub fn current() -> Self {
-        Self::of(crate::config::get().nav_density)
+        Self::of(crate::config::get().nav_density).scaled()
     }
 
-    /// Distance from one virtualized DM row to the next, before `scale`: a row and its gap.
+    /// Every size multiplied by the configured `scale`.
+    fn scaled(self) -> Self {
+        Self {
+            row: sc(self.row),
+            category: sc(self.category),
+            gap: sc(self.gap),
+            rail_gap: sc(self.rail_gap),
+            rail_pad: sc(self.rail_pad),
+            folder_pad: sc(self.folder_pad),
+        }
+    }
+
+    /// Distance from one virtualized DM row to the next: a row and its gap.
     pub fn pitch(self) -> f32 {
         self.row + self.gap
     }
