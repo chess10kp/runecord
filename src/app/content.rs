@@ -1329,7 +1329,7 @@ mod tests {
         for l in i18n::LANGUAGES.iter().filter(|l| l.code != "en") {
             let alone = i18n::in_language(l.code, || summary(&closed).unwrap());
             assert!(alone.starts_with(char::is_alphabetic), "{}: {alone}", l.code);
-            for left in ["has closed", "The winner", "votes"] {
+            for left in ["has closed", "The winner", " of "] {
                 assert!(!alone.contains(left), "{}: still English: {alone}", l.code);
             }
         }
