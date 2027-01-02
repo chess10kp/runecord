@@ -953,16 +953,26 @@ fn scene_dialog(s: &mut State) {
     use dialog::{Dialog, Field};
     scene_main(s);
     s.overlays.dialog = Some(Dialog::new(
-        "Edit channel",
-        "Save",
+        tr("Edit channel"),
+        tr("Save"),
         vec![
-            Field::text("name", "Channel name", "general"),
-            Field::area("topic", "Topic", "Anything goes"),
-            Field::toggle("nsfw", "Age-restricted", true),
-            Field::choice("slow", "Slowmode", [("0", "Off"), ("5", "5 seconds")], "5"),
+            Field::text("name", tr("Name"), "general"),
+            Field::area("topic", tr("Topic"), "Anything goes"),
+            Field::toggle("nsfw", tr("Age-restricted"), true),
+            Field::choice("slow", tr("Slowmode"), [("0", tr("Off")), ("5", tr("5 seconds"))], "5"),
         ],
         |s, _, _| s.close_dialog(),
     ));
+}
+
+/// A scene in another language, to see what its longer words do. Setting up the app takes the
+/// language from the configuration, so it is put there too.
+fn translated(s: &mut State, language: &str, scene: fn(&mut State)) {
+    let mut cfg = (*crate::config::get()).clone();
+    cfg.language = language.to_owned();
+    crate::config::set(cfg);
+    i18n::choose(language);
+    scene(s);
 }
 
 /// A busy server for `benches/view_instructions.rs`: 2000 messages and 300 online members.
@@ -1295,4 +1305,14 @@ pub(super) const SCENES: &[(&str, fn(&mut State))] = &[
     ("game-request-expired", people::party::scene_request_expired),
     ("game-invite-menu", people::party::scene_invite_menu),
     ("game-ask", people::party::scene_ask),
+    ("german-chat", |s| translated(s, "de", content::scene_poll)),
+    ("german-settings", |s| translated(s, "de", scene_settings)),
+    ("german-server-settings", |s| translated(s, "de", admin::settings::scene_server_settings)),
+    ("german-dialog", |s| translated(s, "de", scene_dialog)),
+    ("german-call", |s| translated(s, "de", video::scene_call)),
+    ("french-chat", |s| translated(s, "fr", content::scene_poll)),
+    ("french-settings", |s| translated(s, "fr", scene_settings)),
+    ("french-server-settings", |s| translated(s, "fr", admin::settings::scene_server_settings)),
+    ("french-dialog", |s| translated(s, "fr", scene_dialog)),
+    ("french-call", |s| translated(s, "fr", video::scene_call)),
 ];

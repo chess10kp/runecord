@@ -200,7 +200,7 @@ impl State {
     pub(in crate::app) fn login_refused(&mut self, why: &str) {
         self.account.renewing = false;
         self.account.connecting = None;
-        if why.contains("rejected") {
+        if why.contains("rejected") || why == tr("Discord rejected that token.") {
             self.account.stored = None;
         }
     }

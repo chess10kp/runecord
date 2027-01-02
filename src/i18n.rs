@@ -3,6 +3,7 @@
 
 use std::collections::HashMap;
 use std::sync::OnceLock;
+#[cfg(not(test))]
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// A language, by the code settings and the system use.
@@ -10,6 +11,8 @@ pub struct Language {
     pub code: &'static str,
     /// In the language itself.
     pub name: &'static str,
+    /// As Discord names it: https://docs.discord.food/reference#locales
+    locale: &'static str,
     dates: chrono::Locale,
     /// Before decimals, and between thousands.
     point: char,
@@ -19,13 +22,69 @@ pub struct Language {
     source: &'static str,
 }
 
-pub static LANGUAGES: [Language; 2] = [
-    Language { code: "en", name: "English", dates: chrono::Locale::en_US, point: '.', group: ',', least: 4, source: "" },
-    Language { code: "es", name: "Español", dates: chrono::Locale::es_ES, point: ',', group: '.', least: 5, source: include_str!("../lang/es.tsv") },
+/// English comes first: it is what the source is in.
+pub static LANGUAGES: [Language; 5] = [
+    Language { code: "en", name: "English", locale: "en-US", dates: chrono::Locale::en_US, point: '.', group: ',', least: 4, source: "" },
+    Language { code: "de", name: "Deutsch", locale: "de", dates: chrono::Locale::de_DE, point: ',', group: '.', least: 4, source: include_str!("../lang/de.tsv") },
+    Language { code: "es", name: "Español", locale: "es-ES", dates: chrono::Locale::es_ES, point: ',', group: '.', least: 5, source: include_str!("../lang/es.tsv") },
+    Language { code: "fr", name: "Français", locale: "fr", dates: chrono::Locale::fr_FR, point: ',', group: '\u{202f}', least: 4, source: include_str!("../lang/fr.tsv") },
+    Language { code: "pt-BR", name: "Português do Brasil", locale: "pt-BR", dates: chrono::Locale::pt_BR, point: ',', group: '.', least: 4, source: include_str!("../lang/pt-BR.tsv") },
 ];
 
+/// The languages a native speaker has read through, a code and a tab before who did.
+const REVIEWED: &str = include_str!("../lang/reviewed.tsv");
+
 /// The language in use, in [`LANGUAGES`].
+#[cfg(not(test))]
 static CURRENT: AtomicUsize = AtomicUsize::new(0);
+
+#[cfg(not(test))]
+fn current() -> usize {
+    CURRENT.load(Ordering::Relaxed)
+}
+
+#[cfg(not(test))]
+fn set_current(language: usize) {
+    CURRENT.store(language, Ordering::Relaxed);
+}
+
+// Tests share the process, so each thread has a language of its own.
+#[cfg(test)]
+thread_local! {
+    static CURRENT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(test)]
+fn current() -> usize {
+    CURRENT.get()
+}
+
+#[cfg(test)]
+fn set_current(language: usize) {
+    CURRENT.set(language);
+}
+
+/// Runs `f` in the language with this code, on this thread alone.
+#[cfg(test)]
+pub fn in_language<R>(code: &str, f: impl FnOnce() -> R) -> R {
+    struct Back(usize);
+    impl Drop for Back {
+        fn drop(&mut self) {
+            set_current(self.0);
+        }
+    }
+    let _back = Back(current());
+    set_current(known(code).unwrap_or_else(|| panic!("no language {code}")));
+    f()
+}
+
+/// The code of the language that needs the most room.
+#[cfg(test)]
+pub fn longest() -> &'static str {
+    // What a file leaves out is as long as it is in English.
+    let extra = |i: usize| catalog(i).iter().map(|(en, own)| own.chars().count() as i64 - en.chars().count() as i64).sum::<i64>();
+    LANGUAGES[(0..LANGUAGES.len()).max_by_key(|&i| extra(i)).unwrap_or(0)].code
+}
 
 fn catalog(language: usize) -> &'static HashMap<String, &'static str> {
     static CATALOGS: [OnceLock<HashMap<String, &'static str>>; LANGUAGES.len()] = [const { OnceLock::new() }; LANGUAGES.len()];
@@ -35,35 +94,52 @@ fn catalog(language: usize) -> &'static HashMap<String, &'static str> {
     })
 }
 
-/// The first of the system's languages we have.
-fn system(var: impl Fn(&str) -> Option<String>) -> usize {
-    let listed = ["LANGUAGE", "LC_ALL", "LC_MESSAGES", "LANG"].into_iter().filter_map(var);
-    let mut codes = listed.flat_map(|v| v.split(':').map(str::to_owned).collect::<Vec<_>>());
-    codes
-        .find_map(|c| {
-            let c = c.split(['_', '.', '-', '@']).next().unwrap_or_default().to_lowercase();
-            LANGUAGES.iter().position(|l| l.code == c)
-        })
-        .unwrap_or(0)
-}
-
-/// Uses the language with this code, or the system's when it is empty.
-pub fn choose(code: &str) {
-    let chosen = LANGUAGES.iter().position(|l| l.code == code);
-    CURRENT.store(chosen.unwrap_or_else(|| system(|k| std::env::var(k).ok())), Ordering::Relaxed);
-}
-
-/// The current language as Discord names it, for lists Discord translates itself.
-pub fn locale() -> &'static str {
-    match LANGUAGES[CURRENT.load(Ordering::Relaxed)].code {
-        "es" => "es-ES",
-        _ => "en-US",
+/// The language a code like "de", "pt-BR" or "fr_CA.UTF-8" means, in [`LANGUAGES`]: that very one,
+/// or the same language from elsewhere.
+fn known(code: &str) -> Option<usize> {
+    let code = code.split(['.', '@']).next().unwrap_or_default().trim().replace('_', "-");
+    // What the source is in is also what a system without a language gets.
+    if code.eq_ignore_ascii_case("C") || code.eq_ignore_ascii_case("POSIX") {
+        return Some(0);
     }
+    let tongue = |code: &str| code.split('-').next().unwrap_or_default().to_ascii_lowercase();
+    let wanted = tongue(&code);
+    LANGUAGES
+        .iter()
+        .position(|l| l.code.eq_ignore_ascii_case(&code))
+        .or_else(|| LANGUAGES.iter().position(|l| tongue(l.code) == wanted))
 }
 
-/// `en` in the current language.
+/// The first of the system's languages we have, chosen as gettext does: LANGUAGE is a list and
+/// goes before the locale, unless that is plain "C".
+fn system(var: impl Fn(&str) -> Option<String>) -> usize {
+    let set = |name: &str| var(name).filter(|v| !v.is_empty());
+    let locale = ["LC_ALL", "LC_MESSAGES", "LANG"].into_iter().find_map(&set).unwrap_or_default();
+    if locale == "C" || locale == "POSIX" {
+        return 0;
+    }
+    let listed = set("LANGUAGE").unwrap_or_default();
+    listed.split(':').chain([locale.as_str()]).find_map(known).unwrap_or(0)
+}
+
+/// Uses the language with this code, or the system's when it is empty or we don't know it.
+pub fn choose(code: &str) {
+    set_current(known(code).unwrap_or_else(|| system(|k| std::env::var(k).ok())));
+}
+
+/// The language [`choose`] takes for a code, unless it follows the system.
+pub fn named(code: &str) -> Option<&'static Language> {
+    known(code).map(|i| &LANGUAGES[i])
+}
+
+/// The current language as Discord names it, for what Discord translates or searches itself.
+pub fn locale() -> &'static str {
+    LANGUAGES[current()].locale
+}
+
+/// `en` in the current language, or as it is where a translation is missing.
 pub fn tr(en: &'static str) -> &'static str {
-    match CURRENT.load(Ordering::Relaxed) {
+    match current() {
         0 => en,
         language => catalog(language).get(en).copied().unwrap_or(en),
     }
@@ -103,22 +179,27 @@ pub fn date<Tz: chrono::TimeZone>(at: &chrono::DateTime<Tz>, format: &'static st
 where
     Tz::Offset: std::fmt::Display,
 {
-    let dates = LANGUAGES[CURRENT.load(Ordering::Relaxed)].dates;
+    let dates = LANGUAGES[current()].dates;
     at.format_localized(tr(format), dates).to_string()
 }
 
 /// A whole number, as the current language writes it.
 pub fn number(n: u64) -> String {
-    LANGUAGES[CURRENT.load(Ordering::Relaxed)].grouped(n, 0)
+    LANGUAGES[current()].grouped(n, 0)
 }
 
 /// An amount counted in units of its last decimal, as the current language writes it.
 pub fn decimal(amount: i64, places: u32) -> String {
     let sign = if amount < 0 { "-" } else { "" };
-    format!("{sign}{}", LANGUAGES[CURRENT.load(Ordering::Relaxed)].grouped(amount.unsigned_abs(), places))
+    format!("{sign}{}", LANGUAGES[current()].grouped(amount.unsigned_abs(), places))
 }
 
 impl Language {
+    /// Whether a native speaker has read the whole translation; English needs none.
+    pub fn reviewed(&self) -> bool {
+        self.source.is_empty() || REVIEWED.lines().any(|l| l.split('\t').next() == Some(self.code))
+    }
+
     fn grouped(&self, amount: u64, places: u32) -> String {
         // No currency has more; a bigger number is a mistake and would only add zeros.
         let places = places.min(8) as usize;
@@ -188,13 +269,31 @@ mod tests {
 
     #[test]
     fn numbers_follow_the_language() {
-        let [en, es] = &LANGUAGES;
-        let of = |l: &Language| [912, 4821, 48_210, 1_204_553].map(|n| l.grouped(n, 0));
-        assert_eq!(of(en), ["912", "4,821", "48,210", "1,204,553"]);
-        assert_eq!(of(es), ["912", "4821", "48.210", "1.204.553"]);
-        let of = |l: &Language| [7, 482_100, 1_234_567].map(|n| l.grouped(n, 2));
-        assert_eq!(of(en), ["0.07", "4,821.00", "12,345.67"]);
-        assert_eq!(of(es), ["0,07", "4821,00", "12.345,67"]);
+        let of = |code: &str| in_language(code, || [912, 4821, 48_210, 1_204_553].map(number));
+        assert_eq!(of("en"), ["912", "4,821", "48,210", "1,204,553"]);
+        assert_eq!(of("de"), ["912", "4.821", "48.210", "1.204.553"]);
+        assert_eq!(of("es"), ["912", "4821", "48.210", "1.204.553"]);
+        assert_eq!(of("fr"), ["912", "4\u{202f}821", "48\u{202f}210", "1\u{202f}204\u{202f}553"]);
+        assert_eq!(of("pt-BR"), ["912", "4.821", "48.210", "1.204.553"]);
+        let of = |code: &str| in_language(code, || [7, 482_100, -1_234_567].map(|n| decimal(n, 2)));
+        assert_eq!(of("en"), ["0.07", "4,821.00", "-12,345.67"]);
+        assert_eq!(of("de"), ["0,07", "4.821,00", "-12.345,67"]);
+        assert_eq!(of("es"), ["0,07", "4821,00", "-12.345,67"]);
+        assert_eq!(of("fr"), ["0,07", "4\u{202f}821,00", "-12\u{202f}345,67"]);
+        assert_eq!(of("pt-BR"), ["0,07", "4.821,00", "-12.345,67"]);
+    }
+
+    #[test]
+    fn money_and_dates_are_in_the_order_of_the_language() {
+        let day = chrono::DateTime::from_timestamp(1_797_768_000, 0).unwrap();
+        for (code, number, month) in [("de", "1.499,00", "Dezember"), ("es", "1499,00", "diciembre"), ("fr", "1\u{202f}499,00", "décembre"), ("pt-BR", "1.499,00", "dezembro")] {
+            let (price, date) = in_language(code, || (money(149_900, "eur", None), date(&day, "%B %-d, %Y")));
+            let sign_first = code == "pt-BR";
+            assert_eq!((price.starts_with('€'), price.ends_with('€')), (sign_first, !sign_first), "{code}: {price}");
+            assert!(price.contains(number), "{code}: {price}");
+            let at = |part: &str| date.find(part).unwrap_or_else(|| panic!("{code}: no {part} in {date}"));
+            assert!(at("20") < at(month) && at(month) < at("2026"), "{code}: {date}");
+        }
     }
 
     #[test]
@@ -213,14 +312,85 @@ mod tests {
         assert_eq!(money(700, "discord_orb", None), "700 Orbs");
     }
 
+    /// The code of what the system's variables choose.
+    fn from_system(pairs: &[(&str, &str)]) -> &'static str {
+        LANGUAGES[system(|k| pairs.iter().find(|p| p.0 == k).map(|p| p.1.to_owned()))].code
+    }
+
+    #[test]
+    fn the_systems_language_is_matched_by_language_and_region() {
+        let codes = [
+            ("es_MX.UTF-8", "es"),
+            ("de_AT.UTF-8", "de"),
+            ("de_DE@euro", "de"),
+            ("fr_CA", "fr"),
+            ("pt_BR.UTF-8", "pt-BR"),
+            ("pt_PT.UTF-8", "pt-BR"),
+            ("pt", "pt-BR"),
+            ("en_GB.UTF-8", "en"),
+            ("C", "en"),
+            ("C.UTF-8", "en"),
+            ("POSIX", "en"),
+            ("tlh_AQ.UTF-8", "en"),
+            ("", "en"),
+        ];
+        for (lang, code) in codes {
+            assert_eq!(from_system(&[("LANG", lang)]), code, "{lang}");
+        }
+        assert_eq!(from_system(&[]), "en");
+    }
+
     #[test]
     fn the_first_known_system_language_wins() {
-        let of = |pairs: &'static [(&str, &str)]| {
-            system(move |k| pairs.iter().find(|p| p.0 == k).map(|p| p.1.to_owned()))
-        };
-        assert_eq!(LANGUAGES[of(&[("LANG", "es_MX.UTF-8")])].code, "es");
-        assert_eq!(LANGUAGES[of(&[("LANGUAGE", "xx:es"), ("LANG", "en_US.UTF-8")])].code, "es");
-        assert_eq!(LANGUAGES[of(&[("LANG", "C")])].code, "en");
+        assert_eq!(from_system(&[("LANGUAGE", "xx:pt_PT:es"), ("LANG", "en_US.UTF-8")]), "pt-BR");
+        assert_eq!(from_system(&[("LANGUAGE", "en:de"), ("LANG", "de_DE.UTF-8")]), "en");
+        assert_eq!(from_system(&[("LANGUAGE", "xx:yy"), ("LANG", "fr_FR.UTF-8")]), "fr", "none of the list is known");
+        assert_eq!(from_system(&[("LC_ALL", ""), ("LC_MESSAGES", "fr_FR.UTF-8"), ("LANG", "de_DE.UTF-8")]), "fr");
+        assert_eq!(from_system(&[("LC_ALL", "de_DE.UTF-8"), ("LC_MESSAGES", "fr_FR.UTF-8")]), "de");
+        assert_eq!(from_system(&[("LANGUAGE", "de"), ("LC_ALL", "C"), ("LANG", "es_ES.UTF-8")]), "en", "C asks for no translation");
+        assert_eq!(from_system(&[("LANGUAGE", "de"), ("LANG", "C.UTF-8")]), "de");
+    }
+
+    #[test]
+    fn a_configured_language_wins_and_an_unknown_one_follows_the_system() {
+        let of = |code: &str| named(code).map(|l| l.code);
+        for (code, language) in [("de", "de"), ("DE", "de"), ("de_AT", "de"), ("pt-BR", "pt-BR"), ("pt_br", "pt-BR"), ("pt", "pt-BR"), ("en", "en")] {
+            assert_eq!(of(code), Some(language), "{code}");
+        }
+        for code in ["", "deutsch", "d", "tlh", "-", "_BR"] {
+            assert_eq!(of(code), None, "{code:?}");
+        }
+        in_language("de", || {
+            choose("fr");
+            assert_eq!(locale(), "fr");
+            choose("frr");
+            let followed = locale();
+            choose("");
+            assert_eq!(locale(), followed, "misspelt is as good as empty");
+        });
+    }
+
+    #[test]
+    fn what_a_language_lacks_stays_english() {
+        for l in &LANGUAGES {
+            in_language(l.code, || {
+                assert_eq!(tr("no catalog has this"), "no catalog has this");
+                assert_eq!(tf!("no catalog has {this}", this = 3), "no catalog has 3");
+                assert_eq!(tr("Save") == "Save", l.code == "en", "{}", l.code);
+            });
+        }
+    }
+
+    /// From https://docs.discord.food/reference#locales, as of 2026-12-20.
+    #[test]
+    fn discord_knows_every_locale_it_is_asked_for() {
+        const DISCORDS: &[&str] = &[
+            "ar", "bg", "cs", "da", "de", "el", "en-GB", "en-US", "es-ES", "es-419", "fi", "fr", "hi", "hr", "hu", "id", "it", "ja", "ko", "lt", "nl", "no", "pl", "pt-BR", "ro", "ru", "sv-SE", "th", "tr", "uk",
+            "vi", "zh-CN", "zh-TW",
+        ];
+        for l in &LANGUAGES {
+            assert!(DISCORDS.contains(&l.locale), "{}", l.locale);
+        }
     }
 
     #[test]
@@ -249,13 +419,17 @@ mod tests {
         }
         let mut source = String::new();
         read(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src"), &mut source);
+        let mut keys = std::collections::HashSet::new();
         for l in LANGUAGES.iter().filter(|l| !l.source.is_empty()) {
             for line in l.source.lines() {
                 let (en, own) = line.split_once('\t').unwrap_or_else(|| panic!("{}: no tab in {line:?}", l.code));
                 assert_eq!(names(en), names(own), "{}: {en}", l.code);
                 assert!(!own.trim().is_empty(), "{}: {en}", l.code);
-                let quoted = format!("\"{}\"", en.replace('"', "\\\""));
-                assert!(source.contains(&quoted), "{}: not in the source: {en}", l.code);
+                // Every catalog has much the same ones, and looking through the source is slow.
+                if keys.insert(en) {
+                    let quoted = format!("\"{}\"", en.replace('"', "\\\""));
+                    assert!(source.contains(&quoted), "{}: not in the source: {en}", l.code);
+                }
             }
         }
     }

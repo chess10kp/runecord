@@ -8,6 +8,7 @@ use std::time::Duration;
 
 use super::audio::{self, CHANNELS, RATE};
 use super::opus::VoiceOpusEncoder;
+use crate::i18n::tr;
 
 /// 20 ms of stereo samples.
 const FRAME: usize = RATE as usize / 50 * CHANNELS;
@@ -109,7 +110,7 @@ pub fn encode(pcm: &[f32]) -> Result<VoiceMessage, String> {
         }
     }
     if packets.is_empty() {
-        return Err("Nothing was recorded.".into());
+        return Err(tr("Nothing was recorded.").into());
     }
     Ok(VoiceMessage {
         ogg: ogg(&packets),

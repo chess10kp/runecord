@@ -79,7 +79,7 @@ impl State {
     pub(super) fn finish_mfa(&mut self, ticket: &str, kind: &str, data: &str) {
         let body = json!({"ticket": ticket, "mfa_type": kind, "data": data});
         self.call(Request::post("/mfa/finish", body), |s, result, _| {
-            let token = result.and_then(|v| v["token"].as_str().map(str::to_owned).ok_or_else(|| "Discord didn't confirm it.".into()));
+            let token = result.and_then(|v| v["token"].as_str().map(str::to_owned).ok_or_else(|| tr("Discord didn't confirm it.").into()));
             match token {
                 Ok(token) => {
                     s.mfa_confirm.token = Some((token.clone(), s.now + VALID));

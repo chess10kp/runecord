@@ -274,7 +274,7 @@ fn page(s: &State, guild: &str, p: &Pal) -> El {
         }
         actions = actions.child(button(
             format!("event-interested-{id}"),
-            if mine { "✓ Interested" } else { tr("Interested") },
+            &if mine { format!("✓ {}", tr("Interested")) } else { tr("Interested").to_owned() },
             if mine { Tone::Primary } else { Tone::Plain },
             p,
             move |s, _| s.set_interested(&g, &id, !mine),

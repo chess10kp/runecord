@@ -7,8 +7,9 @@ by Discord.
 
 Building needs the libudev headers (`libudev-dev` on Debian and Ubuntu), for security keys.
 
-The interface follows the system language or the one chosen in Settings. To add a language, copy
-`lang/es.tsv` (English, a tab, the translation) and list it in `src/i18n.rs`.
+The interface follows the system language or the one chosen in Settings: English, German, Spanish,
+French or Brazilian Portuguese. No native speaker has read the translations through yet; please
+report mistakes as issues. [lang/README.md](lang/README.md) has what each covers and how to add one.
 
 Settings > Game overlay draws who is in your call and new messages in a corner of the game you play.
 It is off by default, can be kept off single games, and never takes the keyboard or the mouse. In

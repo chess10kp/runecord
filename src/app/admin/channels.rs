@@ -127,7 +127,7 @@ impl State {
         }
         if !c.is_category() {
             fields.push(Field::choice("parent", tr("Category"), self.categories(guild), c.parent_id.as_deref().unwrap_or_default()));
-            fields.push(Field::toggle("nsfw", "Age-restricted", c.nsfw));
+            fields.push(Field::toggle("nsfw", tr("Age-restricted"), c.nsfw));
         }
         if c.is_voice() {
             fields.push(Field::text("limit", tr("Most people (0 for no limit)"), &c.user_limit.to_string()));

@@ -1,6 +1,7 @@
 //! Slash commands: the application commands Discord's command index lists, the built-in text
 //! commands, and reading an invocation out of the message box.
 
+use crate::i18n::{tf, tr};
 use crate::markdown::SHRUG;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -358,14 +359,15 @@ impl Builtin {
         }
     }
 
-    pub fn description(self) -> &'static str {
+    pub fn description(self) -> String {
+        let appends = |what: &str| tf!("Appends {what} to your message", what = what);
         match self {
-            Self::Gif => "Search for a GIF and send it",
-            Self::Me => "Displays text with emphasis",
-            Self::Shrug => "Appends ¯\\_(ツ)_/¯ to your message",
-            Self::Spoiler => "Marks your message as a spoiler",
-            Self::Tableflip => "Appends (╯°□°)╯︵ ┻━┻ to your message",
-            Self::Unflip => "Appends ┬─┬ノ( º _ ºノ) to your message",
+            Self::Gif => tr("Search for a GIF and send it").into(),
+            Self::Me => tr("Displays text with emphasis").into(),
+            Self::Shrug => appends("¯\\_(ツ)_/¯"),
+            Self::Spoiler => tr("Marks your message as a spoiler").into(),
+            Self::Tableflip => appends("(╯°□°)╯︵ ┻━┻"),
+            Self::Unflip => appends("┬─┬ノ( º _ ºノ)"),
         }
     }
 
@@ -535,8 +537,8 @@ fn entity_id(option: &CommandOption, text: &str, entities: &[Entity]) -> Result<
     let name = &option.name;
     match ids[..] {
         [id] => Ok(id.to_owned()),
-        [] => Err(format!("{name}: nothing here is called \"{text}\"")),
-        _ => Err(format!("{name}: several match \"{text}\", pick one from the list")),
+        [] => Err(tf!("{name}: nothing here is called \"{text}\"", name = name, text = text)),
+        _ => Err(tf!("{name}: several match \"{text}\", pick one from the list", name = name, text = text)),
     }
 }
 
@@ -551,10 +553,10 @@ fn scalar(value: &Value) -> Cow<'_, str> {
 fn in_range(option: &CommandOption, n: f64) -> Result<(), String> {
     let name = &option.name;
     if let Some(min) = option.min_value.filter(|&min| n < min) {
-        return Err(format!("{name} must be at least {min}"));
+        return Err(tf!("{name} must be at least {min}", name = name, min = min));
     }
     if let Some(max) = option.max_value.filter(|&max| n > max) {
-        return Err(format!("{name} must be at most {max}"));
+        return Err(tf!("{name} must be at most {max}", name = name, max = max));
     }
     Ok(())
 }
@@ -575,7 +577,7 @@ pub fn option_value(
             .find(|c| c.name.to_lowercase() == wanted)
             .or_else(|| option.choices.iter().find(|c| scalar(&c.value) == text))
             .map(|c| c.value.clone())
-            .ok_or_else(|| format!("{name} must be one of the listed choices"));
+            .ok_or_else(|| tf!("{name} must be one of the listed choices", name = name));
     }
     if let Some(p) = picked
         .iter()
@@ -588,10 +590,10 @@ pub fn option_value(
         STRING => {
             let length = text.chars().count();
             if let Some(min) = option.min_length.filter(|&min| length < min) {
-                return Err(format!("{name} needs at least {min} characters"));
+                return Err(tf!("{name} needs at least {min} characters", name = name, min = min));
             }
             if let Some(max) = option.max_length.filter(|&max| length > max) {
-                return Err(format!("{name} allows at most {max} characters"));
+                return Err(tf!("{name} allows at most {max} characters", name = name, max = max));
             }
             Ok(text.into())
         }
@@ -600,7 +602,7 @@ pub fn option_value(
                 .parse::<i64>()
                 .ok()
                 .filter(|n| n.unsigned_abs() <= MAX_INTEGER)
-                .ok_or_else(|| format!("{name} must be a whole number"))?;
+                .ok_or_else(|| tf!("{name} must be a whole number", name = name))?;
             in_range(option, n as f64)?;
             Ok(n.into())
         }
@@ -609,19 +611,26 @@ pub fn option_value(
                 .parse::<f64>()
                 .ok()
                 .filter(|n| n.is_finite())
-                .ok_or_else(|| format!("{name} must be a number"))?;
+                .ok_or_else(|| tf!("{name} must be a number", name = name))?;
             in_range(option, n)?;
             Ok(json!(n))
         }
-        BOOLEAN => match text.to_ascii_lowercase().as_str() {
-            "true" => Ok(true.into()),
-            "false" => Ok(false.into()),
-            _ => Err(format!("{name} must be True or False")),
-        },
+        BOOLEAN => {
+            // The list offers them translated.
+            let (yes, no) = (tr("True"), tr("False"));
+            let said = text.to_lowercase();
+            if said == "true" || said == yes.to_lowercase() {
+                Ok(true.into())
+            } else if said == "false" || said == no.to_lowercase() {
+                Ok(false.into())
+            } else {
+                Err(tf!("{name} must be {yes} or {no}", name = name, yes = yes, no = no))
+            }
+        }
         USER | CHANNEL | ROLE | MENTIONABLE => {
             entity_id(option, text, &entities()).map(Value::String)
         }
-        _ => Err(format!("{name} has a type runecord doesn't know")),
+        _ => Err(tf!("{name} has a type runecord doesn't know", name = name)),
     }
 }
 
@@ -645,7 +654,7 @@ pub fn read_options(
     let args = arguments(draft, start, &command.options);
     let lead = draft[start..args.first().map_or(draft.len(), |a| a.at)].trim();
     if !lead.is_empty() {
-        return Err(format!("don't know where \"{lead}\" goes"));
+        return Err(tf!("don't know where \"{lead}\" goes", lead = lead));
     }
     let mut filled = Filled {
         options: Vec::new(),
@@ -658,14 +667,14 @@ pub fn read_options(
             .map_or("", |a| draft[a.value.clone()].trim());
         if text.is_empty() {
             if option.required {
-                return Err(format!("{} is required", option.name));
+                return Err(tf!("{name} is required", name = option.name));
             }
             continue;
         }
         let value = if option.kind == ATTACHMENT {
             let at = (0..attachments.len())
                 .find(|n| attachments[*n] == text && !filled.files.contains(n))
-                .ok_or_else(|| format!("{}: attach a file called \"{text}\"", option.name))?;
+                .ok_or_else(|| tf!("{name}: attach a file called \"{text}\"", name = option.name, text = text))?;
             filled.files.push(at);
             (filled.files.len() - 1).into()
         } else {
@@ -824,6 +833,25 @@ mod tests {
         assert!(fill("/ban user:@nobody").unwrap_err().contains("nothing here is called"));
         assert!(fill("/ban user:@bob mode:hard").unwrap_err().contains("choices"));
         assert!(arguments_start("/banana", "ban").is_none());
+    }
+
+    #[test]
+    fn true_and_false_are_read_in_english_and_as_the_list_shows_them() {
+        let option = CommandOption { kind: BOOLEAN, name: "verbose".into(), ..Default::default() };
+        let read = |text: &str| option_value(&option, text, &[], Vec::new);
+        assert_eq!(read("maybe").unwrap_err(), "verbose must be True or False");
+        for l in &crate::i18n::LANGUAGES {
+            crate::i18n::in_language(l.code, || {
+                for (words, value) in [(["true", tr("True")], true), (["False", tr("False")], false)] {
+                    for word in words {
+                        assert_eq!(read(word), Ok(value.into()), "{}: {word}", l.code);
+                        assert_eq!(read(&word.to_uppercase()), Ok(value.into()), "{}: {word}", l.code);
+                    }
+                }
+                let refused = read("maybe").unwrap_err();
+                assert!(refused.contains(tr("True")) && refused.contains(tr("False")), "{refused}");
+            });
+        }
     }
 
     #[test]

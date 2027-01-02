@@ -130,36 +130,46 @@ fn notice_text(m: &Message) -> String {
         38 => tr("reported a raid.").into(),
         39 => tr("reported a false alarm.").into(),
         44 => tr("bought something from this server's shop.").into(),
-        46 => {
-            let field = |name: &str| {
-                let fields = m.embeds.first().into_iter().flat_map(|e| e.fields.iter());
-                fields
-                    .filter(|f| f.name == name)
-                    .map(|f| f.value.as_str())
-                    .next()
-            };
-            let mut t = match field("poll_question_text") {
-                Some(q) => tf!("'s poll “{q}” has closed.", q = q),
-                None => tr("'s poll has closed.").into(),
-            };
-            if let Some(winner) = field("victor_answer_text") {
-                t.push_str(&tf!(" The winner is {winner}", winner = winner));
-                match (field("victor_answer_votes"), field("total_votes")) {
-                    (Some(v), Some(total)) => t.push_str(&tf!(" with {v} of {total} votes.", v = v, total = total)),
-                    _ => t.push('.'),
-                }
-            }
-            t
-        }
+        46 => poll_result(m, poll_of_author),
         _ if !m.content.is_empty() => m.content.clone(),
         kind => tf!("did something runecord doesn't know yet (message type {kind}).", kind = kind),
     }
 }
 
+/// That a poll closed, to follow its author's name.
+fn poll_of_author(question: Option<&str>) -> String {
+    question.map_or_else(|| tr("'s poll has closed.").into(), |q| tf!("'s poll “{q}” has closed.", q = q))
+}
+
+/// The same where no name comes before it.
+fn poll_alone(question: Option<&str>) -> String {
+    question.map_or_else(|| tr("poll has closed.").into(), |q| tf!("poll “{q}” has closed.", q = q))
+}
+
+/// How a poll ended, after `start` has said that it did.
+fn poll_result(m: &Message, start: fn(Option<&str>) -> String) -> String {
+    let field = |name: &str| {
+        let mut fields = m.embeds.first().into_iter().flat_map(|e| e.fields.iter());
+        fields.find(|f| f.name == name).map(|f| f.value.as_str())
+    };
+    let mut t = start(field("poll_question_text"));
+    if let Some(winner) = field("victor_answer_text") {
+        t.push_str(&tf!(" The winner is {winner}", winner = winner));
+        match (field("victor_answer_votes"), field("total_votes")) {
+            (Some(v), Some(total)) => t.push_str(&tf!(" with {v} of {total} votes.", v = v, total = total)),
+            _ => t.push('.'),
+        }
+    }
+    t
+}
+
 /// A line for messages without text: notifications, search results and reply previews.
 pub(super) fn summary(m: &Message) -> Option<String> {
+    if m.kind == 46 {
+        return Some(poll_result(m, poll_alone));
+    }
     if m.is_notice() {
-        return Some(notice_text(m).trim_start_matches("'s ").to_owned());
+        return Some(notice_text(m));
     }
     if let Some(poll) = &m.poll {
         return Some(tf!("Poll: {unwrap_or}", unwrap_or = poll.question.text.as_deref().unwrap_or("")));
@@ -912,15 +922,12 @@ fn poll_view(s: &State, m: &Message, poll: &Poll, p: &Pal) -> El {
         .and_then(crate::model::epoch_seconds)
         .filter(|_| !closed)
         .map(|t| format!(" · {}", time_left(t - now_seconds())));
+    let total = if total == 1 { tr("1 vote").to_owned() } else { tf!("{n} votes", n = total) };
     let mut foot = row().w_full().flex_wrap().gap(sc(8.0)).center_y().child(
-        text(format!(
-            "{total} {}{}",
-            if total == 1 { "vote" } else { "votes" },
-            left.unwrap_or_default()
-        ))
-        .font(style(12.0, 500.0))
-        .color(p.muted)
-        .grow(1.0),
+        text(format!("{total}{}", left.unwrap_or_default()))
+            .font(style(12.0, 500.0))
+            .color(p.muted)
+            .grow(1.0),
     );
     if !closed {
         let (channel, id) = (m.channel_id.clone(), m.id.clone());
@@ -1305,6 +1312,11 @@ mod tests {
             {"name": "poll_question_text", "value": "Lunch?"}, {"name": "victor_answer_text", "value": "Soup"},
             {"name": "victor_answer_votes", "value": "3"}, {"name": "total_votes", "value": "4"}]}]}));
         assert_eq!(summary(&closed).unwrap(), "poll “Lunch?” has closed. The winner is Soup with 3 of 4 votes.");
+        assert!(notice_text(&closed).starts_with("'s poll “Lunch?” has closed. The winner"));
+        for l in i18n::LANGUAGES.iter().filter(|l| l.code != "en") {
+            let alone = i18n::in_language(l.code, || summary(&closed).unwrap());
+            assert!(alone.starts_with(char::is_alphabetic), "{}: {alone}", l.code);
+        }
     }
 
     #[test]

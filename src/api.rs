@@ -1,5 +1,6 @@
 //! REST client. The base URL is injectable so tests can point it at a local mock.
 
+use crate::i18n::{self, tf, tr};
 use crate::model::{
     ActiveThreadResponse, Channel, Emoji, Guild, GuildRole, Message, Relationship, SearchResponse,
     User, MAX_GROUP_DM_RECIPIENTS, percent_encode,
@@ -77,13 +78,10 @@ impl std::fmt::Display for ApiError {
             Self::Unauthorized => write!(f, "token rejected (401)"),
             Self::Http(code, body) if *code == 400 => write!(f, "{}", readable(body)),
             Self::Http(code, body) => write!(f, "HTTP {code}: {}", readable(body)),
-            Self::Net(e) => write!(f, "network error: {e}"),
+            Self::Net(e) => f.write_str(&tf!("network error: {e}", e = e)),
             Self::UploadLimit(e) => write!(f, "{e}"),
-            Self::Captcha => write!(
-                f,
-                "Discord wants a captcha. Log in elsewhere and paste a token instead"
-            ),
-            Self::MfaNeeded(_) => write!(f, "Discord wants you to confirm who you are"),
+            Self::Captcha => f.write_str(tr("Discord wants a captcha. Log in elsewhere and paste a token instead")),
+            Self::MfaNeeded(_) => f.write_str(tr("Discord wants you to confirm who you are")),
         }
     }
 }
@@ -163,7 +161,7 @@ fn error_message(body: &str) -> String {
     v["message"]
         .as_str()
         .map(str::to_owned)
-        .unwrap_or_else(|| "Login failed.".into())
+        .unwrap_or_else(|| tr("Login failed.").into())
 }
 
 impl Api {
@@ -230,7 +228,7 @@ impl Api {
                 _ => return Err(ApiError::Http(status, body.chars().take(2000).collect())),
             }
         }
-        Err(ApiError::Http(429, "rate limited".into()))
+        Err(ApiError::Http(429, tr("rate limited").into()))
     }
 
     async fn get<T: DeserializeOwned>(&self, path: &str) -> Result<T, ApiError> {
@@ -388,7 +386,7 @@ impl Api {
             if answer["code"] == 110_000 {
                 waits += 1;
                 if waits == 5 {
-                    return Err(ApiError::Net("Discord is still indexing these threads. Try again in a minute.".into()));
+                    return Err(ApiError::Net(tr("Discord is still indexing these threads. Try again in a minute.").into()));
                 }
                 let wait = answer["retry_after"].as_f64().unwrap_or(2.0).clamp(0.5, 15.0);
                 tokio::time::sleep(Duration::from_secs_f64(wait)).await;
@@ -644,7 +642,7 @@ impl Api {
             tokio::time::sleep(Duration::from_secs_f64(wait)).await;
         }
         Err(ApiError::Net(
-            "Discord is still indexing these messages. Try again in a minute.".into(),
+            tr("Discord is still indexing these messages. Try again in a minute.").into(),
         ))
     }
 
@@ -754,7 +752,7 @@ impl Api {
     ) -> Result<Message, ApiError> {
         if files.is_empty() {
             return Err(ApiError::UploadLimit(
-                "Choose at least one file to upload.".into(),
+                tr("Choose at least one file to upload.").into(),
             ));
         }
         let url = format!("{}/channels/{channel}/messages", self.base);
@@ -785,7 +783,7 @@ impl Api {
         let params = [
             ("q", query),
             ("media_format", "tinygif"),
-            ("locale", "en-US"),
+            ("locale", i18n::locale()),
             ("limit", "20"),
         ];
         let body = self.send(|| self.http.get(&url).query(&params)).await?;
@@ -821,10 +819,10 @@ impl Api {
         for file in &files {
             let size = file.bytes.len() as u64;
             if size > limits.per_file_bytes {
-                return Err(ApiError::UploadLimit(format!(
-                    "{} is larger than the {} MiB per-file limit.",
-                    file.filename,
-                    limits.per_file_bytes.div_ceil(1024 * 1024)
+                return Err(ApiError::UploadLimit(tf!(
+                    "{name} is larger than the {mb} MiB per-file limit.",
+                    name = file.filename,
+                    mb = limits.per_file_bytes.div_ceil(1024 * 1024)
                 )));
             }
             total = total.checked_add(size).ok_or_else(|| {
@@ -832,9 +830,9 @@ impl Api {
             })?;
         }
         if total > limits.total_bytes {
-            return Err(ApiError::UploadLimit(format!(
-                "Attachments exceed the {} MiB combined limit.",
-                limits.total_bytes.div_ceil(1024 * 1024)
+            return Err(ApiError::UploadLimit(tf!(
+                "Attachments exceed the {mb} MiB combined limit.",
+                mb = limits.total_bytes.div_ceil(1024 * 1024)
             )));
         }
 
@@ -909,7 +907,7 @@ impl Api {
         for (i, file) in files.into_iter().enumerate() {
             let slot = &slots["attachments"][i];
             let (Some(url), Some(name)) = (slot["upload_url"].as_str(), slot["upload_filename"].as_str()) else {
-                return Err(ApiError::Net(format!("Discord gave no place to upload {}", file.filename)));
+                return Err(ApiError::Net(tf!("Discord gave no place to upload {name}", name = file.filename)));
             };
             // The storage host authorizes by the URL itself; the account token stays out of it.
             let stored = self
@@ -922,7 +920,7 @@ impl Api {
                 .await
                 .map_err(|e| ApiError::Net(e.without_url().to_string()))?;
             if !stored.status().is_success() {
-                return Err(ApiError::Http(stored.status().as_u16(), format!("{} was not stored", file.filename)));
+                return Err(ApiError::Http(stored.status().as_u16(), tf!("{name} was not stored", name = file.filename)));
             }
             names.push(name.to_owned());
         }

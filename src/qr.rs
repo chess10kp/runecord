@@ -1,5 +1,6 @@
 //! Logging in by scanning a code with Discord's phone app.
 
+use crate::i18n::tr;
 use base64::Engine;
 use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
 use futures_util::{SinkExt, StreamExt};
@@ -66,7 +67,7 @@ pub async fn run(url: &str, key: &Key, on: impl Fn(Step)) -> Result<(), String> 
         };
         let text = match frame {
             Some(Ok(Ws::Text(t))) => t,
-            Some(Ok(Ws::Close(_))) | None => return Err("The code expired.".into()),
+            Some(Ok(Ws::Close(_))) | None => return Err(tr("The code expired.").into()),
             Some(Ok(_)) => continue,
             Some(Err(e)) => return Err(e.to_string()),
         };
@@ -85,7 +86,7 @@ pub async fn run(url: &str, key: &Key, on: impl Fn(Step)) -> Result<(), String> 
                 // Anything else would log in on someone else's key.
                 let ours = URL_SAFE_NO_PAD.encode(Sha256::digest(&public));
                 if v["fingerprint"] != ours.as_str() {
-                    return Err("Discord answered for a different key.".into());
+                    return Err(tr("Discord answered for a different key.").into());
                 }
                 on(Step::Code(format!("https://discord.com/ra/{ours}")));
                 continue;
@@ -99,7 +100,7 @@ pub async fn run(url: &str, key: &Key, on: impl Fn(Step)) -> Result<(), String> 
                 on(Step::Ticket(v["ticket"].as_str().unwrap_or_default().to_owned()));
                 return Ok(());
             }
-            "cancel" => return Err("The login was cancelled on the phone.".into()),
+            "cancel" => return Err(tr("The login was cancelled on the phone.").into()),
             _ => continue,
         };
         ws.send(Ws::text(reply.to_string())).await.map_err(|e| e.to_string())?;

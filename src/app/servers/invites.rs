@@ -74,7 +74,7 @@ impl State {
         self.servers.invites.insert(code.clone(), None);
         let path = format!("/invites/{code}?with_counts=true&with_expiration=true");
         self.call(Request::get(path), move |s, result, _| {
-            let result = result.and_then(|v| parse(&v).ok_or_else(|| "it isn't a server invite".into()));
+            let result = result.and_then(|v| parse(&v).ok_or_else(|| tr("it isn't a server invite").into()));
             s.servers.invites.insert(code, Some(result));
         });
     }

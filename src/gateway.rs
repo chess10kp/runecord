@@ -2,6 +2,7 @@
 
 use crate::folders::{self, GuildFolder};
 use crate::guild::{self, GuildUpdate};
+use crate::i18n::tr;
 use crate::model::{
     Attachment, Channel, Embed, Guild, MemberItem, Message, ReadState, Relationship, Sealed, User, apply_member_ops, set_group_counts,
 };
@@ -401,11 +402,11 @@ fn parse_message_update(data: &Value) -> Option<GatewayEvent> {
 /// Why Discord says an interaction failed.
 fn failure_reason(code: Option<u64>) -> &'static str {
     match code {
-        Some(2) => "the application didn't respond",
-        Some(11) => "age-restricted commands aren't allowed here",
-        Some(12) => "your account doesn't meet the server's verification level",
-        Some(13) => "you don't have permission to use it",
-        _ => "Discord reported a failure",
+        Some(2) => tr("the application didn't respond"),
+        Some(11) => tr("age-restricted commands aren't allowed here"),
+        Some(12) => tr("your account doesn't meet the server's verification level"),
+        Some(13) => tr("you don't have permission to use it"),
+        _ => tr("Discord reported a failure"),
     }
 }
 

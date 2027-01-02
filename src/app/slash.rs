@@ -309,8 +309,8 @@ impl State {
             .map(|(_, _, command)| {
                 let (detail, tag, insert, choose) = match &command {
                     Command::Builtin(b) => (
-                        b.description().to_owned(),
-                        "Built-in".to_owned(),
+                        b.description(),
+                        tr("Built-in").to_owned(),
                         format!("/{} ", b.name()),
                         None,
                     ),
@@ -1203,7 +1203,7 @@ impl State {
                 {
                     a.loading = false;
                 } else if let Some(p) = self.take_pending(&id, &nonce) {
-                    self.overlays.notice = Some(format!("/{} failed: {reason}", p.path));
+                    self.overlays.notice = Some(tf!("/{command} failed: {reason}", command = p.path, reason = reason));
                     // Back into the box to try again, unless something else is there now.
                     if self.composing.draft().text.is_empty() && self.location.channel.as_ref() == Some(&p.channel) {
                         self.composing.draft_mut().insert(&p.draft);
@@ -1396,7 +1396,7 @@ fn signature(command: &Command, active: Option<usize>, p: &Pal) -> El {
     let mut line = format!("/{}", command.path());
     let mut spans = vec![Span::new(0, line.len()).bold().color(p.text)];
     let about = match command {
-        Command::Builtin(b) => b.description().to_owned(),
+        Command::Builtin(b) => b.description(),
         Command::App(c) => {
             for (i, option) in c.options.iter().enumerate() {
                 line.push(' ');

@@ -193,7 +193,7 @@ impl Default for Sounds {
 #[serde(default, deny_unknown_fields)]
 pub struct Config {
     pub theme: Mode,
-    /// Interface language, like "es"; empty follows the system.
+    /// Interface language, like "es" or "pt-BR"; empty or unknown follows the system.
     pub language: String,
     /// Temporary in-app alerts for messages outside the open channel.
     pub notification_mode: NotificationMode,
@@ -375,6 +375,7 @@ pub const DEFAULT_FILE: &str = r##"# runecord configuration. Saved changes apply
 # "gruvbox-light", "tokyo-night", "solarized-dark", "solarized-light", "one-dark", "rose-pine"
 # or "everforest".
 theme = "auto"
+language = ""             # like "de" or "pt-BR"; empty follows the system
 notification_mode = "all" # "all", "priority" (DMs and mentions), or "off"
 muted = []                # channel, DM or server ids with notifications blocked (use the Mute buttons)
 
@@ -598,7 +599,7 @@ pub fn update(f: impl FnOnce(&mut Config)) -> Result<(), String> {
     if let Some(dir) = p.parent() {
         let _ = std::fs::create_dir_all(dir);
     }
-    std::fs::write(&p, text).map_err(|e| format!("could not save config: {e}"))
+    std::fs::write(&p, text).map_err(|e| tf!("could not save config: {e}", e = e))
 }
 
 pub fn mtime() -> Option<std::time::SystemTime> {

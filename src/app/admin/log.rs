@@ -13,10 +13,10 @@ fn action_words(kind: u64) -> &'static str {
         13 => tr("added permissions to"),
         14 => tr("changed permissions of"),
         15 => tr("removed permissions from"),
-        20 => "kicked",
+        20 => tr("kicked"),
         21 => tr("pruned members"),
-        22 => "banned",
-        23 => "unbanned",
+        22 => tr("banned"),
+        23 => tr("unbanned"),
         24 => tr("changed the member"),
         25 => tr("changed roles of"),
         26 => tr("moved members to another voice channel"),
@@ -201,7 +201,7 @@ pub(super) fn log_view(s: &State, guild: &str, p: &Pal) -> El {
     let rows = entries.into_iter().map(|e| {
         let id = str_of(e, "id").to_owned();
         let kind = e["action_type"].as_u64().unwrap_or(0);
-        let name = e["user_id"].as_str().and_then(person).unwrap_or_else(|| "Someone".into());
+        let name = e["user_id"].as_str().and_then(person).unwrap_or_else(|| tr("Someone").into());
         let target = str_of(e, "target_id");
         let changes = || e["changes"].as_array().into_iter().flatten();
         // Things that are gone are named by what changed.

@@ -833,7 +833,7 @@ pub(super) fn ping_toggle(s: &State, p: &Pal) -> El {
         .radius(sc(4.0))
         .reacts(p.selected)
         .child(
-            text(if on { "@ On" } else { "@ Off" })
+            text(if on { tr("@ On") } else { tr("@ Off") })
                 .font(style(12.0, 700.0))
                 .color(if on { p.link } else { p.muted }),
         )
