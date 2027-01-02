@@ -809,8 +809,7 @@ pub(super) fn hints_view(s: &State, p: &Pal, max_h: f32) -> Option<El> {
                 .gap(sc(8.0))
                 .center_y()
                 .radius(sc(4.0))
-                .fill(if i == at { p.selected } else { Color::TRANSPARENT })
-                .hover(p.hover)
+                .chosen(i == at, p)
                 // The suggestions close with the box's focus, which a press would otherwise take.
                 .preserve_focus_on_press(true)
                 .children(picture)
@@ -819,7 +818,7 @@ pub(super) fn hints_view(s: &State, p: &Pal, max_h: f32) -> Option<El> {
                 .on_press(move |s: &mut State, tx: &mut Tx| s.take_hint(&h, tx)),
         );
     }
-    Some(frame.child(list))
+    Some(frame.child(list).slim_bar(p))
 }
 
 /// Turns the ping of the reply on or off.
@@ -832,7 +831,7 @@ pub(super) fn ping_toggle(s: &State, p: &Pal) -> El {
         .px(sc(8.0))
         .center()
         .radius(sc(4.0))
-        .hover(p.selected)
+        .reacts(p.selected)
         .child(
             text(if on { "@ On" } else { "@ Off" })
                 .font(style(12.0, 700.0))

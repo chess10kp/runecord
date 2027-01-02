@@ -694,7 +694,7 @@ pub(super) fn notice_view(m: &Message, p: &Pal) -> El {
             el().role("button")
                 .label(tf!("View {display}'s profile", display = author.display()))
                 .radius(sc(3.0))
-                .hover(p.hover)
+                .reacts(p.hover)
                 .child(text(name).font(style(15.0, 600.0)).color(p.text))
                 .on_press(move |s: &mut State, tx: &mut Tx| s.show_profile_at(author.clone(), tx)),
         );
@@ -721,7 +721,7 @@ pub(super) fn notice_view(m: &Message, p: &Pal) -> El {
             .help(label)
             .shrink()
             .radius(sc(3.0))
-            .hover(p.hover)
+            .reacts(p.hover)
             .child(text(words).font(style(15.0, 500.0)).color(p.link).wrap())
             .on_press(move |s: &mut State, tx: &mut Tx| go(s, tx));
     }
@@ -790,7 +790,7 @@ fn forward_view(s: &State, m: &Message, forwarded: &SnapshotMessage, p: &Pal) ->
                 .role("button")
                 .label(tr("Go to the original message"))
                 .radius(sc(3.0))
-                .hover(p.hover)
+                .reacts(p.hover)
                 .child(
                     text(format!("{} · {when} ›", channel_label(s, &channel)))
                         .font(style(12.0, 600.0))
@@ -901,7 +901,7 @@ fn poll_view(s: &State, m: &Message, poll: &Poll, p: &Pal) -> El {
         if !results {
             let (id, answer_id, multi) = (m.id.clone(), a.answer_id, poll.allow_multiselect);
             answer = answer
-                .hover(p.selected)
+                .reacts(p.selected)
                 .on_press(move |s: &mut State| s.tick_answer(&id, answer_id, multi));
         }
         card = card.child(answer);
@@ -984,7 +984,6 @@ pub(super) fn sticker_picker_view(s: &State, p: &Pal) -> Option<El> {
         })
         .on_submit(|s: &mut State, tx: &mut Tx| s.focus_first_sticker(tx));
     let groups = s.sticker_groups();
-    let note = |t: String, color| text(t).font(style(13.0, 400.0)).color(color).w_full().wrap();
     let mut panel = col()
         .key("sticker-picker")
         .w_full()
@@ -996,11 +995,14 @@ pub(super) fn sticker_picker_view(s: &State, p: &Pal) -> Option<El> {
         .border(1.0, p.edge)
         .child(input);
     if let Packs::Failed(e) = &s.content.packs {
-        panel = panel.child(note(tf!("Discord's sticker packs are unavailable: {e}", e = e), p.danger));
+        panel = panel.child(failed("stickers-retry", tf!("Discord's sticker packs are unavailable: {e}", e = e), p, |s, _| s.load_sticker_packs()));
     }
     if groups.is_empty() {
-        let loading = matches!(s.content.packs, Packs::Loading);
-        return Some(panel.child(note(if loading { tr("Loading stickers…") } else { tr("No stickers found.") }.into(), p.muted)));
+        return Some(match s.content.packs {
+            Packs::Failed(_) => panel,
+            Packs::Loading => panel.child(ghost_tiles(tr("Loading stickers…"), 3, COLUMNS, CELL, GAP, p)),
+            _ => panel.child(text(tr("No stickers found.")).font(style(13.0, 400.0)).color(p.muted).w_full().wrap()),
+        });
     }
     // Where each section starts in the scrolled list.
     let mut starts = Vec::with_capacity(groups.len());
@@ -1019,7 +1021,7 @@ pub(super) fn sticker_picker_view(s: &State, p: &Pal) -> Option<El> {
                 .h(sc(34.0))
                 .center()
                 .radius(sc(4.0))
-                .hover(p.hover)
+                .reacts(p.hover)
                 .children(stickers.first().map(|first| sticker_view(s, first, None, 26.0, p)))
                 .on_press(move |_: &mut State, tx: &mut Tx| tx.scroll_to_y("sticker-list", sc(at)))
         });
@@ -1055,14 +1057,14 @@ pub(super) fn sticker_picker_view(s: &State, p: &Pal) -> Option<El> {
                     .h(sc(CELL))
                     .center()
                     .radius(sc(6.0))
-                    .hover(p.hover)
+                    .reacts(p.hover)
                     .group_opacity(opacity, opacity)
                     .child(sticker_view(s, sticker, None, art, p))
                     .on_press(move |s: &mut State, tx: &mut Tx| s.send_sticker(&chosen, tx))
             })).children((0..pad).map(|_| el().w(sc(0.0)).grow(1.0))));
         }
     }
-    Some(panel.child(list))
+    Some(panel.child(list.slim_bar(p)))
 }
 
 fn forward_page(s: &State, p: &Pal) -> El {
@@ -1107,8 +1109,7 @@ fn forward_page(s: &State, p: &Pal) -> El {
                 .gap(sc(8.0))
                 .center_y()
                 .radius(sc(4.0))
-                .fill(if on { p.selected } else { Color::TRANSPARENT })
-                .hover(p.hover)
+                .chosen(on, p)
                 .child(text(if on { "✓" } else { "" }).font(style(14.0, 700.0)).color(p.link).w(sc(16.0)))
                 .child(text(channel_label(s, &c.id)).font(style(15.0, 500.0)).color(p.text).grow(1.0))
                 .child(text(place).font(style(12.0, 400.0)).color(p.muted))
@@ -1137,7 +1138,7 @@ fn forward_page(s: &State, p: &Pal) -> El {
         .child(search)
         .child(row().w_full().gap(sc(8.0)).center_y().child(comment.grow(1.0)).child(
             button("forward-send", &label, if ready { Tone::Primary } else { Tone::Plain }, p, |s, _| s.send_forward())
-                .disabled(!ready),
+                .usable(ready),
         ))
         .child(list)
 }
@@ -1239,6 +1240,13 @@ pub(super) fn scene_forward_to(s: &mut State) {
     if let Some(f) = &mut s.content.forward {
         f.to.push("22".into());
     }
+}
+
+pub(super) fn scene_sticker_error(s: &mut State) {
+    scene_main(s);
+    s.composing.take_reply();
+    s.content.picker = Some(StickerPicker::default());
+    s.content.packs = Packs::Failed("HTTP 503".into());
 }
 
 pub(super) fn scene_stickers(s: &mut State) {

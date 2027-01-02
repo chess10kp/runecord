@@ -266,7 +266,7 @@ pub(in crate::app) fn note_view(s: &State, user: &User, p: &Pal) -> Option<El> {
             .padding(sc(8.0))
             .radius(sc(4.0))
             .fill(p.panel)
-            .hover(p.hover)
+            .reacts(p.hover)
             .child(text(words).font(style(13.0, 400.0)).color(p.muted).w_full().wrap())
             .on_press(move |s: &mut State, tx: &mut Tx| s.edit_note(&target, tx)),
     )

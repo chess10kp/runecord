@@ -547,6 +547,8 @@ pub(super) fn unread_bar(s: &State, p: &Pal) -> Option<El> {
                     .role("button")
                     .label(tf!("{label}: go to the first", label = label))
                     .grow(1.0)
+                    .radius(sc(4.0))
+                    .reacts_deep(p.blurple_hover)
                     .child(text(label).font(style(13.0, 600.0)).color(Color::WHITE))
                     .on_press(|s: &mut State, tx: &mut Tx| s.jump_to_oldest_unread(tx)),
             )
@@ -554,6 +556,8 @@ pub(super) fn unread_bar(s: &State, p: &Pal) -> Option<El> {
                 el().key("unread-read")
                     .role("button")
                     .label(tr("Mark as read"))
+                    .radius(sc(4.0))
+                    .reacts_deep(p.blurple_hover)
                     .child(text(tr("Mark as read")).font(style(13.0, 600.0)).color(Color::WHITE))
                     .on_press(|s: &mut State, tx: &mut Tx| {
                         s.mark_channel_read(tx);
@@ -598,7 +602,8 @@ pub(super) fn empty_view(s: &State, p: &Pal) -> El {
             }));
     }
     if s.timeline.viewing_around || s.location.channel.as_ref().is_some_and(|c| !s.timeline.history_loaded.contains(c)) {
-        return area.child(note(tr("Loading messages…")));
+        // The newest sits at the bottom, as the messages will.
+        return area.padding(0.0).justify_end().clip_soft(0.0).child(ghost_messages(tr("Loading messages…"), p));
     }
     area.child(note(tr("No messages yet. Say hi!")))
 }
@@ -743,7 +748,7 @@ pub(super) fn cover(key: u64, p: &Pal) -> El {
         .center()
         .radius(sc(8.0))
         .fill(p.rail)
-        .hover(p.selected)
+        .reacts(p.selected)
         .child(text("SPOILER").font(style(13.0, 700.0)).color(p.text))
         .on_press(move |s: &mut State| s.uncover(key))
 }
@@ -1004,15 +1009,24 @@ mod tests {
             rt.frame(1.0 / 60.0);
             rt.elements().iter().any(|e| e.text.as_deref() == Some(words))
         };
-        assert!(says(&mut rt, "Loading messages…"));
+        // Shapes in the place of the messages, named for screen readers.
+        let waits = |rt: &mut rune::Runtime<State>| {
+            rt.settle_all();
+            rt.frame(1.0 / 60.0);
+            let all = rt.elements();
+            let status = all.iter().find(|e| !e.exiting && e.label.as_deref() == Some("Loading messages…"));
+            let shapes = |path: &str| all.iter().filter(|e| e.path.starts_with(path) && e.effective_fill.is_some() && e.opacity > 0.9 && e.visible[2] > 20.0 && e.visible[3] > 8.0).count();
+            status.is_some_and(|e| e.busy && shapes(&e.path) > 10)
+        };
+        assert!(waits(&mut rt));
         rt.update(|s, tx| s.apply(Event::HistoryFailed { channel: "22".into(), error: "offline".into() }, tx));
-        assert!(says(&mut rt, "Messages didn't load: offline"));
+        assert!(says(&mut rt, "Messages didn't load: offline") && !waits(&mut rt));
         commands(&mut rx);
         rt.update(|s, tx| s.open_channel("22", tx));
         assert!(commands(&mut rx).iter().any(|c| matches!(c, Cmd::OpenChannel(id) if id == "22")), "a retry asks again");
-        assert!(says(&mut rt, "Loading messages…"));
+        assert!(waits(&mut rt));
         rt.update(|s, tx| s.apply(Event::History { channel: "22".into(), messages: vec![] }, tx));
-        assert!(says(&mut rt, "No messages yet. Say hi!"));
+        assert!(says(&mut rt, "No messages yet. Say hi!") && !waits(&mut rt));
     }
 
     #[test]

@@ -419,6 +419,54 @@ fn scene_normal(s: &mut State) {
     crate::config::set(Config::default());
 }
 
+/// A channel just opened: neither its messages nor the members are here yet.
+fn scene_chat_loading(s: &mut State) {
+    scene_main(s);
+    s.composing.take_reply();
+    s.forget_history("20");
+    s.guilds.clear_members();
+}
+
+fn scene_chat_empty(s: &mut State) {
+    scene_chat_loading(s);
+    s.timeline.history_loaded.insert("20".into());
+}
+
+fn scene_chat_error(s: &mut State) {
+    scene_chat_loading(s);
+    s.history_failed("network error: connection refused".into());
+}
+
+fn scene_profile_loading(s: &mut State) {
+    scene_main(s);
+    s.people.open_profile(demo_user("9", "Bob"));
+}
+
+fn scene_profile_error(s: &mut State) {
+    scene_main(s);
+    let request = s.people.open_profile(demo_user("9", "Bob"));
+    s.people.profile_failed("9", request, "HTTP 503".into());
+}
+
+/// A form sent off: its button waits for the answer.
+pub(super) fn scene_dialog_busy(s: &mut State) {
+    scene_dialog(s);
+    if let Some(dialog) = &mut s.overlays.dialog {
+        dialog.busy = true;
+    }
+}
+
+/// Lists longer than the window, with the pointer over the members.
+pub(super) fn scene_scroll_bars(s: &mut State) {
+    scene_bench(s);
+    rune::scene_hover("member-list");
+}
+
+fn scene_hover_channel(s: &mut State) {
+    scene_main(s);
+    rune::scene_hover("chan-22");
+}
+
 fn scene_hover_actions(s: &mut State) {
     scene_main(s);
     s.composing.take_reply();
@@ -1052,6 +1100,17 @@ pub(super) const SCENES: &[(&str, fn(&mut State))] = &[
     ("bench-dms", scene_bench_dms),
     ("narrow", scene_narrow),
     ("normal", scene_normal),
+    ("chat-loading", scene_chat_loading),
+    ("chat-empty", scene_chat_empty),
+    ("chat-error", scene_chat_error),
+    ("profile-loading", scene_profile_loading),
+    ("profile-error", scene_profile_error),
+    ("dialog-busy", scene_dialog_busy),
+    ("scroll-bars", scene_scroll_bars),
+    ("hover-channel", scene_hover_channel),
+    ("gif-error", composing::gifs::scene_gif_error),
+    ("sticker-error", content::scene_sticker_error),
+    ("soundboard-error", calls::scene_soundboard_error),
     ("hover-actions", scene_hover_actions),
     ("composer-stack", scene_composer_stack),
     ("search", scene_search_populated),

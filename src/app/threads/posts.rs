@@ -166,7 +166,7 @@ pub(in crate::app) fn archived_threads_panel(s: &State, p: &Pal) -> El {
                 .radius(sc(8.0))
                 .fill(p.chat)
                 .border(1.0, p.edge)
-                .hover(p.hover)
+                .reacts(p.hover)
                 .child(text("◷").font(style(17.0, 600.0)).color(p.muted))
                 .child(
                     col()
@@ -195,13 +195,13 @@ pub(in crate::app) fn archived_threads_panel(s: &State, p: &Pal) -> El {
     if let Some(archive) = archive {
         body = body.children(archive.error.as_ref().map(|error| note(error, p.danger)));
         if archive.waiting > 0 {
-            body = body.child(note(tr("Loading archived threads…"), p.muted));
+            body = body.child(ghost_cards(tr("Loading archived threads…"), p));
         } else if archive.more() {
             let label = if archive.error.is_some() { tr("Try again") } else { tr("Load more") };
             body = body.child(row().child(dialog::button("archived-more", label, dialog::Tone::Plain, p, move |s: &mut State, _| s.load_more_archive(&channel))));
         }
     }
-    shell::panel_frame(tr("Archived threads"), "archived-close", tr("Close archived threads"), p).child(body)
+    shell::panel_frame(tr("Archived threads"), "archived-close", tr("Close archived threads"), p).child(body.slim_bar(p))
 }
 
 pub(in crate::app) fn thread_author(s: &State, thread: &Channel) -> String {
@@ -268,8 +268,8 @@ pub(in crate::app) fn forum_view(s: &State, p: &Pal, room: f32) -> El {
             .padding(sc(12.0))
             .radius(sc(6.0))
             .fill(p.panel)
-            .child(auto_grow(title_input, 2, 4))
-            .child(auto_grow(body_input, 3, 8))
+            .child(auto_grow(title_input, 2, 4).key("forum-post-title-scroll"))
+            .child(auto_grow(body_input, 3, 8).key("forum-post-body-scroll"))
             .children(threads::forum::post_extras(s, forum, p));
         if let Some(error) = s.thread_tools.post_error() {
             form = form.child(
@@ -292,16 +292,12 @@ pub(in crate::app) fn forum_view(s: &State, p: &Pal, room: f32) -> El {
                         } else {
                             tr("Create forum post")
                         })
-                        .disabled(!valid)
                         .h(sc(32.0))
                         .px(sc(12.0))
                         .center()
                         .radius(sc(4.0))
-                        .fill(if valid {
-                            p.blurple
-                        } else {
-                            p.blurple.alpha(0.45)
-                        })
+                        .fill(p.blurple)
+                        .reacts_deep(p.blurple_hover)
                         .child(
                             text(if s.thread_tools.post_sending() {
                                 tr("Creating…")
@@ -311,20 +307,21 @@ pub(in crate::app) fn forum_view(s: &State, p: &Pal, room: f32) -> El {
                             .font(style(13.0, 600.0))
                             .color(Color::WHITE),
                         )
-                        .on_press(|s: &mut State| s.submit_forum_post()),
+                        .on_press(|s: &mut State| s.submit_forum_post())
+                        .usable(valid),
                 )
                 .child(
                     el().key("forum-post-cancel")
                         .role("button")
                         .label(tr("Cancel forum post"))
-                        .disabled(s.thread_tools.post_sending())
                         .h(sc(32.0))
                         .px(sc(12.0))
                         .center()
                         .radius(sc(4.0))
-                        .hover(p.hover)
+                        .reacts(p.selected)
                         .child(text(tr("Cancel")).font(style(13.0, 500.0)).color(p.muted))
-                        .on_press(|s: &mut State| s.cancel_forum_post()),
+                        .on_press(|s: &mut State| s.cancel_forum_post())
+                        .usable(!s.thread_tools.post_sending()),
                 ),
         );
         list = list.child(form);
@@ -335,12 +332,7 @@ pub(in crate::app) fn forum_view(s: &State, p: &Pal, room: f32) -> El {
     list = list.child(if !posts.is_empty() {
         threads::forum::posts_view(s, forum, &posts, room, p)
     } else if s.thread_tools.forum_loading(&forum.id) {
-        text(tr("Loading active posts…"))
-            .font(style(15.0, 400.0))
-            .color(p.muted)
-            .w_full()
-            .wrap()
-            .padding(sc(20.0))
+        ghost_cards(tr("Loading active posts…"), p).padding(sc(16.0))
     } else {
         threads::forum::empty_view(s, forum, p)
     });
@@ -350,5 +342,5 @@ pub(in crate::app) fn forum_view(s: &State, p: &Pal, room: f32) -> El {
         .grow(1.0)
         .shrink()
         .min_h(0.0)
-        .child(list)
+        .child(list.slim_bar(p))
 }

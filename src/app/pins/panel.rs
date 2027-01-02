@@ -54,7 +54,6 @@ impl State {
 }
 
 pub(in crate::app) fn pins_panel(s: &State, p: &Pal) -> El {
-    let note = |words: &str, color| text(words.to_owned()).font(style(14.0, 500.0)).color(color).w_full().wrap();
     let mut body = col()
         .key("pins")
         .w_full()
@@ -65,9 +64,13 @@ pub(in crate::app) fn pins_panel(s: &State, p: &Pal) -> El {
         .padding(sc(16.0))
         .scroll(ScrollSpec::default());
     if s.pins.loading() {
-        body = body.child(note(tr("Loading pinned messages…"), p.muted));
+        body = body.child(ghost_cards(tr("Loading pinned messages…"), p));
     } else if let Some(error) = s.pins.error() {
-        body = body.child(note(error, p.danger));
+        body = body.child(failed("pins-retry", error.to_owned(), p, |s, _| {
+            if let Some(channel) = s.location.channel.clone() {
+                s.load_pins(channel);
+            }
+        }));
     } else if s.pins.loaded() && s.pins.list().is_empty() {
         body = body.child(empty_state(&icons::PIN, tr("No pinned messages in this channel."), None, None, p));
     }
@@ -87,5 +90,5 @@ pub(in crate::app) fn pins_panel(s: &State, p: &Pal) -> El {
         let (channel, id) = (m.channel_id.clone(), m.id.clone());
         message_card(s, card, p).on_press(move |s: &mut State, tx: &mut Tx| s.jump_from_panel(&channel, &id, tx))
     }));
-    shell::panel_frame(tr("Pinned messages"), "pins-close", tr("Close pins"), p).child(body)
+    shell::panel_frame(tr("Pinned messages"), "pins-close", tr("Close pins"), p).child(body.slim_bar(p))
 }

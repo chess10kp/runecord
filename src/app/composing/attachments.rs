@@ -301,7 +301,7 @@ pub(in crate::app) fn composer_attachments(s: &State, p: &Pal) -> Option<El> {
                     .px(sc(8.0))
                     .center()
                     .radius(sc(4.0))
-                    .hover(p.selected)
+                    .reacts(p.selected)
                     .child(text("✕").font(style(13.0, 600.0)).color(p.muted))
                     .on_press(move |s: &mut State| s.remove_attachment(id)),
             );

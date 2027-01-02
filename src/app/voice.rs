@@ -216,8 +216,7 @@ fn device_row(key: &'static str, label: &str, chosen: &str, devices: Option<&Dev
             .px(sc(10.0))
             .center_y()
             .radius(sc(4.0))
-            .fill(if picked { p.selected } else { Color::TRANSPARENT })
-            .hover(p.hover)
+            .chosen(picked, p)
             .child(text(name.to_owned()).font(style(14.0, 500.0)).color(if picked { p.text } else { p.body }).w_full().max_lines(1))
             .on_press(move |s: &mut State| tweak(s, |c| set(c, target.clone())))
     };

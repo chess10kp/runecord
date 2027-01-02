@@ -359,19 +359,15 @@ fn entry(key: &str, label: &str, value: &str, p: &Pal, actions: Vec<El>) -> El {
         .children(actions)
 }
 
-pub(super) fn failed(page: SettingsPage, error: &str, p: &Pal) -> El {
-    col()
-        .w_full()
-        .gap(sc(12.0))
-        .child(text(tf!("Could not load this: {e}", e = error)).font(style(14.0, 400.0)).color(p.danger).w_full().wrap())
-        .child(row().child(button("settings-retry", tr("Retry"), Tone::Plain, p, move |s, _| s.load_account_page(page))))
+pub(super) fn page_failed(page: SettingsPage, error: &str, p: &Pal) -> El {
+    failed("settings-retry", tf!("Could not load this: {e}", e = error), p, move |s, _| s.load_account_page(page))
 }
 
 /// What a section has fetched, or what stands in for it.
 pub(super) fn fetched<'a, T>(slot: &'a Option<Result<T, String>>, page: SettingsPage, p: &Pal) -> Result<&'a T, El> {
     match slot {
         None => Err(para(tr("Loading…"), p)),
-        Some(Err(e)) => Err(failed(page, e, p)),
+        Some(Err(e)) => Err(page_failed(page, e, p)),
         Some(Ok(v)) => Ok(v),
     }
 }
@@ -407,7 +403,7 @@ pub(in crate::app) fn login_page(s: &State, p: &Pal) -> El {
     }));
     if d.me.is_null() {
         return out.child(match &d.me_error {
-            Some(e) => failed(SettingsPage::Account, e, p),
+            Some(e) => page_failed(SettingsPage::Account, e, p),
             None => para(tr("Loading…"), p),
         });
     }

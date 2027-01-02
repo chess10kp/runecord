@@ -282,20 +282,6 @@ fn put_on(guild: &str, slots: &Value) -> Request {
 
 // What is on screen
 
-/// What stands in for a part that is on its way or was refused.
-fn missing(s: &State, path: &str, p: &Pal) -> Option<El> {
-    let note = waiting(s, path, p)?;
-    let refused = s.admin.lists.contains_key(path);
-    let again = path.to_owned();
-    Some(
-        col()
-            .w_full()
-            .gap(sc(10.0))
-            .child(note)
-            .children(refused.then(|| row().child(button(format!("boosts-retry-{path}"), tr("Retry"), Tone::Plain, p, move |s, _| s.load_list(again.clone()))))),
-    )
-}
-
 fn status(server: &Value, p: &Pal) -> El {
     let level = server["premium_tier"].as_u64().unwrap_or(0).min(3);
     let count = server["premium_subscription_count"].as_u64().unwrap_or(0);
@@ -415,7 +401,7 @@ fn own_boost(s: &State, b: &Slot, all_held: bool, p: &Pal) -> El {
 fn own(s: &State, p: &Pal) -> El {
     let buy = |tone: Tone| button("boosts-buy", tr("Get boosts"), tone, p, |s, tx| s.open_official(&page_url(&s.admin.guild), tx));
     let hint = para(tr("Discord's page opens in your browser. New boosts show here when you come back."), p);
-    if let Some(note) = missing(s, SLOTS, p) {
+    if let Some(note) = waiting(s, SLOTS, p) {
         return note;
     }
     let slots = s.slots();
@@ -431,7 +417,7 @@ fn own(s: &State, p: &Pal) -> El {
         .gap(sc(12.0))
         .children(held.as_ref().map(|why| lock_note(why, p)))
         .children(moves.map(|(left, limit, _)| para(tf!("You have {left} of {limit} moves left.", left = left, limit = limit), p)))
-        .children(matches!(s.admin.lists.get(COOLDOWN), Some(Err(_))).then(|| missing(s, COOLDOWN, p)).flatten())
+        .children(matches!(s.admin.lists.get(COOLDOWN), Some(Err(_))).then(|| waiting(s, COOLDOWN, p)).flatten())
         .children(slots.iter().map(|b| own_boost(s, b, held.is_some(), p)))
         .child(wrapped(boost.into_iter().chain([buy(Tone::Plain)])))
         .child(hint)
@@ -439,7 +425,7 @@ fn own(s: &State, p: &Pal) -> El {
 
 fn boosters(s: &State, guild: &str, p: &Pal) -> El {
     let path = format!("/guilds/{guild}/premium/subscriptions");
-    if let Some(note) = missing(s, &path, p) {
+    if let Some(note) = waiting(s, &path, p) {
         return note;
     }
     // One line for each person, however often they boost.
@@ -490,7 +476,7 @@ pub(super) fn view(s: &State, guild: &str, p: &Pal) -> El {
     let server = s.admin.lists.get(&path).and_then(|r| r.as_ref().ok());
     let out = match server {
         Some(server) => out.child(status(server, p)),
-        None => out.children(missing(s, &path, p)),
+        None => out.children(waiting(s, &path, p)),
     };
     out.child(part(tr("Your boosts"), "", p, own(s, p)))
         .children(server.map(|server| part(tr("Perks"), "", p, levels(server, p))))

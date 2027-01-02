@@ -1,6 +1,6 @@
 //! The Subscriptions and Billing sections.
 
-use super::super::settings::{failed, fetched};
+use super::super::settings::{fetched, page_failed};
 use super::*;
 use crate::app::settings::screen::{card, para, strong};
 
@@ -120,7 +120,7 @@ fn subscription_view(s: &State, sub: &Subscription, p: &Pal) -> El {
 
 fn credit_view(s: &State, p: &Pal) -> Option<El> {
     let credit = match s.account.billing.credit.as_ref()? {
-        Err(e) => return Some(para(tf!("Could not load your credit: {e}", e = e), p)),
+        Err(e) => return Some(failed("credit-retry", tf!("Could not load your credit: {e}", e = e), p, |s, _| s.load_account_page(SettingsPage::Subscriptions))),
         Ok(credit) if credit.is_empty() => return None,
         Ok(credit) => credit,
     };
@@ -234,14 +234,14 @@ pub(in crate::app) fn billing_page(s: &State, p: &Pal) -> El {
     // One of them failing says enough, and trying again fetches both.
     let error = [b.methods.as_ref().and_then(|r| r.as_ref().err()), b.payments.as_ref().and_then(|r| r.as_ref().err())];
     if let Some(e) = error.into_iter().flatten().next() {
-        return col().w_full().gap(sc(12.0)).child(failed(SettingsPage::Billing, e, p)).child(manage);
+        return col().w_full().gap(sc(12.0)).child(page_failed(SettingsPage::Billing, e, p)).child(manage);
     }
     let part = |name: &str| col().w_full().gap(sc(8.0)).child(strong(name, p));
     let methods = part(tr("Payment methods"));
     let methods = match &b.methods {
         Some(Ok(all)) if all.is_empty() => methods.child(para(tr("No payment methods are saved."), p)),
         Some(Ok(all)) => methods.children(all.iter().map(|m| method_view(m, p))),
-        _ => methods.child(para(tr("Loading…"), p)),
+        _ => methods.child(ghost_cards(tr("Loading…"), p)),
     };
     let history = part(tr("Billing history"));
     let history = match &b.payments {
@@ -250,15 +250,9 @@ pub(in crate::app) fn billing_page(s: &State, p: &Pal) -> El {
             Older::None => None,
             Older::Loading => Some(para(tr("Loading…"), p)),
             Older::Some => Some(row().child(button("payments-older", tr("Show older payments"), Tone::Plain, p, |s, _| s.load_older_payments()))),
-            Older::Failed(e) => Some(
-                col()
-                    .w_full()
-                    .gap(sc(8.0))
-                    .child(para(tf!("Could not load older payments: {e}", e = e), p).color(p.danger))
-                    .child(row().child(button("payments-older", tr("Retry"), Tone::Plain, p, |s, _| s.load_older_payments()))),
-            ),
+            Older::Failed(e) => Some(failed("payments-older", tf!("Could not load older payments: {e}", e = e), p, |s, _| s.load_older_payments())),
         }),
-        _ => history.child(para(tr("Loading…"), p)),
+        _ => history.child(ghost_cards(tr("Loading…"), p)),
     };
     col().w_full().gap(sc(24.0)).child(methods.child(manage)).child(history)
 }

@@ -15,7 +15,7 @@ fn button(key: String, label: &'static str, p: &Pal) -> El {
         .h(sc(28.0))
         .center()
         .radius(sc(4.0))
-        .hover(p.hover)
+        .reacts(p.selected)
 }
 
 fn icon_button(key: String, label: &'static str, glyph: &'static Icon, p: &Pal) -> El {
@@ -113,7 +113,7 @@ pub(super) fn view(s: &State, m: &Message, p: &Pal) -> Option<El> {
         };
         bar = bar.child(
             delete
-                .hover(p.danger.alpha(0.2))
+                .reacts(p.danger.alpha(0.2))
                 .on_press(move |s: &mut State| s.delete_message(&id)),
         );
     }

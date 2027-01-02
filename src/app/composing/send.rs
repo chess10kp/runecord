@@ -114,7 +114,7 @@ pub(in crate::app) fn composer_tools(s: &State, p: &Pal) -> El {
                 .center()
                 .radius(sc(4.0))
                 .fill(if s.composing.gifs.is_some() { p.selected } else { Color::TRANSPARENT })
-                .hover(p.hover)
+                .reacts(p.selected)
                 .child(text("GIF").font(style(11.0, 800.0)).color(p.muted))
                 .on_press(|s: &mut State, tx: &mut Tx| s.toggle_gif_picker_from(PickerOrigin::Gifs, tx)),
         )

@@ -1306,12 +1306,7 @@ pub(super) fn popup_view(s: &State, p: &Pal, max_h: f32) -> Option<El> {
                 .gap(sc(10.0))
                 .center_y()
                 .radius(sc(4.0))
-                .fill(if i == selected {
-                    p.selected
-                } else {
-                    Color::TRANSPARENT
-                })
-                .hover(p.hover)
+                .chosen(i == selected, p)
                 .child(text(item.label).font(style(14.0, 600.0)).color(p.text))
                 .child(
                     text(item.detail)
@@ -1350,7 +1345,8 @@ pub(super) fn popup_view(s: &State, p: &Pal, max_h: f32) -> Option<El> {
             .fill(p.side)
             .border(1.0, p.hover)
             .scroll(ScrollSpec::default())
-            .child(list),
+            .child(list)
+            .slim_bar(p),
     )
 }
 
@@ -1381,7 +1377,7 @@ fn gif_grid(search: &GifSearch, selected: usize, p: &Pal) -> El {
                     } else {
                         Color::TRANSPARENT
                     })
-                    .hover(if i == selected { p.link } else { p.hover })
+                    .reacts(if i == selected { p.link } else { p.hover })
                     .child(picture)
                     .on_press(move |s: &mut State, tx: &mut Tx| s.send_gif(url.clone(), tx)),
             );

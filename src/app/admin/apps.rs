@@ -309,15 +309,6 @@ fn facts(s: &State, guild: &str, app: &Value, p: &Pal) -> El {
     badges(out)
 }
 
-/// What went wrong and another try.
-fn failed(key: &str, e: &str, p: &Pal, again: impl Fn(&mut State, &mut Tx) + 'static) -> El {
-    col()
-        .w_full()
-        .gap(sc(12.0))
-        .child(text(tf!("Could not load this: {e}", e = e)).role("status").font(style(14.0, 400.0)).color(p.danger).w_full().wrap())
-        .child(row().child(button(key, tr("Retry"), Tone::Plain, p, again)))
-}
-
 fn card_of(s: &State, guild: &str, app: &Value, p: &Pal) -> El {
     let (id, name) = (str_of(app, "id").to_owned(), str_of(app, "name"));
     row()
@@ -331,7 +322,7 @@ fn card_of(s: &State, guild: &str, app: &Value, p: &Pal) -> El {
         .radius(control_radius())
         .fill(p.side)
         .border(1.0, p.edge)
-        .hover(p.hover)
+        .reacts(p.hover)
         .child(face(s, app, 48.0, p))
         .child(
             col()
@@ -384,8 +375,8 @@ pub(super) fn view(s: &State, guild: &str, p: &Pal) -> El {
         .child(search)
         .child(chips);
     let list = match &a.found {
-        None => return out.child(para(tr("Loading…"), p)),
-        Some(Err(e)) => return out.child(failed("apps-retry", e, p, |s, _| s.search_apps(s.admin.apps.page.max(1)))),
+        None => return out.child(ghost_cards(tr("Loading…"), p)),
+        Some(Err(e)) => return out.child(failed("apps-retry", tf!("Could not load this: {e}", e = e), p, |s, _| s.search_apps(s.admin.apps.page.max(1)))),
         Some(Ok(list)) => list,
     };
     let out = if list.is_empty() {
@@ -501,7 +492,7 @@ fn outside(key: String, label: &str, url: String, p: &Pal) -> El {
         .gap(sc(8.0))
         .center_y()
         .radius(control_radius())
-        .hover(p.hover)
+        .reacts(p.hover)
         .child(text(label.to_owned()).font(style(14.0, 500.0)).color(p.link).w(0.0).grow(1.0).min_w(0.0).max_lines(1))
         .child(text("↗").font(style(14.0, 600.0)).color(p.muted))
         .on_press(move |s: &mut State, tx: &mut Tx| s.follow_link(&url, tx))
@@ -527,10 +518,10 @@ fn details(s: &State, guild: &str, id: &str, p: &Pal) -> El {
     let a = &s.admin.apps;
     let out = sheet().child(row().child(link("app-back", tr("‹ App Directory"), p.link, |s, _| s.admin.apps.open = None).px(0.0)));
     let app = match a.details.get(id) {
-        None => return out.child(para(tr("Loading…"), p)),
+        None => return out.child(ghost_cards(tr("Loading…"), p)),
         Some(Err(e)) => {
             let id = id.to_owned();
-            return out.child(failed("app-retry", e, p, move |s, _| s.open_app(&id)));
+            return out.child(failed("app-retry", tf!("Could not load this: {e}", e = e), p, move |s, _| s.open_app(&id)));
         }
         Some(Ok(app)) => app,
     };

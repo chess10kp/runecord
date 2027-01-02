@@ -579,17 +579,25 @@ impl State {
     }
 
     pub(super) fn open_soundboard(&mut self) {
+        if self.voice_call.guild().is_some() {
+            self.load_sounds();
+            self.open_page(tr("Soundboard"), soundboard_page);
+        }
+    }
+
+    /// Asks for the sounds that aren't here yet or didn't load.
+    fn load_sounds(&mut self) {
         let Some(guild) = self.voice_call.guild().map(str::to_owned) else { return };
         for (key, path) in [(guild.clone(), format!("/guilds/{guild}/soundboard-sounds")), (String::new(), "/soundboard-default-sounds".to_owned())] {
             if matches!(self.calling.sounds.get(&key), Some(Ok(_))) {
                 continue;
             }
+            self.calling.sounds.remove(&key);
             self.call(Request::get(path), move |s, result, _| {
                 let sounds = result.map(|v| v["items"].as_array().or(v.as_array()).cloned().unwrap_or_default());
                 s.calling.sounds.insert(key, sounds);
             });
         }
-        self.open_page(tr("Soundboard"), soundboard_page);
     }
 
     fn send_sound(&mut self, sound: &Value) {
@@ -637,7 +645,7 @@ fn soundboard_page(s: &State, p: &Pal) -> El {
         let note = |words: String| text(words).font(style(14.0, 400.0)).color(p.muted).wrap();
         out = match s.calling.sounds.get(key) {
             None => out.child(note(tr("Loading sounds…").to_owned())),
-            Some(Err(e)) => out.child(note(tf!("Could not load this: {e}", e = e))),
+            Some(Err(e)) => out.child(failed(format!("sounds-retry-{key}"), tf!("Could not load this: {e}", e = e), p, |s, _| s.load_sounds())),
             Some(Ok(list)) if list.is_empty() => out.child(note(tr("This server has no sounds of its own.").to_owned())),
             Some(Ok(list)) => out.child(row().w_full().flex_wrap().gap(sc(8.0)).children(list.iter().map(|sound| {
                 let name = sound["name"].as_str().unwrap_or_default().to_owned();
@@ -652,7 +660,7 @@ fn soundboard_page(s: &State, p: &Pal) -> El {
                     .center_y()
                     .radius(sc(6.0))
                     .fill(p.input)
-                    .hover(p.hover)
+                    .reacts(p.selected)
                     .group_opacity(if may { 1.0 } else { 0.4 }, if may { 1.0 } else { 0.4 })
                     .child(text(sound["emoji_name"].as_str().unwrap_or("🔊").to_owned()).font(style(18.0, 400.0)))
                     .child(text(name).font(style(14.0, 500.0)).color(p.text))
@@ -708,7 +716,7 @@ pub(super) fn ring_view(s: &State, p: &Pal) -> Option<El> {
                 .child(answer("call-decline", tr("Decline"), &icons::HANG_UP, Round::Leave, false))
                 .child(answer("call-accept", tr("Accept"), &icons::PHONE, Round::Accept, true)),
         );
-    Some(col().pin(Some(0.0), Some(sc(56.0)), Some(0.0), None).items_center().modal_exempt(true).child(card))
+    Some(layer(col()).key("ring-area").pin(Some(0.0), Some(sc(56.0)), Some(0.0), None).items_center().modal_exempt(true).child(card))
 }
 
 /// Marks a shared screen.
@@ -759,7 +767,7 @@ fn chip(key: String, label: &str, glyph: &'static rune::Icon, p: &Pal, press: im
             .center_y()
             .radius(control_radius())
             .fill(p.hover)
-            .hover(p.selected)
+            .reacts(p.selected)
             .child(rune::icon(glyph, sc(16.0)).color(p.muted))
             .child(text(label.to_owned()).font(style(12.0, 600.0)).color(p.text).max_lines(1).shrink().min_w(0.0))
             .on_press(press),
@@ -784,7 +792,7 @@ fn participant(s: &State, channel: &str, user: &str, p: &Pal) -> El {
         .gap(sc(6.0))
         .center_y()
         .radius(control_radius())
-        .hover(p.hover)
+        .reacts(p.hover)
         .child(
             avatar(s, person.display(), user, 20.0, person.avatar_url(), p)
                 .radius(sc(10.0))
@@ -853,8 +861,7 @@ pub(super) fn voice_channel_view(s: &State, ch: &Channel, p: &Pal) -> Vec<El> {
             .gap(sc(8.0))
             .center_y()
             .radius(control_radius())
-            .fill(if active && s.call_shown() { p.selected } else { Color::TRANSPARENT })
-            .hover(p.hover)
+            .chosen(active && s.call_shown(), p)
             .child(rune::icon(if stage { &icons::STAGE } else { &icons::SPEAKER }, sc(20.0)).color(if active { p.green } else { p.muted }))
             .child(
                 col()
@@ -1018,6 +1025,11 @@ pub(super) fn scene_soundboard(s: &mut State) {
     s.calling.sounds.insert("100".into(), sounds(&[("applause", "👏"), ("sad trombone", "🎺"), ("ship it", "🚢")]));
     s.calling.sounds.insert(String::new(), sounds(&[("quack", "🦆"), ("cricket", "🦗")]));
     s.open_page(tr("Soundboard"), soundboard_page);
+}
+
+pub(super) fn scene_soundboard_error(s: &mut State) {
+    scene_soundboard(s);
+    s.calling.sounds.insert("100".into(), Err("HTTP 503".into()));
 }
 
 #[cfg(test)]

@@ -336,7 +336,7 @@ fn eligibility(s: &State, guild: &str, p: &Pal) -> El {
         return lock_note(tr("Only the owner can see whether this server is eligible."), p);
     }
     let path = requirements_path(guild);
-    if let Some(note) = missing(s, &path, p, State::load_monetization) {
+    if let Some(note) = waiting(s, &path, p) {
         return note;
     }
     let Some(Ok(v)) = s.admin.lists.get(&path) else { return el() };
@@ -382,7 +382,7 @@ fn eligibility(s: &State, guild: &str, p: &Pal) -> El {
 }
 
 fn shop(s: &State, guild: &str, p: &Pal) -> El {
-    if let Some(note) = missing(s, &store_path(guild), p, |s| s.load_list(store_path(&s.admin.guild))) {
+    if let Some(note) = waiting(s, &store_path(guild), p) {
         return note;
     }
     let d = &s.admin.draft;
@@ -457,7 +457,7 @@ fn tier_card(s: &State, guild: &str, tier: &Tier, edits: bool, p: &Pal) -> El {
 
 fn tier_list(s: &State, guild: &str, p: &Pal) -> El {
     let path = s.tiers_path(guild);
-    if let Some(note) = missing(s, &path, p, State::load_tiers) {
+    if let Some(note) = waiting(s, &path, p) {
         return note;
     }
     let admin = s.powers(guild) & perm::ADMINISTRATOR != 0;
@@ -487,7 +487,7 @@ fn tier_list(s: &State, guild: &str, p: &Pal) -> El {
 pub(super) fn view(s: &State, guild: &str, p: &Pal) -> El {
     let path = format!("/guilds/{guild}");
     let out = sheet().child(title(tr("Monetization"), p)).child(para(tr("Sell subscriptions to your server and choose what each tier brings."), p));
-    if let Some(note) = missing(s, &path, p, State::load_monetization) {
+    if let Some(note) = waiting(s, &path, p) {
         return out.child(note);
     }
     let Some(Ok(server)) = s.admin.lists.get(&path) else { return out };

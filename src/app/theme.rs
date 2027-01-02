@@ -176,7 +176,7 @@ fn theme_choice(mode: Mode, label: &str, selected: bool, p: &Pal) -> El {
         .a11y_selected(selected)
         .focusable(true)
         .label(tf!("Select {label} theme", label = label))
-        .hover(p.hover)
+        .reacts(p.hover)
         .on_press(move |s: &mut State| s.set_theme(mode))
 }
 
@@ -262,6 +262,7 @@ pub(super) fn settings(p: &Pal, dark: bool) -> El {
                 .radius(sc(14.0))
                 .fill(hex.map_or(plain, c))
                 .border(if on { 3.0 } else { 0.0 }, p.text)
+                .swells()
                 .on_press(move |s: &mut State| {
                     tweak(s, |cfg| {
                         // Light and dark share their accent, as "Auto" goes between them.
@@ -332,6 +333,47 @@ mod tests {
             assert_eq!(toml::from_str::<Config>(&format!("theme = \"{name}\"")).unwrap().theme, mode);
         }
         assert_eq!(all().count(), SCHEMES.len() + 6);
+    }
+
+    #[test]
+    fn controls_answer_the_pointer_visibly_in_every_theme() {
+        let apart = |a: Color, b: Color| {
+            let (a, b) = (a.luminance(), b.luminance());
+            (a.max(b) + 0.05) / (a.min(b) + 0.05)
+        };
+        for (mode, name) in all() {
+            let p = own(mode, is_dark(mode, true));
+            for back in [p.side, p.chat, p.panel] {
+                assert!(apart(p.hover, back) >= 1.05, "{name}: a row under the pointer {}", apart(p.hover, back));
+            }
+            // Buttons stand on these too, where the colour of a row would be lost.
+            for back in [p.rail, p.input, p.composer] {
+                assert!(apart(p.selected, back) >= 1.08, "{name}: a button under the pointer {}", apart(p.selected, back));
+            }
+            for under in [p.hover, p.selected] {
+                assert!(apart(held(under), under) >= 1.12, "{name}: held {}", apart(held(under), under));
+                assert!(apart(p.text, held(under)) >= 4.5, "{name}: words on what is held {}", apart(p.text, held(under)));
+            }
+            assert!(apart(Color::WHITE, p.blurple_hover.brightness(0.8)) >= 4.5, "{name}: words on a held button");
+        }
+    }
+
+    #[test]
+    fn controls_over_a_picture_answer_on_black_and_on_white() {
+        // As the window mixes them, by their sRGB values.
+        let grey = |v: f64| {
+            let n = (v * 255.0).round() as u32;
+            n << 16 | n << 8 | n
+        };
+        for picture in [0.0, 0.25, 0.5, 0.75, 1.0] {
+            for dim in [0.55, 0.65] {
+                let lighter = |v: f64| v + (1.0 - v) * f64::from(OVER_PICTURE);
+                let rest = picture * (1.0 - dim);
+                let (pointed, held) = (lighter(rest), lighter(lighter(rest)));
+                assert!(contrast(grey(rest), grey(pointed)) >= 1.15 && contrast(grey(pointed), grey(held)) >= 1.15, "{picture} {dim}");
+                assert!(contrast(0xffffff, grey(held)) >= 3.0, "{picture} {dim}: the icon");
+            }
+        }
     }
 
     #[test]

@@ -131,6 +131,7 @@ pub(super) fn profile(s: &State, guild: &str, p: &Pal) -> El {
                 .size(sc(96.0), sc(58.0))
                 .radius(sc(8.0))
                 .fill(c(hex))
+                .swells()
                 .on_press(move |s: &mut State| s.admin.draft.put("brand_color_primary", (*hex).into())),
         )
     });
@@ -146,7 +147,7 @@ pub(super) fn profile(s: &State, guild: &str, p: &Pal) -> El {
             .center()
             .radius(sc(8.0))
             .fill(p.panel)
-            .hover(p.hover)
+            .reacts(p.hover)
             .child(text(words).font(style(14.0, 500.0)).color(p.text))
     };
     let mut traits = row().w_full().flex_wrap().gap(sc(8.0)).children(listed.iter().enumerate().map(|(i, t)| {
@@ -777,7 +778,7 @@ pub(super) fn access(s: &State, guild: &str, p: &Pal) -> El {
             .child(text(name).font(style(16.0, 600.0)).color(color))
             .child(text(hint).font(style(12.0, 500.0)).color(color).w_full().wrap().align(rune::Align::Center));
         // Switching takes steps only Discord's own page has.
-        if on { way } else { way.focusable(true).hover(p.panel).on_press(move |s: &mut State, tx: &mut Tx| s.follow_link(&url, tx)) }
+        if on { way } else { way.focusable(true).reacts(p.hover).on_press(move |s: &mut State, tx: &mut Tx| s.follow_link(&url, tx)) }
     });
     let mut out = sheet()
         .child(title(tr("Access"), p))
@@ -825,7 +826,7 @@ pub(super) fn access(s: &State, guild: &str, p: &Pal) -> El {
             .py(sc(8.0))
             .radius(sc(16.0))
             .fill(p.panel)
-            .hover(p.hover)
+            .reacts(p.hover)
             .child(text(e).font(style(14.0, 500.0)).color(p.muted))
             .on_press(move |s: &mut State| s.add_rule(e))
     });
@@ -883,7 +884,7 @@ pub(super) fn integrations(s: &State, guild: &str, p: &Pal) -> El {
                 .role("button")
                 .label(tr("Webhooks"))
                 .focusable(true)
-                .hover(p.hover)
+                .reacts(p.hover)
                 .on_press(|s: &mut State| s.admin.sub = true),
         );
     }
@@ -952,6 +953,8 @@ fn webhooks(s: &State, guild: &str, path: &str, p: &Pal) -> El {
                 .padding(sc(16.0))
                 .gap(sc(16.0))
                 .center_y()
+                .radius(sc(8.0))
+                .reacts(p.hover)
                 .child(avatar(s, &name, &id, 40.0, url, p))
                 .child(col().grow(1.0).shrink().gap(sc(2.0)).child(strong(&name, p)).child(para(hint, p)))
                 .child(text(if open { "⌄" } else { "›" }).font(style(20.0, 600.0)).color(p.muted))

@@ -177,6 +177,7 @@ fn audio_player(s: &State, url: &str, link: Option<&str>, p: &Pal) -> El {
         .center_y()
         .radius(sc(8.0))
         .fill(p.hover)
+        .reacts(p.selected)
         .role("button")
         .label(label)
         .on_press(move |s: &mut State| s.toggle_playback(&source, true))

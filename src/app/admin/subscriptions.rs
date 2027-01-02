@@ -172,19 +172,6 @@ fn own<'a>(s: &'a State, listing: &Value) -> Option<&'a Value> {
 
 // What is on screen
 
-/// What stands in for a part that is on its way or was refused.
-pub(super) fn missing(s: &State, path: &str, p: &Pal, again: fn(&mut State)) -> Option<El> {
-    let note = waiting(s, path, p)?;
-    let refused = s.admin.lists.contains_key(path);
-    Some(
-        col()
-            .w_full()
-            .gap(sc(10.0))
-            .child(note)
-            .children(refused.then(|| row().child(button(format!("retry-{path}"), tr("Retry"), Tone::Plain, p, move |s, _| again(s))))),
-    )
-}
-
 /// A tier's picture, name, badge and price.
 pub(super) fn tier_head(s: &State, listing: &Value, mark: Option<El>, p: &Pal) -> El {
     let (app, asset) = (str_of(listing, "application_id"), str_of(&listing["image_asset"], "id"));
@@ -330,7 +317,7 @@ fn tier_card(s: &State, guild: &str, tier: &Tier, open: bool, p: &Pal) -> El {
 pub(super) fn view(s: &State, guild: &str, p: &Pal) -> El {
     let path = s.tiers_path(guild);
     let out = sheet().child(title(tr("Server Subscriptions"), p)).child(para(tr("Support this server with a monthly subscription and get what its tiers offer."), p));
-    if let Some(note) = missing(s, &path, p, State::load_tier_page) {
+    if let Some(note) = waiting(s, &path, p) {
         return out.child(note);
     }
     // An archived tier stays with those who have it.
@@ -342,9 +329,9 @@ pub(super) fn view(s: &State, guild: &str, p: &Pal) -> El {
     // Until the server is here, whether it sells isn't known.
     let sells = s.admin.lists.get(&server).and_then(|r| r.as_ref().ok()).map(|g| has_feature(g, "ROLE_SUBSCRIPTIONS_AVAILABLE_FOR_PURCHASE"));
     let open = sells == Some(true);
-    let unsure = missing(s, &server, p, |s| s.load_list(format!("/guilds/{}", s.admin.guild)));
+    let unsure = waiting(s, &server, p);
     let about = s.admin.lists.get(&store_path(guild)).and_then(|r| r.as_ref().ok()).map_or("", |v| str_of(v, "description")).trim();
-    let refused = matches!(s.admin.lists.get(OWN), Some(Err(_))).then(|| missing(s, OWN, p, |s| s.load_list(OWN))).flatten();
+    let refused = matches!(s.admin.lists.get(OWN), Some(Err(_))).then(|| waiting(s, OWN, p)).flatten();
     out.children((!about.is_empty()).then(|| text(about.to_owned()).font(style(14.0, 400.0)).color(p.body).w_full().wrap()))
         .children(refused.map(|note| part(tr("Your subscriptions"), "", p, note)))
         .children(unsure.map(|note| part(tr("New subscriptions"), "", p, note)))

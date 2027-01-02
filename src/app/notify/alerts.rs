@@ -123,7 +123,7 @@ pub(in crate::app) fn notification_banner(s: &State, p: &Pal) -> Option<El> {
             .padding(sc(10.0))
             .radius(sc(6.0))
             .fill(p.blurple.alpha(0.14))
-            .hover(p.blurple.alpha(0.24))
+            .reacts(p.blurple.alpha(0.24))
             .child(
                 col()
                     .w_full()

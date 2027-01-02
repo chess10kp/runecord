@@ -95,7 +95,8 @@ pub(super) fn icon_button(
         .center()
         .radius(control_radius())
         .fill(if on { p.selected } else { Color::TRANSPARENT })
-        .hover(p.hover)
+        // The message box and some themes' rail are as light as `hover`.
+        .reacts(p.selected)
         .child(icon(glyph, sc(20.0)).color(if on { p.link } else { p.muted }))
         .on_press(press)
 }
@@ -120,7 +121,7 @@ pub(super) fn tool_button(
         .center_y()
         .radius(control_radius())
         .fill(if on { p.selected } else { p.composer })
-        .hover(p.hover)
+        .reacts(p.selected)
         .child(icon(glyph, sc(16.0)).color(p.muted))
         .child(text(label.to_owned()).font(style(13.0, 600.0)).color(p.text).max_lines(1))
         .on_press(press)
@@ -164,6 +165,12 @@ pub(super) fn round_button(
         .radius(sc(22.0))
         .fill(fill)
         .hover(hover)
+        .press(match look {
+            Round::Leave | Round::Accept => hover.brightness(0.8),
+            // Its colours are turned around, so a step further is towards its icon.
+            Round::On => hover.mix(color, 0.2),
+            Round::Plain | Round::Held => held(hover),
+        })
         .child(icon(glyph, sc(22.0)).color(color))
         .on_press(press)
 }

@@ -567,7 +567,7 @@ fn invitation(s: &State, m: &Message, app: &str, name: &str, kind: u64, p: &Pal)
     let (host, invite) = (m.author.id.clone(), (m.channel_id.clone(), m.id.clone()));
     let game = Playing { name: name.to_owned(), ..game };
     let join = button(format!("game-join-{}", m.id), label, Tone::Primary, p, move |s, _| s.enter(&host, &game, kind, Some(invite.clone())));
-    Offer { line: None, size, buttons: vec![join.disabled(busy)] }
+    Offer { line: None, size, buttons: vec![join.usable(!busy)] }
 }
 
 fn request(s: &State, m: &Message, app: &str, name: &str, p: &Pal) -> Offer {
@@ -600,10 +600,10 @@ fn request(s: &State, m: &Message, app: &str, name: &str, p: &Pal) -> Offer {
     let yes = asked.clone();
     let accept = button(format!("game-accept-{}", m.id), tr("Accept"), Tone::Primary, p, move |s, _| s.answer_request(yes.clone(), true))
         .label(tf!("Accept {name}'s request to join", name = who))
-        .disabled(busy);
+        .usable(!busy);
     let decline = button(format!("game-decline-{}", m.id), tr("Decline"), Tone::Plain, p, move |s, _| s.answer_request(asked.clone(), false))
         .label(tf!("Decline {name}'s request to join", name = who))
-        .disabled(busy);
+        .usable(!busy);
     if game.is_full() {
         return Offer { line: Some(tr("Your party is full.").into()), size: game.size, buttons: vec![decline] };
     }
@@ -659,7 +659,7 @@ pub(super) fn profile_actions(s: &State, user: &User, p: &Pal) -> Vec<El> {
         .map(|(game, free)| {
             let (key, label) = (format!("profile-join-{}", game.app), join_label(&game, free));
             let user = user.clone();
-            row().w_full().child(button(key, &label, Tone::Primary, p, move |s, _| s.join_friend(&user, &game, free)).max_w_full().disabled(busy))
+            row().w_full().child(button(key, &label, Tone::Primary, p, move |s, _| s.join_friend(&user, &game, free)).max_w_full().usable(!busy))
         })
         .collect()
 }
