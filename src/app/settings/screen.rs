@@ -190,6 +190,7 @@ pub(in crate::app) fn link(key: impl Into<String>, label: &str, color: Color, on
         .on_press(on)
 }
 
+/// Its colours are Discord's in every theme: some themes' green is too pale for the white knob.
 pub(in crate::app) fn switch(key: impl Into<String>, label: &str, on: bool, press: impl Fn(&mut State, &mut Tx) + 'static) -> El {
     let knob = el()
         .size(sc(18.0), sc(18.0))
