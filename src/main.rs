@@ -2,6 +2,7 @@ mod api;
 mod app;
 mod auth;
 mod client;
+mod clock;
 mod config;
 mod emoji;
 mod folders;
@@ -24,6 +25,13 @@ mod spotify;
 mod tests;
 mod worker;
 
+/// Whether this run only draws a scene (`--scene`, `--snap`): it must never log in, and has to
+/// look the same on every computer.
+fn drawing_scene() -> bool {
+    static ON: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| std::env::args().any(|a| a == "--scene" || a == "--snap"));
+    *ON
+}
+
 fn main() {
     // Big blocks go back to the system as soon as they're freed. By default glibc raises this
     // limit as they come and go, and then keeps what decoded pictures and the GPU driver used.
@@ -35,7 +43,9 @@ fn main() {
     if let Err(e) = config::init() {
         eprintln!("{e}");
     }
-    let headless = std::env::args().any(|a| a == "--scene" || a == "--snap");
+    // Before `app::spec`'s setup, as a scene is built ahead of that and keeps translated text.
+    i18n::choose(&config::get().language);
+    let headless = drawing_scene();
     if !headless {
         let identity = rune_notify::Identity::new("com.runecord.app", "runecord");
         if let Err(e) = rune_notify::register(&identity) {

@@ -469,7 +469,7 @@ pub(in crate::app) fn devices_page(s: &State, p: &Pal) -> El {
         let info = &x["client_info"];
         let part = |k: &str| info[k].as_str().unwrap_or(tr("Unknown")).to_owned();
         let used = x["approx_last_used_time"].as_str().and_then(crate::model::epoch_seconds);
-        let ago = used.map(|t| markdown::relative(t - chrono::Utc::now().timestamp())).unwrap_or_default();
+        let ago = used.map(|t| markdown::relative(t - crate::clock::seconds())).unwrap_or_default();
         let hash = x["id_hash"].as_str().unwrap_or_default().to_owned();
         let key = format!("session-{hash}");
         let end = button(format!("session-end-{hash}"), tr("Log out"), Tone::Plain, p, move |s, _| s.end_sessions(vec![hash.clone()]));

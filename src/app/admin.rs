@@ -235,7 +235,7 @@ fn day(at: i64) -> String {
 
 /// For scenes.
 fn in_days(days: i64) -> String {
-    (chrono::Utc::now() + chrono::Duration::days(days)).to_rfc3339()
+    (crate::clock::now() + chrono::Duration::days(days)).to_rfc3339()
 }
 
 fn wrapped(list: impl IntoIterator<Item = El>) -> El {

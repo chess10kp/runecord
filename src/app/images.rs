@@ -136,6 +136,11 @@ impl Images {
         self.decoded.insert(key.to_owned(), image);
     }
 
+    /// Every picture held, decoded or not.
+    pub fn all(&self) -> impl Iterator<Item = &Image> {
+        self.decoded.values().chain(self.fallbacks.values())
+    }
+
     pub fn remove(&mut self, key: &str) {
         self.evict(key);
     }

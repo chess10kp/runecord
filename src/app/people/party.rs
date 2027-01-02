@@ -3,6 +3,7 @@
 
 use super::*;
 use crate::app::dialog::{Tone, button};
+use crate::clock::seconds as now;
 use crate::presence::{self, Reported, Secret};
 use settings_proto::Kind;
 
@@ -117,10 +118,6 @@ enum Here {
     Absent,
     /// Apps can't connect, by the settings.
     Off,
-}
-
-fn now() -> i64 {
-    chrono::Utc::now().timestamp()
 }
 
 fn sent_at(m: &Message) -> i64 {
@@ -699,7 +696,7 @@ fn scene_message(s: &mut State, kind: u64, ago: i64) {
     m.content.clear();
     m.embeds.clear();
     m.mentions.clear();
-    m.timestamp = (chrono::Utc::now() - chrono::Duration::seconds(ago)).to_rfc3339();
+    m.timestamp = (crate::clock::now() - chrono::Duration::seconds(ago)).to_rfc3339();
     m.activity = Some(Box::new(crate::model::MessageActivity { kind, party_id: Some("theirs".into()), name_override: None }));
     m.application = Some(Box::new(crate::model::MessageApplication { id: RIFT.into(), name: "Deep Rift".into(), icon: None }));
     s.timeline.messages.replace("20", list);

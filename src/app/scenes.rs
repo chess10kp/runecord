@@ -1052,6 +1052,17 @@ fn scene_bench_dms(s: &mut State) {
     s.location.channel = Some(open);
 }
 
+/// Decodes a scene's pictures before its first frame, which then shows them all however slow the
+/// computer is, and starts the moving ones.
+pub(super) fn wait_for_pictures(s: &State) {
+    let files = s.composing.attachments().iter().filter_map(|a| a.preview.as_ref());
+    let gifs = s.composing.gifs.iter().flat_map(|p| p.pictures()).chain(s.gif_previews());
+    for picture in s.assets.images.all().chain(files).chain(gifs).chain(s.voice_call.previews()) {
+        // One that can't be decoded is drawn as such.
+        let _ = picture.wait();
+    }
+}
+
 pub(super) const SCENES: &[(&str, fn(&mut State))] = &[
     ("main", scene_main),
     ("amoled", scene_amoled),

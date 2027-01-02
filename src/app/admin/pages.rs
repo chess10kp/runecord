@@ -648,7 +648,7 @@ impl State {
 
 fn paused_until(g: &Value, key: &str) -> Option<i64> {
     let at = crate::model::epoch_seconds(g["incidents_data"][key].as_str()?)?;
-    (at > chrono::Utc::now().timestamp()).then_some(at)
+    (at > crate::clock::seconds()).then_some(at)
 }
 
 fn left(seconds: i64) -> String {
@@ -674,7 +674,7 @@ pub(super) fn invites(s: &State, guild: &str, p: &Pal) -> El {
         Ok(list) => list,
         Err(note) => return out.child(note),
     };
-    let now = chrono::Utc::now().timestamp();
+    let now = crate::clock::seconds();
     let hidden = s.hides_personal();
     // Without room for the columns, what they say goes under the inviter.
     let wide = room(s) >= 520.0;

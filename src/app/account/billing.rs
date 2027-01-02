@@ -8,6 +8,7 @@ mod view;
 pub(in crate::app) use view::*;
 
 use super::*;
+use crate::clock::seconds as now;
 use crate::i18n::money;
 
 const SUBSCRIPTIONS: &str = "/users/@me/billing/subscriptions";
@@ -139,10 +140,6 @@ struct Payment {
     invoice: Option<String>,
     has_refund_invoice: bool,
     refund_invoices: Vec<String>,
-}
-
-fn now() -> i64 {
-    chrono::Utc::now().timestamp()
 }
 
 fn words(v: &Value) -> String {

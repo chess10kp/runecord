@@ -13,7 +13,7 @@ pub(in crate::app) use view::*;
 
 /// Unix milliseconds, as songs are timed.
 pub(in crate::app) fn clock() -> i64 {
-    chrono::Utc::now().timestamp_millis()
+    crate::clock::now().timestamp_millis()
 }
 
 fn next_id() -> u64 {

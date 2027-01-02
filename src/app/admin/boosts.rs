@@ -2,6 +2,7 @@
 
 use super::settings::*;
 use super::*;
+use crate::clock::seconds as now;
 
 const SLOTS: &str = "/users/@me/guilds/premium/subscription-slots";
 const COOLDOWN: &str = "/users/@me/guilds/premium/subscriptions/cooldown";
@@ -84,10 +85,6 @@ impl Slot<'_> {
     fn last(&self) -> Option<i64> {
         self.ends.or(self.paid)
     }
-}
-
-fn now() -> i64 {
-    chrono::Utc::now().timestamp()
 }
 
 fn moment(at: i64) -> String {

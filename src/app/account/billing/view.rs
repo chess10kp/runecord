@@ -264,7 +264,7 @@ pub(in crate::app) fn billing_page(s: &State, p: &Pal) -> El {
 // Scenes, with made-up data
 
 fn from_now(days: i64) -> String {
-    (chrono::Utc::now() + chrono::Duration::days(days)).to_rfc3339()
+    (crate::clock::now() + chrono::Duration::days(days)).to_rfc3339()
 }
 
 fn demo_invoice(total: i64, plans: &[(&str, &str, i64)]) -> Value {

@@ -268,7 +268,7 @@ fn own_state(s: &State, guild: &str, tier: &Tier, own: &Value, p: &Pal) -> El {
         (9, Some(at)) => lines.push(tf!("Pauses on {when}.", when = day(at))),
         _ => {}
     }
-    lines.extend(seconds(&own["trial_ends_at"]).filter(|at| *at > chrono::Utc::now().timestamp()).map(|at| tf!("Free trial until {when}.", when = day(at))));
+    lines.extend(seconds(&own["trial_ends_at"]).filter(|at| *at > crate::clock::seconds()).map(|at| tf!("Free trial until {when}.", when = day(at))));
     let store = elsewhere(own);
     lines.extend(store.map(str::to_owned));
     let mut tools = Vec::new();

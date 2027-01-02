@@ -66,7 +66,7 @@ impl State {
         }
         if has(perm::MODERATE_MEMBERS) {
             let until = self.member(&guild, &user.id).and_then(|m| m.timeout.as_deref());
-            let timed_out = until.and_then(crate::model::epoch_seconds).is_some_and(|t| t > chrono::Utc::now().timestamp());
+            let timed_out = until.and_then(crate::model::epoch_seconds).is_some_and(|t| t > crate::clock::seconds());
             let (id, g) = (user.id.clone(), guild.clone());
             if timed_out {
                 items.push(MenuItem::new(tr("End timeout"), move |s, _| s.set_timeout(&g, &id, None, "")));

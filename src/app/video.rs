@@ -818,7 +818,8 @@ fn camera_page(s: &State, p: &Pal) -> El {
 /// Choosing and trying the camera and its effects, for the voice settings and the call.
 pub(super) fn camera_settings(s: &State, p: &Pal) -> Vec<El> {
     let cfg = crate::config::get();
-    let known = rune::media::camera::Camera::devices();
+    // A scene doesn't depend on the cameras of the computer it is drawn on.
+    let known = if crate::drawing_scene() { Vec::new() } else { rune::media::camera::Camera::devices() };
     let mut list = col().w_full().py(sc(12.0)).gap(sc(6.0)).child(text(tr("Camera")).font(style(16.0, 600.0)).color(p.text));
     if known.is_empty() {
         list = list.child(text(tr("No camera is connected.")).font(style(13.0, 400.0)).color(p.muted));
