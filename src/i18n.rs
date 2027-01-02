@@ -72,7 +72,7 @@ pub fn choose(code: &str) {
 
 /// The current language as Discord names it, for lists Discord translates itself.
 pub fn locale() -> &'static str {
-    match LANGUAGES[CURRENT.load(Ordering::Relaxed)].code {
+    match LANGUAGES[current()].code {
         "es" => "es-ES",
         _ => "en-US",
     }
@@ -126,13 +126,13 @@ where
 
 /// A whole number, as the current language writes it.
 pub fn number(n: u64) -> String {
-    LANGUAGES[CURRENT.load(Ordering::Relaxed)].grouped(n, 0)
+    LANGUAGES[current()].grouped(n, 0)
 }
 
 /// An amount counted in units of its last decimal, as the current language writes it.
 pub fn decimal(amount: i64, places: u32) -> String {
     let sign = if amount < 0 { "-" } else { "" };
-    format!("{sign}{}", LANGUAGES[CURRENT.load(Ordering::Relaxed)].grouped(amount.unsigned_abs(), places))
+    format!("{sign}{}", LANGUAGES[current()].grouped(amount.unsigned_abs(), places))
 }
 
 impl Language {
