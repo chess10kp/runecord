@@ -488,7 +488,6 @@ fn main_view(s: &State, dark: bool, layout: ResponsiveLayout, height: f32) -> El
             }));
         row().w_full().justify_end().child(
             col().key("composer-picker").w_full().max_w(sc(440.0)).max_h(rest)
-                .on_any_press(picker_press)
                 .radius(sc(8.0)).fill(p.panel).scroll(ScrollSpec::default())
                 .child(tabs).child(panel),
         )
@@ -607,18 +606,32 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     } else {
         el().w_full().h_full().child(base).children(overlays)
     };
+    // Hover can still point at the previous button during a panel transition. Use the
+    // actual press and the visible viewport, not the scrolled content behind the draft.
+    let picker = if let Some(emoji) = &s.composing.emoji_picker {
+        Some(match &emoji.message {
+            Some(id) => ("emoji-picker", cx.window_layout(&format!("reaction-picker-{id}"))),
+            None => ("composer-picker", cx.window_layout("composer-emoji")),
+        })
+    } else if s.sticker_picker_open() {
+        Some(("composer-picker", cx.window_layout("composer-sticker")))
+    } else if s.composing.gifs.is_some() {
+        Some(("composer-picker", cx.window_layout("composer-gif")))
+    } else {
+        None
+    };
+    let root = if let Some((key, toggle)) = picker {
+        let panel = cx.window_layout(key);
+        root.on_any_press(move |s: &mut State, _, pt, _| {
+            let inside = |[x, y, w, h]: [f32; 4]| {
+                (x..x + w).contains(&pt.window_x) && (y..y + h).contains(&pt.window_y)
+            };
+            if !panel.is_some_and(inside) && !toggle.is_some_and(inside) {
+                s.hide_picker();
+            }
+        })
+    } else {
+        root
+    };
     root.on_window_focus(|s: &mut State, on, _| s.window_focus(on))
-}
-
-/// Observe without taking focus from the clicked control. A scrollable picker's content
-/// can extend behind the draft, so use the viewport bounds rather than descendant hover.
-pub(super) fn picker_press(s: &mut State, _: rune::PointerButton, pt: rune::PointerEvent, tx: &mut Tx) {
-    if pt.x >= 0.0 && pt.x < pt.w && pt.y >= 0.0 && pt.y < pt.h {
-        return;
-    }
-    if !matches!(tx.hovered(), Some("composer-emoji" | "composer-gif" | "composer-sticker"))
-        && !tx.hovered().is_some_and(|key| key.starts_with("reaction-picker-"))
-    {
-        s.hide_picker();
-    }
 }

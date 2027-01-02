@@ -3430,6 +3430,20 @@ fn picker_tooltip_waits_for_hover_and_dismisses_on_leave() {
 }
 
 #[test]
+fn enter_in_sticker_search_focuses_a_choice_without_sending() {
+    let mut s = State::default();
+    content::scene_stickers(&mut s);
+    let mut rt = rune::Runtime::new(s, view, (1040.0, 700.0), rune::Env::new(true, 1.0));
+    settle(&mut rt);
+    rt.update(|_, tx| tx.focus("sticker-search", true));
+    settle(&mut rt);
+    rt.key(KeyEvent { key: Key::Enter, mods: Default::default() });
+    settle(&mut rt);
+    assert!(rt.state.sticker_picker_open());
+    assert!(rt.elements().iter().any(|e| e.focused && e.key.as_deref() == Some("sticker-Wave")));
+}
+
+#[test]
 fn menu_flyouts_flip_at_the_window_edges_and_preserve_keyboard_focus() {
     use menu::MenuItem;
     let mut s = State::default();

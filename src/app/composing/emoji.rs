@@ -305,6 +305,7 @@ fn cell(s: &State, c: &Choice, composing: bool, p: &Pal) -> El {
     let opacity = if blocked.is_some() { 0.35 } else { 1.0 };
     el().key(format!("emoji-choice-{}", c.emoji.api_key()))
         .role("button")
+        .focusable(blocked.is_none())
         .label(if composing {
             tf!("Insert {name}", name = c.name)
         } else {
@@ -393,9 +394,6 @@ pub(in crate::app) fn picker_view(s: &State, p: &Pal) -> El {
         .fill(p.panel)
         .border(1.0, p.edge)
         .child(row().w_full().gap(sc(6.0)).center_y().child(input).children(super_button).child(tone_button).child(close));
-    if !composing {
-        panel = panel.on_any_press(crate::app::shell::picker_press);
-    }
     panel = panel.child(
         row().key("emoji-all-tones").role("checkbox").label(tr("All skin tones"))
             .checked(picker.all_tones).center_y().gap(sc(6.0)).w_full().h(sc(24.0)).hover(p.hover)
@@ -460,6 +458,7 @@ pub(in crate::app) fn picker_view(s: &State, p: &Pal) -> El {
                 };
                 el().key(format!("emoji-group-{at}"))
                     .role("button")
+                    .focusable(true)
                     .label(title.as_str())
                     .help(title.as_str())
                     .w(sc(0.0))
@@ -486,6 +485,7 @@ pub(in crate::app) fn picker_view(s: &State, p: &Pal) -> El {
     panel.child(
         col()
             .key("emoji-grid")
+            .directional_focus()
             .w_full()
             .h(sc(height))
             .scroll(ScrollSpec::default())

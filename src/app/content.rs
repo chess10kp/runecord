@@ -432,16 +432,15 @@ impl State {
             .collect()
     }
 
-    /// The first sticker found that can be sent here, for Enter in the search box.
-    fn send_first_sticker(&mut self, tx: &mut Tx) {
-        let first = self
+    /// Enter moves into the grid. Sending requires an explicit choice, even with one result.
+    fn focus_first_sticker(&self, tx: &mut Tx) {
+        if let Some(sticker) = self
             .sticker_groups()
             .into_iter()
             .flat_map(|g| g.1)
             .find(|s| self.sticker_blocked(s).is_none())
-            .cloned();
-        if let Some(sticker) = first {
-            self.send_sticker(&sticker, tx);
+        {
+            tx.focus(format!("sticker-{}", sticker.id), true);
         }
     }
 
@@ -450,7 +449,7 @@ impl State {
             self.toast(why);
             return;
         }
-        self.content.picker = None;
+        self.hide_picker();
         self.send_special(json!({"sticker_ids": [sticker.id]}), tr("Sending the sticker"), tx);
     }
 
@@ -978,7 +977,7 @@ pub(super) fn sticker_picker_view(s: &State, p: &Pal) -> Option<El> {
             Some(picker) => &mut picker.query,
             None => &mut s.overlays.scratch,
         })
-        .on_submit(|s: &mut State, tx: &mut Tx| s.send_first_sticker(tx));
+        .on_submit(|s: &mut State, tx: &mut Tx| s.focus_first_sticker(tx));
     let groups = s.sticker_groups();
     let note = |t: String, color| text(t).font(style(13.0, 400.0)).color(color).w_full().wrap();
     let mut panel = col()
@@ -1013,6 +1012,7 @@ pub(super) fn sticker_picker_view(s: &State, p: &Pal) -> Option<El> {
             .map(|(i, ((name, stickers), &at))| {
                 el().key(format!("sticker-group-{i}"))
                     .role("button")
+                    .focusable(true)
                     .label(name.as_str())
                     .help(name.as_str())
                     .size(sc(34.0), sc(34.0))
@@ -1031,6 +1031,7 @@ pub(super) fn sticker_picker_view(s: &State, p: &Pal) -> Option<El> {
     }
     let mut list = col()
         .key("sticker-list")
+        .directional_focus()
         .w_full()
         .h(sc(y.min(320.0)))
         .gap(sc(GAP))
@@ -1046,6 +1047,7 @@ pub(super) fn sticker_picker_view(s: &State, p: &Pal) -> Option<El> {
                 let opacity = if blocked.is_some() { 0.35 } else { 1.0 };
                 el().key(format!("sticker-{}", sticker.id))
                     .role("button")
+                    .focusable(blocked.is_none())
                     .label(tf!("Send {name}", name = sticker.name))
                     .help(blocked.map_or_else(|| sticker.name.clone(), str::to_owned))
                     .size(sc(CELL), sc(CELL))
