@@ -94,9 +94,46 @@ where
     at.format_localized(tr(format), dates).to_string()
 }
 
+/// Currencies whose smallest unit is the whole coin.
+const WHOLE: [&str; 15] = ["bif", "clp", "djf", "gnf", "jpy", "kmf", "krw", "mga", "pyg", "rwf", "ugx", "vnd", "xaf", "xof", "xpf"];
+
+/// An amount in its currency's smallest unit, as the current language writes it: "1,499.00 USD".
+/// `exponent` says how many digits are after the point; without it the currency does.
+pub fn money(amount: u64, exponent: Option<u32>, currency: &str) -> String {
+    money_in(LANGUAGES[CURRENT.load(Ordering::Relaxed)].code, amount, exponent, currency)
+}
+
+fn money_in(language: &str, amount: u64, exponent: Option<u32>, currency: &str) -> String {
+    let digits = exponent.unwrap_or(if WHOLE.contains(&currency.to_ascii_lowercase().as_str()) { 0 } else { 2 }).min(8);
+    let unit = 10u64.pow(digits);
+    let whole = (amount / unit).to_string();
+    // Spanish leaves four digits together.
+    let (point, comma, least) = if language == "es" { (',', '.', 5) } else { ('.', ',', 4) };
+    let mut out = String::new();
+    for (i, d) in whole.chars().enumerate() {
+        if i > 0 && whole.len() >= least && (whole.len() - i) % 3 == 0 {
+            out.push(comma);
+        }
+        out.push(d);
+    }
+    if digits > 0 {
+        out.push_str(&format!("{point}{:0width$}", amount % unit, width = digits as usize));
+    }
+    format!("{out} {}", currency.to_uppercase())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn money_follows_the_language_and_the_currencys_smallest_unit() {
+        assert_eq!(money_in("en", 149_900, Some(2), "usd"), "1,499.00 USD");
+        assert_eq!(money_in("es", 149_900, None, "eur"), "1499,00 EUR");
+        assert_eq!(money_in("es", 1_234_567_805, None, "eur"), "12.345.678,05 EUR");
+        assert_eq!(money_in("en", 1500, None, "jpy"), "1,500 JPY");
+        assert_eq!(money_in("en", 5, Some(3), "kwd"), "0.005 KWD");
+    }
 
     #[test]
     fn the_first_known_system_language_wins() {

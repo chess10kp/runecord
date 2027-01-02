@@ -28,6 +28,8 @@ pub(in crate::app) enum Tab {
     Community,
     Welcome,
     Onboarding,
+    Monetization,
+    Subscriptions,
     Widget,
     Template,
     Vanity,
@@ -59,7 +61,7 @@ const GROUPS: [(&str, &[(Tab, &str, u64)]); 7] = [
         (Tab::Log, "Audit Log", perm::VIEW_AUDIT_LOG),
         (Tab::Bans, "Bans", perm::BAN_MEMBERS),
     ]),
-    ("Community", &[(Tab::Community, "Overview", perm::MANAGE_GUILD), (Tab::Onboarding, "Onboarding", perm::MANAGE_GUILD | perm::MANAGE_ROLES), (Tab::Welcome, "Welcome Screen", perm::MANAGE_GUILD)]),
+    ("Community", &[(Tab::Community, "Overview", perm::MANAGE_GUILD), (Tab::Onboarding, "Onboarding", perm::MANAGE_GUILD | perm::MANAGE_ROLES), (Tab::Welcome, "Welcome Screen", perm::MANAGE_GUILD), (Tab::Monetization, "Monetization", perm::MANAGE_GUILD)]),
     ("Other", &[
         (Tab::Widget, "Widget", perm::MANAGE_GUILD),
         (Tab::Template, "Server Template", perm::MANAGE_GUILD),
@@ -95,7 +97,7 @@ fn sources(tab: Tab, guild: &str, powers: u64) -> Vec<String> {
         Tab::Widget => of("widget"),
         Tab::Template => of("templates"),
         Tab::Vanity => of("vanity-url"),
-        Tab::Engagement | Tab::Boosts | Tab::Members | Tab::Safety | Tab::Log | Tab::Community => Vec::new(),
+        Tab::Engagement | Tab::Boosts | Tab::Members | Tab::Safety | Tab::Log | Tab::Community | Tab::Monetization | Tab::Subscriptions => Vec::new(),
     }
 }
 
@@ -251,10 +253,11 @@ impl State {
     /// Whether our roles still let us see the open page; they can change under it.
     fn sees_tab(&self) -> bool {
         let powers = self.powers(&self.admin.guild);
-        GROUPS.iter().flat_map(|g| g.1).any(|t| t.0 == self.admin.tab && opens(t.0, t.2, powers))
+        // Any member may look at what the server sells and manage their own.
+        self.admin.tab == Tab::Subscriptions || GROUPS.iter().flat_map(|g| g.1).any(|t| t.0 == self.admin.tab && opens(t.0, t.2, powers))
     }
 
-    fn open_settings(&mut self, guild: &str, tab: Tab, tx: &mut Tx) {
+    pub(super) fn open_settings(&mut self, guild: &str, tab: Tab, tx: &mut Tx) {
         // Member menus on these pages act in the open server.
         if self.location.guild.as_deref() != Some(guild) {
             self.visit_guild(guild, tx);
@@ -262,6 +265,7 @@ impl State {
         self.admin.guild = guild.to_owned();
         self.admin.draft = Draft::default();
         self.admin.lists.clear();
+        self.admin.selling = subscriptions::Selling::default();
         self.load_list(format!("/guilds/{guild}"));
         self.open_tab(tab);
         let g = guild.to_owned();
@@ -289,6 +293,8 @@ impl State {
         match tab {
             Tab::Members => self.search_members(),
             Tab::Log => self.load_log(false),
+            Tab::Subscriptions => self.load_subscriptions(),
+            Tab::Monetization => self.load_monetization(),
             _ => {}
         }
         self.settle_draft();
@@ -323,6 +329,7 @@ impl State {
             }), &["description"]),
             Tab::Onboarding => (got(format!("/guilds/{guild}/onboarding")), &[]),
             Tab::Vanity => (got(format!("/guilds/{guild}/vanity-url")), &["code"]),
+            Tab::Monetization => (got(subscriptions::store_path(&guild)).map(monetization::store_base), &["description", "store_page_trailer_url", "store_page_primary_color"]),
             Tab::Access => (got(format!("/guilds/{guild}/member-verification")).zip(server()).map(|(v, g)| pages::rules_base(&v, &g)), &["rule"]),
             Tab::Template => (Some(json!({"name": "", "description": ""})), &["name", "description"]),
             Tab::Roles => return self.settle_role(),
@@ -370,6 +377,13 @@ impl State {
                 format!("/guilds/{guild}/onboarding")
             }
             Tab::Vanity => format!("/guilds/{guild}/vanity-url"),
+            Tab::Monetization => {
+                match monetization::store_body(changes) {
+                    Ok(body) => changes = body,
+                    Err((key, why)) => return self.admin.draft.blame(key, why),
+                }
+                subscriptions::store_path(&guild)
+            }
             Tab::Access => {
                 changes = pages::rules_body(&self.admin.draft);
                 format!("/guilds/{guild}/member-verification")
@@ -710,8 +724,11 @@ fn view(s: &State, guild: &str, p: &Pal) -> El {
             }
         }
     }
-    nav.push(screen::line(p));
+    nav.push(if nav.is_empty() { screen::heading(name, p).max_lines(1) } else { screen::line(p) });
     nav.push(web("boost-status", tr("Server Boost Status"), format!("https://discord.com/channels/{guild}/boosts")));
+    if s.guilds.info(guild).is_some_and(|i| i.subscriptions) || a.tab == Tab::Subscriptions {
+        nav.push(screen::section("server-tab-Subscriptions", tr("Server Subscriptions"), a.tab == Tab::Subscriptions, p, |s| s.open_tab(Tab::Subscriptions)));
+    }
     if s.guilds.info(guild).and_then(|i| i.owner_id.as_deref()).is_some_and(|o| s.is_me(o)) {
         let g = guild.to_owned();
         nav.push(screen::line(p));
@@ -744,6 +761,8 @@ fn view(s: &State, guild: &str, p: &Pal) -> El {
         Tab::Community => pages::community(s, guild, p),
         Tab::Welcome => pages::welcome(s, guild, p),
         Tab::Onboarding => onboarding::view(s, guild, p),
+        Tab::Monetization => monetization::view(s, guild, p),
+        Tab::Subscriptions => subscriptions::view(s, guild, p),
         Tab::Widget => pages::widget(s, guild, p),
         Tab::Template => pages::template(s, guild, p),
         Tab::Vanity => pages::vanity(s, guild, p),
@@ -1112,7 +1131,7 @@ pub(in crate::app) fn scene_lost(s: &mut State) {
 }
 
 /// Another's server, where our only role is under one with a long name and over "Artist".
-fn scene_restricted(s: &mut State, tab: Tab, powers: u64) {
+pub(super) fn scene_restricted(s: &mut State, tab: Tab, powers: u64) {
     scene_open(s, tab);
     let info = s.guilds.info_mut("100").expect("the scene's server");
     info.owner_id = Some("9".into());
