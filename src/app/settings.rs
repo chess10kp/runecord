@@ -78,6 +78,7 @@ pub(super) enum SettingsPage {
     Privacy,
     Devices,
     Connections,
+    Family,
     Appearance,
     Accessibility,
     Voice,
@@ -101,6 +102,7 @@ static GROUPS: [(&str, &[(SettingsPage, &str, &[&str])]); 2] = [
         ]),
         (SettingsPage::Devices, "Devices", &["Log out everywhere"]),
         (SettingsPage::Connections, "Connections", &["Connect a service"]),
+        (SettingsPage::Family, "Family Center", &["Connect to a teen", "Connect a parent or guardian", "Weekly summary by email"]),
     ]),
     ("App settings", &[
         (SettingsPage::Appearance, "Appearance", &[
@@ -180,6 +182,7 @@ impl State {
         }
         self.settings.page = page;
         self.settings.list_open = false;
+        self.left_family();
         match page {
             SettingsPage::Voice => self.list_audio_devices(),
             page => self.load_account_page(page),
@@ -412,6 +415,7 @@ fn view(s: &State, p: &Pal) -> El {
         SettingsPage::Privacy => account::settings::privacy_page(s, p),
         SettingsPage::Devices => account::settings::devices_page(s, p),
         SettingsPage::Connections => account::settings::connections_page(s, p),
+        SettingsPage::Family => account::family::page(s, p),
         SettingsPage::Appearance => appearance(s, p),
         SettingsPage::Accessibility => accessibility(p),
         SettingsPage::Voice => voice::page(s, p),

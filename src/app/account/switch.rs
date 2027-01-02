@@ -50,6 +50,7 @@ impl State {
             self.join_voice_channel(guild, channel);
         }
         self.stop_qr();
+        self.drop_family();
         let mut others = std::mem::take(&mut self.account.others);
         let spawn = self.account.spawn.clone();
         // With no channel open, new messages there count as unread and aren't marked read.

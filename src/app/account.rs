@@ -1,5 +1,6 @@
 //! Login methods, switching accounts, and account and privacy settings.
 
+pub(super) mod family;
 pub(super) mod session;
 
 pub(super) mod login;
@@ -31,15 +32,17 @@ pub struct AccountState {
     spawn: Option<switch::Spawn>,
     pub(super) qr: Option<login::Qr>,
     data: settings::Data,
+    family: family::Family,
 }
 
 impl State {
-    pub(super) fn account_dispatch(&mut self, _kind: &str, _data: &Value, _tx: &mut Tx) -> bool {
-        false
+    pub(super) fn account_dispatch(&mut self, kind: &str, data: &Value, _tx: &mut Tx) -> bool {
+        self.family_dispatch(kind, data)
     }
 
-    pub(super) fn account_tick(&mut self, _tx: &mut Tx) -> bool {
-        self.tick_others()
+    pub(super) fn account_tick(&mut self, tx: &mut Tx) -> bool {
+        let family = self.family_tick(tx);
+        self.tick_others() || family
     }
 
     pub(super) fn account_message_items(&self, _m: &Message, _items: &mut Vec<MenuItem>) {}

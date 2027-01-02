@@ -105,7 +105,7 @@ pub(in crate::app) fn qr_view(qr: &Qr, p: &Pal) -> El {
         None => out = out.child(words(tr("Getting a code…").into())),
         Some(Step::Code(link)) => {
             out = out
-                .child(code_view(link))
+                .child(code_view(link, tr("Login code to scan")))
                 .child(words(tr("On your phone, open Discord, go to your profile, then Settings and Scan QR code.").into()));
         }
         Some(Step::Scanned(name)) => out = out.child(words(tf!("Hi {name}! Confirm the login on your phone.", name = name))),
@@ -115,7 +115,7 @@ pub(in crate::app) fn qr_view(qr: &Qr, p: &Pal) -> El {
 }
 
 /// Black on white whatever the theme, with the quiet border scanners need.
-fn code_view(link: &str) -> El {
+pub(super) fn code_view(link: &str, label: &str) -> El {
     const DOT: f32 = 5.0;
     let (dots, width) = crate::qr::squares(link);
     let rows = dots.chunks(width.max(1)).map(|line| {
@@ -129,7 +129,7 @@ fn code_view(link: &str) -> El {
         }
         out
     });
-    col().key("qr-code").role("img").label(tr("Login code to scan")).padding(sc(DOT * 4.0)).radius(sc(8.0)).fill(Color::WHITE).children(rows)
+    col().key("qr-code").role("img").label(label.to_owned()).padding(sc(DOT * 4.0)).radius(sc(8.0)).fill(Color::WHITE).children(rows)
 }
 
 pub(in crate::app) fn scene_qr(s: &mut State) {

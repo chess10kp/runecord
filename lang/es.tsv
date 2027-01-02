@@ -2011,3 +2011,74 @@ Accessibility	Accesibilidad
 Notifications	Notificaciones
 Keybinds	Atajos
 Advanced	Avanzado
+Family Center	Centro familiar
+Friends added	Amistades añadidas
+Servers joined	Servidores a los que se unió
+People and groups messaged	Personas y grupos con mensajes
+Servers written in	Servidores en los que escribió
+People and groups called	Personas y grupos con llamadas
+Minutes in voice	Minutos en voz
+Purchases	Compras
+Gifts	Regalos
+This person	Esta persona
+Account {id}	Cuenta {id}
+Discord sent no code.	Discord no envió ningún código.
+On your teen's device, open Family Center and show the code. Copy the link behind it and paste it here.	En el dispositivo de tu adolescente, abre el Centro familiar y muestra el código. Copia el enlace que contiene y pégalo aquí.
+They have to accept before you see anything, and they see the same summary as you.	Tiene que aceptar antes de que veas nada, y ve el mismo resumen que tú.
+Link from their device	Enlace de su dispositivo
+Connect to a teen	Conectar con un adolescente
+That isn't a Family Center link.	Ese no es un enlace del Centro familiar.
+That link is your own.	Ese enlace es el tuyo.
+Request sent	Solicitud enviada
+{name} will see who you message and call, the friends you add, and the servers you join and write in, for the last 7 days.	{name} verá a quién escribes y llamas, las amistades que añades y los servidores a los que te unes y en los que escribes, de los últimos 7 días.
+They can't read what you write. Either of you can disconnect at any time.	No puede leer lo que escribes. Cualquiera de los dos puede desconectarse en cualquier momento.
+Connect with {name}?	¿Conectar con {name}?
+Connected	Conectado
+You will no longer see {name}'s activity. To connect again, they have to accept a new request.	Ya no verás la actividad de {name}. Para volver a conectar, tiene que aceptar una nueva solicitud.
+{name} will no longer see your activity. To connect again, you have to accept a new request.	{name} ya no verá tu actividad. Para volver a conectar, tienes que aceptar una nueva solicitud.
+Disconnected	Desconectado
+Open on Discord	Abrir en Discord
+This was cleared when you left the page.	Esto se borró al salir de la página.
+Show again	Mostrar de nuevo
+Discord doesn't share Family Center with this account, or no longer does. Nothing of it is kept here.	Discord no comparte el Centro familiar con esta cuenta, o ha dejado de hacerlo. Aquí no se conserva nada.
+You're a parent or guardian	Eres madre, padre o tutor
+You see who your teen is in touch with, never what they write.	Ves con quién está en contacto tu adolescente, nunca lo que escribe.
+You're a connected teen	Eres un adolescente conectado
+Your family sees who you're in touch with, never what you write.	Tu familia ve con quién estás en contacto, nunca lo que escribes.
+No one is connected yet	Todavía no hay nadie conectado
+You can connect to a teen with the code their device shows.	Puedes conectar con un adolescente con el código que muestra su dispositivo.
+You can connect to a parent or guardian by showing them your code.	Puedes conectar con tu madre, padre o tutor mostrándole tu código.
+Discord didn't say how old this account is, so linking isn't offered here. Discord's own app can set it up.	Discord no indicó la edad de esta cuenta, así que aquí no se ofrece conectar. Se puede configurar en la aplicación de Discord.
+Request declined	Solicitud rechazada
+Wants to be connected as your parent or guardian	Quiere conectarse como tu madre, padre o tutor
+Accept {name}	Aceptar a {name}
+Decline {name}	Rechazar a {name}
+Waiting for them to accept	Esperando a que acepte
+Requests	Solicitudes
+Disconnect {name}	Desconectar a {name}
+Your teen	Tu adolescente
+Your parent or guardian	Tu madre, padre o tutor
+Request expired	Solicitud caducada
+Earlier	Anteriores
+You're connected to {count} teens, the most Discord allows.	Estás conectado con {count} adolescentes, el máximo que permite Discord.
+Connect someone	Conectar a alguien
+Show my code	Mostrar mi código
+The code expired.	El código caducó.
+Discord gave no code: {e}	Discord no dio ningún código: {e}
+Family Center code to scan	Código del Centro familiar para escanear
+Your parent or guardian scans this with Discord on their phone. You then get a request to accept.	Tu madre, padre o tutor lo escanea con Discord en su teléfono. Después recibes una solicitud para aceptar.
+It expires {when}.	Caduca {when}.
+Connect a parent or guardian	Conectar a tu madre, padre o tutor
+Activity	Actividad
+Discord has no summary to share right now.	Discord no tiene ningún resumen para compartir ahora mismo.
+Your activity, as your family sees it	Tu actividad, como la ve tu familia
+Activity of {name}	Actividad de {name}
+The 7 days from {day}	Los 7 días desde el {day}
+Nothing happened in this time.	No pasó nada en este tiempo.
+{count} more	{count} más
+Discord sends one teen's summary at a time. The others' are in its own app.	Discord envía el resumen de un adolescente cada vez. Los demás están en su aplicación.
+Weekly summary by email	Resumen semanal por correo
+Discord mails you the week's activity.	Discord te envía por correo la actividad de la semana.
+Anything else a parent can set for a teen is changed in Discord's own app.	Lo demás que una madre, padre o tutor puede ajustar se cambia en la aplicación de Discord.
+Discord explains Family Center and has its other settings.	Discord explica el Centro familiar y tiene sus demás ajustes.
+More on Discord	Más en Discord

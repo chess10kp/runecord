@@ -67,6 +67,7 @@ impl State {
             }
             SettingsPage::Privacy => self.load_account("/users/@me/settings", |d| &mut d.privacy),
             SettingsPage::Devices => self.load_account("/auth/sessions", |d| &mut d.sessions),
+            SettingsPage::Family => self.load_family(),
             SettingsPage::Connections => self.load_account("/users/@me/connections", |d| &mut d.connections),
             _ => {}
         }
@@ -332,7 +333,7 @@ impl State {
 }
 
 /// One thing with what can be done to it, which goes below where there is no room beside.
-fn entry(key: &str, label: &str, value: &str, p: &Pal, actions: Vec<El>) -> El {
+pub(super) fn entry(key: &str, label: &str, value: &str, p: &Pal, actions: Vec<El>) -> El {
     row()
         .key(key.to_owned())
         .w_full()

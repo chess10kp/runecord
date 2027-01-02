@@ -244,6 +244,7 @@ impl State {
 
     pub(super) fn close_all_pages(&mut self) {
         self.overlays.pages.clear();
+        self.left_family();
         self.overlays.dialog = None;
         self.close_profile();
     }
