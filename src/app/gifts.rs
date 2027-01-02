@@ -444,10 +444,17 @@ mod tests {
         testing::next_call(rx).expect("a request")
     }
 
+    /// Settling only asks for it: the frames after it lay everything out.
+    fn settle(rt: &mut rune::Runtime<State>) {
+        for _ in 0..3 {
+            rt.settle_all();
+            rt.frame(1.0 / 60.0);
+        }
+    }
+
     fn texts(s: State, size: (f32, f32)) -> Vec<String> {
         let mut rt = rune::Runtime::new(s, crate::app::view, size, rune::Env::new(true, 1.0));
-        rt.settle_all();
-        rt.frame(1.0 / 60.0);
+        settle(&mut rt);
         rt.elements().into_iter().filter_map(|e| e.text).collect()
     }
 
@@ -536,14 +543,14 @@ mod tests {
         assert!(testing::next_call(&mut rx).is_none(), "each gift is looked up once");
         s.answer_call(id, Ok(demo_gift(json!({"code": "SECRET1"}))), &mut tx);
         let mut rt = rune::Runtime::new(s, crate::app::view, (1040.0, 900.0), rune::Env::new(true, 1.0));
-        rt.settle_all();
+        settle(&mut rt);
         rt.click(&format!("gift-accept-{message}-0"));
         assert!(rt.state.overlays.dialog.is_some());
         rt.update(|s, tx| {
             s.close_dialog();
             s.apply_dispatch("GIFT_CODE_UPDATE", &json!({"code": "SECRET1", "uses": 1}), tx);
         });
-        rt.settle_all();
+        settle(&mut rt);
         let all = rt.elements();
         assert!(!all.iter().any(|e| e.key.as_deref().is_some_and(|k| k.starts_with("gift-accept-"))));
         assert!(all.iter().any(|e| e.text.as_deref() == Some("This gift was already claimed.")));
@@ -556,7 +563,7 @@ mod tests {
         let mut tx = Tx::default();
         s.show_answer(&demo_gift(json!({"code": "SECRET1", "flags": NEEDS_PAYMENT_METHOD})), None, &mut tx);
         let mut rt = rune::Runtime::new(s, crate::app::view, (1040.0, 700.0), rune::Env::new(true, 1.0));
-        rt.settle_all();
+        settle(&mut rt);
         rt.click("dialog-submit");
         assert_eq!(rt.take_url_requests(), ["https://discord.gift/SECRET1"]);
         while let Some((_, r)) = testing::next_call(&mut rx) {
@@ -582,7 +589,7 @@ mod tests {
         assert_eq!(r.path, path("SECRET1"), "a link without a name is looked up");
         s.answer_call(id, Ok(demo_gift(json!({"code": "SECRET1"}))), &mut tx);
         let mut rt = rune::Runtime::new(s, crate::app::view, (1040.0, 900.0), rune::Env::new(true, 1.0));
-        rt.settle_all();
+        settle(&mut rt);
         let all = rt.elements();
         let has = |key: &str| all.iter().any(|e| e.key.as_deref() == Some(key));
         assert!(has("gift-copy-0") && !has("gift-copy-1"));
@@ -603,7 +610,7 @@ mod tests {
         let mut s = State::default();
         view::scene_cards(&mut s);
         let mut rt = rune::Runtime::new(s, crate::app::view, (640.0, 700.0), rune::Env::new(true, 1.0));
-        rt.settle_all();
+        settle(&mut rt);
         let cards: Vec<_> = rt.elements().into_iter().filter(|e| e.path.contains("gift-") && e.rect[2] > 0.0).collect();
         assert!(!cards.is_empty());
         for e in cards {
