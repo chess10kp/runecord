@@ -5,6 +5,7 @@ mod client;
 mod config;
 mod emoji;
 mod folders;
+mod games;
 mod gateway;
 mod gif;
 mod guild;
@@ -83,4 +84,5 @@ fn main() {
     app.run();
     // Leaves no dead socket behind.
     presence::share(false);
+    games::watch(false);
 }

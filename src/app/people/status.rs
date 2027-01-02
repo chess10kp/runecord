@@ -47,6 +47,7 @@ pub(in crate::app) struct Own {
     status: String,
     custom: Option<Custom>,
     idle_since: Option<i64>,
+    private: bool,
 }
 
 fn activity_line(a: &Value) -> Option<String> {
@@ -151,6 +152,13 @@ impl State {
         });
         self.people.own.status = status.unwrap_or_else(|| "online".into());
         self.people.own.custom = custom.filter(|c| !c.text.is_empty() || !c.emoji.is_empty());
+        // On unless turned off; an empty wrapper holds "off".
+        self.people.own.private = set.wrapped(3).is_some_and(|m| m.varint(1) != Some(1));
+    }
+
+    /// The account is set not to show what it's doing.
+    pub(super) fn hides_activity(&self) -> bool {
+        self.people.own.private
     }
 
     /// Our status as others see it now.

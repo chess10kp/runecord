@@ -40,7 +40,7 @@ fn board() -> MutexGuard<'static, Board> {
     BOARD.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-fn changed() {
+pub fn changed() {
     REVISION.fetch_add(1, Ordering::Relaxed);
     if let Some(wake) = WAKE.get() {
         wake();

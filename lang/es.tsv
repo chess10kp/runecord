@@ -1978,3 +1978,10 @@ config.toml: ignored settings this version doesn't know or can't read: {names}	c
 Not saved until you fix the file. {e}	No se guarda hasta que arregles el archivo. {e}
 ‹ All settings	‹ Todos los ajustes
 All skin tones	Todos los tonos de piel
+Find running games	Buscar juegos en ejecución
+Looks for running games that don't report themselves, and shows the last one started. Nothing else that runs here is sent.	Busca juegos en ejecución que no informan por sí mismos y muestra el último que se inició. No se envía nada más de lo que se ejecuta aquí.
+No game found. Start one to choose whether it's shown.	No se encontró ningún juego. Inicia uno para elegir si se muestra.
+Show {name} on your account	Mostrar {name} en tu cuenta
+Hide {name} from your account	Ocultar {name} de tu cuenta
+Hidden	Oculto
+Shown	Visible

@@ -218,6 +218,8 @@ pub(super) fn settings_view(s: &State, dark: bool) -> El {
             toggle("rich-presence", cfg.rich_presence, |c| c.rich_presence = !c.rich_presence),
         ))
         .child(divider(p.edge))
+        .children(people::activity::games_setting(&cfg, &p))
+        .child(divider(p.edge))
         .child(setting_row(
             tr("Streamer mode"),
             tr("Hides your email, connections, invite links and what notifications say."),
