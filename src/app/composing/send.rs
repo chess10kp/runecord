@@ -116,12 +116,16 @@ pub(in crate::app) fn composer_tools(s: &State, p: &Pal) -> El {
                 .fill(if s.composing.gifs.is_some() { p.selected } else { Color::TRANSPARENT })
                 .hover(p.hover)
                 .child(text("GIF").font(style(11.0, 800.0)).color(p.muted))
-                .on_press(|s: &mut State, tx: &mut Tx| s.toggle_gif_picker(tx)),
+                .on_press(|s: &mut State, tx: &mut Tx| s.toggle_gif_picker_from("composer-gif", tx)),
         )
         .child(icons::icon_button("composer-sticker", tr("Stickers"), &icons::STICKER, s.sticker_picker_open(), p, |s, tx| {
-            s.toggle_sticker_picker(tx)
+            s.toggle_sticker_picker_from("composer-sticker", tx)
         }))
         .child(icons::icon_button("composer-emoji", tr("Emoji"), &icons::EMOJI, emoji, p, |s, tx| {
-            s.toggle_composer_emoji_picker(tx)
+            if s.composing.emoji_picker.as_ref().is_some_and(|e| e.message.is_none()) {
+                s.dismiss_picker(tx);
+            } else if s.composer_available() {
+                s.show_emoji_picker_from(None, "composer-emoji".into(), tx);
+            }
         }))
 }

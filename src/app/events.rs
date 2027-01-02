@@ -403,6 +403,7 @@ impl State {
     pub fn tick(&mut self, now: f64, tx: &mut Tx) -> bool {
         self.now = now;
         let mut changed = self.drain(tx);
+        changed |= self.menu_tick(now, tx);
         self.ack_tick(tx);
         self.refresh_stream_previews(now, tx);
         let (typing_changed, next) = self.typing.expire(now, self.location.channel.as_deref());

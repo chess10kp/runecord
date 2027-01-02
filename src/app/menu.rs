@@ -13,7 +13,7 @@ pub enum MenuItem {
         danger: bool,
         run: Action,
     },
-    /// Opens in place of the menu.
+    /// Opens beside its item, on hover after a pause, a press, or Right/Enter.
     Sub {
         label: String,
         items: Vec<MenuItem>,
@@ -61,64 +61,189 @@ impl MenuItem {
     }
 }
 
+/// How long the pointer rests on an item before its submenu opens, or an open one closes.
+const HOVER_DELAY: f64 = 0.2;
+
 pub struct Menu {
     at: [f32; 2],
-    pub items: Vec<MenuItem>,
+    /// The root menu, then each open submenu beside the item it came from.
+    levels: Vec<Level>,
+    /// A hover waiting out [`HOVER_DELAY`]: its level, its item, and when it acts.
+    pending: Option<(usize, usize, f64)>,
+}
+
+struct Level {
+    items: Vec<MenuItem>,
     /// The item the arrow keys are on.
     selected: Option<usize>,
+    /// The item of the level before that opened this one.
+    parent: usize,
+}
+
+/// Drops submenus with nothing in them and separators with nothing to separate.
+fn tidy(items: &mut Vec<MenuItem>) {
+    for item in items.iter_mut() {
+        if let MenuItem::Sub { items, .. } = item {
+            tidy(items);
+        }
+    }
+    items.retain(|item| !matches!(item, MenuItem::Sub { items, .. } if items.is_empty()));
+    items.dedup_by(|b, a| matches!((a, b), (MenuItem::Separator, MenuItem::Separator)));
+    if matches!(items.first(), Some(MenuItem::Separator)) {
+        items.remove(0);
+    }
+    if matches!(items.last(), Some(MenuItem::Separator)) {
+        items.pop();
+    }
+}
+
+/// The items the arrow keys stop on.
+fn stops(items: &[MenuItem]) -> Vec<usize> {
+    (0..items.len()).filter(|&i| !matches!(items[i], MenuItem::Separator)).collect()
+}
+
+fn item_key(level: usize, i: usize) -> String {
+    if level == 0 { format!("menu-{i}") } else { format!("menu-{level}-{i}") }
+}
+
+fn list_key(level: usize) -> String {
+    if level == 0 { "menu-list".to_owned() } else { format!("menu-list-{level}") }
+}
+
+impl Menu {
+    /// Opens the submenu of item `i` on `level`, closing any deeper ones; false when it's no
+    /// submenu. One already open from that item stays as it is.
+    fn open_sub(&mut self, level: usize, i: usize) -> bool {
+        self.pending = None;
+        let Some(MenuItem::Sub { items, .. }) = self.levels.get(level).and_then(|l| l.items.get(i)) else {
+            return false;
+        };
+        if items.is_empty() {
+            return false;
+        }
+        let items = items.clone();
+        self.levels[level].selected = Some(i);
+        if self.levels.get(level + 1).is_some_and(|l| l.parent == i) {
+            self.levels.truncate(level + 2);
+            return true;
+        }
+        self.levels.truncate(level + 1);
+        self.levels.push(Level { items, selected: None, parent: i });
+        true
+    }
+
+    /// Closes the deepest submenu, back on the item that opened it.
+    fn close_sub(&mut self) {
+        self.pending = None;
+        if self.levels.len() > 1 {
+            let child = self.levels.pop().expect("a submenu is open");
+            self.levels.last_mut().expect("the root stays").selected = Some(child.parent);
+        }
+    }
 }
 
 impl State {
     /// Opens a menu at a window point; one without items doesn't open.
     pub fn open_menu(&mut self, at: PointerPress, mut items: Vec<MenuItem>) {
-        // Sections that turned out empty leave no stray lines.
-        items.dedup_by(|b, a| matches!((a, b), (MenuItem::Separator, MenuItem::Separator)));
-        if matches!(items.first(), Some(MenuItem::Separator)) {
-            items.remove(0);
-        }
-        if matches!(items.last(), Some(MenuItem::Separator)) {
-            items.pop();
-        }
-        self.overlays.menu = (!items.is_empty()).then_some(Menu {
+        tidy(&mut items);
+        self.overlays.menu = (!items.is_empty()).then(|| Menu {
             at: [at.x, at.y],
-            items,
-            selected: None,
+            levels: vec![Level { items, selected: None, parent: 0 }],
+            pending: None,
         });
     }
 
-    fn choose_menu_item(&mut self, i: usize, tx: &mut Tx) {
+    fn choose_menu_item(&mut self, level: usize, i: usize, tx: &mut Tx) {
         let Some(menu) = &mut self.overlays.menu else { return };
-        match menu.items.get(i).cloned() {
-            Some(MenuItem::Action { run, .. }) => {
-                self.overlays.menu = None;
-                run(self, tx);
-            }
-            Some(MenuItem::Sub { items, .. }) => {
-                menu.items = items;
-                menu.selected = None;
-            }
-            Some(MenuItem::Separator) | None => {}
+        if let Some(MenuItem::Action { run, .. }) = menu.levels.get(level).and_then(|l| l.items.get(i)) {
+            let run = run.clone();
+            self.overlays.menu = None;
+            run(self, tx);
+        } else {
+            menu.open_sub(level, i);
         }
     }
 
+    /// The pointer entering or leaving item `i` of `level`: it's selected at once, and after
+    /// [`HOVER_DELAY`] its submenu opens, or a submenu open from another item closes.
+    fn hover_menu_item(&mut self, level: usize, i: usize, on: bool, tx: &mut Tx) {
+        let now = self.now;
+        let Some(menu) = &mut self.overlays.menu else { return };
+        if !on {
+            if menu.pending.is_some_and(|(l, n, _)| (l, n) == (level, i)) {
+                menu.pending = None;
+            }
+            return;
+        }
+        let Some(lvl) = menu.levels.get_mut(level) else { return };
+        lvl.selected = Some(i);
+        let sub = matches!(lvl.items.get(i), Some(MenuItem::Sub { .. }));
+        let child = menu.levels.get(level + 1).map(|l| l.parent);
+        menu.pending = if child == Some(i) {
+            None
+        } else if sub || child.is_some() {
+            tx.wake_after(std::time::Duration::from_secs_f64(HOVER_DELAY));
+            Some((level, i, now + HOVER_DELAY))
+        } else {
+            None
+        };
+    }
+
+    /// Acts on a hover that rested long enough; true when the menu changed.
+    pub(super) fn menu_tick(&mut self, now: f64, tx: &mut Tx) -> bool {
+        let Some(menu) = &mut self.overlays.menu else { return false };
+        let Some((level, i, due)) = menu.pending else { return false };
+        if due > now {
+            tx.wake_after(std::time::Duration::from_secs_f64(due - now));
+            return false;
+        }
+        menu.pending = None;
+        if level >= menu.levels.len() {
+            return false;
+        }
+        if !menu.open_sub(level, i) {
+            menu.levels.truncate(level + 1);
+        }
+        true
+    }
+
+    /// Keys while a menu is open; they work on the deepest open level.
     pub(super) fn menu_key(&mut self, ev: &KeyEvent, tx: &mut Tx) {
         let Some(menu) = &mut self.overlays.menu else { return };
-        let stops: Vec<usize> = (0..menu.items.len())
-            .filter(|&i| !matches!(menu.items[i], MenuItem::Separator))
-            .collect();
-        let at = menu.selected.and_then(|i| stops.iter().position(|&s| s == i));
+        let level = menu.levels.len() - 1;
         match ev.key {
-            Key::Escape => self.overlays.menu = None,
-            Key::Down => menu.selected = at.map_or(stops.first(), |a| stops.get((a + 1) % stops.len())).copied(),
-            Key::Up => {
-                menu.selected = stops
-                    .get(at.unwrap_or(0).checked_sub(1).unwrap_or(stops.len() - 1))
-                    .copied()
-            }
-            Key::Enter => {
-                if let Some(i) = menu.selected {
-                    self.choose_menu_item(i, tx);
+            Key::Escape if level == 0 => self.overlays.menu = None,
+            Key::Escape | Key::Left => menu.close_sub(),
+            Key::Right | Key::Enter => {
+                let Some(i) = menu.levels[level].selected else { return };
+                if menu.open_sub(level, i) {
+                    let child = level + 1;
+                    let first = stops(&menu.levels[child].items).first().copied();
+                    menu.levels[child].selected = first;
+                    if let Some(first) = first {
+                        tx.scroll_into_view_in(list_key(child), item_key(child, first));
+                    }
+                } else if ev.key == Key::Enter {
+                    self.choose_menu_item(level, i, tx);
                 }
+            }
+            Key::Down | Key::Up | Key::Home | Key::End => {
+                menu.pending = None;
+                let lvl = &mut menu.levels[level];
+                let stops = stops(&lvl.items);
+                let n = stops.len();
+                if n == 0 {
+                    return;
+                }
+                let at = lvl.selected.and_then(|s| stops.iter().position(|&x| x == s));
+                let next = match ev.key {
+                    Key::Down => at.map_or(0, |a| (a + 1) % n),
+                    Key::Up => at.map_or(n - 1, |a| (a + n - 1) % n),
+                    Key::Home => 0,
+                    _ => n - 1,
+                };
+                lvl.selected = Some(stops[next]);
+                tx.scroll_into_view_in(list_key(level), item_key(level, stops[next]));
             }
             _ => {}
         }
@@ -299,15 +424,35 @@ impl State {
 }
 
 pub(super) fn view(menu: &Menu, p: &Pal) -> El {
+    let [x, y] = menu.at;
+    let mut root = el()
+        .key("menu")
+        .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+        .preserve_focus_on_press(true)
+        .on_press(|s: &mut State| s.overlays.menu = None)
+        .on_secondary_press(|s: &mut State, _, _: &mut Tx| s.overlays.menu = None)
+        // Pages and dialogs make everything else inert.
+        .modal_exempt(true)
+        .child(panel(menu, 0, p).anchored_rect_fit([x, y, 0.0, 0.0], Side::Bottom, Align::Start, 2.0));
+    // Each submenu beside its item, flipping to the left and shrinking to scroll when it doesn't fit.
+    for (level, lvl) in menu.levels.iter().enumerate().skip(1) {
+        let anchor = item_key(level - 1, lvl.parent);
+        root = root.child(panel(menu, level, p).anchored_fit(anchor, Side::Right, Align::Start, sc(8.0)));
+    }
+    root
+}
+
+fn panel(menu: &Menu, level: usize, p: &Pal) -> El {
+    let lvl = &menu.levels[level];
     let mut list = col()
-        .key("menu-list")
+        .key(list_key(level))
         .role("menu")
         .w(sc(220.0))
         .shrink()
         .min_h(0.0)
         .padding(sc(6.0))
         .scroll(ScrollSpec::default());
-    for (i, item) in menu.items.iter().enumerate() {
+    for (i, item) in lvl.items.iter().enumerate() {
         let (label, color, more) = match item {
             MenuItem::Separator => {
                 list = list.child(el().w_full().py(sc(4.0)).child(divider(p.edge)));
@@ -318,38 +463,35 @@ pub(super) fn view(menu: &Menu, p: &Pal) -> El {
             }
             MenuItem::Sub { label, .. } => (label, p.text, true),
         };
+        let open = more && menu.levels.get(level + 1).is_some_and(|l| l.parent == i);
         list = list.child(
             row()
-                .key(format!("menu-{i}"))
+                .key(item_key(level, i))
                 .role("menuitem")
                 .label(label.clone())
+                .preserve_focus_on_press(true)
                 .w_full()
                 .h(sc(32.0))
                 .px(sc(8.0))
                 .center_y()
                 .radius(sc(4.0))
-                .fill(if menu.selected == Some(i) { p.selected } else { Color::TRANSPARENT })
+                .fill(if lvl.selected == Some(i) || open { p.selected } else { Color::TRANSPARENT })
                 .hover(p.selected)
-                .child(text(label.clone()).font(style(14.0, 500.0)).color(color).grow(1.0))
+                .child(text(label.clone()).font(style(14.0, 500.0)).color(color)
+                    .grow(1.0).min_w(0.0).max_lines(1).help_when_truncated(label.clone()))
                 .children(more.then(|| text("›").font(style(16.0, 500.0)).color(p.muted)))
-                .on_press(move |s: &mut State, tx: &mut Tx| s.choose_menu_item(i, tx)),
+                .on_hover_change(move |s: &mut State, on, tx: &mut Tx| s.hover_menu_item(level, i, on, tx))
+                .on_press(move |s: &mut State, tx: &mut Tx| s.choose_menu_item(level, i, tx)),
         );
     }
-    let [x, y] = menu.at;
-    el().key("menu")
-        .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-        .on_press(|s: &mut State| s.overlays.menu = None)
-        .on_secondary_press(|s: &mut State, _, _: &mut Tx| s.overlays.menu = None)
-        // Pages and dialogs make everything else inert.
-        .modal_exempt(true)
-        .child(
-            col()
-                .radius(sc(8.0))
-                .fill(p.panel)
-                .border(1.0, p.edge)
-                .child(list)
-                .anchored_rect_fit([x, y, 0.0, 0.0], Side::Bottom, Align::Start, 2.0),
-        )
+    col()
+        .radius(sc(8.0))
+        .fill(p.panel)
+        .border(1.0, p.edge)
+        .min_h(0.0)
+        .preserve_focus_on_press(true)
+        .on_press(|_: &mut State| {})
+        .child(list)
 }
 
 #[cfg(test)]
@@ -403,11 +545,106 @@ mod tests {
                 MenuItem::Separator,
             ],
         );
-        assert_eq!(s.overlays.menu.as_ref().unwrap().items.len(), 3);
+        assert_eq!(s.overlays.menu.as_ref().unwrap().levels[0].items.len(), 3);
         for key in [Key::Down, Key::Down, Key::Enter, Key::Up, Key::Enter] {
             s.menu_key(&press(key), &mut tx);
         }
         assert_eq!(s.overlays.toast.as_ref().unwrap().0, "c");
+        assert!(s.overlays.menu.is_none());
+    }
+
+    fn run(t: &'static str) -> MenuItem {
+        MenuItem::new(t, move |s: &mut State, _: &mut Tx| s.toast(t))
+    }
+
+    fn depth(s: &State) -> usize {
+        s.overlays.menu.as_ref().map_or(0, |m| m.levels.len())
+    }
+
+    fn selected(s: &State, level: usize) -> Option<usize> {
+        s.overlays.menu.as_ref().unwrap().levels[level].selected
+    }
+
+    #[test]
+    fn empty_submenus_never_show() {
+        let (mut s, _rx) = testing::state();
+        let at = PointerPress { x: 5.0, y: 5.0 };
+        s.open_menu(
+            at,
+            vec![
+                MenuItem::sub("none", vec![MenuItem::Separator]),
+                MenuItem::Separator,
+                run("a"),
+                MenuItem::Separator,
+                MenuItem::sub("nested", vec![MenuItem::sub("deeper", Vec::new())]),
+            ],
+        );
+        assert_eq!(labels(&s.overlays.menu.as_ref().unwrap().levels[0].items), ["a"]);
+        s.open_menu(at, vec![MenuItem::sub("none", Vec::new())]);
+        assert!(s.overlays.menu.is_none(), "only empty submenus make no menu");
+    }
+
+    #[test]
+    fn keys_work_on_the_deepest_level_and_return_to_the_parent_item() {
+        let (mut s, _rx) = testing::state();
+        let mut tx = Tx::default();
+        let inner = MenuItem::sub("inner", vec![run("x"), run("y")]);
+        let outer = MenuItem::sub("outer", vec![run("b"), MenuItem::Separator, inner, run("c")]);
+        s.open_menu(PointerPress { x: 5.0, y: 5.0 }, vec![run("a"), outer, run("d")]);
+        let key = |s: &mut State, tx: &mut Tx, k| s.menu_key(&press(k), tx);
+        key(&mut s, &mut tx, Key::End);
+        assert_eq!(selected(&s, 0), Some(2));
+        key(&mut s, &mut tx, Key::Right);
+        assert_eq!(depth(&s), 1, "an action has no submenu");
+        key(&mut s, &mut tx, Key::Home);
+        key(&mut s, &mut tx, Key::Down);
+        key(&mut s, &mut tx, Key::Right);
+        assert_eq!((depth(&s), selected(&s, 1)), (2, Some(0)));
+        key(&mut s, &mut tx, Key::End);
+        assert_eq!(selected(&s, 1), Some(3));
+        key(&mut s, &mut tx, Key::Up);
+        key(&mut s, &mut tx, Key::Enter);
+        assert_eq!((depth(&s), selected(&s, 2)), (3, Some(0)));
+        key(&mut s, &mut tx, Key::Left);
+        assert_eq!((depth(&s), selected(&s, 1)), (2, Some(2)));
+        key(&mut s, &mut tx, Key::Escape);
+        assert_eq!((depth(&s), selected(&s, 0)), (1, Some(1)));
+        key(&mut s, &mut tx, Key::Left);
+        assert_eq!(depth(&s), 1, "Left keeps the root open");
+        key(&mut s, &mut tx, Key::Escape);
+        assert!(s.overlays.menu.is_none());
+    }
+
+    #[test]
+    fn hover_opens_and_closes_submenus_after_a_pause() {
+        let (mut s, _rx) = testing::state();
+        let mut tx = Tx::default();
+        s.now = 10.0;
+        s.open_menu(
+            PointerPress { x: 5.0, y: 5.0 },
+            vec![run("a"), MenuItem::sub("more", vec![run("b")]), run("c")],
+        );
+        s.hover_menu_item(0, 1, true, &mut tx);
+        assert!(!s.menu_tick(10.1, &mut tx));
+        assert_eq!(depth(&s), 1, "not before the pause");
+        assert!(s.menu_tick(10.0 + HOVER_DELAY, &mut tx));
+        assert_eq!(depth(&s), 2);
+        // Passing over another item on the way in doesn't close it.
+        s.now = 11.0;
+        s.hover_menu_item(0, 2, true, &mut tx);
+        s.hover_menu_item(0, 2, false, &mut tx);
+        s.hover_menu_item(1, 0, true, &mut tx);
+        assert!(!s.menu_tick(12.0, &mut tx));
+        assert_eq!(depth(&s), 2);
+        // Resting on another item does.
+        s.hover_menu_item(0, 0, true, &mut tx);
+        assert!(s.menu_tick(12.0, &mut tx));
+        assert_eq!(depth(&s), 1);
+        // A press opens at once, and choosing an action closes every level.
+        s.choose_menu_item(0, 1, &mut tx);
+        assert_eq!(depth(&s), 2);
+        s.choose_menu_item(1, 0, &mut tx);
+        assert_eq!(s.overlays.toast.as_ref().unwrap().0, "b");
         assert!(s.overlays.menu.is_none());
     }
 }

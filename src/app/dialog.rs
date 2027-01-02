@@ -500,10 +500,12 @@ pub(super) fn dialog_view(d: &Dialog, p: &Pal, viewport_height: f32) -> El {
     }
     let action = if d.busy { tr("Working…") } else { &d.action };
     let card = col()
+        .key("dialog-card")
         .role("dialog")
         .label(d.title.clone())
-        .w(sc(460.0))
-        .max_h((viewport_height - sc(80.0)).max(sc(200.0)))
+        .w_full()
+        .max_w(sc(460.0))
+        .max_h((viewport_height - sc(32.0)).max(0.0))
         .radius(sc(8.0))
         .fill(p.side)
         .border(1.0, p.hover)
@@ -536,6 +538,7 @@ pub(super) fn dialog_view(d: &Dialog, p: &Pal, viewport_height: f32) -> El {
         .key("dialog")
         .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
         .fill(Color::BLACK.alpha(0.58))
+        .px(sc(16.0))
         .center()
         .modal_trap()
         .child(card)

@@ -66,6 +66,8 @@ impl Draft {
 #[derive(Default)]
 pub struct Composing {
     pub(super) emoji_picker: Option<EmojiPicker>,
+    /// Where keyboard focus returns when the open emoji, GIF or sticker picker is dismissed.
+    pub(super) picker_return: Option<String>,
     /// The open channel's draft.
     open: Draft,
     /// Other channels' drafts, never empty ones.

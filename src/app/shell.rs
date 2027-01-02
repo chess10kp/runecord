@@ -449,15 +449,12 @@ fn main_view(s: &State, dark: bool, layout: ResponsiveLayout, height: f32) -> El
         );
     }
     let files = (!is_forum && !read_only).then(|| composer_attachments(s, &p)).flatten();
-    let mut above = Vec::new();
-    let picker = |picker: El| el().key("composer-picker").w_full().scroll(ScrollSpec::default()).child(picker);
-    if s.composing.emoji_picker.as_ref().is_some_and(|picker| picker.message.is_none()) {
-        above.push(picker(composing::emoji::picker_view(s, &p)));
-    }
-    above.extend(content::sticker_picker_view(s, &p).map(picker));
-    above.extend(composing::gifs::picker_view(s, &p).map(picker));
-    // Reserve room for files only when present. Build suggestions once: finding them can
-    // scan a large member list. Pickers can coexist with each other and with suggestions.
+    let picker = if s.composing.emoji_picker.as_ref().is_some_and(|e| e.message.is_none()) {
+        Some(composing::emoji::picker_view(s, &p))
+    } else {
+        content::sticker_picker_view(s, &p).or_else(|| composing::gifs::picker_view(s, &p))
+    };
+    // A picker owns the search surface until dismissed. Don't compete with draft hints.
     let files_h = if files.is_some() {
         let row = sc(50.0);
         (s.composing.attachments().len() as f32 * row).min((extras * 0.4).max(row))
@@ -465,18 +462,45 @@ fn main_view(s: &State, dark: bool, layout: ResponsiveLayout, height: f32) -> El
         0.0
     };
     let rest = if files.is_some() { (extras - files_h - sc(8.0)).max(sc(EXTRAS_MIN)) } else { extras };
-    let suggestions = composing::hints_view(s, &p, rest).or_else(|| slash::popup_view(s, &p, rest));
-    let lists = above.len() + usize::from(suggestions.is_some());
+    let above = picker.map(|panel| {
+        let tabs = row()
+            .role("tablist")
+            .focus_group()
+            .focus_group_axis(rune::FocusGroupAxis::Horizontal)
+            .w_full().gap(sc(4.0)).padding(sc(6.0)).fill(p.panel)
+            .children([
+                ("picker-gifs", "GIFs", s.composing.gifs.is_some()),
+                ("picker-stickers", tr("Stickers"), s.sticker_picker_open()),
+                ("picker-emoji", tr("Emoji"), s.composing.emoji_picker.is_some()),
+            ].into_iter().map(|(key, label, active)| {
+                el().key(key).role("tab").label(label).focusable(true).focus_selected(active)
+                    .h(sc(28.0)).px(sc(8.0)).center().radius(sc(4.0))
+                    .fill(if active { p.selected } else { Color::TRANSPARENT }).hover(p.hover)
+                    .child(text(label).font(style(13.0, 600.0)).color(if active { p.text } else { p.muted }))
+                    .on_press(move |s: &mut State, tx: &mut Tx| {
+                        if active { return; }
+                        match key {
+                            "picker-gifs" => s.toggle_gif_picker_from("composer-gif", tx),
+                            "picker-stickers" => s.toggle_sticker_picker_from("composer-sticker", tx),
+                            _ => s.show_emoji_picker_from(None, "composer-emoji".into(), tx),
+                        }
+                    })
+            }));
+        row().w_full().justify_end().child(
+            col().key("composer-picker").w_full().max_w(sc(440.0)).max_h(rest)
+                .on_any_press(picker_press)
+                .radius(sc(8.0)).fill(p.panel).scroll(ScrollSpec::default())
+                .child(tabs).child(panel),
+        )
+    }).or_else(|| composing::hints_view(s, &p, rest))
+        .or_else(|| slash::popup_view(s, &p, rest));
     if let Some(files) = files {
-        let files_h = if lists == 0 { extras } else { files_h };
+        let files_h = if above.is_none() { extras } else { files_h };
         footer = footer.child(
             el().key("upload-files").w_full().max_h(files_h).scroll(ScrollSpec::default()).child(files),
         );
     }
-    if lists > 0 {
-        let share = (rest - sc(8.0) * (lists - 1) as f32) / lists as f32;
-        footer = footer.children(above.into_iter().chain(suggestions).map(|list| list.max_h(share)));
-    }
+    footer = footer.children(above);
     let mut bar = media::recording_view(s, &p).unwrap_or(bar);
     // Feedback for files dragged over the window sits in the box and the line under it, not
     // over the messages.
@@ -584,4 +608,17 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         el().w_full().h_full().child(base).children(overlays)
     };
     root.on_window_focus(|s: &mut State, on, _| s.window_focus(on))
+}
+
+/// Observe without taking focus from the clicked control. A scrollable picker's content
+/// can extend behind the draft, so use the viewport bounds rather than descendant hover.
+pub(super) fn picker_press(s: &mut State, _: rune::PointerButton, pt: rune::PointerEvent, tx: &mut Tx) {
+    if pt.x >= 0.0 && pt.x < pt.w && pt.y >= 0.0 && pt.y < pt.h {
+        return;
+    }
+    if !matches!(tx.hovered(), Some("composer-emoji" | "composer-gif" | "composer-sticker"))
+        && !tx.hovered().is_some_and(|key| key.starts_with("reaction-picker-"))
+    {
+        s.hide_picker();
+    }
 }

@@ -3353,6 +3353,133 @@ fn rect_of(rt: &rune::Runtime<State>, key: &str) -> [f32; 4] {
 }
 
 #[test]
+fn dialog_fits_a_narrow_window_and_returns_focus_after_dismissal() {
+    let mut s = State::default();
+    scene_main(&mut s);
+    let mut rt = rune::Runtime::new(s, view, (400.0, 380.0), rune::Env::new(true, 1.0));
+    settle(&mut rt);
+    for backdrop in [false, true] {
+        rt.update(|_, tx| tx.focus("settings", true));
+        settle(&mut rt);
+        rt.update(|s, tx| {
+            let field = dialog::Field::text("name", "Name", "general");
+            s.open_dialog(dialog::Dialog::new("Edit channel", "Save", vec![field], |s, _, _| s.close_dialog()), tx);
+        });
+        settle(&mut rt);
+        let [x, y, w, h] = rect_of(&rt, "dialog-card");
+        assert!(x > 0.0 && y > 0.0 && x + w < 400.0 && y + h < 380.0, "{x} {y} {w} {h}");
+        assert!(rt.elements().iter().any(|e| e.focused && e.key.as_deref() == Some("dialog-0")));
+        if backdrop {
+            rt.pointer_down(3.0, 3.0);
+            rt.pointer_up(3.0, 3.0);
+        } else {
+            rt.update(|s, tx| assert!(s.on_key(&KeyEvent { key: Key::Escape, mods: Default::default() }, tx)));
+        }
+        settle(&mut rt);
+        assert!(rt.state.overlays.dialog.is_none());
+        assert!(rt.elements().iter().any(|e| e.focused && e.key.as_deref() == Some("settings")));
+    }
+}
+
+#[test]
+fn picker_switches_without_stacking_and_outside_press_reaches_the_draft() {
+    let mut s = State::default();
+    scene_main(&mut s);
+    let mut rt = rune::Runtime::new(s, view, (1040.0, 700.0), rune::Env::new(true, 1.0));
+    settle(&mut rt);
+    for (trigger, search) in [
+        ("composer-gif", "gif-search-input"),
+        ("composer-sticker", "sticker-search"),
+        ("composer-emoji", "emoji-picker-search"),
+    ] {
+        rt.click(trigger);
+        settle(&mut rt);
+        let panels = usize::from(rt.state.composing.gifs.is_some())
+            + usize::from(rt.state.sticker_picker_open())
+            + usize::from(rt.state.composing.emoji_picker.is_some());
+        assert_eq!(panels, 1, "{trigger}");
+        assert!(rt.elements().iter().any(|e| e.focused && e.key.as_deref() == Some(search)), "{search}");
+    }
+    let [x, y, w, h] = rect_of(&rt, "composer");
+    rt.pointer_move(x + w / 2.0, y + h / 2.0);
+    settle(&mut rt);
+    rt.pointer_down(x + w / 2.0, y + h / 2.0);
+    rt.pointer_up(x + w / 2.0, y + h / 2.0);
+    settle(&mut rt);
+    assert!(rt.state.composing.emoji_picker.is_none());
+    assert!(rt.state.composing.draft().focused);
+}
+
+#[test]
+fn picker_tooltip_waits_for_hover_and_dismisses_on_leave() {
+    let mut s = State::default();
+    scene_main(&mut s);
+    let mut rt = rune::Runtime::new(s, view, (1040.0, 700.0), rune::Env::new(true, 1.0));
+    settle(&mut rt);
+    let [x, y, w, h] = rect_of(&rt, "composer-gif");
+    rt.pointer_move(x + w / 2.0, y + h / 2.0);
+    rt.frame(0.01);
+    assert!(rt.help_tooltip().is_none());
+    for _ in 0..90 {
+        rt.frame(1.0 / 60.0);
+    }
+    assert_eq!(rt.help_tooltip().map(|(text, _)| text), Some("GIFs"));
+    rt.pointer_move(1.0, 1.0);
+    settle(&mut rt);
+    assert!(rt.help_tooltip().is_none());
+}
+
+#[test]
+fn menu_flyouts_flip_at_the_window_edges_and_preserve_keyboard_focus() {
+    use menu::MenuItem;
+    let mut s = State::default();
+    scene_main(&mut s);
+    let mut rt = rune::Runtime::new(s, view, (900.0, 600.0), rune::Env::new(true, 1.0));
+    settle(&mut rt);
+    rt.update(|_, tx| tx.focus("composer", false));
+    settle(&mut rt);
+    for (x, y) in [(1.0, 1.0), (899.0, 599.0)] {
+        rt.update(|s, _| {
+            let sub = MenuItem::sub("More", vec![MenuItem::new("Copy", |s, _| s.toast("Copied"))]);
+            s.open_menu(rune::PointerPress { x, y }, vec![sub]);
+        });
+        settle(&mut rt);
+        rt.click("menu-0");
+        settle(&mut rt);
+        let parent = rect_of(&rt, "menu-list");
+        let child = rect_of(&rt, "menu-list-1");
+        for [left, top, w, h] in [parent, child] {
+            assert!(left >= 0.0 && top >= 0.0 && left + w <= 900.5 && top + h <= 600.5);
+        }
+        assert!(child[0] >= parent[0] + parent[2] || child[0] + child[2] <= parent[0], "{parent:?} {child:?}");
+        rt.click("menu-1-0");
+        settle(&mut rt);
+        assert!(rt.state.overlays.menu.is_none());
+        assert!(rt.state.composing.draft().focused);
+    }
+}
+
+#[test]
+fn picker_escape_returns_to_the_button_shortcut_or_reaction_opener() {
+    let mut s = State::default();
+    scene_main(&mut s);
+    let mut rt = rune::Runtime::new(s, view, (1040.0, 700.0), rune::Env::new(true, 1.0));
+    settle(&mut rt);
+    for opener in ["composer-gif", "composer-sticker", "composer-emoji", "composer", "reaction-picker-15"] {
+        match opener {
+            "composer" => rt.update(|s, tx| s.toggle_gif_picker(tx)),
+            "reaction-picker-15" => rt.update(|s, tx| s.toggle_emoji_picker("15", tx)),
+            _ => rt.click(opener),
+        }
+        settle(&mut rt);
+        rt.update(|s, tx| assert!(s.on_key(&KeyEvent { key: Key::Escape, mods: Default::default() }, tx)));
+        settle(&mut rt);
+        let focused = rt.elements().into_iter().find(|e| e.focused).and_then(|e| e.key);
+        assert_eq!(focused.as_deref(), Some(opener));
+    }
+}
+
+#[test]
 fn the_footer_budget_shrinks_the_draft_before_the_timeline() {
     let line = body_style().line_px();
     let cap = COMPOSER_MAX_LINES as f32 * line + sc(24.0);
