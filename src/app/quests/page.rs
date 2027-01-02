@@ -14,7 +14,9 @@ pub(super) fn view(s: &State, p: &Pal) -> El {
         .center_y()
         .child(tab("quests-tab-now", tr("Quests"), Tab::Now))
         .child(tab("quests-tab-claimed", tr("Claimed rewards"), Tab::Claimed))
-        .child(button("quests-web", tr("Open on Discord"), Tone::Plain, p, |s, tx| s.open_quest_web(None, tx)).radius(control_radius()));
+        .child(button("quests-web", tr("Open on Discord"), Tone::Plain, p, |s, tx| s.open_quest_web(None, tx)).radius(control_radius()))
+        // For a look back before things were finished there.
+        .child(button("quests-refresh", tr("Refresh"), Tone::Plain, p, |s, _| s.load_quests()).radius(control_radius()));
     let out = col().w_full().gap(sc(12.0)).child(top);
     let (slot, none) = match s.quests.tab {
         Tab::Now => (&s.quests.now, tr("Discord has no quests for your account right now.")),

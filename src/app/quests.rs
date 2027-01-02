@@ -294,12 +294,7 @@ impl State {
 
     /// Something may have been done while Discord's page had the focus.
     pub(super) fn quests_refocused(&mut self) {
-        if !self.quests.away {
-            return;
-        }
-        if self.overlays.pages.is_empty() {
-            self.quests.away = false;
-        } else {
+        if std::mem::take(&mut self.quests.away) && !self.overlays.pages.is_empty() {
             self.load_quests();
         }
     }
@@ -605,6 +600,9 @@ mod tests {
         assert!(s.quests.away && s.overlays.notice.is_none());
         s.window_focus(true);
         assert_eq!(calls(&mut rx).len(), 2);
+        s.window_focus(true);
+        assert!(calls(&mut rx).is_empty(), "once for each visit");
+        s.open_quest_web(None, &mut tx);
         s.close_page();
         s.window_focus(true);
         assert!(calls(&mut rx).is_empty() && !s.quests.away);
