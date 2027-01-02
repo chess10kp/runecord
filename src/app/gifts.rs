@@ -235,8 +235,8 @@ fn codes_in(m: &Message) -> impl Iterator<Item = &str> {
 }
 
 /// Puts a refusal in the user's words.
-fn refused(s: &State, error: String) -> Refused {
-    let why = match s.calls.refusal() {
+fn refused(e: Failure) -> Refused {
+    let why = match e.code {
         Some(10038 | 420_007) => tr("This gift code doesn't work. It may be mistyped, taken back or expired."),
         Some(50050 | 420_004) => tr("This gift was already claimed."),
         Some(50051 | 50092) => tr("You already have what this gift gives."),
@@ -252,12 +252,12 @@ fn refused(s: &State, error: String) -> Refused {
         Some(40002) => tr("Confirm your email address or phone number with Discord first."),
         // Without a reason of Discord's own the code may be fine.
         _ => {
-            let why = if error.starts_with("HTTP 429") {
+            let why = if e.why.starts_with("HTTP 429") {
                 tr("Discord wants you to wait before trying another code.").to_owned()
-            } else if error.contains("captcha") {
+            } else if e.why.contains("captcha") {
                 tr("Discord wants to see a captcha first. Claim the gift on its page.").to_owned()
             } else {
-                tf!("Discord didn't answer as expected: {e}", e = error)
+                tf!("Discord didn't answer as expected: {e}", e = e.why)
             };
             return Refused { why, again: true };
         }
@@ -276,10 +276,10 @@ impl State {
 
     fn look_up_gift(&mut self, code: String) {
         self.gifts.known.insert(code.clone(), None);
-        self.call(Request::get(path(&code)), move |s, result, _| {
+        self.call_typed(Request::get(path(&code)), move |s, result, _| {
             let gift = match result {
                 Ok(v) => Gift::read(&v).ok_or_else(|| Refused { why: odd(), again: true }),
-                Err(e) => Err(refused(s, e)),
+                Err(e) => Err(refused(e)),
             };
             s.gifts.known.insert(code, Some(gift));
         });
@@ -288,9 +288,9 @@ impl State {
     /// Shows the gift a link leads to.
     pub(super) fn open_gift(&mut self, code: &str) {
         let channel = self.location.channel.clone();
-        self.call(Request::get(path(code)), move |s, result, tx| match result {
+        self.call_typed(Request::get(path(code)), move |s, result, tx| match result {
             Ok(v) => s.show_answer(&v, channel, tx),
-            Err(e) => s.overlays.notice = Some(refused(s, e).why),
+            Err(e) => s.overlays.notice = Some(refused(e).why),
         });
     }
 
@@ -303,7 +303,7 @@ impl State {
             let Some(code) = gift::typed(v.text("code")) else {
                 return s.dialog_error(tr("Enter a code, or a link like discord.gift/example."));
             };
-            s.submit_call_explained(Request::get(path(code)), |s, e| refused(s, e).why, |s, v, tx| s.show_answer(&v, None, tx));
+            s.submit_call_explained(Request::get(path(code)), |_, e| refused(e).why, |s, v, tx| s.show_answer(&v, None, tx));
         }), tx);
     }
 
@@ -344,8 +344,8 @@ impl State {
     fn claim_gift(&mut self, code: &str, channel: Option<String>) {
         let request = Request::post(format!("/entitlements/gift-codes/{code}/redeem"), json!({"channel_id": channel}));
         let (tried, code) = (code.to_owned(), code.to_owned());
-        let explain = move |s: &mut State, e: String| {
-            let why = refused(s, e).why;
+        let explain = move |s: &mut State, e: Failure| {
+            let why = refused(e).why;
             // Someone may have been faster; its card should say so.
             s.look_up_gift(tried);
             why
@@ -427,7 +427,7 @@ mod tests {
     const REDEEM: &str = "/entitlements/gift-codes/SECRET1/redeem";
 
     fn refuse(s: &mut State, id: u64, code: Option<u64>, error: &str, tx: &mut Tx) {
-        s.apply(Event::Called { id, result: Err(error.into()), code }, tx);
+        s.apply(Event::Called { id, result: Err(Failure { why: error.into(), invalid: false, code }) }, tx);
     }
 
     fn error(s: &State) -> Option<&str> {

@@ -201,6 +201,10 @@ impl State {
                 None => return self.toast(tr("You can't open that channel.")),
             }
         };
+        // A channel that had to be fetched can arrive once a page has changes.
+        if self.keeps_draft() {
+            return;
+        }
         self.close_all_pages();
         if let Some(message) = message {
             if self.location.guild.as_deref() != Some(place.as_str()) {
