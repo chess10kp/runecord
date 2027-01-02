@@ -9,6 +9,18 @@ const ACTIVE: u64 = 1;
 const CANCELED: u64 = 3;
 const ENDED: u64 = 4;
 
+// Discord's own pages. None of these addresses is documented, so any of them may be wrong or change.
+/// The server's shop, by the name of its page.
+const SHOP: &str = "https://discord.com/servers/{slug}";
+/// The shop inside the server, for when its page has no name.
+const SHOP_INSIDE: &str = "https://discord.com/channels/{guild}/role-subscriptions";
+/// The account's subscriptions and how they are paid.
+const BILLING: &str = "https://discord.com/settings/subscriptions";
+/// Where a server applies, agrees to terms and publishes tiers.
+pub(super) const SETUP: &str = "https://discord.com/guilds/{guild}/settings/role-subscriptions";
+/// The teams that own what is sold, and their payouts.
+pub(super) const PAYOUTS: &str = "https://discord.com/developers/teams";
+
 #[derive(Default)]
 pub(super) struct Selling {
     /// Discord's page was opened from here, so what we show may be out of date.
@@ -42,11 +54,12 @@ fn plans_path(listing: &Value) -> String {
     format!("/store/published-listings/skus/{}/subscription-plans{draft}", str_of(listing, "id"))
 }
 
-/// The price of a subscription plan, if it comes with one.
-fn plan_price(plan: &Value) -> Option<String> {
-    let listed = &plan["prices"]["0"]["country_prices"]["prices"][0];
-    let of = |amount: &Value, currency: &Value, exponent: &Value| Some(i18n::money(amount.as_u64()?, exponent.as_u64().map(|e| e as u32), currency.as_str()?));
-    let price = of(&listed["amount"], &listed["currency"], &listed["exponent"]).or_else(|| of(&plan["price"], &plan["currency"], &Value::Null))?;
+/// The price of a subscription plan, if it comes with one; only in `currency` when that is given.
+fn plan_price(plan: &Value, currency: Option<&str>) -> Option<String> {
+    let wanted = |v: &Value| currency.is_none_or(|w| v["currency"].as_str().is_some_and(|c| c.eq_ignore_ascii_case(w)));
+    let of = |v: &Value, amount: &str| Some(i18n::money(v[amount].as_u64()?, v["exponent"].as_u64().map(|e| e as u32), v["currency"].as_str()?));
+    let listed = array(&plan["prices"]["0"]["country_prices"]["prices"]).iter().find(|v| wanted(v));
+    let price = listed.and_then(|v| of(v, "amount")).or_else(|| of(plan, "price").filter(|_| wanted(plan)))?;
     let words = match (plan["interval"].as_u64(), plan["interval_count"].as_u64().unwrap_or(1)) {
         (Some(1), 1) => tf!("{price} a month", price = price),
         (Some(2), 1) => tf!("{price} a year", price = price),
@@ -63,18 +76,22 @@ fn list_at<'a>(s: &'a State, path: &str) -> &'a [Value] {
     s.admin.lists.get(path).and_then(|r| r.as_ref().ok()).and_then(Value::as_array).map_or(&[], Vec::as_slice)
 }
 
-fn array(v: &Value) -> &[Value] {
+pub(super) fn array(v: &Value) -> &[Value] {
     v.as_array().map_or(&[], Vec::as_slice)
 }
 
 /// What is known of a tier's price, without its period when there is none.
-fn price(s: &State, listing: &Value) -> Option<String> {
-    array(&listing["subscription_plans"]).iter().chain(list_at(s, &plans_path(listing))).find_map(plan_price)
+fn price(s: &State, listing: &Value, currency: Option<&str>) -> Option<String> {
+    array(&listing["subscription_plans"]).iter().chain(list_at(s, &plans_path(listing))).find_map(|plan| plan_price(plan, currency))
+}
+
+/// Still waiting for the price of a tier that came without one.
+fn price_loading(s: &State, listing: &Value) -> bool {
+    price(s, listing, None).is_none() && !s.admin.lists.contains_key(&plans_path(listing))
 }
 
 pub(super) fn price_words(s: &State, listing: &Value) -> String {
-    let asked = s.admin.lists.get(&plans_path(listing));
-    price(s, listing).unwrap_or_else(|| if asked.is_none() { tr("Loading the price…") } else { tr("Discord gave no price for this tier.") }.to_owned())
+    price(s, listing, None).unwrap_or_else(|| if price_loading(s, listing) { tr("Loading the price…") } else { tr("Discord gave no price for this tier.") }.to_owned())
 }
 
 impl State {
@@ -105,7 +122,7 @@ impl State {
                 r => r,
             };
             s.admin.lists.insert(path.clone(), result);
-            let bare: Vec<String> = tiers(s, &path).iter().filter(|t| !array(&t.listing["subscription_plans"]).iter().any(|p| plan_price(p).is_some())).map(|t| plans_path(t.listing)).collect();
+            let bare: Vec<String> = tiers(s, &path).iter().filter(|t| !array(&t.listing["subscription_plans"]).iter().any(|p| plan_price(p, None).is_some())).map(|t| plans_path(t.listing)).collect();
             for plans in bare {
                 s.load_list(plans);
             }
@@ -318,8 +335,8 @@ fn elsewhere(own: &Value) -> Option<&'static str> {
 fn shop_url(s: &State, guild: &str) -> String {
     let settings = s.admin.lists.get(&store_path(guild)).and_then(|r| r.as_ref().ok());
     match settings.and_then(|v| v["store_page_slug"].as_str()).filter(|slug| !slug.is_empty()) {
-        Some(slug) => format!("https://discord.com/servers/{}", crate::model::percent_encode(slug)),
-        None => format!("https://discord.com/channels/{guild}/role-subscriptions"),
+        Some(slug) => SHOP.replace("{slug}", &crate::model::percent_encode(slug)),
+        None => SHOP_INSIDE.replace("{guild}", guild),
     }
 }
 
@@ -352,11 +369,17 @@ fn own_state(s: &State, guild: &str, tier: &Tier, own: &Value, p: &Pal) -> El {
     let mut tools = Vec::new();
     if store.is_none() {
         if matches!(status, 0 | 2 | 6 | 7) {
-            tools.push(button(format!("tier-pay-{id}"), tr("Open billing on Discord"), Tone::Primary, p, |s, tx| s.open_official("https://discord.com/settings/subscriptions", tx)));
+            tools.push(button(format!("tier-pay-{id}"), tr("Open billing on Discord"), Tone::Primary, p, |s, tx| s.open_official(BILLING, tx)));
         }
         if status == CANCELED {
-            let (id, name, price) = (id.clone(), name.clone(), price_words(s, tier.listing));
-            tools.push(button(format!("tier-resume-{id}"), tr("Resume"), Tone::Primary, p, move |s, tx| s.ask_resume(&id, &name, &price, tx)));
+            // Resuming agrees to a price, so it takes the one in the currency we are billed in.
+            if let Some(price) = price(s, tier.listing, own["currency"].as_str()) {
+                let (id, name) = (id.clone(), name.clone());
+                tools.push(button(format!("tier-resume-{id}"), tr("Resume"), Tone::Primary, p, move |s, tx| s.ask_resume(&id, &name, &price, tx)));
+            } else if !price_loading(s, tier.listing) {
+                lines.push(tr("The price it renews at isn't known here, so resume it on Discord's page.").into());
+                tools.push(button(format!("tier-resume-web-{id}"), tr("Resume on Discord"), Tone::Primary, p, |s, tx| s.open_official(BILLING, tx)));
+            }
         } else {
             tools.push(button(format!("tier-cancel-{id}"), tr("Cancel subscription"), Tone::Plain, p, move |s, tx| s.ask_cancel_subscription(&id, &name, tx)));
         }
@@ -397,13 +420,17 @@ pub(super) fn view(s: &State, guild: &str, p: &Pal) -> El {
     if list.is_empty() {
         return out.child(para(tr("This server sells no subscriptions."), p));
     }
-    let server = s.admin.lists.get(&format!("/guilds/{guild}")).and_then(|r| r.as_ref().ok());
-    let open = server.is_none_or(|g| has_feature(g, "ROLE_SUBSCRIPTIONS_AVAILABLE_FOR_PURCHASE"));
+    let server = format!("/guilds/{guild}");
+    // Until the server is here, whether it sells isn't known.
+    let sells = s.admin.lists.get(&server).and_then(|r| r.as_ref().ok()).map(|g| has_feature(g, "ROLE_SUBSCRIPTIONS_AVAILABLE_FOR_PURCHASE"));
+    let open = sells == Some(true);
+    let unsure = missing(s, &server, p, |s| s.load_list(format!("/guilds/{}", s.admin.guild)));
     let about = s.admin.lists.get(&store_path(guild)).and_then(|r| r.as_ref().ok()).map_or("", |v| str_of(v, "description")).trim();
     let refused = matches!(s.admin.lists.get(OWN), Some(Err(_))).then(|| missing(s, OWN, p, |s| s.load_list(OWN))).flatten();
     out.children((!about.is_empty()).then(|| text(about.to_owned()).font(style(14.0, 400.0)).color(p.body).w_full().wrap()))
         .children(refused.map(|note| part(tr("Your subscriptions"), "", p, note)))
-        .children((!open).then(|| lock_note(tr("This server isn't taking new subscriptions now."), p)))
+        .children(unsure.map(|note| part(tr("New subscriptions"), "", p, note)))
+        .children((sells == Some(false)).then(|| lock_note(tr("This server isn't taking new subscriptions now."), p)))
         .child(col().w_full().gap(sc(12.0)).children(list.iter().map(|t| tier_card(s, guild, t, open, p))))
         .children(open.then(|| para(tr("Subscribing and changing tiers happen on Discord's page in your browser. What you have shows here when you come back."), p)))
 }
@@ -462,6 +489,22 @@ pub(in crate::app) fn scene_available(s: &mut State) {
 
 pub(in crate::app) fn scene_cancelled(s: &mut State) {
     scene_with(s, mine(CANCELED, 1));
+}
+
+/// Cancelled, and Discord gave no price for the tier.
+pub(in crate::app) fn scene_no_price(s: &mut State) {
+    scene_cancelled(s);
+    let mut list = sample(false);
+    let tier = &mut list[0]["subscription_listings"][0];
+    tier["subscription_plans"] = json!([{"id": "p1", "interval": 1, "interval_count": 1}]);
+    s.admin.lists.insert(plans_path(tier), Ok(json!([])));
+    s.admin.lists.insert(s.tiers_path("100"), Ok(list));
+}
+
+/// The tiers came, but not whether the server sells them now.
+pub(in crate::app) fn scene_unsure(s: &mut State) {
+    scene_available(s);
+    s.admin.lists.insert("/guilds/100".into(), Err("HTTP 503: upstream connect error".into()));
 }
 
 pub(in crate::app) fn scene_unpaid(s: &mut State) {
@@ -606,6 +649,37 @@ mod tests {
     }
 
     #[test]
+    fn resuming_waits_for_the_price_or_happens_on_discords_page() {
+        let (mut rt, mut rx) = runtime(scene_no_price);
+        assert!(find(&rt, "tier-resume-70").is_none());
+        rt.click("tier-resume-web-70");
+        assert_eq!(rt.take_url_requests(), [BILLING]);
+        assert!(asked(&mut rx).is_empty());
+        rt.update(|s, _| s.admin.lists.retain(|path, _| !path.starts_with("/store/")));
+        settle(&mut rt);
+        assert!(says(&rt, "Loading the price…") && find(&rt, "tier-resume-70").is_none() && find(&rt, "tier-resume-web-70").is_none());
+        // A price in another currency than the one we are billed in isn't ours.
+        let (mut rt, _rx) = runtime(scene_cancelled);
+        rt.update(|s, _| {
+            let Some(Ok(own)) = s.admin.lists.get_mut(OWN) else { panic!() };
+            own[0]["currency"] = "eur".into();
+        });
+        settle(&mut rt);
+        assert!(find(&rt, "tier-resume-70").is_none() && find(&rt, "tier-resume-web-70").is_some());
+    }
+
+    #[test]
+    fn nothing_is_sold_before_the_server_is_known_to_sell() {
+        let (mut rt, mut rx) = runtime(scene_unsure);
+        assert!(find(&rt, "tier-subscribe-801").unwrap().disabled && !says(&rt, "isn't taking new subscriptions"));
+        rt.click("retry-/guilds/100");
+        let (id, _) = calls::next_call(&mut rx).unwrap();
+        rt.update(|s, tx| s.answer_call(id, Ok(json!({"id": "100", "features": ["ROLE_SUBSCRIPTIONS_AVAILABLE_FOR_PURCHASE"]})), tx));
+        settle(&mut rt);
+        assert!(!find(&rt, "tier-subscribe-801").unwrap().disabled);
+    }
+
+    #[test]
     fn what_another_store_bills_is_changed_there_and_nothing_new_is_sold() {
         let (rt, _rx) = runtime(scene_elsewhere);
         assert!(says(&rt, "through Apple") && find(&rt, "tier-cancel-70").is_none());
@@ -620,7 +694,7 @@ mod tests {
         rt.update(|s, _| s.window_focus(true));
         assert!(asked(&mut rx).is_empty());
         rt.click("tier-subscribe-801");
-        assert_eq!(rt.take_url_requests(), ["https://discord.com/servers/rune-club-100"]);
+        assert_eq!(rt.take_url_requests(), [SHOP.replace("{slug}", "rune-club-100")]);
         assert!(asked(&mut rx).is_empty(), "no payment is sent from here");
         rt.update(|s, _| s.window_focus(true));
         let all = asked(&mut rx);

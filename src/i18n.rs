@@ -94,8 +94,16 @@ where
     at.format_localized(tr(format), dates).to_string()
 }
 
-/// Currencies whose smallest unit is the whole coin.
-const WHOLE: [&str; 15] = ["bif", "clp", "djf", "gnf", "jpy", "kmf", "krw", "mga", "pyg", "rwf", "ugx", "vnd", "xaf", "xof", "xpf"];
+/// How many digits a currency has after the point, by ISO 4217 as of 2026-09-17; the rest have two.
+/// https://www.six-group.com/dam/download/financial-information/data-center/iso-currrency/lists/list-one.xml
+fn digits_of(currency: &str) -> u32 {
+    match currency.to_ascii_lowercase().as_str() {
+        "bif" | "clp" | "djf" | "gnf" | "isk" | "jpy" | "kmf" | "krw" | "pyg" | "rwf" | "ugx" | "uyi" | "vnd" | "vuv" | "xaf" | "xof" | "xpf" => 0,
+        "bhd" | "iqd" | "jod" | "kwd" | "lyd" | "omr" | "tnd" => 3,
+        "clf" | "uyw" => 4,
+        _ => 2,
+    }
+}
 
 /// An amount in its currency's smallest unit, as the current language writes it: "1,499.00 USD".
 /// `exponent` says how many digits are after the point; without it the currency does.
@@ -104,7 +112,7 @@ pub fn money(amount: u64, exponent: Option<u32>, currency: &str) -> String {
 }
 
 fn money_in(language: &str, amount: u64, exponent: Option<u32>, currency: &str) -> String {
-    let digits = exponent.unwrap_or(if WHOLE.contains(&currency.to_ascii_lowercase().as_str()) { 0 } else { 2 }).min(8);
+    let digits = exponent.unwrap_or_else(|| digits_of(currency)).min(8);
     let unit = 10u64.pow(digits);
     let whole = (amount / unit).to_string();
     // Spanish leaves four digits together.
@@ -132,7 +140,10 @@ mod tests {
         assert_eq!(money_in("es", 149_900, None, "eur"), "1499,00 EUR");
         assert_eq!(money_in("es", 1_234_567_805, None, "eur"), "12.345.678,05 EUR");
         assert_eq!(money_in("en", 1500, None, "jpy"), "1,500 JPY");
-        assert_eq!(money_in("en", 5, Some(3), "kwd"), "0.005 KWD");
+        assert_eq!(money_in("en", 5, None, "kwd"), "0.005 KWD");
+        assert_eq!(money_in("en", 1500, None, "isk"), "1,500 ISK");
+        assert_eq!(money_in("en", 1500, None, "mga"), "15.00 MGA");
+        assert_eq!(money_in("en", 1500, Some(0), "mga"), "1,500 MGA");
     }
 
     #[test]

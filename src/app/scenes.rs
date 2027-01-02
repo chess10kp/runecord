@@ -1059,6 +1059,8 @@ pub(super) const SCENES: &[(&str, fn(&mut State))] = &[
     ("server-subscriptions-loading", admin::subscriptions::scene_loading),
     ("server-subscriptions-error", admin::subscriptions::scene_error),
     ("server-subscriptions-unknown", admin::subscriptions::scene_unknown),
+    ("server-subscriptions-unsure", admin::subscriptions::scene_unsure),
+    ("server-subscriptions-no-price", admin::subscriptions::scene_no_price),
     ("server-subscriptions-cancel", admin::subscriptions::scene_cancel),
     ("server-monetization-on", admin::monetization::scene_on),
     ("server-monetization-manager", admin::monetization::scene_manager),

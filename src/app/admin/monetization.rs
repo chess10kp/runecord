@@ -6,7 +6,6 @@ use super::subscriptions::*;
 use super::*;
 
 const PRICES: &str = "/store/price-tiers?price_tier_type=1";
-const TEAMS: &str = "https://discord.com/developers/teams";
 
 fn requirements_path(guild: &str) -> String {
     format!("/guilds/{guild}/creator-monetization/requirements")
@@ -40,9 +39,10 @@ pub(super) fn store_body(mut changes: serde_json::Map<String, Value>) -> Result<
     Ok(changes)
 }
 
-/// One tier's address, for changing it.
+/// One tier and its address, for changing it.
 #[derive(Clone)]
 struct Place {
+    id: String,
     path: String,
     name: String,
 }
@@ -70,6 +70,35 @@ impl State {
 
     fn change_tier(&mut self, place: &Place, body: Value) {
         self.submit_call(Request::patch(place.path.clone(), body), |s, _, _| s.tier_changed(tr("Saved")));
+    }
+
+    /// Changes a tier's benefits. Discord takes only the whole list, so it is fetched again first
+    /// to keep what others changed; `change` says whether it still fits that list.
+    fn change_benefits(&mut self, place: Place, change: impl FnOnce(&mut Vec<Value>) -> bool + 'static) {
+        if let Some(d) = &mut self.overlays.dialog {
+            d.busy = true;
+        }
+        self.call(Request::get(self.tiers_path(&self.admin.guild)), move |s, result, _| {
+            // Closed meanwhile: nothing is to be changed any more.
+            if !s.overlays.dialog.as_ref().is_some_and(|d| d.busy) {
+                return;
+            }
+            let groups = match result {
+                Ok(groups) => groups,
+                Err(e) => return s.dialog_error(e),
+            };
+            let listing = array(&groups).iter().flat_map(|g| array(&g["subscription_listings"])).find(|l| l["id"] == place.id.as_str() && l["soft_deleted"] != true);
+            let now = listing.and_then(|l| l["role_benefits"]["benefits"].as_array()).cloned();
+            let changed = now.and_then(|mut list| change(&mut list).then_some(list));
+            match changed {
+                Some(list) => s.change_tier(&place, json!({"benefits": list})),
+                None => {
+                    s.overlays.dialog = None;
+                    s.overlays.notice = Some(tf!("{tier} was changed by someone else meanwhile. Look at it again and repeat what you wanted to do.", tier = place.name));
+                    s.load_tiers();
+                }
+            }
+        });
     }
 
     fn ask_group_text(&mut self, group: &Value, tx: &mut Tx) {
@@ -140,7 +169,7 @@ impl State {
         self.open_dialog(Dialog::new(tr("Change the price"), tr("Change"), fields, move |s, _, _| s.change_tier(&place, json!({"price_tier": tier}))), tx);
     }
 
-    fn ask_benefit(&mut self, place: Place, now: Vec<Value>, tx: &mut Tx) {
+    fn ask_benefit(&mut self, place: Place, tx: &mut Tx) {
         let all = self.channels.get(&self.admin.guild).unwrap_or_default();
         let channels = all.iter().filter(|c| c.kind != 4).map(|c| (c.id.clone(), format!("#{}", c.title())));
         let channels: Vec<(String, String)> = std::iter::once((String::new(), tr("Something else").to_owned())).chain(channels).collect();
@@ -155,19 +184,21 @@ impl State {
                 return s.dialog_error(tr("Name the benefit."));
             }
             let (emoji, channel) = (Some(v.text("emoji")).filter(|e| !e.is_empty()), Some(v.text("channel")).filter(|c| !c.is_empty()));
-            let mut list = now.clone();
-            list.push(json!({"name": v.text("name"), "description": v.text("description"), "emoji_id": null, "emoji_name": emoji, "ref_type": if channel.is_some() { 1 } else { 2 }, "ref_id": channel}));
-            s.change_tier(&place, json!({"benefits": list}));
+            let new = json!({"name": v.text("name"), "description": v.text("description"), "emoji_id": null, "emoji_name": emoji, "ref_type": if channel.is_some() { 1 } else { 2 }, "ref_id": channel});
+            s.change_benefits(place.clone(), move |list| {
+                list.push(new);
+                true
+            });
         }), tx);
     }
 
-    fn ask_remove_benefit(&mut self, place: Place, mut now: Vec<Value>, at: usize, tx: &mut Tx) {
-        if at >= now.len() {
-            return;
-        }
-        let gone = now.remove(at);
+    fn ask_remove_benefit(&mut self, place: Place, gone: Value, tx: &mut Tx) {
         let ask = tf!("Take {benefit} out of {tier}? Its subscribers lose it.", benefit = str_of(&gone, "name"), tier = place.name);
-        self.open_dialog(Dialog::confirm(tr("Remove the benefit"), ask, tr("Remove"), move |s, _, _| s.change_tier(&place, json!({"benefits": now}))), tx);
+        self.open_dialog(Dialog::confirm(tr("Remove the benefit"), ask, tr("Remove"), move |s, _, _| {
+            let gone = gone.clone();
+            // Benefits have no id: it is the one that still reads the same.
+            s.change_benefits(place.clone(), move |list| list.iter().position(|b| *b == gone).map(|at| list.remove(at)).is_some());
+        }), tx);
     }
 
     fn ask_archive(&mut self, place: Place, tx: &mut Tx) {
@@ -281,7 +312,7 @@ fn read_only(s: &State, guild: &str) -> bool {
 }
 
 fn setup_url(guild: &str) -> String {
-    format!("https://discord.com/guilds/{guild}/settings/role-subscriptions")
+    SETUP.replace("{guild}", guild)
 }
 
 fn standing(s: &State, guild: &str, server: &Value, p: &Pal) -> El {
@@ -294,7 +325,7 @@ fn standing(s: &State, guild: &str, server: &Value, p: &Pal) -> El {
         .children(restrictions(s, guild).into_iter().map(|r| para(r, p)))
         .child(wrapped([
             button("monetization-setup", if on { tr("Manage on Discord") } else { tr("Set up on Discord") }, Tone::Primary, p, move |s, tx| s.open_official(&url, tx)),
-            button("monetization-payouts", tr("Payouts on Discord"), Tone::Plain, p, |s, tx| s.open_official(TEAMS, tx)),
+            button("monetization-payouts", tr("Payouts on Discord"), Tone::Plain, p, |s, tx| s.open_official(PAYOUTS, tx)),
         ]))
         .child(para(tr("Applying, agreeing to terms, publishing tiers and being paid happen on Discord's pages in your browser. What changed shows here when you come back."), p))
 }
@@ -376,6 +407,7 @@ fn tier_card(s: &State, guild: &str, tier: &Tier, edits: bool, p: &Pal) -> El {
     let listing = tier.listing;
     let id = str_of(listing, "id").to_owned();
     let place = Place {
+        id: id.clone(),
         path: format!("/guilds/{guild}/role-subscriptions/group-listings/{}/subscription-listings/{id}", str_of(tier.group, "id")),
         name: str_of(listing, "name").to_owned(),
     };
@@ -388,11 +420,11 @@ fn tier_card(s: &State, guild: &str, tier: &Tier, edits: bool, p: &Pal) -> El {
         badge(tr("Draft"), p.body, p)
     };
     let about = str_of(listing, "description").trim().to_owned();
-    let now = benefits_of(listing).to_vec();
+    let now = benefits_of(listing);
     let lines = now.iter().enumerate().map(|(at, b)| {
-        let (place, all, name) = (place.clone(), now.clone(), str_of(b, "name"));
+        let (place, gone, name) = (place.clone(), b.clone(), str_of(b, "name"));
         row().w_full().gap(sc(8.0)).child(benefit(s, tier.group, b, p).w(0.0).grow(1.0).min_w(0.0)).children(edits.then(|| {
-            round(format!("benefit-remove-{id}-{at}"), &tf!("Remove {name}", name = name), &icons::DELETE, p.danger, p, move |s, tx| s.ask_remove_benefit(place.clone(), all.clone(), at, tx))
+            round(format!("benefit-remove-{id}-{at}"), &tf!("Remove {name}", name = name), &icons::DELETE, p.danger, p, move |s, tx| s.ask_remove_benefit(place.clone(), gone.clone(), tx))
         }))
     });
     let out = card(p)
@@ -410,12 +442,11 @@ fn tier_card(s: &State, guild: &str, tier: &Tier, edits: bool, p: &Pal) -> El {
         button(format!("{key}-{id}"), label, tone, p, move |s, tx| press(s, place.clone(), tx))
     };
     let text_place = place.clone();
-    let benefit_place = place.clone();
     let mut tools = vec![
         button(format!("tier-edit-{id}"), tr("Edit"), Tone::Plain, p, move |s, tx| s.ask_tier_text(text_place.clone(), &about, tx)),
         act("tier-price", tr("Price"), Tone::Plain, State::ask_price),
         act("tier-image", tr("Picture"), Tone::Plain, State::pick_tier_image),
-        button(format!("tier-benefit-{id}"), tr("Add a benefit"), Tone::Plain, p, move |s, tx| s.ask_benefit(benefit_place.clone(), now.clone(), tx)),
+        act("tier-benefit", tr("Add a benefit"), Tone::Plain, State::ask_benefit),
     ];
     if !archived {
         tools.push(act("tier-archive", tr("Archive"), Tone::Plain, State::ask_archive));
@@ -530,7 +561,7 @@ pub(in crate::app) fn scene_error(s: &mut State) {
 
 pub(in crate::app) fn scene_price(s: &mut State) {
     scene_on(s);
-    let place = Place { path: "/tier".into(), name: "Founders".into() };
+    let place = Place { id: "803".into(), path: "/tier".into(), name: "Founders".into() };
     s.confirm_price(place, 999, &json!({"usd": 999, "eur": 999, "gbp": 849, "jpy": 1500, "brl": 4990}), &mut Tx::default());
 }
 
@@ -637,14 +668,51 @@ mod tests {
     }
 
     #[test]
-    fn removing_a_benefit_keeps_the_others_as_they_were() {
+    fn changing_benefits_keeps_what_others_changed_meanwhile() {
+        fn benefits(list: &mut Value) -> &mut Vec<Value> {
+            list[0]["subscription_listings"][0]["role_benefits"]["benefits"].as_array_mut().unwrap()
+        }
+        let path = "/guilds/100/role-subscriptions/group-listings?include_draft_listings=true";
+        let theirs = json!({"name": "From another admin", "description": "", "emoji_name": null, "emoji_id": null, "ref_type": 2, "ref_id": null});
+        let mut fresh = sample(true);
+        benefits(&mut fresh).insert(0, theirs.clone());
+        let lounge = benefits(&mut fresh)[1].clone();
+
         let (mut rt, mut rx) = runtime(scene_on);
         rt.click("benefit-remove-801-1");
         settle(&mut rt);
         assert!(says(&rt, "Take Our thanks out of Friend of the Club?"));
         rt.click("dialog-submit");
-        let left = sample(true)[0]["subscription_listings"][0]["role_benefits"]["benefits"][0].clone();
-        assert_eq!(calls::next_call(&mut rx).unwrap().1.body.unwrap(), json!({"benefits": [left]}));
+        let (id, r) = calls::next_call(&mut rx).unwrap();
+        assert_eq!(r, Request::get(path));
+        rt.update(|s, tx| s.answer_call(id, Ok(fresh.clone()), tx));
+        assert_eq!(calls::next_call(&mut rx).unwrap().1.body.unwrap(), json!({"benefits": [theirs, lounge]}));
+
+        let (mut rt, mut rx) = runtime(scene_on);
+        rt.click("tier-benefit-801");
+        settle(&mut rt);
+        rt.update(|s, _| s.overlays.dialog.as_mut().unwrap().fields[0] = Field::text("name", "", "Stickers"));
+        rt.click("dialog-submit");
+        let (id, _) = calls::next_call(&mut rx).unwrap();
+        rt.update(|s, tx| s.answer_call(id, Ok(fresh.clone()), tx));
+        let sent = calls::next_call(&mut rx).unwrap().1.body.unwrap();
+        assert_eq!(sent["benefits"].as_array().unwrap()[..3], benefits(&mut fresh)[..]);
+        assert_eq!(sent["benefits"][3]["name"], "Stickers");
+    }
+
+    #[test]
+    fn a_benefit_changed_meanwhile_is_not_removed() {
+        let (mut rt, mut rx) = runtime(scene_on);
+        rt.click("benefit-remove-801-1");
+        settle(&mut rt);
+        rt.click("dialog-submit");
+        let (id, _) = calls::next_call(&mut rx).unwrap();
+        let mut fresh = sample(true);
+        fresh[0]["subscription_listings"][0]["role_benefits"]["benefits"][1]["name"] = "Our deepest thanks".into();
+        rt.update(|s, tx| s.answer_call(id, Ok(fresh), tx));
+        assert!(rt.state.overlays.dialog.is_none() && rt.state.overlays.notice.as_ref().unwrap().contains("changed by someone else"));
+        let (_, r) = calls::next_call(&mut rx).unwrap();
+        assert_eq!((r.method, calls::next_call(&mut rx).is_none()), ("GET", true), "only the tiers are loaded again");
     }
 
     #[test]
