@@ -85,7 +85,7 @@ fn step_button(key: String, sign: &str, label: String, p: &Pal, press: impl Fn(&
         .center()
         .radius(control_radius())
         .fill(p.input)
-        .hover(p.hover)
+        .reacts(p.selected)
         .child(text(sign.to_owned()).font(style(14.0, 500.0)).color(p.muted))
         .on_press(press)
 }

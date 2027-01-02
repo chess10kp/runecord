@@ -498,8 +498,9 @@ fn role_page(s: &State, guild: &str, open: &crate::model::GuildRole, roles: &[&c
             .focusable(true)
             .gap(sc(10.0))
             .hover_group()
+            .press_scale(0.97)
             .child(text(name).font(style(15.0, 500.0)).color(if on { p.text } else { p.muted }).group_color(p.text))
-            .child(el().w_full().h(sc(2.0)).fill(if on { p.blurple } else { Color::TRANSPARENT }))
+            .child(el().w_full().h(sc(2.0)).fill(if on { p.blurple } else { Color::TRANSPARENT }).group_fill(if on { p.blurple_hover } else { p.muted }))
             .on_press(move |s: &mut State| {
                 s.admin.role_tab = tab;
                 s.admin.find = TextEdit::default();

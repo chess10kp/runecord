@@ -1130,7 +1130,7 @@ pub(super) fn help_view(dark: bool, viewport_height: f32) -> El {
         .items_center()
         .pt(sc(40.0))
         .px(sc(16.0))
-        .child(panel.role("group").on_press(|_: &mut State| {}))
+        .child(panel.on_background_press(|_: &mut State| {}))
         .on_press(|s: &mut State| s.palette.shortcuts_open = false)
 }
 

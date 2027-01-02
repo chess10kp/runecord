@@ -590,7 +590,8 @@ pub(super) fn dialog_view(d: &Dialog, p: &Pal, viewport_height: f32) -> El {
                         .usable(!d.busy),
                 ),
         )
-        .on_press(|_: &mut State| {});
+        // A button would be read as one thing, without what is in it.
+        .on_background_press(|_: &mut State| {});
     let dim = col()
         .key("dialog")
         .role(if d.tone == Tone::Danger { "alertdialog" } else { "dialog" })

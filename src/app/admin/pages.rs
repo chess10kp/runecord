@@ -765,12 +765,16 @@ pub(super) fn access(s: &State, guild: &str, p: &Pal) -> El {
             .gap(sc(8.0))
             .items_center()
             .radius(sc(8.0))
-            .fill(if on { p.hover } else { Color::TRANSPARENT })
+            .chosen(on, p)
             .child(rune::icon(glyph, sc(24.0)).color(color))
             .child(text(name).font(style(16.0, 600.0)).color(color))
             .child(text(hint).font(style(12.0, 500.0)).color(color).w_full().wrap().align(rune::Align::Center));
         // Switching takes steps only Discord's own page has.
-        if on { way } else { way.reacts(p.hover).on_press(move |s: &mut State, tx: &mut Tx| s.follow_link(&url, tx)) }
+        way.on_press(move |s: &mut State, tx: &mut Tx| {
+            if !on {
+                s.follow_link(&url, tx)
+            }
+        })
     });
     let mut out = sheet()
         .child(title(tr("Access"), p))

@@ -124,8 +124,8 @@ pub(super) trait Feedback {
     fn chosen(self, on: bool, p: &Pal) -> El;
     /// [`Self::chosen`] in the accent, for choices standing side by side.
     fn chosen_accent(self, on: bool, p: &Pal) -> El;
-    /// For controls that are a picture, which would cover a fill: a frame around it, and it sinks
-    /// a little while held.
+    /// For controls that are a picture, which would cover a fill: a frame around it and a light
+    /// over it, and it sinks a little while held.
     fn framed(self, p: &Pal) -> El;
     /// For swatches, whose colour must stay as it is: they swell, and shrink while held.
     fn swells(self) -> El;
@@ -167,6 +167,7 @@ impl Feedback for El {
     fn framed(self, p: &Pal) -> El {
         let all = Some(0.0);
         let frame = el().pin(all, all, all, all).radius(sc(6.0)).border(sc(2.0), Color::TRANSPARENT).group_border(p.link);
+        let frame = frame.group_fill(Color::WHITE.alpha(OVER_PICTURE));
         self.hover_group().press_scale(0.98).child(frame)
     }
 

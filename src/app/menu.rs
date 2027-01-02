@@ -451,7 +451,7 @@ pub(super) fn view(menu: &Menu, p: &Pal) -> El {
         .key("menu")
         .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
         .preserve_focus_on_press(true)
-        .on_press(|s: &mut State| s.overlays.menu = None)
+        .on_background_press(|s: &mut State| s.overlays.menu = None)
         .on_secondary_press(|s: &mut State, _, _: &mut Tx| s.overlays.menu = None)
         // Pages and dialogs make everything else inert.
         .modal_exempt(true)
@@ -547,7 +547,7 @@ fn panel(menu: &Menu, level: usize, p: &Pal) -> El {
         .border(1.0, p.edge)
         .min_h(0.0)
         .preserve_focus_on_press(true)
-        .on_press(|_: &mut State| {})
+        .on_background_press(|_: &mut State| {})
         .child(list.slim_bar(p))
 }
 

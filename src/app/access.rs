@@ -142,31 +142,6 @@ mod tests {
     }
 
     #[test]
-    fn everything_the_keyboard_reaches_says_what_it_is() {
-        let mut silent = Vec::new();
-        // One window for every scene: starting one costs more than drawing in it.
-        let mut rt = window(scene_main, 1280.0, 800.0);
-        for (name, scene) in SCENES.iter().filter(|s| !s.0.starts_with("bench")) {
-            crate::config::set(Config::default());
-            i18n::choose("en");
-            let (mut s, _rx) = rest::testing::state();
-            scene(&mut s);
-            rt.update(|shown, _| *shown = s);
-            for _ in 0..2 {
-                rt.settle_all();
-                rt.frame(1.0 / 60.0);
-            }
-            for e in rt.elements().into_iter().filter(|e| e.focusable && !e.exiting) {
-                let named = e.label.as_deref().or(e.accessible_name.as_deref()).is_some_and(|n| !n.trim().is_empty());
-                if !named || matches!(e.role, "" | "group" | "generic" | "none") {
-                    silent.push(format!("{name}: {} ({}) {:?}", e.path, e.role, e.label));
-                }
-            }
-        }
-        assert!(silent.is_empty(), "{silent:#?}");
-    }
-
-    #[test]
     fn tab_crosses_the_window_in_its_order_with_one_stop_for_each_list() {
         let mut rt = window(scene_main, 1280.0, 800.0);
         let mut stops = Vec::new();
@@ -250,11 +225,15 @@ mod tests {
             rt.state.composing.take_reply();
             focus(&mut rt, "search-open");
             open_over(&mut rt, over);
+            let first = focused(&rt).path;
             for _ in 0..40 {
                 let at = focused(&rt);
                 assert!(inside(&at, over), "{over}: {}", at.path);
                 rt.key(event(Key::Tab, ""));
-                settle(&mut rt);
+                rt.frame(1.0 / 60.0);
+                if focused(&rt).path == first {
+                    break;
+                }
             }
             press(&mut rt, Key::Escape, "");
             assert!(element(&rt, over).is_none(), "{over} closes");

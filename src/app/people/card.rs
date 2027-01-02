@@ -56,7 +56,7 @@ pub(in crate::app) fn profile_view(s: &State, dark: bool, [width, height]: [f32;
                 .child(details(s, user, at.is_some(), &p))
                 .slim_bar(&p),
         )
-        .on_press(|_: &mut State| {});
+        .on_background_press(|_: &mut State| {});
     let overlay = col()
         .key("profile-overlay")
         .role("dialog")

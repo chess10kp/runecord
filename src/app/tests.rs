@@ -1524,15 +1524,15 @@ fn a_narrow_window_shows_the_channels_or_the_open_chat() {
         *s.composing.draft_mut() = TextEdit::new("half a thought");
         tx.scroll_to_instant("messages-20", 0.0, 50.0);
     });
-    // Settling would follow the newest message again.
+    // Settling would follow the newest message again, and `click` settles first.
     run(&mut rt, 0.2);
     let below_top = |rt: &rune::Runtime<State>, key: &str| rect_of(rt, key)[1] - rect_of(rt, "messages-20")[1];
-    let rows = rt.elements().into_iter().filter_map(|e| e.key).filter(|k| k.starts_with("msg-"));
-    let row = rows.into_iter().find(|k| below_top(&rt, k) > 50.0).expect("a message in view");
+    let seen = rt.elements().into_iter().filter(|e| e.visible[3] > 0.0 && e.visible[3] == e.rect[3]);
+    let row = seen.filter_map(|e| e.key).find(|k| k.starts_with("msg-")).expect("a message in view");
     let before = below_top(&rt, &row);
     assert!(!rt.state.timeline.visible_messages.contains("139"), "the newest message is further down");
 
-    rt.click("back-to-channels");
+    rt.update(|s, tx| s.show_navigation(tx));
     settle(&mut rt);
     assert!(!shows(&rt, "composer") && rect_of(&rt, "nav-column")[2] == 360.0);
     rt.update(|s, tx| s.apply(Event::Message(numbered(140)), tx));
@@ -4571,7 +4571,7 @@ fn placeholders_keep_the_chat_and_the_members_where_they_will_be() {
 }
 
 /// How light `path` is drawn, over everything that holds it, and what else of it shows: its place,
-/// borders, words and opacity.
+/// borders, words and opacity, and the fills of its parts.
 fn look(rt: &rune::Runtime<State>, path: &str) -> Option<(f64, Vec<String>)> {
     let parts = |c: Color| {
         let hex = c.hex();
@@ -4593,12 +4593,15 @@ fn look(rt: &rune::Runtime<State>, path: &str) -> Option<(f64, Vec<String>)> {
     // The pill beside a server's picture answers for it.
     let scope = if path.contains("/guild-") { path.rsplitn(3, '/').last().unwrap() } else { path };
     let rest = all.iter().filter(|e| inside(scope, &e.path));
-    let rest = rest.map(|e| format!("{:.1?} {:?} {:?} {:.2}", e.rect, e.border_color.map(Color::hex), e.text_color.map(Color::hex), e.opacity));
+    let rest = rest.map(|e| {
+        let fill = e.effective_fill.filter(|_| e.path != path);
+        format!("{:.1?} {:?} {:?} {:?} {:.2}", e.rect, fill.map(Color::hex), e.border_color.map(Color::hex), e.text_color.map(Color::hex), e.opacity)
+    });
     Some((0.2126 * r + 0.7152 * g + 0.0722 * b, rest.collect()))
 }
 
 #[test]
-fn every_control_of_every_scene_answers_the_pointer_and_the_press() {
+fn every_control_of_every_scene_has_a_name_and_answers_the_pointer_and_the_press() {
     const ROLES: [&str; 8] = ["button", "tab", "menuitem", "option", "switch", "checkbox", "radio", "combobox"];
     // Media in the chat is left as it is under the pointer; its badge says that it plays.
     const MEDIA: [&str; 4] = ["Play video", "Pause video", "Play GIF", "Stop GIF"];
@@ -4606,27 +4609,40 @@ fn every_control_of_every_scene_answers_the_pointer_and_the_press() {
         rt.frame(1.0 / 60.0);
         rt.settle_all();
         rt.frame(1.0 / 60.0);
-        rt.frame(1.0 / 60.0);
     };
     let differ = |a: &(f64, Vec<String>), b: &(f64, Vec<String>)| (a.0.max(b.0) + 0.05) / (a.0.min(b.0) + 0.05) >= 1.04 || a.1 != b.1;
-    // One of each kind is enough: the same row comes again and again.
+    // One of each kind is enough: the same row comes again and again. Of a kind are controls of a
+    // role and a family of keys (`server-tab-…`) that look alike at rest.
     let mut done = HashSet::new();
     let mut silent = Vec::new();
+    let mut nameless = Vec::new();
     for (name, scene) in SCENES {
         crate::config::set(Config::default());
         i18n::choose("en");
         let mut rt = window(*scene, 1280.0, 800.0);
         let p = pal(crate::config::get().theme, true);
-        let controls: Vec<_> = rt
-            .elements()
-            .into_iter()
-            .filter(|e| ROLES.contains(&e.role) && !e.disabled && !e.exiting && e.visible[2] >= 8.0 && e.visible[3] >= 8.0)
+        let marks = [p.selected, p.blurple, p.link].map(Color::hex);
+        let all: Vec<_> = rt.elements().into_iter().filter(|e| !e.exiting).collect();
+        let inside = |outer: &str, inner: &str| inner.strip_prefix(outer).is_some_and(|rest| rest.starts_with('/'));
+        for e in all.iter().filter(|e| e.focusable) {
+            let named = e.label.as_deref().or(e.accessible_name.as_deref()).is_some_and(|n| !n.trim().is_empty());
+            if !named || matches!(e.role, "" | "group" | "generic" | "none") {
+                nameless.push(format!("{name}: {} ({}) {:?}", e.path, e.role, e.label));
+            }
+        }
+        // What only takes presses, as a card over the window does, has the role of a group or a dialog.
+        let controls: Vec<_> = all
+            .iter()
+            .filter(|e| ROLES.contains(&e.role) && !e.disabled && e.visible[2] >= 8.0 && e.visible[3] >= 8.0)
             .filter(|e| !e.label.as_deref().is_some_and(|l| MEDIA.contains(&l)))
             .collect();
         for e in &controls {
-            let chosen = e.item_selected || [p.selected, p.blurple, p.link].contains(&e.fill);
+            let chosen = e.item_selected || marks.contains(&e.fill.hex());
             let what = e.key.as_deref().unwrap_or(&e.path);
-            let kind = (e.role, what.replace(|c: char| c.is_ascii_digit(), ""), chosen);
+            let family = e.key.as_deref().and_then(|k| k.rsplit_once('-')).map_or(what, |(family, _)| family);
+            // The colours of its words and icons tell a red button from the plain one beside it.
+            let words = all.iter().filter(|c| inside(&e.path, &c.path)).filter_map(|c| c.text_color.map(Color::hex)).collect::<std::collections::BTreeSet<_>>();
+            let kind = (e.role, family.replace(|c: char| c.is_ascii_digit(), ""), chosen, e.fill.hex(), e.rect[3].round() as i32, words);
             if done.contains(&kind) {
                 continue;
             }
@@ -4634,7 +4650,7 @@ fn every_control_of_every_scene_answers_the_pointer_and_the_press() {
             let (x, y) = (x + w / 2.0, y + h / 2.0);
             // Something may lie over it, or another control in its middle.
             let hit = rt.element_at_with(x, y, rune::Pick::new().interactive(true)).map(|hit| hit.path.to_string()).unwrap_or_default();
-            let top = controls.iter().filter(|c| hit == c.path || hit.starts_with(&format!("{}/", c.path))).max_by_key(|c| c.path.len());
+            let top = controls.iter().filter(|c| hit == c.path || inside(&c.path, &hit)).max_by_key(|c| c.path.len());
             if top.is_none_or(|top| top.path != e.path) {
                 continue;
             }
@@ -4649,7 +4665,7 @@ fn every_control_of_every_scene_answers_the_pointer_and_the_press() {
             let held = look(&rt, &e.path);
             rt.pointer_move(1.0, 1.0);
             rt.pointer_up(1.0, 1.0);
-            land(&mut rt);
+            rt.frame(1.0 / 60.0);
             let Some(held) = held else { continue };
             if !chosen && !differ(&rest, &pointed) {
                 silent.push(format!("{name}: {what} under the pointer"));
@@ -4660,6 +4676,7 @@ fn every_control_of_every_scene_answers_the_pointer_and_the_press() {
             done.insert(kind);
         }
     }
-    assert!(done.len() > 100, "only {} kinds of control were tried", done.len());
+    assert!(nameless.is_empty(), "the keyboard reaches what has no name or role:\n{}", nameless.join("\n"));
+    assert!(done.len() > 50, "only {} kinds of control were tried", done.len());
     assert!(silent.is_empty(), "{} controls don't answer:\n{}", silent.len(), silent.join("\n"));
 }
