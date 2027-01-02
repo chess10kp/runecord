@@ -70,7 +70,7 @@ pub(super) fn safe_name(name: &str) -> String {
     if clean.is_empty() { "file".into() } else { clean }
 }
 
-fn clock_time(seconds: f64) -> String {
+pub(super) fn clock_time(seconds: f64) -> String {
     let s = seconds.max(0.0) as u64;
     format!("{}:{:02}", s / 60, s % 60)
 }

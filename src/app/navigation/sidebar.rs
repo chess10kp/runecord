@@ -428,6 +428,9 @@ pub(in crate::app) fn account_panel(s: &State, p: &Pal) -> El {
     if s.voice_call.is_connected() && s.session.worker.is_some() {
         panel = panel.child(voice_area(s, p)).child(divider(p.edge));
     }
+    if let Some(bar) = people::listen::bar(s, p) {
+        panel = panel.child(bar).child(divider(p.edge));
+    }
     panel.child(user_row)
 }
 

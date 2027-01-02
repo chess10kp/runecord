@@ -10,6 +10,7 @@ pub(super) mod friends;
 pub(super) mod friends_page;
 pub(super) mod groups;
 pub(super) mod identity;
+pub(super) mod listen;
 pub(super) mod party;
 pub(super) mod profile;
 pub mod status;
@@ -26,6 +27,7 @@ pub struct People {
     own: status::Own,
     activities: activity::Activities,
     party: party::Party,
+    listening: listen::Listening,
     /// By server, then user.
     members: HashMap<String, HashMap<String, identity::Member>>,
     /// Relationships that are neither friends nor requests to us, by user.
@@ -75,11 +77,13 @@ impl State {
         let relations = self.relations_dispatch(kind, data);
         let groups = self.groups_dispatch(kind, data);
         self.party_dispatch(kind, data);
-        identity || presence || relations || groups
+        let listening = self.listen_dispatch(kind);
+        identity || presence || relations || groups || listening
     }
 
     pub(super) fn people_tick(&mut self, tx: &mut Tx) -> bool {
-        let mut changed = false;
+        // First, as it says which song our activities show.
+        let mut changed = self.listen_tick(tx);
         if self.assets.players.has_waker() {
             changed |= self.party_tick(tx);
             if self.activities_tick(self.now, tx) {

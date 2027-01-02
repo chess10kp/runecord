@@ -22,6 +22,7 @@ impl State {
     }
 
     pub fn logout(&mut self) {
+        self.stop_listening();
         let id = self.session.me.as_ref().map(|m| m.id.clone()).unwrap_or_default();
         if self.session.persist_token {
             auth::clear(&id);

@@ -380,6 +380,8 @@ impl State {
             Event::Text { url, result } => self.apply_text(&url, result),
             Event::MfaNeeded { id, request, mfa } => self.confirm_identity(id, request, &mfa, tx),
             Event::Called { id, result } => self.finish_call(id, result.map(|v| v.0), tx),
+            Event::SpotifyToken { id, result } => self.spotify_linked(id, result, people::listen::clock()),
+            Event::Spotify { id, result } => self.spotify_answered(id, result, people::listen::clock()),
             Event::Dispatch { kind, data } => {
                 self.apply_dispatch(&kind, &data, tx);
             }

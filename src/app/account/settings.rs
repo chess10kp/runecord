@@ -270,12 +270,13 @@ impl State {
         });
     }
 
-    fn connect_service(&mut self, service: &str) {
-        self.call(Request::get(format!("/connections/{service}/authorize")), |s, result, tx| match result {
+    /// Opens the page that links an account; `after` says what to do once that is done.
+    pub(in crate::app) fn connect_service(&mut self, service: &str, after: &'static str) {
+        self.call(Request::get(format!("/connections/{service}/authorize")), move |s, result, tx| match result {
             Ok(v) => match v["url"].as_str().filter(|u| u.starts_with("https://")) {
                 Some(url) => {
                     if tx.open_url(url).is_ok() {
-                        s.toast(tr("Finish in your browser, then open this page again"));
+                        s.toast(after);
                     } else {
                         s.overlays.notice = Some(tr("No browser could be opened.").into());
                     }
@@ -496,7 +497,7 @@ pub(in crate::app) fn devices_page(s: &State, p: &Pal) -> El {
 pub(in crate::app) fn connections_page(s: &State, p: &Pal) -> El {
     let add = row().pt(sc(8.0)).child(button("connection-add", tr("Connect a service"), Tone::Primary, p, |s, tx| {
         let at = tx.press_point().map_or(rune::PointerPress { x: 300.0, y: 300.0 }, |p| p.window());
-        s.open_menu(at, SERVICES.iter().map(|&(id, name)| MenuItem::new(name, move |s, _| s.connect_service(id))).collect())
+        s.open_menu(at, SERVICES.iter().map(|&(id, name)| MenuItem::new(name, move |s, _| s.connect_service(id, tr("Finish in your browser, then open this page again")))).collect())
     }));
     let out = col().w_full().gap(sc(8.0));
     let v = match fetched(&s.account.data.connections, SettingsPage::Connections, p) {

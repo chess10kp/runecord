@@ -40,12 +40,23 @@ pub(in crate::app) struct Presence {
     pub custom: bool,
     /// The games others can join or watch them in.
     pub games: Vec<party::Playing>,
+    /// What they play on Spotify.
+    pub song: Option<Box<listen::Song>>,
 }
 
 impl Presence {
     /// The first line that isn't a custom status.
     pub fn playing(&self) -> Option<&str> {
         self.lines.get(usize::from(self.custom)).map(String::as_str)
+    }
+
+    /// The lines without the song, where that is shown by itself.
+    pub fn lines_beside_song(&self) -> impl Iterator<Item = &String> {
+        fn said(t: &str) -> Option<&str> {
+            Some(t).filter(|t| !t.is_empty())
+        }
+        let song = self.song.as_ref().map(|s| listening_line("Spotify", said(&s.title), said(&s.artists)));
+        self.lines.iter().filter(move |l| Some(*l) != song.as_ref())
     }
 }
 
@@ -75,11 +86,7 @@ fn activity_line(a: &Value) -> Option<String> {
             None => tf!("Playing {name}", name = name),
         },
         1 => tf!("Streaming {unwrap_or}", unwrap_or = s("details").unwrap_or(name)),
-        2 => match (s("details"), s("state")) {
-            (Some(song), Some(by)) => tf!("Listening to {song} by {replace}", song = song, replace = by.replace(';', ",")),
-            (Some(song), None) => tf!("Listening to {song}", song = song),
-            _ => tf!("Listening to {name}", name = name),
-        },
+        2 => listening_line(name, s("details"), s("state")),
         3 => tf!("Watching {unwrap_or}", unwrap_or = s("details").unwrap_or(name)),
         4 => {
             let emoji = a["emoji"]["name"].as_str().map(|n| {
@@ -93,13 +100,22 @@ fn activity_line(a: &Value) -> Option<String> {
     })
 }
 
+fn listening_line(name: &str, song: Option<&str>, by: Option<&str>) -> String {
+    match (song, by) {
+        (Some(song), Some(by)) => tf!("Listening to {song} by {replace}", song = song, replace = by.replace(';', ",")),
+        (Some(song), None) => tf!("Listening to {song}", song = song),
+        _ => tf!("Listening to {name}", name = name),
+    }
+}
+
 fn parse(v: &Value) -> Presence {
     let mut acts: Vec<&Value> = v["activities"].as_array().into_iter().flatten().collect();
     acts.sort_by_key(|a| a["type"] != 4);
     let custom = acts.first().is_some_and(|a| a["type"] == 4 && activity_line(a).is_some());
     Presence {
         status: v["status"].as_str().unwrap_or("offline").to_owned(),
-        games: acts.iter().filter_map(|a| party::playing(a)).collect(),
+        games: acts.iter().copied().filter_map(party::playing).collect(),
+        song: acts.iter().copied().find_map(listen::Song::parse).map(Box::new),
         lines: acts.into_iter().filter_map(activity_line).collect(),
         custom,
     }

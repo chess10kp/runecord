@@ -160,7 +160,7 @@ fn details(s: &State, user: &User, popout: bool, p: &Pal) -> El {
         out = out.child(small(tf!("Profile details unavailable: {error}", error = error)).color(p.danger));
     }
     let join = party::profile_actions(s, user, p);
-    let lines = s.presence(&user.id).map_or(&[][..], |presence| &presence.lines);
+    let lines: Vec<&String> = s.presence(&user.id).into_iter().flat_map(|presence| presence.lines_beside_song()).collect();
     if !lines.is_empty() || !join.is_empty() {
         out = out.child(
             col()
@@ -169,10 +169,11 @@ fn details(s: &State, user: &User, popout: bool, p: &Pal) -> El {
                 .gap(sc(4.0))
                 .radius(sc(8.0))
                 .fill(p.panel)
-                .children(lines.iter().map(|l| text(l.clone()).font(style(13.0, 500.0)).color(p.body).w_full().wrap()))
+                .children(lines.into_iter().map(|l| text(l.clone()).font(style(13.0, 500.0)).color(p.body).w_full().wrap()))
                 .children(join),
         );
     }
+    out = out.children(listen::song_view(s, user, p));
     if !popout && let Some(day) = profile::created(&user.id) {
         out = out.child(section(tr("Member since"), small(day), p));
     }

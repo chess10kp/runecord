@@ -34,6 +34,8 @@ pub struct Activities {
     seen: Option<(u64, bool, bool, bool)>,
     /// Something they need has loaded.
     pub(super) stale: bool,
+    /// The song we listen to along with someone.
+    song: Option<Value>,
     pub(super) sent: Vec<Value>,
     sent_at: f64,
 }
@@ -46,6 +48,21 @@ fn words(v: &Value, key: &str, most: usize) -> Option<Value> {
 
 fn web(url: &str) -> bool {
     url.len() <= 256 && (url.starts_with("https://") || url.starts_with("http://"))
+}
+
+impl Activities {
+    /// Shows this song, or none; it goes out with the next change Discord takes.
+    pub(super) fn set_song(&mut self, song: Option<Value>) {
+        if self.song != song {
+            self.song = song;
+            self.stale = true;
+        }
+    }
+
+    #[cfg(test)]
+    pub(super) fn song(&self) -> Option<&Value> {
+        self.song.as_ref()
+    }
 }
 
 impl State {
@@ -115,8 +132,8 @@ impl State {
             && self.own_status() != "invisible"
     }
 
-    /// What the account shows: what apps report, and a game that reports nothing. `running` are
-    /// the games found here that may be shown.
+    /// What the account shows: what apps report, a game that reports nothing, and the song we
+    /// listen to along with someone. `running` are the games found here that may be shown.
     fn wanted_activities(&mut self, reported: &[Reported], running: Vec<Game>) -> Vec<Value> {
         if self.hides_activity() {
             return Vec::new();
@@ -126,6 +143,7 @@ impl State {
         if self.people.activities.apps.values().all(|a| a.waiting == 0) {
             list.extend(game_to_show(running, &list, &self.people.activities.hidden));
         }
+        list.extend(self.people.activities.song.clone());
         list
     }
 
@@ -438,7 +456,8 @@ mod tests {
         s.session.online = true;
         s.people.activities.apps.insert("77".into(), App { name: "Zed".into(), ..Default::default() });
         let report = [presence::testing::reported("77", json!({"details": "x"}), &[])];
-        assert_eq!(s.wanted_activities(&report, Vec::new()).len(), 1);
+        s.people.activities.set_song(Some(json!({"name": "Spotify", "type": 2})));
+        assert_eq!(s.wanted_activities(&report, Vec::new()).len(), 2);
         for (value, private) in [(vec![], true), (vec![8, 1], false)] {
             let mut status = crate::proto::Msg::default();
             status.set(3, crate::proto::Wire::Bytes(value));
