@@ -4589,7 +4589,7 @@ fn misplaced(rt: &rune::Runtime<State>, (width, height): (f32, f32)) -> (Vec<Str
             }
         }
     }
-    for (i, e) in all.iter().enumerate().filter(|(_, e)| e.text.is_some() && !e.exiting && !CONTROLS.contains(&e.role)) {
+    for e in all.iter().filter(|e| e.text.is_some() && !e.exiting && !CONTROLS.contains(&e.role)) {
         let Some(holder) = std::iter::successors(e.parent, |&i| all[i].parent).find(|&i| CONTROLS.contains(&all[i].role)) else { continue };
         let ([x, _, w, _], [hx, _, hw, _]) = (e.rect, all[holder].rect);
         let spills = !e.wrap && !e.truncate && e.text_size.is_some_and(|size| size[0] > w + 1.0);
@@ -4633,7 +4633,7 @@ fn every_scene_fits_its_window_in_the_longest_language() {
 #[test]
 fn the_layout_check_finds_controls_outside_over_each_other_and_too_small() {
     fn boxes(_: &State, _: &mut rune::Cx<State>) -> El {
-        let button = |key: &'static str, x: f32, y: f32| el().abs().pin(Some(x), Some(y), None, None).key(key).role("button").w(50.0).h(20.0);
+        let button = |key: &'static str, x: f32, y: f32| el().pin(Some(x), Some(y), None, None).key(key).role("button").w(50.0).h(20.0);
         el().w_full()
             .h_full()
             .child(button("apart", 200.0, 10.0))
