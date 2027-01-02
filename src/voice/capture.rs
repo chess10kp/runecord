@@ -343,4 +343,50 @@ mod tests {
         assert!(!first.is_empty() && !second.is_empty());
         assert!(!crate::worker::voice::video::packetize_h264(&first, 1100).unwrap().is_empty());
     }
+
+    /// `RUNECORD_OWN_X11=1 xvfb-run -a -s '-screen 0 1280x720x24 -noreset' cargo test an_x11_screen -- --ignored`
+    #[tokio::test]
+    #[ignore = "needs an X server of its own, xsetroot and GStreamer"]
+    async fn an_x11_screen_is_shared_as_it_looks() {
+        use openh264::formats::YUVSource;
+        assert!(std::env::var_os("RUNECORD_OWN_X11").is_some(), "this paints over the background: run it on a server of its own");
+        async fn paint(colour: [u8; 3]) {
+            let [r, g, b] = colour;
+            assert!(Command::new("xsetroot").args(["-solid", &format!("#{r:02x}{g:02x}{b:02x}")]).status().await.unwrap().success());
+        }
+        let shared = async {
+            let [blue, red] = [[0x20, 0x40, 0xc0], [0xc0, 0x30, 0x20]];
+            paint(blue).await;
+            let mut capture = CaptureSession::start_x11(Quality { height: 720, fps: 30 }).unwrap();
+            let mut decoder = openh264::decoder::Decoder::new().unwrap();
+            let mut rgb = vec![0; 1280 * 720 * 3];
+            // How many pictures in a row show the first colour, and then the second.
+            let mut seen = [0, 0];
+            while seen[1] < 30 {
+                let unit = capture.next_access_unit().await.unwrap();
+                let Some(picture) = decoder.decode(&unit).unwrap() else { continue };
+                assert_eq!(picture.dimensions(), (1280, 720));
+                picture.write_rgb8(&mut rgb);
+                // Away from the pointer, which waits in the middle.
+                let at = (100 * 1280 + 100) * 3;
+                // Loosely: the decoder's helper reads 720p colours by the older standard.
+                let shows = |colour: [u8; 3]| rgb[at..at + 3].iter().zip(colour).all(|(a, b)| a.abs_diff(b) <= 24);
+                if seen[1] == 0 && shows(blue) {
+                    seen[0] += 1;
+                    if seen[0] == 30 {
+                        paint(red).await;
+                    }
+                } else {
+                    assert!(seen[0] >= 30 && shows(red), "{:?} after {seen:?}", &rgb[at..at + 3]);
+                    seen[1] += 1;
+                }
+            }
+            capture
+        };
+        let capture = timeout(Duration::from_secs(60), shared).await.expect("pictures keep coming and follow the screen");
+        let file = capture.preview_file();
+        assert!(std::fs::read(&file).unwrap().starts_with(&[0xff, 0xd8]), "a small picture for the others");
+        drop(capture);
+        assert!(!file.exists());
+    }
 }
