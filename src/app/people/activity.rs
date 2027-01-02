@@ -26,11 +26,10 @@ pub struct Activities {
     sharing: Option<bool>,
     /// The account the apps are told of.
     told: String,
-    /// Whether running games are being looked for.
-    detecting: bool,
     /// Names of games not to show, as in the configuration.
     hidden: Vec<String>,
-    seen: Option<(u64, bool, bool)>,
+    /// The revision, and whether we're in the background, private and looking for games.
+    seen: Option<(u64, bool, bool, bool)>,
     /// Something they need has loaded.
     stale: bool,
     sent: Vec<Value>,
@@ -61,13 +60,8 @@ impl State {
             self.people.activities.sharing = Some(share);
             presence::share(share);
         }
-        // Nobody sees what an invisible account plays, so there is nothing to look for.
-        let detect = cfg.detect_games && self.session.me.is_some() && !self.hides_activity() && self.own_status() != "invisible";
+        let detect = self.looks_for_games(&cfg);
         if !self.is_behind() {
-            if self.people.activities.detecting != detect {
-                self.people.activities.detecting = detect;
-                self.people.activities.stale = true;
-            }
             // The overlay needs to know of games too, but shows them to nobody.
             games::watch(detect || (cfg.overlay && self.session.me.is_some()));
         }
@@ -75,7 +69,7 @@ impl State {
             self.people.activities.hidden.clone_from(&cfg.hidden_games);
             self.people.activities.stale = true;
         }
-        let state = (presence::revision(), self.is_behind(), self.hides_activity());
+        let state = (presence::revision(), self.is_behind(), self.hides_activity(), detect);
         if state.1 {
             self.people.activities.told.clear();
         } else if let Some(me) = self.session.me.as_ref().filter(|me| self.people.activities.told != me.id) {
@@ -92,8 +86,9 @@ impl State {
         }
         shared.seen = Some(state);
         shared.stale = false;
-        // Only the account in front plays.
-        let wanted = if state.1 { Vec::new() } else { self.wanted_activities(presence::current(), games::current()) };
+        // Only the account in front plays, and games found for the overlay alone stay here.
+        let running = if detect { games::current() } else { Vec::new() };
+        let wanted = if state.1 { Vec::new() } else { self.wanted_activities(presence::current(), running) };
         let shared = &mut self.people.activities;
         if shared.sent == wanted {
             return false;
@@ -103,15 +98,26 @@ impl State {
         true
     }
 
-    /// What the account shows: what apps report, and a game found running that reports nothing.
+    /// Nobody sees what an invisible account plays, and one that hides its activity says so in
+    /// its settings, which have to be known first.
+    fn looks_for_games(&self, cfg: &Config) -> bool {
+        cfg.detect_games
+            && self.session.me.is_some()
+            && self.synced(settings_proto::Kind::General).is_some()
+            && !self.hides_activity()
+            && self.own_status() != "invisible"
+    }
+
+    /// What the account shows: what apps report, and a game that reports nothing. `running` are
+    /// the games found here that may be shown.
     fn wanted_activities(&mut self, reported: Vec<(String, Value)>, running: Vec<Game>) -> Vec<Value> {
         if self.hides_activity() {
             return Vec::new();
         }
         let mut list = self.describe(reported);
         // An app being looked up may turn out to be the game; its answer brings us back here.
-        if self.people.activities.detecting && self.people.activities.apps.values().all(|a| a.waiting == 0) {
-            list.extend(found(running, &list, &self.people.activities.hidden));
+        if self.people.activities.apps.values().all(|a| a.waiting == 0) {
+            list.extend(game_to_show(running, &list, &self.people.activities.hidden));
         }
         list
     }
@@ -262,7 +268,7 @@ impl State {
 }
 
 /// The game to show: the last started that isn't hidden, unless it tells what it's doing itself.
-fn found(running: Vec<Game>, told: &[Value], hidden: &[String]) -> Option<Value> {
+fn game_to_show(running: Vec<Game>, told: &[Value], hidden: &[String]) -> Option<Value> {
     let game = running.into_iter().rev().find(|g| !hidden.contains(&g.name))?;
     let tells = |a: &Value| a["application_id"] == game.id.as_str() || a["name"].as_str().is_some_and(|n| n.eq_ignore_ascii_case(&game.name));
     (!told.iter().any(tells))
@@ -367,13 +373,14 @@ mod tests {
         let running = || vec![game("1", "Overwatch", 1000), game("2", "Factorio", 2000)];
         let shown = |told: &[Value], hidden: &[&str]| {
             let hidden: Vec<String> = hidden.iter().map(|h| (*h).to_owned()).collect();
-            found(running(), told, &hidden).map(|a| a["name"].as_str().unwrap().to_owned())
+            game_to_show(running(), told, &hidden).map(|a| a["name"].as_str().unwrap().to_owned())
         };
-        assert_eq!(found(running(), &[], &[]), Some(json!({"name": "Factorio", "type": 0, "application_id": "2", "timestamps": {"start": 2000}})));
+        assert_eq!(game_to_show(running(), &[], &[]), Some(json!({"name": "Factorio", "type": 0, "application_id": "2", "timestamps": {"start": 2000}})));
         assert_eq!(shown(&[], &["Factorio"]).as_deref(), Some("Overwatch"));
         assert_eq!(shown(&[], &["Factorio", "Overwatch"]), None);
         assert_eq!(shown(&[json!({"name": "FACTORIO", "application_id": "99"})], &[]), None, "the game tells more itself");
         assert_eq!(shown(&[json!({"name": "Zed", "application_id": "77"})], &[]).as_deref(), Some("Factorio"), "an editor isn't the game");
+        assert_eq!(shown(&[json!({"name": "Factorio", "application_id": "2"})], &[]), None, "nor is an older one added next to it");
     }
 
     #[test]
@@ -399,13 +406,10 @@ mod tests {
     }
 
     #[test]
-    fn games_found_for_the_overlay_alone_are_not_shared() {
+    fn the_overlay_knows_games_by_name() {
         let (mut s, mut rx) = testing::state();
         let mut tx = Tx::default();
         let running = || vec![Game { id: "2".into(), name: "Factorio".into(), since: 2000 }];
-        assert!(s.wanted_activities(Vec::new(), running()).is_empty());
-        s.people.activities.detecting = true;
-        assert_eq!(s.wanted_activities(Vec::new(), running()).len(), 1);
 
         let reported = || vec![("77".to_owned(), json!({"details": "x"})), ("88".to_owned(), json!({"name": "Songs", "type": 2})), ("99".to_owned(), json!({"name": "Doom"}))];
         let (here, known) = s.games_here(reported(), running());
@@ -415,5 +419,23 @@ mod tests {
         s.answer_call(calls[1].0, Ok(json!([])), &mut tx);
         let (here, known) = s.games_here(reported(), Vec::new());
         assert_eq!((here.found.len(), here.reported, known), (0, vec!["Zed".to_owned(), "Doom".to_owned()], true));
+    }
+
+    #[test]
+    fn games_are_only_looked_for_when_they_may_be_shown() {
+        let cfg = Config { detect_games: true, ..Default::default() };
+        let (mut s, _rx) = testing::state();
+        assert!(!s.looks_for_games(&cfg), "the account's settings aren't known yet");
+        s.synced_dispatch("READY", &json!({"user_settings_proto": ""}));
+        assert!(s.looks_for_games(&cfg));
+        assert!(!s.looks_for_games(&Config::default()), "off unless turned on");
+        s.people.own.status = "invisible".into();
+        assert!(!s.looks_for_games(&cfg));
+        s.people.own.status = "online".into();
+        s.people.own.private = true;
+        assert!(!s.looks_for_games(&cfg));
+        s.people.own.private = false;
+        s.session.me = None;
+        assert!(!s.looks_for_games(&cfg), "logged out");
     }
 }
