@@ -1,4 +1,11 @@
+//! The account's settings and the app's own, one section at a time.
+
+pub(super) mod screen;
+
 use super::*;
+use super::dialog::{Dialog, PageKind};
+use crate::config::NavDensity;
+use screen::{heading, item, line, narrow, para, section, sheet, strong, switch, title};
 
 pub(super) fn tweak(s: &mut State, f: impl FnOnce(&mut Config)) {
     if let Err(e) = crate::config::update(f) {
@@ -27,10 +34,13 @@ pub(super) fn darken(hex: &str) -> String {
 pub(super) fn segment(key: &str, label: &str, on: bool, p: &Pal, press: impl Fn(&mut State) + 'static) -> El {
     el().key(key.to_owned())
         .role("button")
+        .label(label.to_owned())
+        .a11y_selected(on)
+        .focusable(true)
         .h(sc(32.0))
         .px(sc(14.0))
         .center()
-        .radius(sc(4.0))
+        .radius(control_radius())
         .fill(if on { p.blurple } else { p.input })
         .hover(if on { p.blurple_hover } else { p.hover })
         .child(
@@ -60,306 +70,374 @@ pub(super) fn stepper(
         .child(segment(&format!("{key}-plus"), "+", false, p, plus))
 }
 
+/// A section of the settings.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) enum SettingsPage {
+    #[default]
+    Account,
+    Privacy,
+    Devices,
+    Connections,
+    Appearance,
+    Accessibility,
+    Voice,
+    Notifications,
+    Keybinds,
+    Language,
+    Streamer,
+    Advanced,
+}
+
+/// The sections with their names, and the settings in them that searching finds too.
+static GROUPS: [(&str, &[(SettingsPage, &str, &[&str])]); 2] = [
+    ("User settings", &[
+        (SettingsPage::Account, "My account", &["Username", "Email", "Password", "Two-factor login", "Backup codes", "Edit profile"]),
+        (SettingsPage::Privacy, "Privacy", &[
+            "Members of servers you join can message you",
+            "Everyone can send you friend requests",
+            "Friends of friends can send you friend requests",
+            "Server members can send you friend requests",
+            "Activity from local apps",
+        ]),
+        (SettingsPage::Devices, "Devices", &["Log out everywhere"]),
+        (SettingsPage::Connections, "Connections", &["Connect a service"]),
+    ]),
+    ("App settings", &[
+        (SettingsPage::Appearance, "Appearance", &[
+            "Theme",
+            "Accent colour",
+            "Text size",
+            "Interface scale",
+            "Channel list width",
+            "Compact messages",
+            "Navigation density",
+            "Members panel",
+        ]),
+        (SettingsPage::Accessibility, "Accessibility", &["Decorations", "Animated stickers"]),
+        (SettingsPage::Voice, "Voice and video", &[
+            "Microphone",
+            "Speaker",
+            "Camera",
+            "Microphone volume",
+            "Speaker volume",
+            "Test microphone",
+            "Send my voice",
+            "Sensitivity",
+            "Noise suppression",
+            "Echo cancellation",
+            "Automatic gain",
+        ]),
+        (SettingsPage::Notifications, "Notifications", &["Incoming alerts", "Sounds", "Message sound", "Call sound", "Mute sound", "Deafen sound", "Join and leave sounds"]),
+        (SettingsPage::Keybinds, "Keybinds", &["Push-to-talk key", "Keyboard shortcuts"]),
+        (SettingsPage::Language, "Language", &["Spellcheck"]),
+        (SettingsPage::Streamer, "Streamer mode", &[]),
+        (SettingsPage::Advanced, "Advanced", &["Close to tray", "Start at login"]),
+    ]),
+];
+
+/// Where the settings are open, the account's or a server's.
+#[derive(Default)]
+pub struct Settings {
+    page: SettingsPage,
+    /// The search box over the list of sections.
+    pub(super) find: TextEdit,
+    /// The list shows instead of the open section, in a narrow window.
+    pub(super) list_open: bool,
+    /// Whether the system wants dark colours, for what follows it.
+    pub(super) dark: std::cell::Cell<bool>,
+}
+
+fn name_of(page: SettingsPage) -> &'static str {
+    GROUPS.iter().flat_map(|g| g.1).find(|e| e.0 == page).map_or("", |e| tr(e.1))
+}
+
+/// The sections whose name or settings contain `query`, in lower case.
+fn found(query: &str) -> impl Iterator<Item = (&'static str, Vec<(SettingsPage, &'static str)>)> {
+    let has = move |words: &'static str| tr(words).to_lowercase().contains(query);
+    GROUPS
+        .iter()
+        .map(move |(group, pages)| (*group, pages.iter().filter(|e| has(e.1) || e.2.iter().any(|&w| has(w))).map(|e| (e.0, tr(e.1))).collect()))
+        .filter(|(_, pages): &(_, Vec<_>)| !pages.is_empty())
+}
+
+impl State {
+    /// The section on screen, while the account's settings are open.
+    pub(super) fn settings_page(&self) -> Option<SettingsPage> {
+        let open = self.overlays.pages.last().is_some_and(|p| p.kind == PageKind::UserSettings);
+        open.then_some(self.settings.page)
+    }
+
+    /// Opens the settings where they start: the account, or the list in a narrow window.
+    pub(super) fn open_user_settings(&mut self) {
+        self.open_settings_page(SettingsPage::default());
+        self.settings.list_open = narrow(self);
+    }
+
+    pub(super) fn open_settings_page(&mut self, page: SettingsPage) {
+        if self.settings_page().is_none() {
+            self.settings.find = TextEdit::default();
+            self.open_bare_page(tr("Settings"), PageKind::UserSettings, view);
+        }
+        self.settings.page = page;
+        self.settings.list_open = false;
+        match page {
+            SettingsPage::Voice => self.list_audio_devices(),
+            page => self.load_account_page(page),
+        }
+    }
+
+    fn ask_logout(&mut self, tx: &mut Tx) {
+        let me = self.session.me.as_ref().map_or("", |u| u.display());
+        let ask = format!("{}. {}", tf!("Logged in as {me}", me = me), tr("Removes the saved login from the OS keyring."));
+        self.open_dialog(Dialog::confirm(tr("Log out"), ask, tr("Log out"), |s, _, _| {
+            s.close_dialog();
+            s.logout()
+        }), tx);
+    }
+}
+
 fn set_language(s: &mut State, code: &'static str) {
     tweak(s, move |c| c.language = code.to_owned());
     i18n::choose(code);
 }
 
+/// A setting's name and what it does, with its control beside them, or below where that is too wide.
 pub(super) fn setting_row(label: &str, hint: &str, p: &Pal, control: El) -> El {
     row()
         .w_full()
+        .flex_wrap()
         .py(sc(12.0))
-        .gap(sc(16.0))
+        .gaps(sc(8.0), sc(16.0))
         .center_y()
         .child(
             col()
-                .w(0.0)
                 .grow(1.0)
+                .flex_basis(sc(180.0))
                 .min_w(0.0)
                 .gap(sc(2.0))
-                .child(
-                    text(label.to_owned())
-                        .font(style(16.0, 600.0))
-                        .color(p.text)
-                        .w_full()
-                        .wrap(),
-                )
-                .child(
-                    text(hint.to_owned())
-                        .font(style(13.0, 400.0))
-                        .color(p.muted)
-                        .w_full()
-                        .wrap(),
-                ),
+                .child(text(label.to_owned()).font(style(16.0, 600.0)).color(p.text).w_full().wrap())
+                .children((!hint.is_empty()).then(|| text(hint.to_owned()).font(style(13.0, 400.0)).color(p.muted).w_full().wrap())),
         )
         .child(control)
 }
 
-pub(super) fn settings_view(s: &State, dark: bool) -> El {
+/// A setting that is on or off in the configuration.
+pub(super) fn flag_row(key: &str, label: &str, hint: &str, on: bool, p: &Pal, flip: fn(&mut Config)) -> El {
+    setting_row(label, hint, p, switch(key, label, on, move |s, _| tweak(s, flip)))
+}
+
+/// Answers beside each other, on more lines where they don't fit.
+pub(super) fn choices() -> El {
+    row().max_w_full().flex_wrap().gap(sc(6.0))
+}
+
+/// Settings under each other, with a line between them.
+pub(super) fn setting_list(rows: impl IntoIterator<Item = El>, p: &Pal) -> El {
+    rows.into_iter().enumerate().fold(col().w_full(), |out, (i, row)| out.children((i > 0).then(|| divider(p.selected))).child(row))
+}
+
+fn appearance(s: &State, p: &Pal) -> El {
     let cfg = crate::config::get();
-    let p = pal(cfg.theme, dark);
-    let toggle = |key: &str, on: bool, f: fn(&mut Config)| {
-        segment(
-            key,
-            if on { tr("On") } else { tr("Off") },
-            on,
-            &p,
-            move |s: &mut State| tweak(s, f),
-        )
-    };
-    let notification_mode = |key: &str, label: &str, mode: NotificationMode| {
-        segment(
-            key,
-            label,
-            s.notify.mode == mode,
-            &p,
-            move |s: &mut State| set_notification_mode(s, mode),
-        )
-        .px(sc(8.0))
-    };
-    let me =
-        s.session.me.as_ref()
-            .map(|u| u.display().to_owned())
-            .unwrap_or_default();
-    let body = col()
-        .w_full()
-        .gap(sc(4.0))
-        .child(
-            text(tr("Appearance"))
-                .font(style(12.0, 700.0))
-                .color(p.muted)
-                .padding(sc(4.0)),
-        )
-        .child(theme::settings(&p, dark))
-        .child(divider(p.edge))
-        .child(setting_row(tr("Language"), tr("Of runecord's own text."), &p, {
-            let now = crate::config::get().language.clone();
-            let system = segment("language-system", tr("System"), now.is_empty(), &p, |s| set_language(s, ""));
-            row().gap(sc(6.0)).child(system).children(i18n::LANGUAGES.iter().map(|l| {
-                segment(&format!("language-{}", l.code), l.name, now == l.code, &p, |s| set_language(s, l.code))
-            }))
-        }))
-        .child(divider(p.edge))
-        .child(setting_row(
+    let density = |key: &str, label: &str, d: NavDensity| segment(key, label, cfg.nav_density == d, p, move |s: &mut State| tweak(s, move |c| c.nav_density = d)).px(sc(8.0));
+    let rows = [
+        theme::settings(p, s.settings.dark.get()),
+        setting_row(
             tr("Text size"),
             tr("Message text, in points."),
-            &p,
-            stepper(
-                "font",
-                format!("{:.0}", cfg.font_size),
-                &p,
-                |s: &mut State| tweak(s, |c| c.font_size -= 1.0),
-                |s: &mut State| tweak(s, |c| c.font_size += 1.0),
-            ),
-        ))
-        .child(divider(p.edge))
-        .child(setting_row(
+            p,
+            stepper("font", format!("{:.0}", cfg.font_size), p, |s| tweak(s, |c| c.font_size -= 1.0), |s| tweak(s, |c| c.font_size += 1.0)),
+        ),
+        setting_row(
             tr("Interface scale"),
             tr("Scales everything, text and spacing."),
-            &p,
+            p,
             stepper(
                 "scale",
                 format!("{:.1}×", cfg.scale),
-                &p,
-                |s: &mut State| tweak(s, |c| c.scale = ((c.scale - 0.1) * 10.0).round() / 10.0),
-                |s: &mut State| tweak(s, |c| c.scale = ((c.scale + 0.1) * 10.0).round() / 10.0),
+                p,
+                |s| tweak(s, |c| c.scale = ((c.scale - 0.1) * 10.0).round() / 10.0),
+                |s| tweak(s, |c| c.scale = ((c.scale + 0.1) * 10.0).round() / 10.0),
             ),
-        ))
-        .child(divider(p.edge))
-        .child(setting_row(
+        ),
+        setting_row(
             tr("Channel list width"),
             tr("Pixels, before scale."),
-            &p,
-            stepper(
-                "sidebar",
-                format!("{:.0}", cfg.sidebar_width),
-                &p,
-                |s: &mut State| tweak(s, |c| c.sidebar_width -= 20.0),
-                |s: &mut State| tweak(s, |c| c.sidebar_width += 20.0),
-            ),
-        ))
-        .child(divider(p.edge))
-        .child(setting_row(
-            tr("Compact messages"),
-            tr("Hide avatars and tighten spacing."),
-            &p,
-            toggle("compact", cfg.compact, |c| c.compact = !c.compact),
-        ))
-        .child(divider(p.edge))
-        .child(setting_row(
+            p,
+            stepper("sidebar", format!("{:.0}", cfg.sidebar_width), p, |s| tweak(s, |c| c.sidebar_width -= 20.0), |s| tweak(s, |c| c.sidebar_width += 20.0)),
+        ),
+        flag_row("compact", tr("Compact messages"), tr("Hide avatars and tighten spacing."), cfg.compact, p, |c| c.compact = !c.compact),
+        setting_row(
             tr("Navigation density"),
             tr("Spacing of the server, channel and DM lists."),
-            &p,
-            {
-                use crate::config::NavDensity;
-                let density = |key: &str, label: &str, d: NavDensity| {
-                    segment(key, label, cfg.nav_density == d, &p, move |s: &mut State| {
-                        tweak(s, move |c| c.nav_density = d)
-                    })
-                    .px(sc(8.0))
-                };
-                row()
-                    .gap(sc(6.0))
-                    .min_w(0.0)
-                    .shrink()
-                    .flex_wrap()
-                    .child(density("nav-density-compact", tr("Compact"), NavDensity::Compact))
-                    .child(density("nav-density-default", tr("Default"), NavDensity::Default))
-                    .child(density("nav-density-spacious", tr("Spacious"), NavDensity::Spacious))
-            },
-        ))
-        .child(divider(p.edge))
-        .child(setting_row(
-            tr("Members panel"),
-            tr("Show online members of the current server."),
-            &p,
-            toggle("members", cfg.show_members, |c| {
-                c.show_members = !c.show_members
-            }),
-        ))
-        .child(divider(p.edge))
-        .child(setting_row(
-            tr("Decorations"),
-            tr("Show people's avatar decorations, nameplates and server tags."),
-            &p,
-            toggle("decorations", cfg.decorations, |c| c.decorations = !c.decorations),
-        ))
-        .child(divider(p.edge))
-        .child(setting_row(
-            tr("Animated stickers"),
-            tr("Play them while they're on screen."),
-            &p,
-            toggle("animate-stickers", cfg.animate_stickers, |c| c.animate_stickers = !c.animate_stickers),
-        ))
-        .child(divider(p.edge))
-        .child(composing::spelling::setting(&p))
-        .child(divider(p.edge))
-        .child(setting_row(
-            tr("Activity from local apps"),
-            tr("Shows on your account what games and players on this computer report."),
-            &p,
-            toggle("rich-presence", cfg.rich_presence, |c| c.rich_presence = !c.rich_presence),
-        ))
-        .child(divider(p.edge))
-        .child(setting_row(
-            tr("Streamer mode"),
-            tr("Hides your email, connections, invite links and what notifications say."),
-            &p,
-            row()
-                .gap(sc(6.0))
-                .child(segment("streamer-off", tr("Off"), !cfg.streamer_mode && !cfg.streamer_auto, &p, |s| {
-                    tweak(s, |c| (c.streamer_mode, c.streamer_auto) = (false, false))
-                }))
-                .child(segment("streamer-auto", tr("While sharing"), !cfg.streamer_mode && cfg.streamer_auto, &p, |s| {
-                    tweak(s, |c| (c.streamer_mode, c.streamer_auto) = (false, true))
-                }))
-                .child(segment("streamer-on", tr("On"), cfg.streamer_mode, &p, |s| tweak(s, |c| c.streamer_mode = true))),
-        ))
-        .child(divider(p.edge))
-        .child(setting_row(
-            tr("Incoming alerts"),
-            tr("DMs and mentions only; unread badges stay on."),
-            &p,
-            row()
-                .gap(sc(6.0))
-                .child(notification_mode(
-                    "notify-all",
-                    tr("All"),
-                    NotificationMode::All,
-                ))
-                .child(notification_mode(
-                    "notify-priority",
-                    tr("Priority"),
-                    NotificationMode::Priority,
-                ))
-                .child(notification_mode(
-                    "notify-off",
-                    tr("Off"),
-                    NotificationMode::Off,
-                )),
-        ))
-        .child(el().h(sc(16.0)))
-        .child(
-            text(tr("Account"))
-                .font(style(12.0, 700.0))
-                .color(p.muted)
-                .padding(sc(4.0)),
-        )
-        .children(notify::tray::settings_rows(&p))
-        .child(setting_row(
-            tr("Voice and audio"),
-            tr("Microphone, speaker, push to talk and sounds."),
-            &p,
-            dialog::button("settings-voice", tr("Open"), dialog::Tone::Plain, &p, |s, _| {
-                s.location.screen = Screen::Main;
-                s.open_voice_settings()
-            }),
-        ))
-        .child(setting_row(
-            tr("My account"),
-            tr("Password, two-factor login, devices, connections and privacy."),
-            &p,
-            dialog::button("settings-account", tr("Open"), dialog::Tone::Plain, &p, |s, _| {
-                s.location.screen = Screen::Main;
-                s.open_account()
-            }),
-        ))
-        .child(setting_row(
-            &tf!("Logged in as {me}", me = me),
-            tr("Removes the saved login from the OS keyring."),
-            &p,
-            el().key("settings-logout")
-                .role("button")
-                .h(sc(32.0))
-                .px(sc(14.0))
-                .center()
-                .radius(sc(4.0))
-                .fill(p.danger.alpha(0.18))
-                .hover(p.danger.alpha(0.3))
-                .child(text(tr("Log out")).font(style(14.0, 600.0)).color(p.danger))
-                .on_press(|s: &mut State| s.logout()),
-        ))
-        .child(el().h(sc(8.0)))
-        .child(
-            text(tf!("Config file: {display}", display = crate::config::path().display()))
-                .font(style(12.0, 400.0))
-                .color(p.muted)
-                .w_full()
-                .wrap(),
-        );
-    let mut page = col().w_full().gap(sc(16.0)).padding(sc(if s.is_narrow() { 16.0 } else { 32.0 }));
-    if let Some(banner) = notification_banner(s, &p) {
-        page = page.child(banner);
+            p,
+            choices()
+                .child(density("nav-density-compact", tr("Compact"), NavDensity::Compact))
+                .child(density("nav-density-default", tr("Default"), NavDensity::Default))
+                .child(density("nav-density-spacious", tr("Spacious"), NavDensity::Spacious)),
+        ),
+        flag_row("members", tr("Members panel"), tr("Show online members of the current server."), cfg.show_members, p, |c| c.show_members = !c.show_members),
+    ];
+    setting_list(rows, p)
+}
+
+fn accessibility(p: &Pal) -> El {
+    let cfg = crate::config::get();
+    let rows = [
+        flag_row("decorations", tr("Decorations"), tr("Show people's avatar decorations, nameplates and server tags."), cfg.decorations, p, |c| c.decorations = !c.decorations),
+        flag_row("animate-stickers", tr("Animated stickers"), tr("Play them while they're on screen."), cfg.animate_stickers, p, |c| c.animate_stickers = !c.animate_stickers),
+    ];
+    setting_list(rows, p)
+}
+
+fn notifications(s: &State, p: &Pal) -> El {
+    let mode = |key: &str, label: &str, mode: NotificationMode| segment(key, label, s.notify.mode == mode, p, move |s: &mut State| set_notification_mode(s, mode));
+    let alerts = setting_row(
+        tr("Incoming alerts"),
+        tr("DMs and mentions only; unread badges stay on."),
+        p,
+        choices()
+            .child(mode("notify-all", tr("All"), NotificationMode::All))
+            .child(mode("notify-priority", tr("Priority"), NotificationMode::Priority))
+            .child(mode("notify-off", tr("Off"), NotificationMode::Off)),
+    );
+    let cfg = crate::config::get();
+    let on = &cfg.sounds;
+    let sounds = [
+        flag_row("sound-message", tr("Message sound"), tr("With each alert for a new message."), on.message, p, |c| c.sounds.message = !c.sounds.message),
+        flag_row("sound-call", tr("Call sound"), tr("While someone calls you, or you call them."), on.call, p, |c| c.sounds.call = !c.sounds.call),
+        flag_row("sound-mute", tr("Mute sound"), tr("When you mute or unmute."), on.mute, p, |c| c.sounds.mute = !c.sounds.mute),
+        flag_row("sound-deafen", tr("Deafen sound"), tr("When you deafen or undeafen."), on.deafen, p, |c| c.sounds.deafen = !c.sounds.deafen),
+        flag_row("sound-people", tr("Join and leave sounds"), tr("When someone enters or leaves your call."), on.people, p, |c| c.sounds.people = !c.sounds.people),
+    ];
+    sheet().child(alerts).child(part_of(tr("Sounds"), setting_list(sounds, p), p))
+}
+
+/// A named half of a section.
+fn part_of(name: &str, rows: El, p: &Pal) -> El {
+    col().w_full().gap(sc(4.0)).child(strong(name, p)).child(rows)
+}
+
+fn language(p: &Pal) -> El {
+    let now = crate::config::get().language.clone();
+    let own = i18n::LANGUAGES.iter().map(|l| segment(&format!("language-{}", l.code), l.name, now == l.code, p, |s| set_language(s, l.code)));
+    let rows = [
+        setting_row(
+            tr("Language"),
+            tr("Of runecord's own text."),
+            p,
+            choices().child(segment("language-system", tr("System"), now.is_empty(), p, |s| set_language(s, ""))).children(own),
+        ),
+        composing::spelling::setting(p),
+    ];
+    setting_list(rows, p)
+}
+
+fn streamer(p: &Pal) -> El {
+    let cfg = crate::config::get();
+    let (on, auto) = (cfg.streamer_mode, cfg.streamer_auto);
+    setting_row(
+        tr("Streamer mode"),
+        tr("Hides your email, connections, invite links and what notifications say."),
+        p,
+        choices()
+            .child(segment("streamer-off", tr("Off"), !on && !auto, p, |s| tweak(s, |c| (c.streamer_mode, c.streamer_auto) = (false, false))))
+            .child(segment("streamer-auto", tr("While sharing"), !on && auto, p, |s| tweak(s, |c| (c.streamer_mode, c.streamer_auto) = (false, true))))
+            .child(segment("streamer-on", tr("On"), on, p, |s| tweak(s, |c| c.streamer_mode = true))),
+    )
+}
+
+fn keybinds(s: &State, p: &Pal) -> El {
+    sheet().child(voice::talk_key_row(s, p)).child(part_of(tr("Keyboard shortcuts"), col().w_full().gap(sc(4.0)).children(shortcuts::help_rows(p)), p))
+}
+
+fn advanced(p: &Pal) -> El {
+    let file = tf!("Config file: {display}", display = crate::config::path().display());
+    sheet().child(setting_list(notify::tray::settings_rows(p), p)).child(para(file, p))
+}
+
+fn view(s: &State, p: &Pal) -> El {
+    let open = s.settings.page;
+    let query = s.settings.find.text.trim().to_lowercase();
+    let mut list = Vec::new();
+    for (group, pages) in found(&query) {
+        if !list.is_empty() {
+            list.push(line(p));
+        }
+        list.push(heading(tr(group), p));
+        list.extend(pages.into_iter().map(|(page, name)| {
+            section(format!("settings-page-{page:?}").to_lowercase(), name, page == open, p, move |s| s.open_settings_page(page))
+        }));
     }
-    page = page
-        .child(
-            row()
-                .w_full()
-                .center_y()
-                .child(
-                    text(tr("Settings"))
-                        .font(style(24.0, 700.0))
-                        .color(p.text)
-                        .grow(1.0),
-                )
-                .child(
-                    el().key("settings-done")
-                        .role("button")
-                        .h(sc(36.0))
-                        .px(sc(18.0))
-                        .center()
-                        .radius(sc(4.0))
-                        .fill(p.blurple)
-                        .hover(p.blurple_hover)
-                        .child(text(tr("Done")).font(style(14.0, 600.0)).color(Color::WHITE))
-                        .on_press(|s: &mut State| s.location.screen = Screen::Main),
-                ),
-        )
-        .child(body);
-    row()
+    if list.is_empty() {
+        list.push(para(tr("No settings match your search."), p));
+    }
+    if query.is_empty() {
+        list.push(line(p));
+        list.push(
+            item("settings-logout", tr("Log out"), false, p.danger, p)
+                .role("button")
+                .child(rune::icon(&icons::SIGN_OUT, sc(16.0)).color(p.danger))
+                .on_press(|s: &mut State, tx: &mut Tx| s.ask_logout(tx)),
+        );
+    }
+    let search = row()
         .w_full()
-        .h_full()
-        .fill(p.chat)
-        .justify_center()
-        .child(col().w_full().max_w(sc(620.0)).h_full().scroll(ScrollSpec::default()).child(page))
+        .h(sc(32.0))
+        .px(sc(8.0))
+        .gap(sc(6.0))
+        .center_y()
+        .radius(control_radius())
+        .fill(p.input)
+        .child(
+            text_input(&s.settings.find, style(14.0, 400.0))
+                .key("settings-search")
+                .label(tr("Search settings"))
+                .placeholder(tr("Search"), p.muted)
+                .color(p.text)
+                .w(0.0)
+                .grow(1.0)
+                .min_w(0.0)
+                .on_edit(|s: &mut State| &mut s.settings.find)
+                .on_submit(|s: &mut State, _: &mut Tx| {
+                    let query = s.settings.find.text.trim().to_lowercase();
+                    let first = found(&query).next().map(|(_, pages)| pages[0].0);
+                    if let Some(page) = first {
+                        s.open_settings_page(page);
+                    }
+                }),
+        )
+        .child(rune::icon(&icons::SEARCH, sc(16.0)).color(p.muted));
+    let body = match open {
+        SettingsPage::Account => account::settings::login_page(s, p),
+        SettingsPage::Privacy => account::settings::privacy_page(s, p),
+        SettingsPage::Devices => account::settings::devices_page(s, p),
+        SettingsPage::Connections => account::settings::connections_page(s, p),
+        SettingsPage::Appearance => appearance(s, p),
+        SettingsPage::Accessibility => accessibility(p),
+        SettingsPage::Voice => voice::page(s, p),
+        SettingsPage::Notifications => notifications(s, p),
+        SettingsPage::Keybinds => keybinds(s, p),
+        SettingsPage::Language => language(p),
+        SettingsPage::Streamer => streamer(p),
+        SettingsPage::Advanced => advanced(p),
+    };
+    let parts = screen::Parts {
+        title: tr("Settings"),
+        section: format!("{open:?}"),
+        search: Some(search),
+        list,
+        body: sheet().child(title(name_of(open), p)).child(body),
+        bar: None,
+    };
+    screen::frame(s, parts, p)
+}
+
+pub(super) fn scene_search(s: &mut State) {
+    account::settings::scene_account(s);
+    s.settings.find = TextEdit::new("sound".to_owned());
+}
+
+pub(super) fn scene_search_empty(s: &mut State) {
+    account::settings::scene_account(s);
+    s.settings.find = TextEdit::new("nitro".to_owned());
 }

@@ -219,11 +219,20 @@ impl Dialog {
 /// How wide a bare page is before it gets margins.
 pub(super) const BARE_WIDTH: f32 = 1018.0;
 
+/// What a page is, as far as leaving it goes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum PageKind {
+    /// Has the plain title bar.
+    Titled,
+    /// These draw their own title and way out.
+    UserSettings,
+    ServerSettings,
+}
+
 /// A page covering the main window, under dialogs and menus.
 pub struct Page {
     title: String,
-    /// It draws its own title and way out.
-    pub(super) bare: bool,
+    pub(super) kind: PageKind,
     view: Rc<dyn Fn(&State, &Pal) -> El>,
 }
 
@@ -300,17 +309,17 @@ impl State {
         title: impl Into<String>,
         view: impl Fn(&State, &Pal) -> El + 'static,
     ) {
-        self.push_page(title.into(), false, Rc::new(view));
+        self.push_page(title.into(), PageKind::Titled, Rc::new(view));
     }
 
     /// A page that is the whole window, without a title bar.
-    pub fn open_bare_page(&mut self, title: impl Into<String>, view: impl Fn(&State, &Pal) -> El + 'static) {
-        self.push_page(title.into(), true, Rc::new(view));
+    pub(super) fn open_bare_page(&mut self, title: impl Into<String>, kind: PageKind, view: impl Fn(&State, &Pal) -> El + 'static) {
+        self.push_page(title.into(), kind, Rc::new(view));
     }
 
-    fn push_page(&mut self, title: String, bare: bool, view: Rc<dyn Fn(&State, &Pal) -> El>) {
+    fn push_page(&mut self, title: String, kind: PageKind, view: Rc<dyn Fn(&State, &Pal) -> El>) {
         self.overlays.menu = None;
-        self.overlays.pages.push(Page { title, bare, view });
+        self.overlays.pages.push(Page { title, kind, view });
     }
 
     pub fn close_page(&mut self) {
@@ -551,7 +560,7 @@ pub(super) fn page_view(s: &State, page: &Page, p: &Pal, width: f32) -> El {
         .fill(p.chat)
         .modal_trap()
         .on_press(|_: &mut State| {});
-    if page.bare {
+    if page.kind != PageKind::Titled {
         // The pages keep their widths; what is left over goes to both sides.
         let spare = ((width - sc(BARE_WIDTH)) / 2.0).max(0.0);
         let side = el().w(spare).h_full().fill(p.side);

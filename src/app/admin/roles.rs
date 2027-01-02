@@ -134,15 +134,15 @@ fn base(r: &crate::model::GuildRole) -> Value {
     json!({"name": r.name, "hex": hex, "hoist": r.hoist, "mentionable": r.mentionable, "permissions": r.permissions.to_string(), "icon": r.icon, "unicode_emoji": r.unicode_emoji})
 }
 
-/// The draft's changes as Discord takes them.
-pub(super) fn role_body(mut changes: serde_json::Map<String, Value>) -> Result<serde_json::Map<String, Value>, &'static str> {
+/// The draft's changes as Discord takes them, or the field that is wrong and why.
+pub(super) fn role_body(mut changes: serde_json::Map<String, Value>) -> Result<serde_json::Map<String, Value>, (&'static str, &'static str)> {
     if changes.get("name").and_then(Value::as_str).is_some_and(|n| n.is_empty() || n.chars().count() > 100) {
-        return Err(tr("A role's name has 1 to 100 characters."));
+        return Err(("name", tr("A role's name has 1 to 100 characters.")));
     }
     if let Some(hex) = changes.remove("hex") {
         let color = match hex.as_str() {
             None => 0,
-            Some(h) => people::profile::parse_color(h).ok_or(tr("Write the colour as # and six hex digits."))?,
+            Some(h) => people::profile::parse_color(h).ok_or(("hex", tr("Write the colour as # and six hex digits.")))?,
         };
         changes.insert("color".into(), color.into());
     }
@@ -304,13 +304,21 @@ impl State {
         self.call_or_notice(tr("Moving the role"), Request::patch(format!("/guilds/{guild}/roles"), json!(order)));
     }
 
-    fn role_items(&self, guild: &str, id: &str) -> Vec<MenuItem> {
+    pub(super) fn role_items(&self, guild: &str, id: &str) -> Vec<MenuItem> {
         let copy = id.to_owned();
         let mut items = vec![MenuItem::new(tr("Copy role ID"), move |_, tx| tx.copy(copy.clone()))];
-        if id != guild && self.may_edit(guild, id) {
+        if id != guild && !self.may_edit(guild, id) {
+            items.push(MenuItem::locked(tr("Move up"), ""));
+            items.push(MenuItem::locked(tr("Move down"), ""));
+            items.push(MenuItem::locked(tr("Delete role"), tr("Role is locked because it is your highest ranked role or has a higher rank than it.")));
+        } else if id != guild {
             for (name, down) in [(tr("Move up"), false), (tr("Move down"), true)] {
                 let (g, id) = (guild.to_owned(), id.to_owned());
                 items.push(MenuItem::new(name, move |s, _| s.move_role(&g, &id, |_, at| if down { at + 1 } else { at.wrapping_sub(1) })));
+            }
+            if self.role_of(guild, id).is_some_and(|r| r.managed) {
+                items.push(MenuItem::locked(tr("Delete role"), tr("An app or Discord manages this role.")));
+                return items;
             }
             let (path, name, id) = (format!("/guilds/{guild}/roles/{id}"), self.role_of(guild, id).map_or(String::new(), |r| r.name.clone()), id.to_owned());
             items.push(MenuItem::danger(tr("Delete role"), move |s, tx| {
@@ -392,7 +400,7 @@ pub(super) fn roles_view(s: &State, guild: &str, p: &Pal) -> El {
             .role("button")
             .label(r.name.clone())
             .focusable(true)
-            .child(cell(0.0, row().gap(sc(10.0)).center_y().child(dot(r.color, 14.0, p)).child(text(r.name.clone()).font(style(16.0, 500.0)).color(p.text))))
+            .child(cell(0.0, row().w_full().gap(sc(10.0)).center_y().child(dot(r.color, 14.0, p)).child(text(r.name.clone()).font(style(16.0, 500.0)).color(p.text).w(0.0).grow(1.0).min_w(0.0).max_lines(1))))
             .child(cell(70.0, row().gap(sc(4.0)).center_y().child(text(count).font(style(14.0, 500.0)).color(p.muted)).child(rune::icon(&icons::PEOPLE, sc(16.0)).color(p.muted))))
             .child(if ours {
                 round(format!("role-edit-{}", r.id), tr("Edit"), &icons::EDIT, p.muted, p, move |s, _| s.open_role(&a))
@@ -474,7 +482,7 @@ fn role_page(s: &State, guild: &str, open: &crate::model::GuildRole, roles: &[&c
                 .fill(if on { p.selected } else { Color::TRANSPARENT })
                 .hover(p.hover)
                 .child(dot(r.color, 12.0, p))
-                .child(text(shown).font(style(14.0, 500.0)).color(p.text))
+                .child(text(shown).font(style(14.0, 500.0)).color(p.text).w(0.0).grow(1.0).min_w(0.0).max_lines(1))
                 .on_press(move |s: &mut State| s.open_role(&id))
     });
     let counts = s.admin.lists.get(&format!("/guilds/{guild}/roles/member-counts")).and_then(|r| r.as_ref().ok());
@@ -501,9 +509,9 @@ fn role_page(s: &State, guild: &str, open: &crate::model::GuildRole, roles: &[&c
     });
     let ours = s.may_edit(guild, &open.id);
     let body = match s.admin.role_tab {
-        RoleTab::Display => display(s, p).disabled(!ours),
+        RoleTab::Display => locked(display(s, p), !ours),
         RoleTab::Permissions => permissions(s, guild, ours, p),
-        RoleTab::Members => role_members(s, ours, p),
+        RoleTab::Members => role_members(s, open, ours, p),
     };
     let main = sheet()
         .w(0.0)
@@ -517,8 +525,13 @@ fn role_page(s: &State, guild: &str, open: &crate::model::GuildRole, roles: &[&c
                 .child(text(tf!("Edit role — {name}", name = open.name).to_uppercase()).font(style(14.0, 700.0)).color(p.text).w(0.0).grow(1.0).min_w(0.0).max_lines(1))
                 .child(menu_button(guild, &open.id, p)),
         )
-        .child(col().w_full().child(row().gap(sc(24.0)).children(tabs)).child(divider(p.selected)))
-        .children((!ours).then(|| para(tr("Role is locked because it is your highest ranked role or has a higher rank than it."), p)))
+        .child(
+            col()
+                .w_full()
+                .child(row().w_full().flex_wrap().gaps(sc(8.0), sc(if room(s) < 480.0 { 12.0 } else { 24.0 })).children(tabs))
+                .child(divider(p.selected)),
+        )
+        .children((!ours).then(|| lock_note(tr("Role is locked because it is your highest ranked role or has a higher rank than it."), p)))
         .child(body);
     if room(s) < 600.0 {
         // No room for the list beside it: only the way back stays.
@@ -550,6 +563,8 @@ fn display(s: &State, p: &Pal) -> El {
     });
     let custom = !now.is_empty() && !SWATCHES.contains(&now.as_str());
     let colors = row()
+        .w_full()
+        .flex_wrap()
         .gap(sc(10.0))
         .child(swatch("swatch-default".into(), tr("Default").into(), 60.0, 48.0, c("#99aab5"), now.is_empty(), ""))
         .child(
@@ -579,10 +594,10 @@ fn display(s: &State, p: &Pal) -> El {
     };
     let (hoist, mention) = (d.on("hoist"), d.on("mentionable"));
     sheet()
-        .child(part(tr("Role name"), "", p, input(s, "name", tr("Role name"), p)))
+        .child(part(tr("Role name"), "", p, input(s, "name", tr("Role name"), p)).children(fault(s, "name", p)))
         .child(rule(p))
         .child(part(tr("Role color"), tr("Members use the color of the highest role they have on the roles list."), p, colors))
-        .child(part(tr("Custom color"), "", p, input(s, "hex", tr("Custom color"), p).placeholder("#99aab5", p.muted)))
+        .child(part(tr("Custom color"), "", p, input(s, "hex", tr("Custom color"), p).placeholder("#99aab5", p.muted)).children(fault(s, "hex", p)))
         .children(role_icon(s, p))
         .child(col().w_full().radius(sc(4.0)).border(1.0, p.hover).child(sample(Color::WHITE, c("#313338"))).child(sample(c("#313338"), c("#dbdee1"))))
         .child(rule(p))
@@ -648,7 +663,10 @@ fn permissions(s: &State, guild: &str, ours: bool, p: &Pal) -> El {
     let mine = s.powers(guild);
     let now = s.admin.draft.permissions();
     let typed = s.admin.find.text.to_lowercase();
-    let mut out = sheet().child(find_box(s, tr("Search permissions"), p));
+    let lacking = ours && GROUPS.iter().flat_map(|g| g.1).any(|b| mine & b.0 == 0);
+    let mut out = sheet()
+        .child(find_box(s, tr("Search permissions"), p))
+        .children(lacking.then(|| lock_note(tr("You can't change the dimmed permissions, as you don't have them yourself."), p)));
     if typed.is_empty() && ours {
         // Only what we could give is ours to take.
         let kept = now & !mine;
@@ -661,15 +679,16 @@ fn permissions(s: &State, guild: &str, ours: bool, p: &Pal) -> El {
         }
         out = out.child(field_label(tr(group), p));
         for &&(bit, name, hint) in &found {
-            let locked = !ours || mine & bit == 0;
             let line = switch_row(format!("permission-{bit}"), tr(name), tr(hint), now & bit != 0, p, move |s, _| s.put_permission(bit));
-            out = out.child(if locked { line.disabled(true).layer_opacity(0.5) } else { line }).child(divider(p.selected));
+            out = out.child(locked(line, !ours || mine & bit == 0)).child(divider(p.selected));
         }
     }
     out
 }
 
-fn role_members(s: &State, ours: bool, p: &Pal) -> El {
+fn role_members(s: &State, open: &crate::model::GuildRole, ours: bool, p: &Pal) -> El {
+    let managed = ours && open.managed;
+    let ours = ours && !managed;
     let key = s.members_key();
     let head = row()
         .w_full()
@@ -677,7 +696,7 @@ fn role_members(s: &State, ours: bool, p: &Pal) -> El {
         .center_y()
         .child(el().w(0.0).grow(1.0).min_w(0.0).child(find_box(s, tr("Search Members"), p)))
         .children(ours.then(|| primary("role-member-add", tr("Add Members"), p, |s, tx| s.ask_role_member(tx))));
-    let out = sheet().child(head);
+    let out = sheet().child(head).children(managed.then(|| lock_note(tr("An app or Discord manages this role. Nobody can be given it or lose it here."), p)));
     if let Some(note) = waiting(s, &key, p) {
         return out.child(note);
     }
@@ -689,7 +708,7 @@ fn role_members(s: &State, ours: bool, p: &Pal) -> El {
     out.children(list.into_iter().filter(|u| str_of(u, "username").contains(&typed) || str_of(u, "global_name").to_lowercase().contains(&typed)).map(|u| {
         let id = str_of(u, "id").to_owned();
         table_row(format!("role-member-{id}"), p)
-            .child(cell(0.0, row().gap(sc(8.0)).center_y().child(person(s, u, 24.0, p)).child(text(str_of(u, "username").to_owned()).font(style(13.0, 400.0)).color(p.muted))))
+            .child(cell(0.0, row().w_full().gap(sc(8.0)).center_y().child(person(s, u, 24.0, p)).child(text(str_of(u, "username").to_owned()).font(style(13.0, 400.0)).color(p.muted).w(0.0).grow(1.0).min_w(0.0).max_lines(1))))
             .children(ours.then(|| round(format!("role-member-remove-{id}"), tr("Remove"), &icons::DELETE, p.muted, p, move |s, _| s.change_role_member(std::slice::from_ref(&id), false))))
     }))
 }

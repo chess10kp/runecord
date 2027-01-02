@@ -1,11 +1,14 @@
-//! The account page: login details, two-factor, devices, connections and privacy.
+//! The account's sections of the settings: login details, two-factor, privacy, devices and connections.
 
 use super::*;
+use crate::app::settings::screen::{card, para, strong, switch};
 
-/// What the page shows, fetched when it opens.
+/// What the sections show, fetched when they open.
 #[derive(Default)]
 pub(in crate::app) struct Data {
     me: Value,
+    /// Why the login details couldn't be fetched.
+    me_error: Option<String>,
     sessions: Option<Result<Value, String>>,
     connections: Option<Result<Value, String>>,
     privacy: Option<Result<Value, String>>,
@@ -49,22 +52,32 @@ fn codes_of(v: &Value) -> String {
 }
 
 impl State {
-    pub(in crate::app) fn open_account(&mut self) {
-        self.account.data = Data::default();
-        self.call(Request::get("/users/@me"), |s, result, _| match result {
-            Ok(v) => {
-                s.note_me(&v);
-                s.account.data.me = v;
+    /// Fetches what a section shows. What came last time stays on screen meanwhile.
+    pub(in crate::app) fn load_account_page(&mut self, page: SettingsPage) {
+        match page {
+            SettingsPage::Account => {
+                self.account.data.me_error = None;
+                self.call(Request::get("/users/@me"), |s, result, _| match result {
+                    Ok(v) => {
+                        s.note_me(&v);
+                        s.account.data.me = v;
+                    }
+                    Err(e) => s.account.data.me_error = Some(e),
+                });
             }
-            Err(e) => s.overlays.notice = Some(tf!("Could not load your account: {e}", e = e)),
-        });
-        self.load_account("/auth/sessions", |d| &mut d.sessions);
-        self.load_account("/users/@me/connections", |d| &mut d.connections);
-        self.load_account("/users/@me/settings", |d| &mut d.privacy);
-        self.open_page(tr("My account"), page);
+            SettingsPage::Privacy => self.load_account("/users/@me/settings", |d| &mut d.privacy),
+            SettingsPage::Devices => self.load_account("/auth/sessions", |d| &mut d.sessions),
+            SettingsPage::Connections => self.load_account("/users/@me/connections", |d| &mut d.connections),
+            _ => {}
+        }
     }
 
     fn load_account(&mut self, path: &str, slot: Slot) {
+        // A new try shows that it is under way.
+        let shown = slot(&mut self.account.data);
+        if matches!(shown, Some(Err(_))) {
+            *shown = None;
+        }
         self.call(Request::get(path), move |s, result, _| *slot(&mut s.account.data) = Some(result));
     }
 
@@ -318,37 +331,44 @@ impl State {
     }
 }
 
-fn section(title: &str, p: &Pal) -> El {
-    text(title.to_owned()).font(style(17.0, 700.0)).color(p.text).pt(sc(14.0))
-}
-
+/// One thing with what can be done to it, which goes below where there is no room beside.
 fn entry(key: &str, label: &str, value: &str, p: &Pal, actions: Vec<El>) -> El {
     row()
         .key(key.to_owned())
         .w_full()
         .min_h(sc(46.0))
         .px(sc(12.0))
-        .py(sc(6.0))
+        .py(sc(8.0))
         .gap(sc(8.0))
+        .flex_wrap()
         .center_y()
         .radius(sc(6.0))
         .fill(p.side)
         .child(
             col()
                 .grow(1.0)
-                .shrink()
-                .child(text(label.to_owned()).font(style(15.0, 600.0)).color(p.text))
-                .children((!value.is_empty()).then(|| text(value.to_owned()).font(style(13.0, 400.0)).color(p.muted))),
+                .flex_basis(sc(150.0))
+                .min_w(0.0)
+                .child(text(label.to_owned()).font(style(15.0, 600.0)).color(p.text).w_full().max_lines(1))
+                .children((!value.is_empty()).then(|| text(value.to_owned()).font(style(13.0, 400.0)).color(p.muted).w_full().max_lines(1))),
         )
         .children(actions)
 }
 
-fn waiting(slot: &Option<Result<Value, String>>, p: &Pal) -> Result<Value, El> {
-    let note = |t: String| text(t).font(style(14.0, 400.0)).color(p.muted).w_full().wrap();
+fn failed(page: SettingsPage, error: &str, p: &Pal) -> El {
+    col()
+        .w_full()
+        .gap(sc(12.0))
+        .child(text(tf!("Could not load this: {e}", e = error)).font(style(14.0, 400.0)).color(p.danger).w_full().wrap())
+        .child(row().child(button("settings-retry", tr("Retry"), Tone::Plain, p, move |s, _| s.load_account_page(page))))
+}
+
+/// What a section has fetched, or what stands in for it.
+fn fetched<'a>(slot: &'a Option<Result<Value, String>>, page: SettingsPage, p: &Pal) -> Result<&'a Value, El> {
     match slot {
-        None => Err(note(tr("Loading…").into())),
-        Some(Err(e)) => Err(note(tf!("Could not load this: {e}", e = e))),
-        Some(Ok(v)) => Ok(v.clone()),
+        None => Err(para(tr("Loading…"), p)),
+        Some(Err(e)) => Err(failed(page, e, p)),
+        Some(Ok(v)) => Ok(v),
     }
 }
 
@@ -360,128 +380,204 @@ fn masked(email: &str) -> String {
     }
 }
 
-fn page(s: &State, p: &Pal) -> El {
+fn private(s: &State, v: String) -> String {
+    if s.hides_personal() { tr("Hidden by streamer mode").to_owned() } else { v }
+}
+
+pub(in crate::app) fn login_page(s: &State, p: &Pal) -> El {
     let d = &s.account.data;
-    let get = |k: &str| d.me[k].as_str().unwrap_or_default().to_owned();
+    let out = col().w_full().gap(sc(8.0));
+    let out = out.children(s.session.me.as_ref().map(|me| {
+        card(p)
+            .child(
+                row()
+                    .w_full()
+                    .padding(sc(16.0))
+                    .gap(sc(16.0))
+                    .center_y()
+                    .child(avatar(s, me.display(), &me.id, 64.0, me.avatar_url(), p))
+                    .child(strong(me.display(), p).w(0.0).grow(1.0).min_w(0.0).max_lines(1))
+                    .child(button("account-profile", tr("Edit profile"), Tone::Primary, p, |s, _| s.edit_profile(None))),
+            )
+            .mb(sc(12.0))
+    }));
+    if d.me.is_null() {
+        return out.child(match &d.me_error {
+            Some(e) => failed(SettingsPage::Account, e, p),
+            None => para(tr("Loading…"), p),
+        });
+    }
+    let get = |k: &str| d.me[k].as_str().unwrap_or_default();
     let act = |key: &str, label: &str, press: fn(&mut State, &mut Tx)| button(key.to_owned(), label, Tone::Plain, p, press);
-    let mut out = col().w_full().max_w(sc(640.0)).gap(sc(6.0));
-    let hidden = s.hides_personal();
-    let private = |v: String| if hidden { tr("Hidden by streamer mode").to_owned() } else { v };
-    let email = private(masked(&get("email")));
+    let email = private(s, masked(get("email")));
     let checked = if d.me["verified"] == true { "" } else { tr(" (not confirmed)") };
-    out = out
-        .child(section(tr("Login"), p))
-        .child(entry("account-username", tr("Username"), &get("username"), p, vec![act("change-username", tr("Change"), |s, tx| s.ask_username(tx))]))
-        .child(entry("account-email", tr("Email"), &format!("{email}{checked}"), p, vec![act("change-email", tr("Change"), |s, tx| s.ask_email(tx))]))
-        .child(entry("account-password", tr("Password"), "", p, vec![act("change-password", tr("Change"), |s, tx| s.ask_password(tx))]));
     let two = d.me["mfa_enabled"] == true;
     let actions = if two {
         vec![act("mfa-codes", tr("Backup codes"), |s, tx| s.ask_codes(tx)), act("mfa-off", tr("Turn off"), |s, tx| s.ask_totp_off(tx))]
     } else {
         vec![act("mfa-on", tr("Turn on"), |s, tx| s.ask_totp(tx))]
     };
-    out = out.child(entry("account-mfa", tr("Two-factor login"), if two { tr("On") } else { tr("Off") }, p, actions));
+    out.child(entry("account-username", tr("Username"), get("username"), p, vec![act("change-username", tr("Change"), |s, tx| s.ask_username(tx))]))
+        .child(entry("account-email", tr("Email"), &format!("{email}{checked}"), p, vec![act("change-email", tr("Change"), |s, tx| s.ask_email(tx))]))
+        .child(entry("account-password", tr("Password"), "", p, vec![act("change-password", tr("Change"), |s, tx| s.ask_password(tx))]))
+        .child(entry("account-mfa", tr("Two-factor login"), if two { tr("On") } else { tr("Off") }, p, actions))
+}
 
-    out = out.child(section(tr("Privacy"), p));
-    out = match waiting(&d.privacy, p) {
-        Err(note) => out.child(note),
-        Ok(v) => {
-            let flag = |key: &'static str, label: &str, on: bool, change: Value| {
-                super::super::dialog::option_row(key.to_owned(), "checkbox", label, on, p).on_press(move |s: &mut State| s.change_privacy(change.clone()))
-            };
-            let open = v["default_guilds_restricted"] != true;
-            let from = |k: &str| v["friend_source_flags"][k] == true;
-            let friends = |k: &str| {
-                let mut flags = json!({"all": from("all"), "mutual_friends": from("all") || from("mutual_friends"), "mutual_guilds": from("all") || from("mutual_guilds")});
-                let on = flags[k] == true;
-                flags[k] = json!(!on);
-                // "Everyone" stands for all three.
-                if k == "all" && !on {
-                    flags = json!({"all": true, "mutual_friends": true, "mutual_guilds": true});
-                } else if k != "all" {
-                    flags["all"] = false.into();
-                }
-                json!({"friend_source_flags": flags})
-            };
-            out.child(flag("privacy-dms", tr("Members of servers you join can message you"), open, json!({"default_guilds_restricted": open})))
-                .child(flag("privacy-all", tr("Everyone can send you friend requests"), from("all"), friends("all")))
-                .child(flag("privacy-friends", tr("Friends of friends can send you friend requests"), from("all") || from("mutual_friends"), friends("mutual_friends")))
-                .child(flag("privacy-guilds", tr("Server members can send you friend requests"), from("all") || from("mutual_guilds"), friends("mutual_guilds")))
-        }
+pub(in crate::app) fn privacy_page(s: &State, p: &Pal) -> El {
+    let cfg = crate::config::get();
+    let activity = flag_row(
+        "rich-presence",
+        tr("Activity from local apps"),
+        tr("Shows on your account what games and players on this computer report."),
+        cfg.rich_presence,
+        p,
+        |c| c.rich_presence = !c.rich_presence,
+    );
+    let v = match fetched(&s.account.data.privacy, SettingsPage::Privacy, p) {
+        Err(note) => return setting_list([note.pb(sc(12.0)), activity], p),
+        Ok(v) => v,
     };
+    let flag = |key: &'static str, label: &str, on: bool, change: Value| {
+        setting_row(label, "", p, switch(key, label, on, move |s: &mut State, _: &mut Tx| s.change_privacy(change.clone())))
+    };
+    let open = v["default_guilds_restricted"] != true;
+    let from = |k: &str| v["friend_source_flags"][k] == true;
+    let friends = |k: &str| {
+        let mut flags = json!({"all": from("all"), "mutual_friends": from("all") || from("mutual_friends"), "mutual_guilds": from("all") || from("mutual_guilds")});
+        let on = flags[k] == true;
+        flags[k] = json!(!on);
+        // "Everyone" stands for all three.
+        if k == "all" && !on {
+            flags = json!({"all": true, "mutual_friends": true, "mutual_guilds": true});
+        } else if k != "all" {
+            flags["all"] = false.into();
+        }
+        json!({"friend_source_flags": flags})
+    };
+    let rows = [
+        flag("privacy-dms", tr("Members of servers you join can message you"), open, json!({"default_guilds_restricted": open})),
+        flag("privacy-all", tr("Everyone can send you friend requests"), from("all"), friends("all")),
+        flag("privacy-friends", tr("Friends of friends can send you friend requests"), from("all") || from("mutual_friends"), friends("mutual_friends")),
+        flag("privacy-guilds", tr("Server members can send you friend requests"), from("all") || from("mutual_guilds"), friends("mutual_guilds")),
+        activity,
+    ];
+    setting_list(rows, p)
+}
 
-    out = out.child(section(tr("Devices"), p));
-    out = match waiting(&d.sessions, p) {
-        Err(note) => out.child(note),
-        Ok(v) => {
-            let list: Vec<Value> = v["user_sessions"].as_array().cloned().unwrap_or_default();
-            let hashes: Vec<String> = list.iter().filter_map(|x| x["id_hash"].as_str().map(str::to_owned)).collect();
-            let rows = list.iter().map(|x| {
-                let info = &x["client_info"];
-                let part = |k: &str| info[k].as_str().unwrap_or(tr("Unknown")).to_owned();
-                let used = x["approx_last_used_time"].as_str().and_then(crate::model::epoch_seconds);
-                let ago = used.map(|t| markdown::relative(t - chrono::Utc::now().timestamp())).unwrap_or_default();
-                let hash = x["id_hash"].as_str().unwrap_or_default().to_owned();
-                let end = button(format!("session-end-{hash}"), tr("Log out"), Tone::Plain, p, {
-                    let hash = hash.clone();
-                    move |s, _| s.end_sessions(vec![hash.clone()])
-                });
-                entry(&format!("session-{hash}"), &tf!("{part} on {part2}", part = part("platform"), part2 = part("os")), &if hidden { ago } else { format!("{} · {ago}", part("location")) }, p, vec![end])
-            });
-            let out = out.children(rows);
-            if hashes.len() > 1 {
-                out.child(row().child(button("session-end-all", tr("Log out everywhere"), Tone::Danger, p, move |s, tx| {
-                    let hashes = hashes.clone();
-                    let ask = tr("This logs out every device in the list, this one too if it's there.");
-                    s.open_dialog(Dialog::confirm(tr("Log out everywhere"), ask, tr("Log out"), move |s, _, _| {
-                        s.close_dialog();
-                        // Discord takes 64 at a time.
-                        for some in hashes.chunks(64) {
-                            s.end_sessions(some.to_vec());
-                        }
-                    }), tx)
-                })))
-            } else {
-                out
+pub(in crate::app) fn devices_page(s: &State, p: &Pal) -> El {
+    let v = match fetched(&s.account.data.sessions, SettingsPage::Devices, p) {
+        Err(note) => return note,
+        Ok(v) => v,
+    };
+    let list = v["user_sessions"].as_array().map_or(&[][..], Vec::as_slice);
+    if list.is_empty() {
+        return para(tr("No other devices are logged in."), p);
+    }
+    let hidden = s.hides_personal();
+    let rows = list.iter().map(|x| {
+        let info = &x["client_info"];
+        let part = |k: &str| info[k].as_str().unwrap_or(tr("Unknown")).to_owned();
+        let used = x["approx_last_used_time"].as_str().and_then(crate::model::epoch_seconds);
+        let ago = used.map(|t| markdown::relative(t - chrono::Utc::now().timestamp())).unwrap_or_default();
+        let hash = x["id_hash"].as_str().unwrap_or_default().to_owned();
+        let key = format!("session-{hash}");
+        let end = button(format!("session-end-{hash}"), tr("Log out"), Tone::Plain, p, move |s, _| s.end_sessions(vec![hash.clone()]));
+        entry(&key, &tf!("{part} on {part2}", part = part("platform"), part2 = part("os")), &if hidden { ago } else { format!("{} · {ago}", part("location")) }, p, vec![end])
+    });
+    let out = col().w_full().gap(sc(8.0)).children(rows);
+    let hashes: Vec<String> = list.iter().filter_map(|x| x["id_hash"].as_str().map(str::to_owned)).collect();
+    if hashes.len() < 2 {
+        return out;
+    }
+    out.child(row().pt(sc(8.0)).child(button("session-end-all", tr("Log out everywhere"), Tone::Danger, p, move |s, tx| {
+        let hashes = hashes.clone();
+        let ask = tr("This logs out every device in the list, this one too if it's there.");
+        s.open_dialog(Dialog::confirm(tr("Log out everywhere"), ask, tr("Log out"), move |s, _, _| {
+            s.close_dialog();
+            // Discord takes 64 at a time.
+            for some in hashes.chunks(64) {
+                s.end_sessions(some.to_vec());
             }
-        }
-    };
-
-    out = out.child(section(tr("Connections"), p));
-    out = match waiting(&d.connections, p) {
-        Err(note) => out.child(note),
-        Ok(v) => out.children(v.as_array().into_iter().flatten().map(|c| {
-            let of = |k: &str| c[k].as_str().unwrap_or_default().to_owned();
-            let path = format!("/users/@me/connections/{}/{}", of("type"), of("id"));
-            let shown = c["visibility"].as_u64().unwrap_or(0) != 0;
-            let service = SERVICES.iter().find(|s| s.0 == of("type")).map_or(of("type"), |s| s.1.to_owned());
-            let flip = {
-                let path = path.clone();
-                button(format!("connection-show-{}", of("id")), if shown { tr("Hide from profile") } else { tr("Show on profile") }, Tone::Plain, p, move |s, _| {
-                    s.change_connection(Request::patch(path.clone(), json!({"visibility": u8::from(!shown)})))
-                })
-            };
-            let remove = button(format!("connection-remove-{}", of("id")), tr("Remove"), Tone::Plain, p, move |s, _| s.change_connection(Request::delete(path.clone())));
-            entry(&format!("connection-{}", of("id")), &service, &private(of("name")), p, vec![flip, remove])
-        })),
-    };
-    out.child(row().pt(sc(6.0)).child(button("connection-add", tr("Connect a service"), Tone::Plain, p, |s, tx| {
-        let at = tx.press_point().map_or(rune::PointerPress { x: 300.0, y: 300.0 }, |p| p.window());
-        s.open_menu(at, SERVICES.iter().map(|&(id, name)| MenuItem::new(name, move |s, _| s.connect_service(id))).collect())
+        }), tx)
     })))
 }
 
-pub(in crate::app) fn scene_account(s: &mut State) {
+pub(in crate::app) fn connections_page(s: &State, p: &Pal) -> El {
+    let add = row().pt(sc(8.0)).child(button("connection-add", tr("Connect a service"), Tone::Primary, p, |s, tx| {
+        let at = tx.press_point().map_or(rune::PointerPress { x: 300.0, y: 300.0 }, |p| p.window());
+        s.open_menu(at, SERVICES.iter().map(|&(id, name)| MenuItem::new(name, move |s, _| s.connect_service(id))).collect())
+    }));
+    let out = col().w_full().gap(sc(8.0));
+    let v = match fetched(&s.account.data.connections, SettingsPage::Connections, p) {
+        Err(note) => return out.child(note),
+        Ok(v) => v,
+    };
+    let list = v.as_array().map_or(&[][..], Vec::as_slice);
+    if list.is_empty() {
+        return out.child(para(tr("No accounts are connected yet."), p)).child(add);
+    }
+    out.children(list.iter().map(|c| {
+        let of = |k: &str| c[k].as_str().unwrap_or_default().to_owned();
+        let path = format!("/users/@me/connections/{}/{}", of("type"), of("id"));
+        let shown = c["visibility"].as_u64().unwrap_or(0) != 0;
+        let service = SERVICES.iter().find(|s| s.0 == of("type")).map_or(of("type"), |s| s.1.to_owned());
+        let flip = {
+            let path = path.clone();
+            button(format!("connection-show-{}", of("id")), if shown { tr("Hide from profile") } else { tr("Show on profile") }, Tone::Plain, p, move |s, _| {
+                s.change_connection(Request::patch(path.clone(), json!({"visibility": u8::from(!shown)})))
+            })
+        };
+        let remove = button(format!("connection-remove-{}", of("id")), tr("Remove"), Tone::Plain, p, move |s, _| s.change_connection(Request::delete(path.clone())));
+        entry(&format!("connection-{}", of("id")), &service, &private(s, of("name")), p, vec![flip, remove])
+    }))
+    .child(add)
+}
+
+fn scene_data(s: &mut State, page: SettingsPage) {
     scene_main(s);
+    s.open_settings_page(page);
     s.account.data = Data {
         me: json!({"username": "ann", "email": "ann@example.com", "verified": true, "mfa_enabled": true}),
+        me_error: None,
         sessions: Some(Ok(json!({"user_sessions": [
             {"id_hash": "a", "approx_last_used_time": "2026-12-24T10:00:00+00:00", "client_info": {"os": "Linux", "platform": "Discord Client", "location": "Oslo, Norway"}},
-            {"id_hash": "b", "approx_last_used_time": "2026-12-20T10:00:00+00:00", "client_info": {"os": "Android", "platform": "Discord Android", "location": "Oslo, Norway"}}]}))),
-        connections: Some(Ok(json!([{"id": "1", "type": "github", "name": "ann-codes", "visibility": 1}]))),
+            {"id_hash": "b", "approx_last_used_time": "2026-12-20T10:00:00+00:00", "client_info": {"os": "Android", "platform": "Discord Android", "location": "Llanfairpwllgwyngyllgogerychwyrndrobwllllantysiliogogogoch, Wales"}}]}))),
+        connections: Some(Ok(json!([
+            {"id": "1", "type": "github", "name": "ann-codes", "visibility": 1},
+            {"id": "2", "type": "steam", "name": "The Shader Wizard of the Northern Reaches", "visibility": 0}]))),
         privacy: Some(Ok(json!({"default_guilds_restricted": false, "friend_source_flags": {"mutual_friends": true}}))),
     };
-    s.open_page("My account", page);
+}
+
+pub(in crate::app) fn scene_account(s: &mut State) {
+    scene_data(s, SettingsPage::Account);
+}
+
+pub(in crate::app) fn scene_privacy(s: &mut State) {
+    scene_data(s, SettingsPage::Privacy);
+}
+
+pub(in crate::app) fn scene_devices(s: &mut State) {
+    scene_data(s, SettingsPage::Devices);
+}
+
+pub(in crate::app) fn scene_connections(s: &mut State) {
+    scene_data(s, SettingsPage::Connections);
+}
+
+pub(in crate::app) fn scene_connections_empty(s: &mut State) {
+    scene_connections(s);
+    s.account.data.connections = Some(Ok(json!([])));
+}
+
+pub(in crate::app) fn scene_devices_loading(s: &mut State) {
+    scene_devices(s);
+    s.account.data.sessions = None;
+}
+
+pub(in crate::app) fn scene_devices_error(s: &mut State) {
+    scene_devices(s);
+    s.account.data.sessions = Some(Err("HTTP 503: upstream connect error".into()));
 }
 
 #[cfg(test)]

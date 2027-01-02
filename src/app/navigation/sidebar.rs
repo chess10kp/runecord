@@ -350,9 +350,7 @@ pub(in crate::app) fn account_panel(s: &State, p: &Pal) -> El {
                 }),
         )
         .child(icons::icon_button("panel-logout", tr("Log out"), &icons::SIGN_OUT, false, p, |s, _| s.logout()))
-        .child(icons::icon_button("settings", tr("Settings"), &icons::SETTINGS, false, p, |s, _| {
-            s.location.screen = Screen::Settings;
-        }));
+        .child(icons::icon_button("settings", tr("Settings"), &icons::SETTINGS, false, p, |s, _| s.open_user_settings()));
     let voice_controls = (s.voice_call.is_connected() && s.session.worker.is_some()).then(|| {
         let muted = s.voice_call.muted();
         let deafened = s.voice_call.deafened();

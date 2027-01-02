@@ -166,7 +166,9 @@ impl State {
             return true;
         }
         if self.palette.switcher.is_none() && (self.overlays.dialog.is_some() || !self.overlays.pages.is_empty()) {
-            if ev.key != Key::Escape {
+            // The chord that opens the settings closes them too.
+            let again = ev.is_command(',') && self.overlays.dialog.is_none() && self.settings_page().is_some();
+            if ev.key != Key::Escape && !again {
                 return false;
             }
             if self.overlays.dialog.is_some() {
@@ -175,13 +177,6 @@ impl State {
                 self.leave_page();
             }
             return true;
-        }
-        if self.location.screen == Screen::Settings {
-            let close = ev.key == Key::Escape || ev.is_command(',');
-            if close {
-                self.location.screen = Screen::Main;
-            }
-            return close;
         }
         if self.palette.switcher.is_some() {
             return self.switcher_key(ev, tx);
@@ -277,7 +272,7 @@ impl State {
                 self.palette.shortcuts_open = true;
                 tx.blur();
             }
-            (',', false, false) => self.location.screen = Screen::Settings,
+            (',', false, false) => self.open_user_settings(),
             ('h', true, false) => self.open_help(tx),
             ('r', false, false) => self.reload(tx),
             ('p', false, false) => self.toggle_pins(tx),
@@ -1045,32 +1040,30 @@ impl State {
     }
 }
 
+/// Every shortcut, under its section's name.
+pub(super) fn help_rows(p: &Pal) -> impl Iterator<Item = El> {
+    HELP.iter().flat_map(move |&(section, keys)| {
+        let name = row().w_full().pt(sc(10.0)).child(text(tr(section)).font(style(12.0, 700.0)).color(p.muted));
+        std::iter::once(name).chain(keys.iter().map(move |&(combo, action)| {
+            row()
+                .w_full()
+                .min_h(sc(22.0))
+                .gap(sc(12.0))
+                .center_y()
+                .child(text(tr(action)).font(style(14.0, 400.0)).color(p.text).w(0.0).grow(1.0).min_w(0.0).wrap())
+                .child(text(combo).font(style(12.0, 600.0)).color(p.muted))
+        }))
+    })
+}
+
 pub(super) fn help_view(dark: bool, viewport_height: f32) -> El {
     let p = pal(crate::config::get().theme, dark);
-    let mut list = col()
+    let list = col()
         .w_full()
         .gap(sc(4.0))
         .padding(sc(16.0))
-        .child(text(tr("Keyboard shortcuts")).font(style(18.0, 700.0)).color(p.text));
-    for &(section, keys) in HELP {
-        list = list.child(
-            row()
-                .w_full()
-                .pt(sc(10.0))
-                .child(text(tr(section)).font(style(12.0, 700.0)).color(p.muted)),
-        );
-        for &(combo, action) in keys {
-            list = list.child(
-                row()
-                    .w_full()
-                    .min_h(sc(22.0))
-                    .gap(sc(12.0))
-                    .center_y()
-                    .child(text(tr(action)).font(style(14.0, 400.0)).color(p.text).w(0.0).grow(1.0).min_w(0.0).wrap())
-                    .child(text(combo).font(style(12.0, 600.0)).color(p.muted)),
-            );
-        }
-    }
+        .child(text(tr("Keyboard shortcuts")).font(style(18.0, 700.0)).color(p.text))
+        .children(help_rows(&p));
     let panel = col()
         .key("shortcuts-list")
         .w_full()
@@ -1453,9 +1446,9 @@ mod tests {
         s.on_key(&esc, &mut tx);
         assert!(!s.palette.shortcuts_open);
         s.on_key(&ctrl(','), &mut tx);
-        assert_eq!(s.location.screen, Screen::Settings);
-        s.on_key(&esc, &mut tx);
-        assert_eq!(s.location.screen, Screen::Main);
+        assert!(s.settings_page().is_some());
+        s.on_key(&ctrl(','), &mut tx);
+        assert!(s.settings_page().is_none(), "the same keys close them");
 
         s.people.open_profile(demo_user("9", "Bob"));
         s.on_key(&ctrl('k'), &mut tx);

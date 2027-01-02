@@ -75,7 +75,7 @@ use threads::posts::{archived_threads_panel, thread_author, forum_view};
 use timeline::{pin_action_available, ephemeral_footer, messages_view};
 use ui::*;
 use scenes::*;
-use shell::responsive_layout;
+use shell::{notice_view, responsive_layout};
 
 #[cfg(test)]
 use images::loading::gif_frame_count;

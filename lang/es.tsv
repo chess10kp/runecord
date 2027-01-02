@@ -55,7 +55,6 @@ Accept friend request	Aceptar solicitud de amistad
 Accept the rules	Aceptar las reglas
 Accept this server's rules to talk here.	Acepta las reglas de este servidor para hablar aquí.
 Accept {name}'s friend request	Aceptar la solicitud de amistad de {name}
-Account	Cuenta
 Active posts	Publicaciones activas
 Add	Añadir
 Add a description	Añadir una descripción
@@ -263,7 +262,6 @@ Could not load the server's rules: {e}	No se pudieron cargar las reglas del serv
 Could not load this file: {e}	No se pudo cargar este archivo: {e}
 Could not load this server's stickers: {e}	No se pudieron cargar los stickers de este servidor: {e}
 Could not load this: {e}	No se pudo cargar: {e}
-Could not load your account: {e}	No se pudo cargar tu cuenta: {e}
 Could not load your favourites: {e}	No se pudieron cargar tus favoritos: {e}
 Could not load your privacy settings: {e}	No se pudieron cargar tus ajustes de privacidad: {e}
 Could not load your profile: {e}	No se pudo cargar tu perfil: {e}
@@ -539,7 +537,6 @@ Log out everywhere	Cerrar todas las sesiones
 Logged in as {me}	Sesión iniciada como {me}
 Logged out there	Sesión cerrada
 Logging in…	Iniciando sesión…
-Login	Inicio de sesión
 Login code to scan	Código de inicio de sesión para escanear
 Looking for that member: try again in a moment.	Buscando a ese miembro: inténtalo de nuevo en un momento.
 Make a choice	Elige una opción
@@ -691,7 +688,6 @@ Out of the folder	Sacar de la carpeta
 Overview	Resumen
 Password	Contraseña
 Password changed: other devices are logged out	Contraseña cambiada: se cerró la sesión en los demás dispositivos
-Password, two-factor login, devices, connections and privacy.	Contraseña, verificación en dos pasos, dispositivos, conexiones y privacidad.
 Paste a token to continue.	Pega un token para continuar.
 Paste your token	Pega tu token
 Pause	Pausar
@@ -1250,7 +1246,6 @@ your phone	tu teléfono
 Unmute for me	Activar para mí
 Mute for me	Silenciar para mí
 Volume: {percent}%	Volumen: {percent}%
-Voice and audio	Voz y audio
 Could not use the microphone: {error}	No se pudo usar el micrófono: {error}
 Key, like F8 or ctrl+shift+t	Tecla, como F8 o ctrl+shift+t
 Push-to-talk key	Tecla de pulsar para hablar
@@ -1293,7 +1288,6 @@ Deafen sound	Sonido al ensordecer
 When you deafen or undeafen.	Cuando te ensordeces o dejas de estarlo.
 Join and leave sounds	Sonidos de entrada y salida
 When someone enters or leaves your call.	Cuando alguien entra o sale de tu llamada.
-Microphone, speaker, push to talk and sounds.	Micrófono, altavoz, pulsar para hablar y sonidos.
  · speaking	 · hablando
 Stop	Detener
 Calling	Llamar
@@ -1731,7 +1725,6 @@ GIF {i1}	GIF {i1}
 Generate Template	Generar plantilla
 Get Started	Empezar
 Get hyped for stickers! These custom stickers are available for everyone to use in your server. Nitro members can use them in any server.	¡Llegan las pegatinas! Cualquiera puede usar estas pegatinas en tu servidor. Los miembros con Nitro pueden usarlas en cualquiera.
-Give it a title of 2 to 100 characters and a description of up to 120.	Ponle un título de 2 a 100 caracteres y una descripción de hasta 120.
 Give your mods a break while keeping your server safe! Set up filters to moderate content and automate a custom response when they're found, and AutoMod will make it happen.	Da un respiro a tus moderadores: crea filtros con una respuesta automática y AutoMod se encarga del resto.
 Help keep things safe	Ayuda a que sea un lugar seguro
 Here's a list of all active invite links. You can revoke any one of these.	Lista de todos los enlaces de invitación activos. Puedes revocar cualquiera.
@@ -1992,3 +1985,29 @@ Pick at least one more friend.	Elige al menos un amigo más.
 View full profile	Ver perfil completo
 Member since	Miembro desde
 Note (only visible to you)	Nota (solo visible para ti)
+A tag has 2 to 4 characters.	Una etiqueta tiene de 2 a 4 caracteres.
+A template's title has 2 to 100 characters.	El título de una plantilla tiene de 2 a 100 caracteres.
+An app or Discord manages this role.	Una aplicación o Discord gestiona este rol.
+An app or Discord manages this role. Nobody can be given it or lose it here.	Una aplicación o Discord gestiona este rol. Aquí no se puede dar ni quitar a nadie.
+Choose a system messages channel first. They are sent there.	Elige primero un canal de mensajes del sistema. Se envían allí.
+Community servers filter messages from everyone.	Los servidores de comunidad filtran los mensajes de todos.
+Community servers need at least the Low level.	Los servidores de comunidad necesitan al menos el nivel Bajo.
+Fix the marked field to save your changes.	Corrige el campo marcado para guardar los cambios.
+No accounts are connected yet.	Aún no hay cuentas conectadas.
+No other devices are logged in.	No hay otros dispositivos con la sesión iniciada.
+No settings match your search.	Ningún ajuste coincide con tu búsqueda.
+Search settings	Buscar ajustes
+Use at most {most} characters.	Usa como máximo {most} caracteres.
+Use letters, digits and dashes only.	Usa solo letras, cifras y guiones.
+Works once "Push to talk" is chosen in Voice and video.	Funciona al elegir "Pulsar para hablar" en Voz y vídeo.
+You can change only what you added yourself.	Solo puedes cambiar lo que añadiste tú.
+You can change what is here, but your roles don't let you add more.	Puedes cambiar lo que hay, pero tus roles no te dejan añadir más.
+You can't change the dimmed permissions, as you don't have them yourself.	No puedes cambiar los permisos atenuados porque tú no los tienes.
+Your roles no longer let you see this page.	Tus roles ya no te permiten ver esta página.
+User settings	Ajustes de usuario
+App settings	Ajustes de la aplicación
+Voice and video	Voz y vídeo
+Accessibility	Accesibilidad
+Notifications	Notificaciones
+Keybinds	Atajos
+Advanced	Avanzado

@@ -33,8 +33,6 @@ pub struct Admin {
     role_tab: roles::RoleTab,
     /// The entry showing its details.
     open_row: Option<String>,
-    /// The list of pages shows instead of the open one, in a narrow window.
-    nav_open: bool,
     /// The page inside the page, like Integrations' webhooks.
     sub: bool,
     /// Members: what was last searched for, the box's text at the last tick, and since when.
@@ -79,7 +77,7 @@ impl State {
 
     /// Closes the page on top as the user asks, unless it holds unsaved changes.
     pub(super) fn leave_page(&mut self) {
-        if self.overlays.pages.last().is_some_and(|p| p.bare) && self.keeps_draft() {
+        if self.keeps_draft() {
             return;
         }
         self.close_page();

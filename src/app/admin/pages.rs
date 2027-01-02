@@ -159,7 +159,7 @@ pub(super) fn profile(s: &State, guild: &str, p: &Pal) -> El {
     let private = d.value("visibility") == 2;
     let beside = room(s) >= 560.0;
     let form = head(if beside { sheet().w(0.0).grow(1.0).min_w(0.0) } else { sheet() })
-        .child(part(tr("Name"), "", p, input(s, "name", tr("Name"), p)))
+        .child(part(tr("Name"), "", p, input(s, "name", tr("Name"), p)).children(fault(s, "name", p)))
         .child(rule(p))
         .child(part(tr("Icon"), tr("We recommend an image of at least 512x512."), p, icon))
         .child(rule(p))
@@ -248,12 +248,12 @@ pub(super) fn tag(s: &State, guild: &str, p: &Pal) -> El {
     let d = &s.admin.draft;
     let badges = BADGES.iter().enumerate().map(|(i, b)| (Value::from(i), tr(b).to_owned())).collect();
     let tint = d.typed("badge_color_primary").parse_hex().unwrap_or(p.muted);
-    out.child(part(tr("Tag"), tr("2 to 4 characters"), p, input(s, "tag", tr("Tag"), p)))
+    out.child(part(tr("Tag"), tr("2 to 4 characters"), p, input(s, "tag", tr("Tag"), p)).children(fault(s, "tag", p)))
         .child(part(tr("Badge"), "", p, choose(s, "badge", tr("Badge"), badges, p)))
         .child(halves(
             s,
-            part(tr("Primary colour"), "", p, input(s, "badge_color_primary", tr("Primary colour"), p)),
-            part(tr("Secondary colour"), "", p, input(s, "badge_color_secondary", tr("Secondary colour"), p)),
+            part(tr("Primary colour"), "", p, input(s, "badge_color_primary", tr("Primary colour"), p)).children(fault(s, "badge_color_primary", p)),
+            part(tr("Secondary colour"), "", p, input(s, "badge_color_secondary", tr("Secondary colour"), p)).children(fault(s, "badge_color_secondary", p)),
         ))
         .child(part(tr("Preview"), "", p, row().child(
             row()
@@ -293,12 +293,13 @@ pub(super) fn engagement(s: &State, guild: &str, p: &Pal) -> El {
         let row = switch_row(format!("system-{key}"), name, "", on && sends, p, move |s, _| {
             s.admin.draft.put("system_channel_flags", (flags ^ bit).into());
         });
-        row.disabled(!sends)
+        locked(row, !sends)
     };
     let text_channel = |ch: &Channel| ch.kind == 0;
     let rows = card(p)
         .padding(sc(16.0))
         .gap(sc(16.0))
+        .children((!sends).then(|| para(tr("Choose a system messages channel first. They are sent there."), p)))
         .child(flag("join", 1, tr("Send a random welcome message when someone joins this server.")))
         .child(divider(p.selected))
         .child(flag("reply", 8, tr("Prompt members to reply to welcome messages with a sticker.")))
@@ -338,7 +339,7 @@ pub(super) fn engagement(s: &State, guild: &str, p: &Pal) -> El {
                 tr("Inactive Timeout"),
                 "",
                 p,
-                choose(s, "afk_timeout", tr("Inactive Timeout"), waits.iter().map(|w| (Value::from(w.0), w.1.to_owned())).collect(), p).disabled(!afk),
+                locked(choose(s, "afk_timeout", tr("Inactive Timeout"), waits.iter().map(|w| (Value::from(w.0), w.1.to_owned())).collect(), p), !afk),
             ),
         ))
         .child(para(tr("Automatically move members to this channel and mute them when they have been idle for longer than the inactive timeout."), p))
@@ -392,6 +393,36 @@ pub(super) fn boosts(s: &State, guild: &str, p: &Pal) -> El {
 
 // Emoji, stickers and sounds
 
+/// What we may do with the server's emoji, stickers and sounds.
+struct Expressions {
+    add: bool,
+    change_all: bool,
+}
+
+impl Expressions {
+    fn of(s: &State, guild: &str) -> Self {
+        let powers = s.powers(guild);
+        Self { add: powers & CREATE_EXPRESSIONS != 0, change_all: powers & perm::MANAGE_GUILD_EXPRESSIONS != 0 }
+    }
+
+    fn change(&self, s: &State, e: &Value) -> bool {
+        self.change_all || e["user"]["id"].as_str().is_some_and(|id| s.is_me(id))
+    }
+
+    fn note(&self, p: &Pal) -> Option<El> {
+        match (self.add, self.change_all) {
+            (_, false) => Some(lock_note(tr("You can change only what you added yourself."), p)),
+            (false, true) => Some(lock_note(tr("You can change what is here, but your roles don't let you add more."), p)),
+            (true, true) => None,
+        }
+    }
+}
+
+/// Whether a table has room for who uploaded each thing.
+fn shows_by(s: &State) -> bool {
+    room(s) >= 480.0
+}
+
 fn by(s: &State, v: &Value, p: &Pal) -> El {
     if v["user"].is_object() { person(s, &v["user"], 20.0, p) } else { el() }
 }
@@ -407,10 +438,12 @@ fn cross(list: &str, id: &str, name: &str, ask: &'static str, p: &Pal) -> El {
 pub(super) fn emoji(s: &State, guild: &str, p: &Pal) -> El {
     let path = format!("/guilds/{guild}/emojis");
     let g = guild.to_owned();
+    let (may, by_too) = (Expressions::of(s, guild), shows_by(s));
     let out = sheet()
         .child(title(tr("Emoji"), p))
         .child(para(tr("Add custom emoji that anyone can use in this server. Animated GIF emoji may be used by members with Discord Nitro. Emoji names must be at least 2 characters long and can only contain alphanumeric characters and underscores. Emoji must be under 256 KB in size."), p))
-        .child(row().child(primary("emoji-add", tr("Upload Emoji"), p, move |s, tx| s.add_emoji(&g, tx))));
+        .child(row().child(locked(primary("emoji-add", tr("Upload Emoji"), p, move |s, tx| s.add_emoji(&g, tx)), !may.add)))
+        .children(may.note(p));
     if let Some(note) = waiting(s, &path, p) {
         return out.child(note);
     }
@@ -425,18 +458,21 @@ pub(super) fn emoji(s: &State, guild: &str, p: &Pal) -> El {
             let (id, name) = (str_of(e, "id").to_owned(), str_of(e, "name").to_owned());
             let url = serde_json::from_value::<Emoji>(e.clone()).ok().and_then(|e| e.image_url());
             let (target, list, old) = (format!("{path}/{id}"), path.clone(), name.clone());
+            let fixed = !may.change(s, e);
             table_row(format!("emoji-{id}"), p)
                 .child(cell(48.0, picture(s, url, 32.0, p)))
-                .child(cell(0.0, text(format!(":{name}:")).font(style(15.0, 500.0)).color(p.text)))
-                .child(cell(180.0, by(s, e, p)))
-                .child(round(format!("rename-{id}"), tr("Rename"), &icons::EDIT, p.muted, p, move |s, tx| s.rename_in_list(tr("Rename"), &old, target.clone(), list.clone(), valid_emoji_name, tx)))
-                .child(cross(&path, &id, &name, tr("Delete emoji"), p))
+                .child(cell(0.0, text(format!(":{name}:")).font(style(15.0, 500.0)).color(p.text).w_full().max_lines(1)))
+                .children(by_too.then(|| cell(180.0, by(s, e, p))))
+                .child(locked(round(format!("rename-{id}"), tr("Rename"), &icons::EDIT, p.muted, p, move |s, tx| s.rename_in_list(tr("Rename"), &old, target.clone(), list.clone(), valid_emoji_name, tx)), fixed))
+                .child(locked(cross(&path, &id, &name, tr("Delete emoji"), p), fixed))
         });
+        let mut names = vec![(tr("Image"), 48.0), (tr("Name"), 0.0)];
+        names.extend(by_too.then(|| (tr("Uploaded By"), 268.0)));
         col()
             .w_full()
             .gap(sc(8.0))
             .child(strong(&tf!("{name} — {free} slots available", name = name, free = free), p))
-            .child(heads(&[(tr("Image"), 48.0), (tr("Name"), 0.0), (tr("Uploaded By"), 268.0)], p))
+            .child(heads(&names, p))
             .child(divider(p.selected))
             .children(rows)
     };
@@ -446,6 +482,8 @@ pub(super) fn emoji(s: &State, guild: &str, p: &Pal) -> El {
 pub(super) fn stickers(s: &State, guild: &str, p: &Pal) -> El {
     let path = format!("/guilds/{guild}/stickers");
     let out = sheet().child(title(tr("Stickers"), p)).child(para(tr("Get hyped for stickers! These custom stickers are available for everyone to use in your server. Nitro members can use them in any server."), p));
+    let may = Expressions::of(s, guild);
+    let out = out.children(may.note(p));
     if let Some(note) = waiting(s, &path, p) {
         return out.child(note);
     }
@@ -461,7 +499,7 @@ pub(super) fn stickers(s: &State, guild: &str, p: &Pal) -> El {
         let hint = if open { tf!("{free} of {slots} slots available", free = free, slots = slots) } else { tf!("🔒 {boosts} Boosts", boosts = boosts) };
         let add = (open && free > 0 && !offered).then(|| {
             let g = guild.to_owned();
-            primary("sticker-add", tr("Upload Sticker"), p, move |s, tx| s.add_sticker(&g, tx))
+            locked(primary("sticker-add", tr("Upload Sticker"), p, move |s, tx| s.add_sticker(&g, tx)), !may.add)
         });
         offered |= add.is_some();
         let tiles = here.into_iter().map(|e| {
@@ -478,13 +516,14 @@ pub(super) fn stickers(s: &State, guild: &str, p: &Pal) -> El {
                 .radius(sc(8.0))
                 .fill(p.panel)
                 .child(picture(s, url, 72.0, p))
-                .child(text(name.clone()).font(style(12.0, 600.0)).color(p.text))
-                .child(
+                .child(text(name.clone()).font(style(12.0, 600.0)).color(p.text).max_w_full().max_lines(1))
+                .child(locked(
                     row()
                         .gap(sc(4.0))
                         .child(round(format!("rename-{id}"), tr("Rename"), &icons::EDIT, p.muted, p, move |s, tx| s.rename_in_list(tr("Rename"), &old, target.clone(), list.clone(), fits, tx)))
                         .child(cross(&path, &id, &name, tr("Delete sticker"), p)),
-                )
+                    !may.change(s, e),
+                ))
         });
         cards.push(
             card(p)
@@ -500,10 +539,12 @@ pub(super) fn stickers(s: &State, guild: &str, p: &Pal) -> El {
 pub(super) fn soundboard(s: &State, guild: &str, p: &Pal) -> El {
     let path = format!("/guilds/{guild}/soundboard-sounds");
     let g = guild.to_owned();
+    let (may, by_too) = (Expressions::of(s, guild), shows_by(s));
     let out = sheet()
         .child(title(tr("Soundboard"), p))
         .child(para(tr("Upload custom sound reactions that anyone in this server can use. Nitro members will be able to access these sounds in any server on Discord."), p))
-        .child(row().child(primary("sound-add", tr("Upload Sound"), p, move |s, tx| s.add_sound(&g, tx))))
+        .child(row().child(locked(primary("sound-add", tr("Upload Sound"), p, move |s, tx| s.add_sound(&g, tx)), !may.add)))
+        .children(may.note(p))
         .child(rule(p));
     if let Some(note) = waiting(s, &path, p) {
         return out.child(note);
@@ -514,16 +555,19 @@ pub(super) fn soundboard(s: &State, guild: &str, p: &Pal) -> El {
     let rows = list.iter().map(|e| {
         let (id, name) = (str_of(e, "sound_id").to_owned(), str_of(e, "name").to_owned());
         let (old, sound, g) = (e.clone(), e.clone(), guild.to_owned());
+        let fixed = !may.change(s, e);
         table_row(format!("sound-{id}"), p)
             .child(cell(56.0, text(e["emoji_name"].as_str().unwrap_or("🔊").to_owned()).font(style(20.0, 400.0)).color(p.text)))
-            .child(cell(0.0, text(name.clone()).font(style(15.0, 500.0)).color(p.text)))
-            .child(cell(180.0, by(s, e, p)))
+            .child(cell(0.0, text(name.clone()).font(style(15.0, 500.0)).color(p.text).w_full().max_lines(1)))
+            .children(by_too.then(|| cell(180.0, by(s, e, p))))
             .child(round(format!("sound-play-{id}"), tr("Play"), &icons::PLAY, p.muted, p, move |s, _| s.preview_sound(&sound)))
-            .child(round(format!("sound-edit-{id}"), tr("Edit"), &icons::EDIT, p.muted, p, move |s, tx| s.edit_sound(&g, Some(&old), None, tx)))
-            .child(cross(&path, &id, &name, tr("Delete sound"), p))
+            .child(locked(round(format!("sound-edit-{id}"), tr("Edit"), &icons::EDIT, p.muted, p, move |s, tx| s.edit_sound(&g, Some(&old), None, tx)), fixed))
+            .child(locked(cross(&path, &id, &name, tr("Delete sound"), p), fixed))
     });
+    let mut names = vec![(tr("Emoji"), 56.0), (tr("Name"), 0.0)];
+    names.extend(by_too.then(|| (tr("Uploaded By"), 312.0)));
     out.child(strong(&tf!("{free} Slots of {slots} available", free = slots.saturating_sub(list.len()), slots = slots), p))
-        .child(heads(&[(tr("Emoji"), 56.0), (tr("Name"), 0.0), (tr("Uploaded By"), 312.0)], p))
+        .child(heads(&names, p))
         .child(divider(p.selected))
         .children(rows)
 }
@@ -621,6 +665,8 @@ pub(super) fn invites(s: &State, guild: &str, p: &Pal) -> El {
     };
     let now = chrono::Utc::now().timestamp();
     let hidden = s.hides_personal();
+    // Without room for the columns, what they say goes under the inviter.
+    let wide = room(s) >= 520.0;
     let list = list.into_iter().map(|i| {
         let code = str_of(i, "code").to_owned();
         let shown = if hidden { "•••••".to_owned() } else { code.clone() };
@@ -628,17 +674,22 @@ pub(super) fn invites(s: &State, guild: &str, p: &Pal) -> El {
         let uses = if number(i, "max_uses") > 0 { format!("{uses}/{}", number(i, "max_uses")) } else { uses.to_string() };
         let ends = i["expires_at"].as_str().and_then(crate::model::epoch_seconds).map_or("∞".to_owned(), |t| left((t - now).max(0)));
         let word = |t: String| text(t).font(style(14.0, 500.0)).color(p.body);
+        let brief = (!wide).then(|| para(format!("{shown} · {} · {ends}", tf!("{uses} uses", uses = uses)), p));
         let (a, b, reload) = (code.clone(), code.clone(), path.clone());
         let line = table_row(format!("invite-row-{code}"), p)
-            .child(cell(0.0, col().gap(sc(2.0)).child(if i["inviter"].is_object() { person(s, &i["inviter"], 24.0, p) } else { el() }).child(text(format!("#{}", str_of(&i["channel"], "name"))).font(style(12.0, 400.0)).color(p.muted))))
-            .child(cell(110.0, word(shown)))
-            .child(cell(60.0, word(uses)))
-            .child(cell(110.0, word(ends)))
+            .child(cell(0.0, col().gap(sc(2.0)).child(if i["inviter"].is_object() { person(s, &i["inviter"], 24.0, p) } else { el() }).child(text(format!("#{}", str_of(&i["channel"], "name"))).font(style(12.0, 400.0)).color(p.muted)).children(brief)))
+            .children(wide.then(|| cell(110.0, word(shown))))
+            .children(wide.then(|| cell(60.0, word(uses))))
+            .children(wide.then(|| cell(110.0, word(ends))))
             .child(round(format!("invite-copy-{code}"), tr("Copy"), &icons::COPY, p.muted, p, move |_, tx| tx.copy(format!("https://discord.gg/{a}"))))
             .child(round(format!("invite-revoke-{code}"), tr("Revoke"), &icons::DELETE, p.danger, p, move |s, _| s.change_list(Request::delete(format!("/invites/{b}")), &reload)));
         if paused { line.layer_opacity(0.5) } else { line }
     });
-    out.child(heads(&[(tr("Inviter"), 0.0), (tr("Invite Code"), 110.0), (tr("Uses"), 60.0), (tr("Expires"), 198.0)], p)).child(divider(p.selected)).children(list)
+    let mut names = vec![(tr("Inviter"), 0.0)];
+    if wide {
+        names.extend([(tr("Invite Code"), 110.0), (tr("Uses"), 60.0), (tr("Expires"), 198.0)]);
+    }
+    out.child(heads(&names, p)).child(divider(p.selected)).children(list)
 }
 
 impl State {
@@ -768,16 +819,11 @@ pub(super) fn access(s: &State, guild: &str, p: &Pal) -> El {
             .child(text(e).font(style(14.0, 500.0)).color(p.muted))
             .on_press(move |s: &mut State| s.add_rule(e))
     });
-    let add = |s: &mut State| {
-        let rule = s.admin.draft.typed("rule").trim().to_owned();
-        s.add_rule(&rule);
-        s.admin.draft.type_in("rule", "");
-    };
     let mut body = card(p).padding(sc(16.0)).gap(sc(10.0)).child(field_label(tr("Rules"), p)).children(listed);
     if !full {
         body = body
-            .child(input(s, "rule", tr("Enter a rule"), p).placeholder(tr("Enter a rule"), p.muted).on_submit(move |s: &mut State, _: &mut Tx| add(s)))
-            .child(link("rule-new", tr("+  Add a rule"), p.text, move |s, _| add(s)).w_full().radius(sc(4.0)).border(1.0, p.hover))
+            .child(input(s, "rule", tr("Enter a rule"), p).placeholder(tr("Enter a rule"), p.muted).on_submit(|s: &mut State, _: &mut Tx| s.add_typed_rule()))
+            .child(link("rule-new", tr("+  Add a rule"), p.text, |s, _| s.add_typed_rule()).w_full().radius(sc(4.0)).border(1.0, p.hover))
             .child(field_label(tr("Example rules"), p))
             .child(row().w_full().flex_wrap().gap(sc(8.0)).children(examples));
     }
@@ -785,6 +831,12 @@ pub(super) fn access(s: &State, guild: &str, p: &Pal) -> El {
 }
 
 impl State {
+    pub(super) fn add_typed_rule(&mut self) {
+        let rule = self.admin.draft.typed("rule").trim().to_owned();
+        self.add_rule(&rule);
+        self.admin.draft.type_in("rule", "");
+    }
+
     fn add_rule(&mut self, rule: &str) {
         let mut list = self.admin.draft.value("rules").as_array().cloned().unwrap_or_default();
         if !rule.is_empty() && list.len() < 16 {
@@ -937,8 +989,10 @@ pub(super) fn safety(s: &State, guild: &str, p: &Pal) -> El {
     ];
     let now = number(g, "verification_level") as usize;
     let levels = levels.into_iter().enumerate().map(|(i, (name, hint, mark))| {
+        let fixed = community && i == 0;
+        let hint = if fixed { tr("Community servers need at least the Low level.") } else { hint };
         let row = answer(format!("verify-{i}"), name, hint, mark, now == i, p, move |s, _| s.change_server(json!({"verification_level": i})));
-        row.disabled(community && i == 0)
+        locked(row, fixed)
     });
     let filter = number(g, "explicit_content_filter");
     let filters = [
@@ -947,8 +1001,10 @@ pub(super) fn safety(s: &State, guild: &str, p: &Pal) -> El {
         (0, tr("Do not filter"), tr("Messages will not be filtered for sensitive content.")),
     ];
     let filters = filters.into_iter().map(|(n, name, hint)| {
+        let fixed = community && n != 2;
+        let hint = if fixed { tr("Community servers filter messages from everyone.") } else { hint };
         let row = answer(format!("filter-{n}"), name, hint, None, filter == n, p, move |s, _| s.change_server(json!({"explicit_content_filter": n})));
-        row.disabled(community && n != 2)
+        locked(row, fixed)
     });
     let owner = g["owner_id"].as_str().is_some_and(|o| s.is_me(o));
     let mfa = number(g, "mfa_level") == 1;
@@ -960,7 +1016,7 @@ pub(super) fn safety(s: &State, guild: &str, p: &Pal) -> El {
         levels.collect(),
     ))
     .child(rule(p))
-    .child(
+    .child(locked(
         switch_row(
             "safety-mfa",
             tr("Require 2FA for moderator actions"),
@@ -968,9 +1024,9 @@ pub(super) fn safety(s: &State, guild: &str, p: &Pal) -> El {
             mfa,
             p,
             move |s, _| s.change_list(Request::post(path.clone(), json!({"level": u8::from(!mfa)})), &reload),
-        )
-        .disabled(!owner),
-    )
+        ),
+        !owner,
+    ))
     .child(rule(p))
     .child(block(tr("Sensitive content filters"), tr("Choose if server members can share image-based media detected by our sensitive content filters. This setting will apply to channels that are not age-restricted."), filters.collect()))
 }
@@ -1281,10 +1337,12 @@ pub(super) fn template(s: &State, guild: &str, p: &Pal) -> El {
     let made = s.admin.lists[&path].as_ref().ok().and_then(|v| v.as_array()?.first());
     let Some(t) = made else {
         return out
-            .child(part(tr("Template Title"), "", p, input(s, "name", tr("Template Title"), p)))
+            .child(part(tr("Template Title"), "", p, input(s, "name", tr("Template Title"), p)).children(fault(s, "name", p)))
             .child(part(tr("Template Description"), "", p, area(s, "description", tr("Template Description"), 120, p)))
-            .children(s.admin.draft.error.as_ref().map(|e| text(e.clone()).font(style(14.0, 500.0)).color(p.danger)))
-            .child(row().child(primary("template-make", tr("Generate Template"), p, |s, _| s.make_template())));
+            .child(row().child(primary("template-make", tr("Generate Template"), p, |s, tx| {
+                s.make_template();
+                s.show_fault(tx);
+            })));
     };
     let code = str_of(t, "code").to_owned();
     let dirty = t["is_dirty"] == true;
@@ -1307,10 +1365,13 @@ pub(super) fn template(s: &State, guild: &str, p: &Pal) -> El {
 impl State {
     fn make_template(&mut self) {
         let path = format!("/guilds/{}/templates", self.admin.guild);
+        self.admin.draft.error = None;
         let (name, about) = (self.admin.draft.typed("name").trim().to_owned(), self.admin.draft.typed("description").trim().to_owned());
-        if !(2..=100).contains(&name.chars().count()) || about.chars().count() > 120 {
-            self.admin.draft.error = Some(tr("Give it a title of 2 to 100 characters and a description of up to 120.").into());
-            return;
+        if !(2..=100).contains(&name.chars().count()) {
+            return self.admin.draft.blame("name", tr("A template's title has 2 to 100 characters."));
+        }
+        if about.chars().count() > 120 {
+            return self.admin.draft.blame("description", tf!("Use at most {most} characters.", most = 120));
         }
         let body = json!({"name": name, "description": Some(about).filter(|a| !a.is_empty())});
         self.call(Request::post(path.clone(), body), move |s, result, _| match result {
@@ -1344,6 +1405,6 @@ pub(super) fn vanity(s: &State, guild: &str, p: &Pal) -> El {
     if s.hides_personal() {
         return out.child(para(tr("Hidden by streamer mode"), p));
     }
-    out.child(part("URL", "", p, row().w_full().gap(sc(8.0)).center_y().child(text("discord.gg/").font(style(16.0, 500.0)).color(p.muted)).child(input(s, "code", tr("Custom Invite Link"), p).w(0.0).grow(1.0).min_w(0.0))))
+    out.child(part("URL", "", p, row().w_full().gap(sc(8.0)).center_y().child(text("discord.gg/").font(style(16.0, 500.0)).color(p.muted)).child(input(s, "code", tr("Custom Invite Link"), p).w(0.0).grow(1.0).min_w(0.0))).children(fault(s, "code", p)))
         .child(para(tf!("{uses} uses", uses = uses), p))
 }

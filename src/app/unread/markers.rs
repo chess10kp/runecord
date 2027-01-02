@@ -8,8 +8,10 @@ impl State {
         }
         self.unread.note_latest(&m.channel_id, &m.id);
         let mine = self.session.me.as_ref().is_some_and(|u| u.id == m.author.id);
-        let open =
-            self.location.screen == Screen::Main && self.location.channel.as_deref() == Some(m.channel_id.as_str());
+        // The settings cover the channel.
+        let open = self.location.screen == Screen::Main
+            && self.settings_page().is_none()
+            && self.location.channel.as_deref() == Some(m.channel_id.as_str());
         if mine || open {
             return false;
         }

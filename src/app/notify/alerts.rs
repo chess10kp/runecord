@@ -2,6 +2,11 @@ use crate::app::*;
 
 impl State {
     pub fn open_notification(&mut self, id: &str, guild_id: Option<&str>, tx: &mut Tx) {
+        // The channel would open behind the page, and its changes would be lost with it.
+        if self.keeps_draft() {
+            return;
+        }
+        self.close_all_pages();
         let guild = if self.location.dms.iter().any(|c| c.id == id) {
             Some(DMS.to_owned())
         } else if let Some((guild, _)) = self.channels.locate(id) {

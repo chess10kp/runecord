@@ -58,6 +58,24 @@ pub(super) fn responsive_layout(width: f32, cfg: &Config) -> ResponsiveLayout {
     }
 }
 
+/// What went wrong last, until it is clicked away.
+pub(super) fn notice_view(s: &State, p: &Pal) -> Option<El> {
+    let n = s.overlays.notice.as_ref()?;
+    Some(
+        el().key("notice")
+            .role("button")
+            .label(tr("Dismiss"))
+            .focusable(true)
+            .w_full()
+            .padding(sc(12.0))
+            .radius(sc(4.0))
+            .fill(p.danger.alpha(0.14))
+            .hover(p.danger.alpha(0.22))
+            .child(text(tf!("{n}  (click to dismiss)", n = n)).font(style(14.0, 500.0)).color(p.danger).w_full().wrap())
+            .on_press(|s: &mut State| s.overlays.notice = None),
+    )
+}
+
 fn main_view(s: &State, dark: bool, layout: ResponsiveLayout) -> El {
     let p = pal(crate::config::get().theme, dark);
     let cur = s.current_channel();
@@ -237,28 +255,9 @@ fn main_view(s: &State, dark: bool, layout: ResponsiveLayout) -> El {
         None => main.child(messages_view(s, &p)),
     };
     let mut footer = col().w_full().px(sc(16.0)).gap(sc(8.0)).children(admin::moderation::selection_bar(s, &p));
-    if let Some(banner) = notification_banner(s, &p) {
-        footer = footer.child(banner);
-    }
-    if let Some(n) = &s.overlays.notice {
-        footer = footer.child(
-            el().key("notice")
-                .role("button")
-                .label(tr("Dismiss"))
-                .w_full()
-                .padding(sc(12.0))
-                .radius(sc(4.0))
-                .fill(p.danger.alpha(0.14))
-                .hover(p.danger.alpha(0.22))
-                .child(
-                    text(tf!("{n}  (click to dismiss)", n = n))
-                        .font(style(14.0, 500.0))
-                        .color(p.danger)
-                        .w_full()
-                        .wrap(),
-                )
-                .on_press(|s: &mut State| s.overlays.notice = None),
-        );
+    // The settings show these themselves, as they cover this.
+    if s.overlays.pages.last().is_none_or(|page| page.kind == dialog::PageKind::Titled) {
+        footer = footer.children(notification_banner(s, &p)).children(notice_view(s, &p));
     }
     let can_send = s.can_send() && !read_only;
     let placeholder = match (&title, is_dm) {
@@ -574,11 +573,11 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         .unwrap_or([1040.0, 700.0]);
     s.content.hold_still(cx.system_reduced_motion());
     s.admin.width.set(width / cfg.scale);
+    s.settings.dark.set(dark);
     let layout = s.desktop_layout(width, &cfg);
     let base = match s.location.screen {
         Screen::Login => login_view(s, dark),
         Screen::Main => main_view(s, dark, layout),
-        Screen::Settings => settings_view(s, dark),
     };
     let p = pal(cfg.theme, dark);
     let mut overlays = Vec::new();

@@ -518,7 +518,7 @@ fn a_narrow_window_keeps_everything_inside() {
     let rect = |key: &str| rt.elements().into_iter().find(|e| e.key.as_deref() == Some(key)).unwrap().rect;
     let (rail, tile) = (rect("rail"), rect("guild-@dms"));
     assert!(tile[0] + tile[2] <= rail[0] + rail[2], "{tile:?} in {rail:?}");
-    inside(&open(scene_settings), &["settings-done", "theme-preview-auto", "accent-0"]);
+    inside(&open(scene_settings), &["page-close", "settings-pages", "theme-preview-auto", "accent-0"]);
     inside(&open(scene_switcher), &["switcher-input", "sw-0"]);
 
     // The server settings show their pages and the open one in turn.
@@ -538,6 +538,138 @@ fn settle(rt: &mut rune::Runtime<State>) {
         rt.settle_all();
         rt.frame(1.0 / 60.0);
     }
+}
+
+fn shows(rt: &rune::Runtime<State>, key: &str) -> bool {
+    rt.elements().iter().any(|e| e.key.as_deref() == Some(key))
+}
+
+fn press(rt: &mut rune::Runtime<State>, key: Key) {
+    rt.update(|s, tx| {
+        s.on_key(&KeyEvent { key, mods: Default::default() }, tx);
+    });
+    settle(rt);
+}
+
+#[test]
+fn settings_fit_a_narrow_window() {
+    const WIDTH: f32 = 360.0;
+    let wanted = |name: &str| {
+        // The themes scene changes the configuration other tests read.
+        (name.starts_with("settings") && name != "settings-themes")
+            || name.starts_with("server-settings")
+            || name.starts_with("server-role")
+            || name.starts_with("server-permissions")
+            || ["account", "voice-settings", "server-engagement", "server-safety", "server-access", "server-soundboard", "server-emoji-locked"].contains(&name)
+    };
+    for (name, scene) in SCENES.iter().filter(|s| wanted(s.0)) {
+        let mut s = State { assets: AssetsState { cache: Some(ImageCache::new(Arc::new(|| {}))), ..Default::default() }, ..State::default() };
+        scene(&mut s);
+        let mut rt = rune::Runtime::new(s, view, (WIDTH, 700.0), rune::Env::new(true, 1.0));
+        settle(&mut rt);
+        let page: Vec<_> = rt.elements().into_iter().filter(|e| (e.path.contains("settings-body-") || e.path.contains("settings-nav") || e.path.contains("unsaved-bar")) && e.rect[2] > 0.0).collect();
+        assert!(!page.is_empty(), "{name}");
+        for e in page {
+            let [x, _, w, _] = e.rect;
+            assert!(x >= -0.5 && x + w <= WIDTH + 0.5, "{name}: {} {:?} at {:?}", e.path, e.text, e.rect);
+        }
+        assert!(shows(&rt, "page-close"), "{name}");
+    }
+}
+
+#[test]
+fn settings_open_their_list_first_in_a_narrow_window() {
+    let mut s = State::default();
+    scene_main(&mut s);
+    let mut rt = rune::Runtime::new(s, view, (360.0, 700.0), rune::Env::new(true, 1.0));
+    settle(&mut rt);
+    rt.update(|s, _| s.open_user_settings());
+    settle(&mut rt);
+    assert!(shows(&rt, "settings-search") && shows(&rt, "settings-nav") && !shows(&rt, "settings-pages"));
+    rt.click("settings-page-privacy");
+    settle(&mut rt);
+    assert_eq!(rt.state.settings_page(), Some(SettingsPage::Privacy));
+    assert!(shows(&rt, "rich-presence") && !shows(&rt, "settings-nav"));
+    rt.click("settings-pages");
+    settle(&mut rt);
+    assert!(shows(&rt, "settings-page-account") && !shows(&rt, "rich-presence"));
+    // Asked for by name, a section opens at once.
+    rt.update(|s, _| s.open_settings_page(SettingsPage::Voice));
+    settle(&mut rt);
+    assert!(shows(&rt, "mic-test") && shows(&rt, "settings-pages"));
+}
+
+#[test]
+fn settings_sections_open_at_their_top_and_closing_returns_to_the_channel() {
+    let mut s = State::default();
+    scene_settings(&mut s);
+    let mut rt = rune::Runtime::new(s, view, (1040.0, 700.0), rune::Env::new(true, 1.0));
+    settle(&mut rt);
+    let (guild, channel) = (rt.state.location.guild.clone(), rt.state.location.channel.clone());
+    let top = rect_of(&rt, "theme-preview-auto");
+    rt.update(|_, tx| tx.scroll_to_y("settings-body-Appearance", 200.0));
+    settle(&mut rt);
+    assert!(rect_of(&rt, "theme-preview-auto")[1] < top[1] - 100.0);
+    rt.click("settings-page-language");
+    settle(&mut rt);
+    assert!(shows(&rt, "language-system") && !shows(&rt, "theme-preview-auto"));
+    rt.click("settings-page-appearance");
+    settle(&mut rt);
+    assert_eq!(rect_of(&rt, "theme-preview-auto"), top);
+
+    rt.update(|s, tx| s.open_dialog(dialog::Dialog::confirm("Sure?", "", "Yes", |_, _, _| {}), tx));
+    settle(&mut rt);
+    press(&mut rt, Key::Escape);
+    assert!(rt.state.overlays.dialog.is_none() && rt.state.settings_page() == Some(SettingsPage::Appearance));
+    press(&mut rt, Key::Escape);
+    assert!(rt.state.settings_page().is_none());
+    assert_eq!((&rt.state.location.guild, &rt.state.location.channel), (&guild, &channel));
+    assert!(shows(&rt, "composer"));
+}
+
+#[test]
+fn searching_the_settings_finds_sections_by_what_is_in_them() {
+    let mut s = State::default();
+    scene_settings(&mut s);
+    let mut rt = rune::Runtime::new(s, view, (1040.0, 700.0), rune::Env::new(true, 1.0));
+    settle(&mut rt);
+    let sections = |rt: &rune::Runtime<State>| -> Vec<String> {
+        let all = rt.elements().into_iter().filter_map(|e| e.key);
+        all.filter(|k| k.starts_with("settings-page-")).collect()
+    };
+    assert_eq!(sections(&rt).len(), 12);
+    assert!(shows(&rt, "settings-logout"));
+    rt.update(|s, _| s.settings.find = TextEdit::new(" Noise "));
+    settle(&mut rt);
+    assert_eq!(sections(&rt), ["settings-page-voice"]);
+    rt.click("settings-page-voice");
+    settle(&mut rt);
+    assert!(shows(&rt, "noise-suppression"));
+    rt.update(|s, _| s.settings.find = TextEdit::new("zzz"));
+    settle(&mut rt);
+    assert!(sections(&rt).is_empty() && shows(&rt, "noise-suppression"), "the open section stays");
+}
+
+#[test]
+fn logging_out_from_the_settings_asks_first() {
+    let mut s = State::default();
+    scene_settings(&mut s);
+    let mut rt = rune::Runtime::new(s, view, (1040.0, 900.0), rune::Env::new(true, 1.0));
+    settle(&mut rt);
+    rt.click("settings-logout");
+    settle(&mut rt);
+    assert!(rt.state.session.me.is_some());
+    rt.click("dialog-submit");
+    assert!(rt.state.session.me.is_none() && rt.state.location.screen == Screen::Login && rt.state.overlays.pages.is_empty());
+}
+
+#[test]
+fn a_message_in_the_open_channel_is_unread_behind_the_settings() {
+    let mut s = State::default();
+    scene_main(&mut s);
+    assert!(!s.mark_unread(&msg("20", "9")));
+    s.open_settings_page(SettingsPage::Account);
+    assert!(s.mark_unread(&msg("20", "9")));
 }
 
 fn rect_of(rt: &rune::Runtime<State>, key: &str) -> [f32; 4] {
@@ -1783,7 +1915,7 @@ fn open_and_own_messages_do_not_alert_and_notification_expires() {
 fn notification_activation_opens_the_target_channel() {
     let mut s = State {
         location: LocationState {
-            screen: Screen::Settings,
+            screen: Screen::Main,
             dms: vec![Channel {
                 id: "7".into(),
                 kind: 1,
@@ -1811,7 +1943,9 @@ fn notification_activation_opens_the_target_channel() {
     s.unread.set_unread("22");
     s.unread.set_mentioned("22");
     let mut tx = Tx::default();
+    s.open_settings_page(SettingsPage::Notifications);
     s.open_notification("22", Some("100"), &mut tx);
+    assert!(s.settings_page().is_none(), "the settings would cover the channel");
     assert_eq!(s.location.screen, Screen::Main);
     assert_eq!(s.location.guild.as_deref(), Some("100"));
     assert_eq!(s.location.channel.as_deref(), Some("22"));

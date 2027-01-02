@@ -288,7 +288,7 @@ impl State {
         }
         items.push(MenuItem::Separator);
         items.push(MenuItem::sub(tr("Switch account"), self.account_menu()));
-        items.push(MenuItem::new(tr("My account"), |s, _| s.open_account()));
+        items.push(MenuItem::new(tr("My account"), |s, _| s.open_settings_page(SettingsPage::Account)));
         items.push(MenuItem::Separator);
         if let Some(me) = self.session.me.clone() {
             items.extend(self.user_menu(&me));

@@ -135,8 +135,8 @@ const COMMANDS: &[Command] = &[
     command("Set status to invisible", "presence offline", "", always, |s, _| s.set_status("invisible")),
     command("Set a custom status", "presence", "", always, State::edit_custom_status),
     command("Choose a theme", "colour color scheme catppuccin dracula nord gruvbox tokyo night solarized", "", always, |s, _| s.choose_theme()),
-    command("Settings", "preferences options", "Ctrl+,", always, |s, _| s.location.screen = Screen::Settings),
-    command("My account", "password email", "", always, |s, _| s.open_account()),
+    command("Settings", "preferences options", "Ctrl+,", always, |s, _| s.open_user_settings()),
+    command("My account", "password email", "", always, |s, _| s.open_settings_page(SettingsPage::Account)),
     command("Keyboard shortcuts", "keys keybindings", "Ctrl+/", always, |s, _| s.palette.shortcuts_open = true),
     command("Reload", "refresh reconnect", "Ctrl+R", always, State::reload),
     command("Help", "github", "F1", always, State::open_help),
@@ -664,6 +664,6 @@ mod tests {
         assert!(!typed(&mut s, ">deafen").iter().any(|(_, l)| l == "Toggle deafen"), "not in a call");
         assert_eq!(typed(&mut s, ">settings")[0].1, "Settings");
         s.on_key(&key(Key::Enter, ""), &mut tx);
-        assert!(s.palette.switcher.is_none() && s.location.screen == Screen::Settings);
+        assert!(s.palette.switcher.is_none() && s.settings_page() == Some(SettingsPage::Account));
     }
 }

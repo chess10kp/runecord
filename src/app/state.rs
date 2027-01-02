@@ -5,7 +5,6 @@ pub enum Screen {
     #[default]
     Login,
     Main,
-    Settings,
 }
 
 #[derive(Default, PartialEq, Debug, Clone, Copy)]
@@ -229,6 +228,8 @@ pub struct State {
     pub(super) servers: servers::Servers,
     pub(super) thread_tools: threads::Threads,
     pub(super) admin: admin::Admin,
+    /// Which settings are open, and how.
+    pub(super) settings: settings::Settings,
     pub(super) account: account::AccountState,
     pub(super) search: search::Search,
     pub(super) reactions: reactions::Reactions,

@@ -18,10 +18,19 @@ pub enum MenuItem {
         label: String,
         items: Vec<MenuItem>,
     },
+    /// Something we may not do, and why when that isn't said elsewhere.
+    Locked {
+        label: String,
+        why: String,
+    },
     Separator,
 }
 
 impl MenuItem {
+    pub fn locked(label: impl Into<String>, why: impl Into<String>) -> Self {
+        Self::Locked { label: label.into(), why: why.into() }
+    }
+
     pub fn new(label: impl Into<String>, run: impl Fn(&mut State, &mut Tx) + 'static) -> Self {
         Self::Action {
             label: label.into(),
@@ -55,7 +64,7 @@ impl MenuItem {
     #[cfg(test)]
     pub fn label(&self) -> &str {
         match self {
-            Self::Action { label, .. } | Self::Sub { label, .. } => label,
+            Self::Action { label, .. } | Self::Sub { label, .. } | Self::Locked { label, .. } => label,
             Self::Separator => "",
         }
     }
@@ -97,14 +106,14 @@ impl State {
                 menu.items = items;
                 menu.selected = None;
             }
-            Some(MenuItem::Separator) | None => {}
+            Some(MenuItem::Separator | MenuItem::Locked { .. }) | None => {}
         }
     }
 
     pub(super) fn menu_key(&mut self, ev: &KeyEvent, tx: &mut Tx) {
         let Some(menu) = &mut self.overlays.menu else { return };
         let stops: Vec<usize> = (0..menu.items.len())
-            .filter(|&i| !matches!(menu.items[i], MenuItem::Separator))
+            .filter(|&i| !matches!(menu.items[i], MenuItem::Separator | MenuItem::Locked { .. }))
             .collect();
         let at = menu.selected.and_then(|i| stops.iter().position(|&s| s == i));
         match ev.key {
@@ -317,6 +326,22 @@ pub(super) fn view(menu: &Menu, p: &Pal) -> El {
                 (label, if *danger { p.danger } else { p.text }, false)
             }
             MenuItem::Sub { label, .. } => (label, p.text, true),
+            MenuItem::Locked { label, why } => {
+                list = list.child(
+                    col()
+                        .key(format!("menu-{i}"))
+                        .role("menuitem")
+                        .label(label.clone())
+                        .disabled(true)
+                        .w_full()
+                        .min_h(sc(32.0))
+                        .px(sc(8.0))
+                        .justify_center()
+                        .child(text(label.clone()).font(style(14.0, 500.0)).color(p.muted).layer_opacity(0.6))
+                        .children((!why.is_empty()).then(|| text(why.clone()).font(style(12.0, 400.0)).color(p.muted).w_full().wrap().pb(sc(4.0)))),
+                );
+                continue;
+            }
         };
         list = list.child(
             row()

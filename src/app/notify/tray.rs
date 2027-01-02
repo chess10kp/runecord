@@ -1,6 +1,7 @@
 //! The tray icon, and running on after the window closes.
 
 use super::*;
+use crate::app::settings::screen::switch;
 use rune::tray::{Tray, TrayEvent, TrayIcon, TrayItem, TraySpec};
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -158,22 +159,19 @@ fn login_item() -> rune::login_item::LoginItemOptions {
 pub(in crate::app) fn settings_rows(p: &Pal) -> Vec<El> {
     let on = crate::config::get().close_to_tray;
     let login = rune::login_item::status_with(&login_item()).is_enabled();
-    let toggle = |key: &str, on: bool, press: fn(&mut super::super::State, bool)| {
-        segment(key, if on { tr("On") } else { tr("Off") }, on, p, move |s| press(s, !on))
-    };
     vec![
         setting_row(
             tr("Close to tray"),
             tr("Closing the window keeps runecord running for notifications."),
             p,
-            toggle("set-tray", on, |s, on| tweak(s, |c| c.close_to_tray = on)),
+            switch("set-tray", tr("Close to tray"), on, move |s, _| tweak(s, |c| c.close_to_tray = !on)),
         ),
         setting_row(
             tr("Start at login"),
             tr("Opens hidden in the tray when \"Close to tray\" is on."),
             p,
-            toggle("set-login", login, |s, on| {
-                if let Err(e) = rune::login_item::set_enabled_with(on, &login_item()) {
+            switch("set-login", tr("Start at login"), login, move |s, _| {
+                if let Err(e) = rune::login_item::set_enabled_with(!login, &login_item()) {
                     s.overlays.notice = Some(tf!("Could not change what starts at login: {e}", e = e));
                 }
             }),

@@ -75,7 +75,7 @@ impl State {
         if self.voice.test.is_none() {
             return false;
         }
-        if self.overlays.pages.is_empty() {
+        if self.settings_page() != Some(SettingsPage::Voice) {
             self.voice.test = None;
             return true;
         }
@@ -158,14 +158,13 @@ impl State {
         })
     }
 
-    pub(super) fn open_voice_settings(&mut self) {
+    pub(super) fn list_audio_devices(&self) {
         if let Some(app) = notify::tray::APP.get().cloned() {
             std::thread::spawn(move || {
                 let devices = crate::worker::list_devices();
                 app.update(move |s: &mut State, _| s.voice.devices = Some(devices));
             });
         }
-        self.open_page(tr("Voice and audio"), page);
     }
 
     fn toggle_microphone_test(&mut self) {
@@ -196,10 +195,6 @@ impl State {
     }
 }
 
-fn switch(key: &str, label: &str, on: bool, p: &Pal, flip: fn(&mut Config)) -> El {
-    segment(key, if on { tr("On") } else { tr("Off") }, on, p, move |s| tweak(s, flip)).label(label.to_owned())
-}
-
 fn percent(volume: f32) -> String {
     format!("{:.0}%", volume * 100.0)
 }
@@ -215,6 +210,7 @@ fn device_row(key: &'static str, label: &str, chosen: &str, devices: Option<&Dev
             .role("radio")
             .label(name.to_owned())
             .checked(picked)
+            .focusable(true)
             .w_full()
             .min_h(sc(32.0))
             .px(sc(10.0))
@@ -234,7 +230,7 @@ fn device_row(key: &'static str, label: &str, chosen: &str, devices: Option<&Dev
     if devices.is_none() {
         list = list.child(text(tr("Looking for devices…")).font(style(13.0, 400.0)).color(p.muted).px(sc(10.0)));
     } else if !chosen.is_empty() && !known.iter().any(|(id, _)| id == chosen) {
-        list = list.child(text(tr("The chosen device isn't connected, so the default is used.")).font(style(13.0, 400.0)).color(p.danger).px(sc(10.0)).wrap());
+        list = list.child(text(tr("The chosen device isn't connected, so the default is used.")).font(style(13.0, 400.0)).color(p.danger).px(sc(10.0)).w_full().wrap());
     }
     col().w_full().py(sc(12.0)).gap(sc(6.0)).child(text(label.to_owned()).font(style(16.0, 600.0)).color(p.text)).child(list)
 }
@@ -260,71 +256,56 @@ fn meter(cfg: &Config, p: &Pal) -> El {
     }
 }
 
-fn page(s: &State, p: &Pal) -> El {
+/// The push-to-talk key, and whether the desktop takes it.
+pub(super) fn talk_key_row(s: &State, p: &Pal) -> El {
     let cfg = crate::config::get();
-    let line = || divider(p.edge);
+    let hint = match &s.voice.talk_key {
+        Some((_, Err(error))) => tf!("The desktop refused this key: {error}", error = error),
+        _ if cfg.talk != Talk::Key => tr("Works once \"Push to talk\" is chosen in Voice and video.").to_owned(),
+        _ => tr("Hold it to talk, in other windows too.").to_owned(),
+    };
+    setting_row(tr("Push-to-talk key"), &hint, p, dialog::button("talk-key-change", &cfg.push_to_talk_key, dialog::Tone::Plain, p, State::ask_talk_key))
+}
+
+pub(super) fn page(s: &State, p: &Pal) -> El {
+    let cfg = crate::config::get();
     let talk = |key: &'static str, label: &str, mode: Talk| segment(key, label, cfg.talk == mode, p, move |s| tweak(s, |c| c.talk = mode));
     let testing = s.voice.test.is_some();
-    let mut out = col()
-        .w_full()
-        .child(device_row("mic", tr("Microphone"), &cfg.input_device, s.voice.devices.as_ref().map(|d| &d.0), p, |c, id| c.input_device = id))
-        .child(line())
-        .child(device_row("speaker", tr("Speaker"), &cfg.output_device, s.voice.devices.as_ref().map(|d| &d.1), p, |c, id| c.output_device = id))
-        .child(line())
-        .child(video::camera_settings(s, p))
-        .child(line())
-        .child(setting_row(tr("Microphone volume"), tr("How loud you are for others."), p, stepper("mic-volume", percent(cfg.input_volume), p,
-            |s| tweak(s, |c| step(&mut c.input_volume, -0.1)), |s| tweak(s, |c| step(&mut c.input_volume, 0.1)))))
-        .child(line())
-        .child(setting_row(tr("Speaker volume"), tr("Calls and sounds."), p, stepper("speaker-volume", percent(cfg.output_volume), p,
-            |s| tweak(s, |c| step(&mut c.output_volume, -0.1)), |s| tweak(s, |c| step(&mut c.output_volume, 0.1)))))
-        .child(line())
-        .child(setting_row(tr("Test microphone"), tr("Only shows how loud you are; nothing is sent or recorded."), p, row().gap(sc(12.0)).center_y()
+    let mut rows = vec![
+        device_row("mic", tr("Microphone"), &cfg.input_device, s.voice.devices.as_ref().map(|d| &d.0), p, |c, id| c.input_device = id),
+        device_row("speaker", tr("Speaker"), &cfg.output_device, s.voice.devices.as_ref().map(|d| &d.1), p, |c, id| c.output_device = id),
+        video::camera_settings(s, p),
+        setting_row(tr("Microphone volume"), tr("How loud you are for others."), p, stepper("mic-volume", percent(cfg.input_volume), p,
+            |s| tweak(s, |c| step(&mut c.input_volume, -0.1)), |s| tweak(s, |c| step(&mut c.input_volume, 0.1)))),
+        setting_row(tr("Speaker volume"), tr("Calls and sounds."), p, stepper("speaker-volume", percent(cfg.output_volume), p,
+            |s| tweak(s, |c| step(&mut c.output_volume, -0.1)), |s| tweak(s, |c| step(&mut c.output_volume, 0.1)))),
+        setting_row(tr("Test microphone"), tr("Only shows how loud you are; nothing is sent or recorded."), p, row().gap(sc(12.0)).center_y()
             .children(testing.then(|| meter(&cfg, p)))
-            .child(segment("mic-test", if testing { tr("Stop") } else { tr("Test") }, testing, p, State::toggle_microphone_test))))
-        .child(line())
-        .child(setting_row(tr("Send my voice"), tr("When the microphone is on in a call."), p, row().gap(sc(6.0))
+            .child(segment("mic-test", if testing { tr("Stop") } else { tr("Test") }, testing, p, State::toggle_microphone_test))),
+        setting_row(tr("Send my voice"), tr("When the microphone is on in a call."), p, choices()
             .child(talk("talk-voice", tr("When I speak"), Talk::Voice))
             .child(talk("talk-key", tr("Push to talk"), Talk::Key))
-            .child(talk("talk-always", tr("Always"), Talk::Always))));
+            .child(talk("talk-always", tr("Always"), Talk::Always))),
+    ];
     match cfg.talk {
-        Talk::Voice => {
-            out = out.child(line()).child(setting_row(tr("Sensitivity"), tr("Sound quieter than this isn't sent."), p, stepper("threshold", format!("{:.0} dB", cfg.voice_threshold_db), p,
-                |s| tweak(s, |c| c.voice_threshold_db -= 5.0), |s| tweak(s, |c| c.voice_threshold_db += 5.0))));
-        }
-        Talk::Key => {
-            let hint = match &s.voice.talk_key {
-                Some((_, Err(error))) => tf!("The desktop refused this key: {error}", error = error),
-                _ => tr("Hold it to talk, in other windows too.").to_owned(),
-            };
-            out = out.child(line()).child(setting_row(tr("Push-to-talk key"), &hint, p, dialog::button("talk-key-change", &cfg.push_to_talk_key, dialog::Tone::Plain, p, State::ask_talk_key)));
-        }
+        Talk::Voice => rows.push(setting_row(tr("Sensitivity"), tr("Sound quieter than this isn't sent."), p, stepper("threshold", format!("{:.0} dB", cfg.voice_threshold_db), p,
+            |s| tweak(s, |c| c.voice_threshold_db -= 5.0), |s| tweak(s, |c| c.voice_threshold_db += 5.0)))),
+        Talk::Key => rows.push(talk_key_row(s, p)),
         Talk::Always => {}
     }
-    let mut toggles: Vec<(&str, &str, &str, bool, fn(&mut Config))> = vec![
-        ("noise-suppression", tr("Noise suppression"), tr("Removes fans, traffic and typing."), cfg.noise_suppression, |c| c.noise_suppression = !c.noise_suppression),
-        ("echo-cancellation", tr("Echo cancellation"), tr("Keeps your speakers out of your microphone."), cfg.echo_cancellation, |c| c.echo_cancellation = !c.echo_cancellation),
-        ("automatic-gain", tr("Automatic gain"), tr("Evens out how loud you are."), cfg.automatic_gain, |c| c.automatic_gain = !c.automatic_gain),
-    ];
-    let on = &cfg.sounds;
-    toggles.extend([
-        ("sound-message", tr("Message sound"), tr("With each alert for a new message."), on.message, (|c| c.sounds.message = !c.sounds.message) as fn(&mut Config)),
-        ("sound-call", tr("Call sound"), tr("While someone calls you, or you call them."), on.call, |c| c.sounds.call = !c.sounds.call),
-        ("sound-mute", tr("Mute sound"), tr("When you mute or unmute."), on.mute, |c| c.sounds.mute = !c.sounds.mute),
-        ("sound-deafen", tr("Deafen sound"), tr("When you deafen or undeafen."), on.deafen, |c| c.sounds.deafen = !c.sounds.deafen),
-        ("sound-people", tr("Join and leave sounds"), tr("When someone enters or leaves your call."), on.people, |c| c.sounds.people = !c.sounds.people),
+    rows.extend([
+        flag_row("noise-suppression", tr("Noise suppression"), tr("Removes fans, traffic and typing."), cfg.noise_suppression, p, |c| c.noise_suppression = !c.noise_suppression),
+        flag_row("echo-cancellation", tr("Echo cancellation"), tr("Keeps your speakers out of your microphone."), cfg.echo_cancellation, p, |c| c.echo_cancellation = !c.echo_cancellation),
+        flag_row("automatic-gain", tr("Automatic gain"), tr("Evens out how loud you are."), cfg.automatic_gain, p, |c| c.automatic_gain = !c.automatic_gain),
     ]);
-    for (key, label, hint, on, flip) in toggles {
-        out = out.child(line()).child(setting_row(label, hint, p, switch(key, label, on, p, flip)));
-    }
-    out
+    setting_list(rows, p)
 }
 
 pub(super) fn scene_voice_settings(s: &mut State) {
     scene_main(s);
     let named = |list: &[(&str, &str)]| list.iter().map(|(a, b)| ((*a).to_owned(), (*b).to_owned())).collect();
     s.voice.devices = Some((named(&[("a", "Built-in Microphone"), ("b", "USB Headset")]), named(&[("c", "Built-in Speakers"), ("b", "USB Headset")])));
-    s.open_page(tr("Voice and audio"), page);
+    s.open_settings_page(SettingsPage::Voice);
 }
 
 #[cfg(test)]

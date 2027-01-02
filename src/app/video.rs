@@ -124,7 +124,7 @@ impl State {
             self.leave_picture(tx);
             self.show_call(false);
         }
-        if self.video.preview.is_some() && self.overlays.pages.is_empty() {
+        if self.video.preview.is_some() && self.settings_page() != Some(SettingsPage::Voice) {
             self.video.preview = None;
         }
     }

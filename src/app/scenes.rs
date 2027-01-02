@@ -549,10 +549,26 @@ pub(super) fn scene_mute_all(s: &mut State) {
     s.palette.switcher.as_mut().expect("scene switcher").query.text = "mute all servers".into();
 }
 
-pub(super) fn scene_settings(s: &mut State) {
+fn scene_settings_at(s: &mut State, page: SettingsPage) {
     scene_main(s);
-    s.location.screen = Screen::Settings;
     s.notify.mode = NotificationMode::Priority;
+    s.open_settings_page(page);
+}
+
+pub(super) fn scene_settings(s: &mut State) {
+    scene_settings_at(s, SettingsPage::Appearance);
+}
+
+pub(super) fn scene_settings_notifications(s: &mut State) {
+    scene_notifications(s);
+    s.open_settings_page(SettingsPage::Notifications);
+    s.overlays.notice = Some("Could not write the configuration: No space left on device (os error 28)".into());
+}
+
+/// The list as a narrow window opens it.
+pub(super) fn scene_settings_list(s: &mut State) {
+    account::settings::scene_account(s);
+    s.settings.list_open = true;
 }
 
 fn scene_amoled(s: &mut State) {
@@ -952,6 +968,21 @@ pub(super) const SCENES: &[(&str, fn(&mut State))] = &[
     ("login-mfa", scene_login_mfa),
     ("login-token", scene_login_token),
     ("settings", scene_settings),
+    ("settings-list", scene_settings_list),
+    ("settings-search", settings::scene_search),
+    ("settings-search-empty", settings::scene_search_empty),
+    ("settings-privacy", account::settings::scene_privacy),
+    ("settings-devices", account::settings::scene_devices),
+    ("settings-devices-loading", account::settings::scene_devices_loading),
+    ("settings-devices-error", account::settings::scene_devices_error),
+    ("settings-connections", account::settings::scene_connections),
+    ("settings-connections-empty", account::settings::scene_connections_empty),
+    ("settings-accessibility", |s| scene_settings_at(s, SettingsPage::Accessibility)),
+    ("settings-notifications", scene_settings_notifications),
+    ("settings-keybinds", |s| scene_settings_at(s, SettingsPage::Keybinds)),
+    ("settings-language", |s| scene_settings_at(s, SettingsPage::Language)),
+    ("settings-streamer", |s| scene_settings_at(s, SettingsPage::Streamer)),
+    ("settings-advanced", |s| scene_settings_at(s, SettingsPage::Advanced)),
     ("notifications", scene_notifications),
     ("switcher", scene_switcher),
     ("palette", scene_palette),
@@ -1002,7 +1033,16 @@ pub(super) const SCENES: &[(&str, fn(&mut State))] = &[
     ("account", account::settings::scene_account),
     ("server-settings", admin::settings::scene_server_settings),
     ("server-roles", admin::settings::scene_roles),
+    ("server-settings-list", admin::settings::scene_list),
+    ("server-settings-invalid", admin::settings::scene_invalid),
+    ("server-settings-refused", admin::settings::scene_refused),
+    ("server-settings-lost", admin::settings::scene_lost),
     ("server-role", admin::settings::scene_role_edit),
+    ("server-role-invalid", admin::settings::scene_role_invalid),
+    ("server-role-locked", admin::settings::scene_role_locked),
+    ("server-role-managed", admin::settings::scene_role_managed),
+    ("server-permissions-locked", admin::settings::scene_permissions_locked),
+    ("server-emoji-locked", admin::settings::scene_emoji_locked),
     ("server-permissions", admin::settings::scene_role_permissions),
     ("server-engagement", admin::settings::scene_engagement),
     ("server-safety", admin::settings::scene_safety),

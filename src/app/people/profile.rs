@@ -136,7 +136,7 @@ impl State {
     }
 
     /// Opens the editor once the current profile is known, so saving can't blank a field.
-    pub(super) fn edit_profile(&mut self, guild: Option<String>) {
+    pub(in crate::app) fn edit_profile(&mut self, guild: Option<String>) {
         let Some(me) = self.session.me.clone() else { return };
         let query = guild.as_ref().map(|g| format!("?guild_id={g}")).unwrap_or_default();
         self.call(Request::get(format!("/users/{}/profile{query}", me.id)), move |s, result, tx| {
