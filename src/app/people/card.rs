@@ -85,7 +85,7 @@ fn header(s: &State, user: &User, look: &Look, popout: bool, p: &Pal) -> El {
         .child(status::face(s, user, look.face, p));
     let face = if popout {
         face.key("profile-expand")
-            .press_scale(0.97)
+            .swells()
             .role("button")
             .label(tr("View full profile"))
             .help(tr("View full profile"))
@@ -103,8 +103,7 @@ fn header(s: &State, user: &User, look: &Look, popout: bool, p: &Pal) -> El {
             .size(sc(32.0), sc(32.0))
             .center()
             .radius(sc(16.0))
-            .fill(Color::BLACK.alpha(0.5))
-            .reacts_deep(Color::BLACK.alpha(0.5))
+            .over_picture(0.55)
             .child(rune::icon(glyph, sc(18.0)).color(Color::WHITE))
     };
     let more = user.clone();

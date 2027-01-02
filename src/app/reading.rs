@@ -1007,17 +1007,26 @@ mod tests {
         let says = |rt: &mut rune::Runtime<State>, words: &str| {
             rt.settle_all();
             rt.frame(1.0 / 60.0);
-            rt.elements().iter().any(|e| [&e.text, &e.label].into_iter().any(|t| t.as_deref() == Some(words)))
+            rt.elements().iter().any(|e| e.text.as_deref() == Some(words))
         };
-        assert!(says(&mut rt, "Loading messages…"));
+        // Shapes in the place of the messages, named for screen readers.
+        let waits = |rt: &mut rune::Runtime<State>| {
+            rt.settle_all();
+            rt.frame(1.0 / 60.0);
+            let all = rt.elements();
+            let status = all.iter().find(|e| !e.exiting && e.label.as_deref() == Some("Loading messages…"));
+            let shapes = |path: &str| all.iter().filter(|e| e.path.starts_with(path) && e.effective_fill.is_some() && e.opacity > 0.9 && e.visible[2] > 20.0 && e.visible[3] > 8.0).count();
+            status.is_some_and(|e| e.busy && shapes(&e.path) > 10)
+        };
+        assert!(waits(&mut rt));
         rt.update(|s, tx| s.apply(Event::HistoryFailed { channel: "22".into(), error: "offline".into() }, tx));
-        assert!(says(&mut rt, "Messages didn't load: offline"));
+        assert!(says(&mut rt, "Messages didn't load: offline") && !waits(&mut rt));
         commands(&mut rx);
         rt.update(|s, tx| s.open_channel("22", tx));
         assert!(commands(&mut rx).iter().any(|c| matches!(c, Cmd::OpenChannel(id) if id == "22")), "a retry asks again");
-        assert!(says(&mut rt, "Loading messages…"));
+        assert!(waits(&mut rt));
         rt.update(|s, tx| s.apply(Event::History { channel: "22".into(), messages: vec![] }, tx));
-        assert!(says(&mut rt, "No messages yet. Say hi!"));
+        assert!(says(&mut rt, "No messages yet. Say hi!") && !waits(&mut rt));
     }
 
     #[test]

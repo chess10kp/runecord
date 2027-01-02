@@ -1005,6 +1005,7 @@ pub(super) fn select(key: impl Into<String>, label: &str, shown: &str, options: 
         .center_y()
         .radius(sc(4.0))
         .fill(p.input)
+        .reacts(p.selected)
         .child(text(shown.to_owned()).font(style(16.0, 400.0)).color(p.text).grow(1.0).shrink())
         .child(text("⌄").font(style(16.0, 700.0)).color(p.muted))
         .on_press(move |s: &mut State, tx: &mut Tx| {

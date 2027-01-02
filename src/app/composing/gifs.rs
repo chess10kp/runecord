@@ -338,8 +338,7 @@ fn gif_cell(picker: &Picker, i: usize, g: &Gif, favorite: bool, p: &Pal) -> El {
                 .size(sc(24.0), sc(24.0))
                 .center()
                 .radius(sc(4.0))
-                .fill(Color::BLACK.alpha(0.55))
-                .reacts_deep(Color::BLACK.alpha(0.5))
+                .over_picture(0.55)
                 .child(text(if favorite { "★" } else { "☆" }).font(style(15.0, 600.0)).color(if favorite {
                     c("#f0b232")
                 } else {

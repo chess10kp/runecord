@@ -295,7 +295,7 @@ fn picture(s: &State, media: &Value, about: Option<&str>, width: f32, height: f3
     let open = media["url"].as_str().unwrap_or(&url).to_owned();
     let frame = el()
         .key(format!("component-{at}"))
-        .role("button")
+        .role("link")
         .label(about.filter(|a| !a.is_empty()).unwrap_or(tr("Picture")).to_owned())
         .size(sc(w), sc(h))
         .radius(sc(6.0))

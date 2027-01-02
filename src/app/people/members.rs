@@ -19,8 +19,8 @@ pub(in crate::app) fn members_view(s: &State, p: &Pal, width: f32) -> Option<El>
         return None;
     }
     let list = match s.guilds.members(guild) {
-        // A heading's height, then rows as they will be.
-        None => col().w_full().padding(sc(8.0)).pt(sc(42.0)).child(ghost_people(tr("Loading members…"), 42.0, 2.0, p)),
+        // A heading's height and the gap under it, then rows as they will be.
+        None => col().w_full().padding(sc(8.0)).pt(sc(30.0) + style(12.0, 600.0).line_px()).child(ghost_people(tr("Loading members…"), 42.0, 2.0, p)),
         Some(items) => {
             let shown = items
                 .iter()

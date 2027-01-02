@@ -85,12 +85,19 @@ pub(super) fn held(hover: Color) -> Color {
     if hover.luminance() < 0.18 { hover.mix(Color::WHITE.alpha(hover.a), 0.03) } else { hover.brightness(0.9) }
 }
 
+/// How much lighter each step of [`Feedback::over_picture`] is.
+pub(super) const OVER_PICTURE: f32 = 0.12;
+
 /// What controls and lists show under the pointer, the same for every kind.
 pub(super) trait Feedback {
-    /// Shows `hover` under the pointer and a step past it while held.
+    /// Shows `hover` under the pointer and a step past it while held. Each is drawn over what is
+    /// below it, so a see-through `hover` adds to the fill.
     fn reacts(self, hover: Color) -> El;
     /// [`Self::reacts`] for coloured buttons, which darken so that white words stay readable.
     fn reacts_deep(self, hover: Color) -> El;
+    /// A control on a dimmed disc over a picture, which may be anything from black to white. Both
+    /// steps lighten: a darker one would be lost on a dark picture.
+    fn over_picture(self, dim: f32) -> El;
     /// One of several: filled while it is the chosen one, under the pointer too.
     fn chosen(self, on: bool, p: &Pal) -> El;
     /// [`Self::chosen`] in the accent, for choices standing side by side.
@@ -120,6 +127,11 @@ impl Feedback for El {
 
     fn reacts_deep(self, hover: Color) -> El {
         self.hover(hover).press(hover.brightness(0.8))
+    }
+
+    fn over_picture(self, dim: f32) -> El {
+        let step = Color::WHITE.alpha(OVER_PICTURE);
+        self.fill(Color::BLACK.alpha(dim)).hover(step).press(step)
     }
 
     fn chosen(self, on: bool, p: &Pal) -> El {

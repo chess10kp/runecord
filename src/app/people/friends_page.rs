@@ -126,7 +126,7 @@ pub(in crate::app) fn page_view(s: &State, p: &Pal, layout: FriendsLayout) -> El
         .child(search)
         .children(group_bar(s, p));
     page = if s.people.friends_loading() && !s.people.friends_loaded() {
-        page.child(ghost_people(tr("Loading friends…"), PITCH - 2.0, 2.0, p).pt(sc(26.0)))
+        page.child(ghost_people(tr("Loading friends…"), PITCH - 2.0, 2.0, p).pt(style(12.0, 600.0).line_px() + sc(12.0)))
     } else if let Some(error) = s.people.friends_error() {
         page.child(
             text(tf!("Could not load friends: {error}", error = error)).font(style(14.0, 400.0)).color(p.danger).w_full().wrap(),

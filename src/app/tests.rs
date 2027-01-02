@@ -4486,6 +4486,12 @@ fn placeholders_keep_the_chat_and_the_members_where_they_will_be() {
     for words in ["Loading messages…", "Loading members…"] {
         assert!(rt.elements().iter().any(|e| e.label.as_deref() == Some(words)), "{words}");
     }
+    let first = |rt: &rune::Runtime<State>, part: &str, words: fn(&str) -> bool| {
+        let all = rt.elements();
+        let e = all.iter().find(|e| e.path.contains(part) && e.label.as_deref().is_some_and(words)).unwrap();
+        e.rect[1]
+    };
+    let waiting = first(&rt, "member-list", |l| l == "Loading members…");
     rt.update(|s, _| {
         s.timeline.messages.replace("20".into(), messages);
         s.guilds.set_members("100".into(), members);
@@ -4493,4 +4499,100 @@ fn placeholders_keep_the_chat_and_the_members_where_they_will_be() {
     settle(&mut rt);
     assert_eq!(["composer", "member-list", "channel-list"].map(|key| rect_of(&rt, key)), before);
     assert!(shows(&rt, "msg-15") && shows(&rt, "member-rows"));
+    let there = first(&rt, "member-rows", |l| l.starts_with("View "));
+    assert!((waiting - there).abs() < 0.5, "the first member moves from {waiting} to {there}");
+}
+
+/// How light `path` is drawn, over everything that holds it, and what else of it shows: its place,
+/// borders, words and opacity.
+fn look(rt: &rune::Runtime<State>, path: &str) -> Option<(f64, Vec<String>)> {
+    let parts = |c: Color| {
+        let hex = c.hex();
+        [1, 3, 5, 7].map(|i| f64::from(u8::from_str_radix(&hex[i..i + 2], 16).unwrap()) / 255.0)
+    };
+    let all: Vec<_> = rt.elements().into_iter().filter(|e| !e.exiting).collect();
+    all.iter().find(|e| e.path == path)?;
+    let inside = |outer: &str, inner: &str| inner.strip_prefix(outer).is_some_and(|rest| rest.is_empty() || rest.starts_with('/'));
+    let mut holders: Vec<_> = all.iter().filter(|e| inside(&e.path, path)).collect();
+    holders.sort_by_key(|e| e.path.len());
+    let mut drawn = [0.0; 3];
+    for c in holders.iter().filter_map(|e| e.effective_fill) {
+        let [r, g, b, a] = parts(c);
+        for (under, over) in drawn.iter_mut().zip([r, g, b]) {
+            *under += (over - *under) * a;
+        }
+    }
+    let [r, g, b] = drawn.map(|v| if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) });
+    // The pill beside a server's picture answers for it.
+    let scope = if path.contains("/guild-") { path.rsplitn(3, '/').last().unwrap() } else { path };
+    let rest = all.iter().filter(|e| inside(scope, &e.path));
+    let rest = rest.map(|e| format!("{:.1?} {:?} {:?} {:.2}", e.rect, e.border_color.map(Color::hex), e.text_color.map(Color::hex), e.opacity));
+    Some((0.2126 * r + 0.7152 * g + 0.0722 * b, rest.collect()))
+}
+
+#[test]
+fn every_control_of_every_scene_answers_the_pointer_and_the_press() {
+    const ROLES: [&str; 8] = ["button", "tab", "menuitem", "option", "switch", "checkbox", "radio", "combobox"];
+    // Media in the chat is left as it is under the pointer; its badge says that it plays.
+    const MEDIA: [&str; 4] = ["Play video", "Pause video", "Play GIF", "Stop GIF"];
+    // These change the configuration other tests read.
+    const CONFIGURED: [&str; 4] = ["amoled", "settings-themes", "narrow", "normal"];
+    let land = |rt: &mut rune::Runtime<State>| {
+        rt.frame(1.0 / 60.0);
+        rt.settle_all();
+        rt.frame(1.0 / 60.0);
+        rt.frame(1.0 / 60.0);
+    };
+    let differ = |a: &(f64, Vec<String>), b: &(f64, Vec<String>)| (a.0.max(b.0) + 0.05) / (a.0.min(b.0) + 0.05) >= 1.04 || a.1 != b.1;
+    let p = pal(crate::config::get().theme, true);
+    // One of each kind is enough: the same row comes again and again.
+    let mut done = HashSet::new();
+    let mut silent = Vec::new();
+    for (name, scene) in SCENES.iter().filter(|s| !CONFIGURED.contains(&s.0)) {
+        let mut rt = window(*scene, 1280.0, 800.0);
+        let controls: Vec<_> = rt
+            .elements()
+            .into_iter()
+            .filter(|e| ROLES.contains(&e.role) && !e.disabled && !e.exiting && e.visible[2] >= 8.0 && e.visible[3] >= 8.0)
+            .filter(|e| !e.label.as_deref().is_some_and(|l| MEDIA.contains(&l)))
+            .collect();
+        for e in &controls {
+            let chosen = e.item_selected || [p.selected, p.blurple, p.link].contains(&e.fill);
+            let what = e.key.as_deref().unwrap_or(&e.path);
+            let kind = (e.role, what.replace(|c: char| c.is_ascii_digit(), ""), chosen);
+            if done.contains(&kind) {
+                continue;
+            }
+            let [x, y, w, h] = e.visible;
+            let (x, y) = (x + w / 2.0, y + h / 2.0);
+            // Something may lie over it, or another control in its middle.
+            let hit = rt.element_at_with(x, y, rune::Pick::new().interactive(true)).map(|hit| hit.path.to_string()).unwrap_or_default();
+            let top = controls.iter().filter(|c| hit == c.path || hit.starts_with(&format!("{}/", c.path))).max_by_key(|c| c.path.len());
+            if top.is_none_or(|top| top.path != e.path) {
+                continue;
+            }
+            rt.pointer_move(1.0, 1.0);
+            land(&mut rt);
+            let Some(rest) = look(&rt, &e.path) else { continue };
+            rt.pointer_move(x, y);
+            land(&mut rt);
+            let Some(pointed) = look(&rt, &e.path) else { continue };
+            rt.pointer_down(x, y);
+            land(&mut rt);
+            let held = look(&rt, &e.path);
+            rt.pointer_move(1.0, 1.0);
+            rt.pointer_up(1.0, 1.0);
+            land(&mut rt);
+            let Some(held) = held else { continue };
+            if !chosen && !differ(&rest, &pointed) {
+                silent.push(format!("{name}: {what} under the pointer"));
+            }
+            if !differ(&pointed, &held) {
+                silent.push(format!("{name}: {what} held"));
+            }
+            done.insert(kind);
+        }
+    }
+    assert!(done.len() > 100, "only {} kinds of control were tried", done.len());
+    assert!(silent.is_empty(), "{} controls don't answer:\n{}", silent.len(), silent.join("\n"));
 }

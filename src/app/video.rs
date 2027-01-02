@@ -292,8 +292,7 @@ fn tile_action(key: String, label: &str, glyph: &'static rune::Icon, press: impl
         .size(sc(24.0), sc(24.0))
         .center()
         .radius(sc(12.0))
-        .fill(Color::BLACK.alpha(0.65))
-        .reacts_deep(Color::BLACK.alpha(0.5))
+        .over_picture(0.65)
         .child(rune::icon(glyph, sc(14.0)).color(Color::WHITE))
         .on_press(press)
 }
@@ -320,6 +319,8 @@ fn tile_view(s: &State, tile: &Tile, [width, height]: [f32; 2], p: &Pal) -> El {
         .size(sc(width), sc(height))
         .radius(sc(8.0))
         .fill(if picture.is_some() { Color::BLACK } else { p.panel })
+        // A picture leaves its edge free, which then shows this as a frame.
+        .reacts(p.selected)
         .border(sc(2.0), if speaking { p.green } else { Color::TRANSPARENT });
     let mut watched = None;
     if tile.screen && !mine {
