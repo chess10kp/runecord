@@ -671,6 +671,23 @@ fn a_tile_grows_when_pressed_and_escape_goes_back_step_by_step() {
 }
 
 #[test]
+fn settings_opened_from_a_full_screen_call_end_the_full_screen() {
+    let (mut rt, _rx) = call_window(video::scene_full, (1280.0, 800.0));
+    assert!(has(&rt, "full-picture"));
+    rt.update(|s, tx| {
+        let mods = rune::Mods { cmd: true, ctrl: true, ..Default::default() };
+        s.on_key(&KeyEvent { key: Key::Command(','), mods }, tx);
+    });
+    settle(&mut rt);
+    assert!(!has(&rt, "full-picture"), "nothing covers the settings");
+    rt.update(|s, tx| {
+        s.tick(1.0, tx);
+    });
+    press_escape(&mut rt);
+    assert!(has(&rt, "call-view") && has(&rt, "call-strip") && !has(&rt, "full-picture"));
+}
+
+#[test]
 fn a_private_call_sits_above_its_conversation() {
     let (mut rt, _rx) = call_window(video::scene_dm_call, (1280.0, 800.0));
     let (dock, composer) = (rect_of(&rt, "call-dock"), rect_of(&rt, "composer"));

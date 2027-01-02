@@ -33,10 +33,16 @@ pub(super) struct ResponsiveLayout {
 
 /// Windows below this width, before scale, get the tightest layout.
 const NARROW: f32 = 680.0;
+/// Windows below this width, before scale, show a page with its own way back instead of the navigation.
+pub(super) const SINGLE_PANE: f32 = 544.0;
 
 impl State {
     pub(super) fn is_narrow(&self) -> bool {
         self.admin.width.get() < NARROW
+    }
+
+    pub(super) fn is_single_pane(&self) -> bool {
+        self.admin.width.get() < SINGLE_PANE
     }
 }
 
@@ -440,7 +446,7 @@ fn main_view(s: &State, dark: bool, layout: ResponsiveLayout) -> El {
     }
 
     // A narrow window gives the call and the friends page all its room; their back buttons return here.
-    let beside = if s.call_shown() { s.admin.width.get() >= people::friends_page::ALONE } else { friends.is_none_or(|f| f.navigation) };
+    let beside = if s.call_shown() { !s.is_single_pane() } else { friends.is_none_or(|f| f.navigation) };
     let left = col()
         .key("nav-column")
         .w(layout.rail_width + layout.sidebar_width)

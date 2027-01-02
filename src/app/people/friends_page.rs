@@ -6,8 +6,6 @@ use crate::app::dialog::{Tone, button};
 
 /// The list's width, before scale, that fits the tabs in the header.
 const ROOMY: f32 = 540.0;
-/// Windows narrower than this, before scale, give the page the navigation's room too.
-pub(in crate::app) const ALONE: f32 = 544.0;
 /// From one row of the list to the next, before scale.
 const PITCH: f32 = 60.0;
 
@@ -21,7 +19,7 @@ pub(in crate::app) struct FriendsLayout {
 
 /// `width` is the window's, before scale; `navigation` is the rail's and sidebar's together.
 pub(in crate::app) fn friends_layout(width: f32, navigation: f32) -> FriendsLayout {
-    let shown = width >= ALONE;
+    let shown = width >= shell::SINGLE_PANE;
     let room = if shown { width - navigation } else { width };
     let active = room >= ROOMY + resize::MEMBERS_WIDTH;
     FriendsLayout { navigation: shown, active, tabs_in_header: active || room >= ROOMY }

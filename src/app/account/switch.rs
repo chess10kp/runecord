@@ -62,6 +62,7 @@ impl State {
         // again when it is.
         other.assets.cache = self.assets.cache.take();
         other.take_talk_key(self);
+        other.video.take_window(&mut self.video);
         self.assets.images.forget_undelivered();
         other.account.spawn = spawn;
         other.notify.mode = self.notify.mode;

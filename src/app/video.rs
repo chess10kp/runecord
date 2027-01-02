@@ -2,7 +2,6 @@
 
 use super::dialog::{Dialog, Field, Tone, button};
 use super::icons::Round;
-use super::people::friends_page::ALONE;
 use super::*;
 use crate::worker::{CameraTest, Quality, may_share, picture};
 use std::cell::Cell;
@@ -15,11 +14,29 @@ pub struct Video {
     focus: Option<String>,
     /// The call fills the screen, whether one tile is large or not.
     full: bool,
+    /// We told the window to fill the screen. Outlives the account, as the window does.
+    window_full: bool,
     /// What the tiles have to share, before scale, as last laid out.
     room: Cell<[f32; 2]>,
     /// How tall the window is, before scale.
     height: Cell<f32>,
     preview: Option<CameraTest>,
+}
+
+impl Video {
+    /// Takes over the window from an account that is no longer shown. The full screen ends with
+    /// that account, which the next tick tells the window.
+    pub(super) fn take_window(&mut self, from: &mut Video) {
+        self.window_full = std::mem::take(&mut from.window_full);
+        from.full = false;
+    }
+
+    fn sync_window(&mut self, tx: &mut Tx) {
+        if self.window_full != self.full {
+            self.window_full = self.full;
+            tx.set_full_screen(self.full);
+        }
+    }
 }
 
 /// One picture (or avatar) of the call.
@@ -80,13 +97,13 @@ impl State {
         !self.video.open
             && self.voice_call.guild().is_none()
             && self.voice_call.channel().is_some_and(|c| self.location.channel.as_deref() == Some(c))
-            && self.admin.width.get() >= ALONE
+            && !self.is_single_pane()
             && self.video.height.get() >= DOCK_WINDOW
     }
 
     /// The call's tiles are somewhere in the window.
     pub(super) fn call_seen(&self) -> bool {
-        self.voice_call.is_connected() && (self.video.open || self.video.full || self.call_docked())
+        self.voice_call.is_connected() && (self.video.open || self.fills_screen() || self.call_docked())
     }
 
     /// Nothing else is open that Escape would close first.
@@ -177,10 +194,36 @@ impl State {
         let stage = self.in_stage();
         let mut people: Vec<&String> = self.voice_call.participants_in(channel).map(|(user, _)| user).filter(|user| !(stage && self.listens(user))).collect();
         people.sort_by_cached_key(|user| (voice_display_name(self, user).to_lowercase(), *user));
-        let place = self.voice_call.guild().map_or_else(|| format!("call:{channel}"), |g| format!("guild:{g}:{channel}"));
-        let screens = people.iter().filter(|u| self.voice_call.is_live(u)).map(|u| Tile { key: format!("stream:{place}:{u}"), user: (*u).clone(), screen: true });
-        let faces = people.iter().map(|u| Tile { key: format!("camera:{u}"), user: (*u).clone(), screen: false });
+        let screens = people.iter().filter(|u| self.voice_call.is_live(u)).map(|u| self.tile(channel, u, true));
+        let faces = people.iter().map(|u| self.tile(channel, u, false));
         screens.chain(faces).collect()
+    }
+
+    fn tile(&self, channel: &str, user: &str, screen: bool) -> Tile {
+        let key = match self.voice_call.guild() {
+            _ if !screen => format!("camera:{user}"),
+            Some(guild) => format!("stream:guild:{guild}:{channel}:{user}"),
+            None => format!("stream:call:{channel}:{user}"),
+        };
+        Tile { key, user: user.to_owned(), screen }
+    }
+
+    /// The tile shown large, while its person is still here and still shares.
+    fn large_tile(&self) -> Option<Tile> {
+        let key = self.video.focus.as_ref()?;
+        let channel = self.voice_call.channel()?;
+        let user = key.rsplit(':').next()?;
+        let screen = key.starts_with("stream:");
+        let here = self.voice_call.participant(user).is_some_and(|at| at.channel == channel) && !(self.in_stage() && self.listens(user));
+        if !here || (screen && !self.voice_call.is_live(user)) {
+            return None;
+        }
+        Some(self.tile(channel, user, screen)).filter(|tile| tile.key == *key)
+    }
+
+    /// The call is over the whole window; whatever opens in its place ends that.
+    fn fills_screen(&self) -> bool {
+        self.video.full && self.voice_call.is_connected() && self.location.screen == Screen::Main && self.overlays.pages.is_empty()
     }
 
     /// Escape leaves the full screen first, then the large picture.
@@ -194,24 +237,33 @@ impl State {
 
     /// Returns false when no tile was large.
     pub(super) fn back_to_grid(&mut self) -> bool {
-        // Whoever was large may have left since.
-        let large = self.video.focus.take();
-        large.is_some_and(|key| self.call_tiles().iter().any(|t| t.key == key))
+        let large = self.large_tile().is_some();
+        self.video.focus = None;
+        large
     }
 
     fn toggle_full(&mut self, tx: &mut Tx) {
         self.video.full = !self.video.full;
-        tx.set_full_screen(self.video.full);
+        self.video.sync_window(tx);
     }
 
-    pub(super) fn video_tick(&mut self, tx: &mut Tx) {
-        if !self.voice_call.is_connected() && (self.video.open || self.video.full) {
-            self.leave_picture(tx);
+    /// Returns true when something changed.
+    pub(super) fn video_tick(&mut self, tx: &mut Tx) -> bool {
+        let shown = |v: &Video| (v.open, v.full, v.focus.is_some(), v.preview.is_some());
+        let before = shown(&self.video);
+        if !self.voice_call.is_connected() {
             self.show_call(false);
         }
-        if self.video.preview.is_some() && self.overlays.pages.is_empty() {
+        self.video.full = self.fills_screen();
+        self.video.sync_window(tx);
+        // Without us in it, the list of who is here is still on its way.
+        if self.video.focus.is_some() && self.voice_call.in_voice(self.my_id()) && self.large_tile().is_none() {
+            self.video.focus = None;
+        }
+        if self.overlays.pages.is_empty() {
             self.video.preview = None;
         }
+        shown(&self.video) != before
     }
 
     pub(super) fn toggle_camera_preview(&mut self) {
@@ -360,11 +412,10 @@ fn grid_view(s: &State, tiles: Vec<Tile>, room: [f32; 2], p: &Pal) -> El {
 }
 
 /// One tile large, and the others in a strip where there is height for it.
-fn focus_view(s: &State, mut tiles: Vec<Tile>, large: usize, [width, height]: [f32; 2], p: &Pal) -> El {
-    let large = tiles.remove(large);
+fn focus_view(s: &State, large: &Tile, tiles: Vec<Tile>, [width, height]: [f32; 2], p: &Pal) -> El {
     let strip = !tiles.is_empty() && height >= 200.0;
     let rest = if strip { height - STRIP[1] - GAP } else { height };
-    let view = col().w_full().h_full().gap(sc(GAP)).child(tile_view(s, &large, [width, rest], p));
+    let view = col().w_full().h_full().gap(sc(GAP)).child(tile_view(s, large, [width, rest], p));
     if !strip {
         return view;
     }
@@ -385,7 +436,7 @@ fn focus_view(s: &State, mut tiles: Vec<Tile>, large: usize, [width, height]: [f
 /// A stage: who speaks as tiles, and under them the audience.
 fn stage_view(s: &State, tiles: Vec<Tile>, [width, height]: [f32; 2], p: &Pal) -> El {
     let speakers = tiles.iter().filter(|t| !t.screen).count();
-    let audience: Rc<[String]> = s.audience().into();
+    let audience = s.audience();
     let heading = |glyph: &'static rune::Icon, label: &str, count: usize| {
         row()
             .w_full()
@@ -474,7 +525,7 @@ fn controls(s: &State, p: &Pal) -> El {
             out = out.child(icons::round_button(format!("call-{}", step.key()), step.label(), step.glyph(), Round::Plain, p, move |s, _| s.take_stage_step(&id, step)));
         }
     }
-    if s.video.full {
+    if s.fills_screen() {
         out = out.child(icons::round_button("call-full", tr("Leave full screen"), &icons::LESS, Round::Plain, p, State::toggle_full));
     } else if s.call_docked() {
         out = out.child(icons::round_button("call-expand", tr("Expand the call"), &icons::EXPAND, Round::Plain, p, |s, _| s.show_call(true)));
@@ -492,15 +543,17 @@ pub(super) fn share_face(s: &State) -> (&'static str, &'static rune::Icon, Round
 
 /// The tiles with what is going on above them and the controls below.
 fn call_body(s: &State, p: &Pal) -> El {
-    let tiles = s.call_tiles();
+    let mut tiles = s.call_tiles();
     let room = match s.video.room.get() {
         [w, h] if w > 0.0 && h > 0.0 => [w, h],
         // Nothing has been laid out yet.
         _ => [480.0, 270.0],
     };
-    let large = s.video.focus.as_ref().and_then(|key| tiles.iter().position(|t| t.key == *key));
-    let shown = match large {
-        Some(large) => focus_view(s, tiles, large, room, p),
+    let shown = match s.large_tile() {
+        Some(large) => {
+            tiles.retain(|t| t.key != large.key);
+            focus_view(s, &large, tiles, room, p)
+        }
         None if s.in_stage() => stage_view(s, tiles, room, p),
         None => grid_view(s, tiles, room, p),
     };
@@ -521,7 +574,7 @@ fn call_body(s: &State, p: &Pal) -> El {
 
 /// The call instead of the chat.
 pub(super) fn call_view(s: &State, p: &Pal) -> El {
-    let narrow = s.admin.width.get() < ALONE;
+    let narrow = s.is_single_pane();
     let channel = s.voice_call.channel().and_then(|id| s.channel(id));
     let glyph = match channel {
         Some(c) if c.is_dm() => &icons::PHONE,
@@ -552,20 +605,20 @@ pub(super) fn call_view(s: &State, p: &Pal) -> El {
         .child(divider(p.edge))
         .children(shell::notice_view(s, p).map(|notice| el().w_full().px(sc(12.0)).pt(sc(12.0)).child(notice)))
         // Drawn over everything instead while it fills the screen.
-        .children((!s.video.full).then(|| call_body(s, p)))
+        .children((!s.fills_screen()).then(|| call_body(s, p)))
 }
 
 /// A private call above its conversation.
 pub(super) fn dock_view(s: &State, p: &Pal) -> Option<El> {
     (s.call_docked() && s.voice_call.is_connected()).then(|| {
         let height = (s.video.height.get() * 0.42).clamp(230.0, 420.0);
-        col().key("call-dock").w_full().h(sc(height)).fill(p.rail).children((!s.video.full).then(|| call_body(s, p))).child(divider(p.edge))
+        col().key("call-dock").w_full().h(sc(height)).fill(p.rail).children((!s.fills_screen()).then(|| call_body(s, p))).child(divider(p.edge))
     })
 }
 
 /// The call over everything.
 pub(super) fn full_view(s: &State, p: &Pal) -> Option<El> {
-    if !s.video.full || !s.voice_call.is_connected() {
+    if !s.fills_screen() {
         return None;
     }
     let mut over = col().key("full-picture").role("dialog").label(tr("Full screen")).pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0));
@@ -574,8 +627,7 @@ pub(super) fn full_view(s: &State, p: &Pal) -> Option<El> {
         over = over.modal_trap();
     }
     let notice = shell::notice_view(s, p).map(|notice| el().w_full().px(sc(12.0)).pt(sc(12.0)).child(notice));
-    let large = s.video.focus.as_ref().and_then(|key| s.call_tiles().into_iter().find(|t| t.key == *key));
-    let Some(tile) = large else {
+    let Some(tile) = s.large_tile() else {
         return Some(over.fill(p.rail).children(notice).child(call_body(s, p)));
     };
     let size = [s.admin.width.get(), s.video.height.get()];
@@ -671,6 +723,8 @@ pub(super) fn scene_focus(s: &mut State) {
 pub(super) fn scene_full(s: &mut State) {
     scene_focus(s);
     s.video.full = true;
+    // Snapshots draw it in an ordinary window.
+    s.video.window_full = true;
 }
 
 pub(super) fn scene_reconnecting(s: &mut State) {
@@ -773,5 +827,71 @@ mod tests {
         let users: Vec<String> = s.call_tiles().into_iter().map(|t| t.user).collect();
         assert_eq!(users, ["9"]);
         assert!(!s.may_show_video());
+    }
+
+    #[test]
+    fn a_large_tile_ends_with_its_person_or_stream() {
+        let (mut s, _rx) = testing::state();
+        let mut tx = Tx::default();
+        let bob = |s: &mut State, channel: &str| s.voice_call.note_participant("9".into(), Some(channel.to_owned()), "session-9".into(), false, false, false);
+        let cleo = |s: &mut State, live: bool| s.voice_call.note_participant("8".into(), Some("12".into()), "session-8".into(), true, false, live);
+        scene_call(&mut s);
+        for t in s.call_tiles() {
+            s.video.focus = Some(t.key.clone());
+            assert_eq!(s.large_tile().map(|l| l.key), Some(t.key), "every tile can be large");
+        }
+        s.video.focus = Some("camera:9".into());
+        bob(&mut s, "13");
+        assert!(s.video_tick(&mut tx) && s.video.focus.is_none());
+        bob(&mut s, "12");
+        assert!(s.large_tile().is_none(), "coming back doesn't make it large again");
+        s.video.focus = Some("stream:guild:100:12:8".into());
+        cleo(&mut s, false);
+        s.video_tick(&mut tx);
+        cleo(&mut s, true);
+        assert!(s.large_tile().is_none());
+        // A new gateway session tells again who is here; that isn't leaving.
+        s.video.focus = Some("camera:9".into());
+        s.apply(Event::CallsRestart, &mut tx);
+        s.video_tick(&mut tx);
+        bob(&mut s, "12");
+        s.voice_call.note_participant("1".into(), Some("12".into()), "session-1".into(), false, false, false);
+        s.video_tick(&mut tx);
+        assert!(s.large_tile().is_some());
+    }
+
+    #[test]
+    fn the_window_leaves_full_screen_with_the_call_or_the_account() {
+        let open = || {
+            let (mut s, rx) = testing::state();
+            let mut tx = Tx::default();
+            scene_call(&mut s);
+            s.toggle_full(&mut tx);
+            s.tick(1.0, &mut tx);
+            assert!(s.fills_screen() && s.video.window_full);
+            (s, rx, tx)
+        };
+        let (mut s, _rx, mut tx) = open();
+        s.end_call();
+        s.tick(2.0, &mut tx);
+        assert!(!s.video.full && !s.video.window_full, "the call ended");
+
+        let (mut s, _rx, mut tx) = open();
+        s.logout();
+        assert!(s.video.window_full, "the next tick still has to take the window back");
+        s.tick(2.0, &mut tx);
+        assert!(!s.video.full && !s.video.window_full, "logged out");
+
+        let (mut s, _rx, mut tx) = open();
+        s.start_accounts(Rc::new(|| {
+            let (_, events) = std::sync::mpsc::channel();
+            crate::worker::Handle { cmds: tokio::sync::mpsc::unbounded_channel().0, events }
+        }));
+        s.add_account(&mut tx);
+        s.tick(2.0, &mut tx);
+        assert!(s.session.me.is_none() && !s.video.window_full, "another account took the window");
+        assert!(s.switch_to("1", &mut tx));
+        s.tick(3.0, &mut tx);
+        assert!(!s.video.full && !s.video.window_full, "coming back doesn't fill the screen again");
     }
 }

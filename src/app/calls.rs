@@ -96,7 +96,7 @@ pub struct Calling {
 }
 
 impl State {
-    fn my_id(&self) -> &str {
+    pub(super) fn my_id(&self) -> &str {
         self.session.me.as_ref().map_or("", |me| me.id.as_str())
     }
 
@@ -428,8 +428,8 @@ impl State {
 
     /// Who only listens to our stage: raised hands first, then by id, as looking up the names of
     /// thousands takes too long.
-    pub(super) fn audience(&self) -> Vec<String> {
-        let Some(channel) = self.voice_call.channel().filter(|_| self.in_stage()) else { return Vec::new() };
+    pub(super) fn audience(&self) -> Rc<[String]> {
+        let Some(channel) = self.voice_call.channel().filter(|_| self.in_stage()) else { return Rc::default() };
         let mut list: Vec<&String> = self.voice_call.participants_in(channel).map(|(user, _)| user).filter(|user| self.listens(user)).collect();
         list.sort_by_cached_key(|user| (!self.raised_hand(user), user.len(), *user));
         list.into_iter().cloned().collect()
