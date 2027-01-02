@@ -346,7 +346,7 @@ pub(super) fn ephemeral_footer(m: &Message, p: &Pal) -> El {
                 .label(tr("Dismiss message"))
                 .focusable(true)
                 .radius(sc(3.0))
-                .hover(p.selected)
+                .reacts(p.selected)
                 .child(text(tr("Dismiss")).font(style(12.0, 600.0)).color(p.link))
                 .on_press(move |s: &mut State| s.dismiss_message(&id)),
         )
@@ -372,7 +372,7 @@ fn reply_preview(s: &State, m: &Message, p: &Pal) -> Option<El> {
             .role("button")
             .label(tf!("Go to {display}'s message", display = r.author.display()))
             .radius(sc(3.0))
-            .hover(p.hover)
+            .reacts(p.hover)
             .on_press(move |s: &mut State, tx: &mut Tx| s.go_to_message(&channel, &id, tx))
             .gap(sc(6.0))
             .center_y()
@@ -567,7 +567,7 @@ fn name_row(s: &State, m: &Message, p: &Pal) -> El {
             keyed(el())
                 .role("button")
                 .label(tf!("View {display}'s profile", display = author.display()))
-                .hover(p.hover)
+                .reacts(p.hover)
                 .radius(sc(3.0))
                 .min_w(0.0)
                 .shrink()
@@ -662,7 +662,8 @@ pub(super) fn messages_view(s: &State, p: &Pal) -> El {
         .shrink()
         .min_h(0.0)
         .children(reading::unread_bar(s, p))
-        .child(reading::observe_scroll(list))
+        // Within the rows' margin, so the text keeps its width.
+        .child(reading::observe_scroll(list).wide_bar(p))
 }
 
 #[cfg(test)]

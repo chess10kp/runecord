@@ -204,11 +204,11 @@ impl State {
         });
     }
 
-    fn members_key(&self) -> String {
+    pub(super) fn members_key(&self) -> String {
         format!("role members {}", self.admin.role.as_deref().unwrap_or_default())
     }
 
-    fn load_role_members(&mut self) {
+    pub(super) fn load_role_members(&mut self) {
         let Some(role) = self.admin.role.clone() else { return };
         let key = self.members_key();
         let body = json!({"or_query": {}, "and_query": {"role_ids": {"and_query": [role]}}, "limit": 250});
@@ -377,7 +377,7 @@ pub(super) fn roles_view(s: &State, guild: &str, p: &Pal) -> El {
         .role("button")
         .label(tr("Default Permissions"))
         .focusable(true)
-        .hover(p.hover)
+        .reacts(p.hover)
         .child(
             row()
                 .w_full()
@@ -452,6 +452,8 @@ fn role_page(s: &State, guild: &str, open: &crate::model::GuildRole, roles: &[&c
                 .label(tr("Back"))
                 .focusable(true)
                 .grow(1.0)
+                .radius(sc(4.0))
+                .reacts(p.hover)
                 .child(text(format!("←  {}", tr("Back").to_uppercase())).font(style(14.0, 700.0)).color(p.muted))
                 .on_press(|s: &mut State| {
                     if !s.keeps_draft() {
@@ -478,8 +480,7 @@ fn role_page(s: &State, guild: &str, open: &crate::model::GuildRole, roles: &[&c
                 .gap(sc(8.0))
                 .center_y()
                 .radius(sc(4.0))
-                .fill(if on { p.selected } else { Color::TRANSPARENT })
-                .hover(p.hover)
+                .chosen(on, p)
                 .child(dot(r.color, 12.0, p))
                 .child(text(shown).font(style(14.0, 500.0)).color(p.text).w(0.0).grow(1.0).min_w(0.0).max_lines(1))
                 .on_press(move |s: &mut State| s.open_role(&id))
@@ -496,7 +497,8 @@ fn role_page(s: &State, guild: &str, open: &crate::model::GuildRole, roles: &[&c
             .a11y_selected(on)
             .focusable(true)
             .gap(sc(10.0))
-            .child(text(name).font(style(15.0, 500.0)).color(if on { p.text } else { p.muted }))
+            .hover_group()
+            .child(text(name).font(style(15.0, 500.0)).color(if on { p.text } else { p.muted }).group_color(p.text))
             .child(el().w_full().h(sc(2.0)).fill(if on { p.blurple } else { Color::TRANSPARENT }))
             .on_press(move |s: &mut State| {
                 s.admin.role_tab = tab;
@@ -554,6 +556,7 @@ fn display(s: &State, p: &Pal) -> El {
             .center()
             .radius(sc(4.0))
             .fill(fill)
+            .swells()
             .children(on.then(|| text("✓").font(style(if w > 30.0 { 22.0 } else { 12.0 }, 700.0)).color(Color::WHITE)))
             .on_press(move |s: &mut State| s.admin.draft.type_in("hex", hex))
     };

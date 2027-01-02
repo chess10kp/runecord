@@ -19,12 +19,8 @@ pub(in crate::app) fn members_view(s: &State, p: &Pal, width: f32) -> Option<El>
         return None;
     }
     let list = match s.guilds.members(guild) {
-        None => col().w_full().padding(sc(8.0)).child(
-            text(tr("Loading members…"))
-                .font(style(13.0, 500.0))
-                .color(p.muted)
-                .padding(sc(8.0)),
-        ),
+        // A heading's height and the gap under it, then rows as they will be.
+        None => col().w_full().padding(sc(8.0)).pt(sc(30.0) + style(12.0, 600.0).line_px()).child(ghost_people(tr("Loading members…"), 42.0, 2.0, p)),
         Some(items) => {
             let shown = items
                 .iter()
@@ -80,11 +76,13 @@ pub(in crate::app) fn members_view(s: &State, p: &Pal, width: f32) -> Option<El>
             .child(divider(p.edge))
             .child(
                 col()
+                    .key("member-list")
                     .w_full()
                     .grow(1.0)
                     .shrink()
                     .scroll(ScrollSpec::default())
-                    .child(list),
+                    .child(list)
+                    .slim_bar(p),
             ),
     )
 }
@@ -119,7 +117,7 @@ fn member_row(s: &State, guild: &str, item: &MemberItem, p: &Pal) -> El {
                 .gap(sc(12.0))
                 .center_y()
                 .radius(sc(8.0))
-                .hover(p.hover)
+                .reacts(p.hover)
                 .children(people::flair::nameplate(s, user))
                 .child(people::status::face(s, user, 32.0, p))
                 .child(people::status::name_and_doing(

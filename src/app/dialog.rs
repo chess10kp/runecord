@@ -26,7 +26,7 @@ pub(super) fn button(
         Tone::Primary => (p.blurple, p.blurple_hover, Color::WHITE),
         Tone::Danger => (c("#da373c"), c("#a12d2f"), Color::WHITE),
     };
-    outlined(el(), p)
+    let frame = outlined(el(), p)
         .key(key.into())
         .role("button")
         .label(label.to_owned())
@@ -37,9 +37,9 @@ pub(super) fn button(
         .center()
         .radius(control_radius())
         .fill(fill)
-        .hover(hover)
         .child(text(label.to_owned()).font(style(13.0, 500.0)).color(color).wrap())
-        .on_press(on)
+        .on_press(on);
+    if tone == Tone::Plain { frame.reacts(hover) } else { frame.reacts_deep(hover) }
 }
 
 pub enum FieldKind {
@@ -389,8 +389,7 @@ pub(super) fn option_row(key: String, role: &'static str, label: &str, on: bool,
         .gap(sc(8.0))
         .center_y()
         .radius(sc(4.0))
-        .hover(p.hover)
-        .fill(if on { p.selected } else { Color::TRANSPARENT })
+        .chosen(on, p)
         .child(
             el().size(sc(16.0), sc(16.0))
                 .center()
@@ -460,7 +459,8 @@ fn field_view(i: usize, f: &Field, p: &Pal) -> El {
                         }
                     },
                 )
-            })),
+            }))
+            .slim_bar(p),
         FieldKind::Segments(options, at) => row().role("radiogroup").label(f.label.clone()).focus_group().w_full().gap(sc(4.0)).children(options.iter().enumerate().map(|(n, (_, label))| {
             let on = n == *at;
             outlined(el(), p)
@@ -476,8 +476,7 @@ fn field_view(i: usize, f: &Field, p: &Pal) -> El {
                 .h(sc(36.0))
                 .center()
                 .radius(control_radius())
-                .fill(if on { p.blurple } else { p.input })
-                .hover(if on { p.blurple_hover } else { p.hover })
+                .chosen_accent(on, p)
                 .child(text(label.clone()).font(style(14.0, 600.0)).color(if on { Color::WHITE } else { p.text }))
                 .on_press(move |s: &mut State| {
                     if let Some(FieldKind::Segments(_, at)) = s.dialog_field(i) {
@@ -512,7 +511,7 @@ fn field_view(i: usize, f: &Field, p: &Pal) -> El {
                     Err(e) => s.dialog_error(tf!("File picker failed: {e}", e = e)),
                 });
             });
-            col().w_full().gap(sc(6.0)).children(listed).child(row().child(pick.disabled(full)))
+            col().w_full().gap(sc(6.0)).children(listed).child(row().child(pick.usable(!full)))
         }
         FieldKind::Checks(options) => arrow_list(col())
             .role("group")
@@ -530,7 +529,8 @@ fn field_view(i: usize, f: &Field, p: &Pal) -> El {
                         }
                     },
                 )
-            })),
+            }))
+            .slim_bar(p),
     };
     labelled(&f.label, p, control)
 }
@@ -575,7 +575,7 @@ pub(super) fn dialog_view(d: &Dialog, p: &Pal, viewport_height: f32) -> El {
                 .px(sc(20.0))
                 .pt(sc(18.0)),
         )
-        .child(body)
+        .child(body.slim_bar(p))
         .child(
             row()
                 .w_full()
@@ -587,11 +587,11 @@ pub(super) fn dialog_view(d: &Dialog, p: &Pal, viewport_height: f32) -> El {
                 }))
                 .child(
                     button("dialog-submit", action, d.tone, p, |s, tx| s.submit_dialog(tx))
-                        .disabled(d.busy),
+                        .usable(!d.busy),
                 ),
         )
         .on_press(|_: &mut State| {});
-    col()
+    let dim = col()
         .key("dialog")
         .role(if d.tone == Tone::Danger { "alertdialog" } else { "dialog" })
         .label(d.title.clone())
@@ -600,12 +600,13 @@ pub(super) fn dialog_view(d: &Dialog, p: &Pal, viewport_height: f32) -> El {
         .px(sc(16.0))
         .center()
         .modal_trap()
-        .child(card)
-        .on_press(|s: &mut State, tx: &mut Tx| s.dismiss_dialog(tx))
+        .child(dialog_card(card))
+        .on_press(|s: &mut State, tx: &mut Tx| s.dismiss_dialog(tx));
+    fading(dim)
 }
 
 pub(super) fn page_view(s: &State, page: &Page, p: &Pal, width: f32) -> El {
-    let whole = col()
+    let whole = layer(col())
         .key("page")
         .role("dialog")
         .label(page.title.clone())
@@ -654,7 +655,8 @@ pub(super) fn page_view(s: &State, page: &Page, p: &Pal, width: f32) -> El {
                         .padding(sc(20.0))
                         .gap(sc(12.0))
                         .child((page.view)(s, p)),
-                ),
+                )
+                .wide_bar(p),
         )
 }
 

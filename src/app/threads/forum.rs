@@ -168,7 +168,7 @@ fn tag_mark(s: &State, t: &ForumTag) -> Option<El> {
 }
 
 fn chip(key: String, mark: Option<El>, label: String, on: bool, p: &Pal, press: impl Fn(&mut State) + 'static) -> El {
-    row()
+    let chip = row()
         .key(key)
         .role("checkbox")
         .label(label.clone())
@@ -181,10 +181,10 @@ fn chip(key: String, mark: Option<El>, label: String, on: bool, p: &Pal, press: 
         .center_y()
         .radius(sc(13.0))
         .fill(if on { p.blurple } else { p.hover })
-        .hover(if on { p.blurple_hover } else { p.selected })
         .children(mark)
         .child(text(label).font(style(12.0, 600.0)).color(if on { Color::WHITE } else { p.text }).shrink().min_w(0.0).max_lines(1))
-        .on_press(press)
+        .on_press(press);
+    if on { chip.reacts_deep(p.blurple_hover) } else { chip.reacts(p.selected) }
 }
 
 /// How posts are ordered and shown, the way to write one, and the tags to filter by.
@@ -374,7 +374,7 @@ fn post_card(s: &State, forum: &Channel, t: &Channel, width: Option<f32>, p: &Pa
         .focusable(true)
         .radius(sc(8.0))
         .fill(p.composer)
-        .hover(p.selected)
+        .reacts(p.selected)
         .on_press(move |s: &mut State, tx: &mut Tx| s.open_channel(&id, tx))
         .on_secondary_press(move |s: &mut State, at, _: &mut Tx| s.open_menu(at, s.channel_menu(&menu)))
 }

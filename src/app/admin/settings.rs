@@ -822,6 +822,7 @@ fn bar(s: &State) -> El {
             s.save_draft();
             s.show_fault(tx);
         })
+        .usable(!d.saving)
     });
     let tools = row().gap(sc(8.0)).center_y().child(locked(link("draft-reset", tr("Reset"), Color::WHITE, |s, _| s.reset_draft()), d.saving)).children(save);
     let bar = if narrow {
@@ -845,7 +846,7 @@ fn bar(s: &State) -> El {
 
 /// A control we can't use now, dimmed. Why goes beside it.
 pub(super) fn locked(e: El, on: bool) -> El {
-    if on { e.disabled(true).layer_opacity(0.5) } else { e }
+    e.usable(!on)
 }
 
 /// Why something on the page can't be changed.
@@ -896,7 +897,7 @@ pub(super) fn solid(key: impl Into<String>, label: &str, fill: Color, hover: Col
         .center()
         .radius(sc(4.0))
         .fill(fill)
-        .hover(hover)
+        .reacts_deep(hover)
         .child(text(label.to_owned()).font(style(14.0, 500.0)).color(Color::WHITE))
         .on_press(on)
 }
@@ -916,7 +917,7 @@ pub(super) fn round(key: impl Into<String>, label: &str, glyph: &'static rune::I
         .center()
         .radius(sc(16.0))
         .fill(p.panel)
-        .hover(p.selected)
+        .reacts(p.selected)
         .child(rune::icon(glyph, sc(16.0)).color(color))
         .on_press(on)
 }
@@ -1006,6 +1007,7 @@ pub(super) fn select(key: impl Into<String>, label: &str, shown: &str, options: 
         .center_y()
         .radius(sc(4.0))
         .fill(p.input)
+        .reacts(p.selected)
         .child(text(shown.to_owned()).font(style(16.0, 400.0)).color(p.text).grow(1.0).shrink())
         .child(text("⌄").font(style(16.0, 700.0)).color(p.muted))
         .on_press(move |s: &mut State, tx: &mut Tx| {
@@ -1042,8 +1044,8 @@ pub(super) fn answer(key: impl Into<String>, name: &str, hint: &str, mark: Optio
         .focusable(true)
         .w_full()
         .radius(sc(4.0))
-        .fill(if on { p.selected } else { p.side })
-        .hover(p.hover)
+        .fill(p.side)
+        .chosen(on, p)
         .child(el().w(sc(3.0)).h_full().radius(sc(2.0)).fill(mark.unwrap_or(Color::TRANSPARENT)))
         .child(
             row()
@@ -1077,7 +1079,7 @@ pub(super) fn cell(width: f32, e: El) -> El {
 }
 
 pub(super) fn table_row(key: String, p: &Pal) -> El {
-    row().key(key).w_full().min_h(sc(56.0)).px(sc(8.0)).gap(sc(12.0)).center_y().radius(sc(4.0)).hover(p.hover)
+    row().key(key).w_full().min_h(sc(56.0)).px(sc(8.0)).gap(sc(12.0)).center_y().radius(sc(4.0)).reacts(p.hover)
 }
 
 pub(super) fn person(s: &State, user: &Value, size: f32, p: &Pal) -> El {
@@ -1093,7 +1095,7 @@ pub(super) fn person(s: &State, user: &Value, size: f32, p: &Pal) -> El {
 pub(super) fn waiting(s: &State, path: &str, p: &Pal) -> Option<El> {
     match s.admin.lists.get(path) {
         None => Some(para(tr("Loading…"), p)),
-        Some(Err(e)) => Some(para(tf!("Could not load this: {e}", e = e), p)),
+        Some(Err(e)) => Some(list_failed(path, e, p)),
         Some(Ok(_)) => None,
     }
 }

@@ -447,7 +447,7 @@ impl State {
 
 pub(super) fn view(menu: &Menu, p: &Pal) -> El {
     let [x, y] = menu.at;
-    let mut root = el()
+    let mut root = popup(el())
         .key("menu")
         .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
         .preserve_focus_on_press(true)
@@ -529,7 +529,7 @@ fn panel(menu: &Menu, level: usize, p: &Pal) -> El {
                 .center_y()
                 .radius(sc(4.0))
                 .fill(if lvl.selected == Some(i) || open { p.selected } else { Color::TRANSPARENT })
-                .hover(p.selected)
+                .reacts(p.selected)
                 .child(text(label.clone()).font(style(14.0, 500.0)).color(color)
                     .grow(1.0).min_w(0.0).max_lines(1).help_when_truncated(label.clone()))
                 .children(more.then(|| text("›").font(style(16.0, 500.0)).color(p.muted)))
@@ -548,7 +548,7 @@ fn panel(menu: &Menu, level: usize, p: &Pal) -> El {
         .min_h(0.0)
         .preserve_focus_on_press(true)
         .on_press(|_: &mut State| {})
-        .child(list)
+        .child(list.slim_bar(p))
 }
 
 #[cfg(test)]

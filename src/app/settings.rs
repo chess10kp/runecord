@@ -43,8 +43,7 @@ pub(super) fn segment(key: &str, label: &str, on: bool, p: &Pal, press: impl Fn(
         .px(sc(14.0))
         .center()
         .radius(control_radius())
-        .fill(if on { p.blurple } else { p.input })
-        .hover(if on { p.blurple_hover } else { p.hover })
+        .chosen_accent(on, p)
         .child(
             text(label.to_owned())
                 .font(style(14.0, 500.0))

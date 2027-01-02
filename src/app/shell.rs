@@ -256,7 +256,7 @@ pub(super) fn alerts_view(s: &State, p: &Pal) -> Vec<El> {
             .padding(sc(12.0))
             .radius(sc(4.0))
             .fill(p.wash(p.danger, 0.14))
-            .hover(p.wash(p.danger, 0.22))
+            .reacts(p.wash(p.danger, 0.22))
             .child(text(tf!("{n}  (click to dismiss)", n = n)).font(style(14.0, 500.0)).color(p.danger).w_full().wrap())
             .on_press(|s: &mut State| s.overlays.notice = None)
     });
@@ -405,7 +405,7 @@ fn composer_bar(s: &State, p: &Pal, budget: FooterBudget) -> El {
                     .ml(6.0)
                     .center()
                     .radius(sc(4.0))
-                    .hover(p.hover)
+                    .reacts(p.selected)
                     .child(rune::icon(&icons::PLUS, sc(20.0)).color(p.muted))
                     .on_press(|s: &mut State, tx: &mut Tx| s.open_menu_from("attach", s.attach_menu(), tx)),
             );
@@ -427,7 +427,7 @@ fn composer_bar(s: &State, p: &Pal, budget: FooterBudget) -> El {
                     .center()
                     .radius(sc(4.0))
                     .fill(p.blurple)
-                    .hover(p.blurple_hover)
+                    .reacts_deep(p.blurple_hover)
                     .child(text(tr("Send")).font(style(14.0, 600.0)).color(Color::WHITE))
                     .on_press(|s: &mut State, tx: &mut Tx| s.send_draft(tx)),
             );
@@ -474,7 +474,7 @@ fn chat_view(s: &State, p: &Pal, layout: ResponsiveLayout, pane: Pane) -> El {
                 .px(sc(8.0))
                 .center()
                 .radius(sc(4.0))
-                .hover(p.hover)
+                .reacts(p.hover)
                 .child(
                     text(if narrow { "‹".to_owned() } else { format!("‹ {}", parent.title()) })
                         .font(style(13.0, 600.0))
@@ -659,7 +659,7 @@ fn chat_view(s: &State, p: &Pal, layout: ResponsiveLayout, pane: Pane) -> El {
                         .px(sc(6.0))
                         .center()
                         .radius(sc(4.0))
-                        .hover(p.selected)
+                        .reacts(p.selected)
                         .child(text("✕").font(style(13.0, 600.0)).color(p.muted))
                         .on_press(|s: &mut State| {
                             s.composing.take_reply();
@@ -694,7 +694,7 @@ fn chat_view(s: &State, p: &Pal, layout: ResponsiveLayout, pane: Pane) -> El {
             ].into_iter().map(|(key, label, active)| {
                 el().key(key).role("tab").label(label).focusable(true).focus_selected(active).a11y_selected(active)
                     .h(sc(28.0)).px(sc(8.0)).center().radius(sc(4.0))
-                    .fill(if active { p.selected } else { Color::TRANSPARENT }).hover(p.hover)
+                    .chosen(active, p)
                     .child(text(label).font(style(13.0, 600.0)).color(if active { p.text } else { p.muted }))
                     .on_press(move |s: &mut State, tx: &mut Tx| {
                         if active { return; }
@@ -708,14 +708,14 @@ fn chat_view(s: &State, p: &Pal, layout: ResponsiveLayout, pane: Pane) -> El {
         row().w_full().justify_end().child(
             col().key("composer-picker").w_full().max_w(sc(440.0)).max_h(rest)
                 .radius(sc(8.0)).fill(p.panel).scroll(ScrollSpec::default())
-                .child(tabs).child(panel),
+                .child(tabs).child(panel).slim_bar(p),
         )
     }).or_else(|| composing::hints_view(s, p, rest))
         .or_else(|| slash::popup_view(s, p, rest));
     if let Some(files) = files {
         let files_h = if above.is_none() { extras } else { files_h };
         footer = footer.child(
-            el().key("upload-files").w_full().max_h(files_h).scroll(ScrollSpec::default()).child(files),
+            el().key("upload-files").w_full().max_h(files_h).scroll(ScrollSpec::default()).child(files).slim_bar(p),
         );
     }
     footer = footer.children(above);
@@ -825,11 +825,13 @@ fn main_view(s: &State, dark: bool, layout: ResponsiveLayout, height: f32) -> El
     }
     col()
         .key("app-root")
+        // Channels, panels and lists change at once; only what lies over the window moves.
+        .instant_changes()
         .w_full()
         .h_full()
         .fill(p.rail)
-        // Files dragged in from a file manager, or pasted while no text field has focus. A drag
-        // where nothing can be attached is stopped here, to say so.
+        // Files dragged in from a file manager. A drag where nothing can be attached is stopped
+        // here, to say so.
         .on_drop_files(|s: &mut State, files, _| {
             s.composing.file_drag = None;
             s.add_attachment_paths(files.to_vec());
@@ -842,9 +844,6 @@ fn main_view(s: &State, dark: bool, layout: ResponsiveLayout, height: f32) -> El
         .on_drop_rejected(|s: &mut State, _, _| s.composing.file_drag = None)
         .on_drop_rejected_hover(|s: &mut State, over, _| {
             s.composing.file_drag = over.then_some(composing::FileDrag::Rejected);
-        })
-        .on_paste_content(|s: &mut State, content, _| {
-            s.paste_attachments(content);
         })
         .child(top_bar(s, &p))
         .child(body)
@@ -875,7 +874,7 @@ fn top_bar(s: &State, p: &Pal) -> El {
             .size(sc(24.0), sc(24.0))
             .center()
             .radius(control_radius())
-            .hover(p.hover)
+            .reacts(p.selected)
             .child(text(glyph.to_owned()).font(style(16.0, 600.0)).color(p.muted))
             .on_press(move |s: &mut State, tx: &mut Tx| s.travel(forward, tx))
     };
@@ -926,6 +925,8 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         Screen::Main => main_view(s, dark, layout, height),
     };
     let p = pal(cfg.theme, dark);
+    // Always inside the same frame, so that opening the first overlay leaves the window under it
+    // as it is, and the last one to close still has a place to fade out in.
     let mut overlays = Vec::new();
     // Under the rest: what its controls open has to show over it.
     overlays.extend(video::full_view(s, &p));
@@ -943,11 +944,18 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     } else if s.location.screen == Screen::Main && s.palette.switcher.is_some() {
         overlays.push(shortcuts::palette::view(s, dark, height));
     }
+    let uncovered = s.location.screen == Screen::Main && overlays.is_empty() && s.overlays.menu.is_none();
     overlays.extend(calls::ring_view(s, &p));
     overlays.extend(s.overlays.menu.as_ref().map(|menu| menu::view(menu, &p)));
     overlays.extend(s.overlays.toast.as_ref().map(|(message, _)| rest::toast_view(message, &p)));
     // Also with nothing over it: what has the keyboard is found again by its place in the tree.
-    let root = el().w_full().h_full().child(base).children(overlays);
+    let mut root = el().key("window").w_full().h_full().child(base).children(overlays);
+    if uncovered {
+        // Files pasted while no text field has focus: only the outermost element hears of those.
+        root = root.on_paste_content(|s: &mut State, content, _| {
+            s.paste_attachments(content);
+        });
+    }
     // Hover can still point at the previous button during a panel transition. Use the
     // actual press and the visible viewport, not the scrolled content behind the draft.
     let picker = s.picker_targets().map(|(key, toggles)| {

@@ -320,7 +320,7 @@ fn cell(s: &State, c: &Choice, composing: bool, p: &Pal) -> El {
         .size(sc(CELL), sc(CELL))
         .center()
         .radius(sc(5.0))
-        .hover(p.hover)
+        .reacts(p.hover)
         .group_opacity(opacity, opacity)
         .child(picture)
         .on_press(move |s: &mut State, tx: &mut Tx| s.use_emoji(&choice, tx))
@@ -358,12 +358,12 @@ pub(in crate::app) fn picker_view(s: &State, p: &Pal) -> El {
         .size(sc(34.0), sc(34.0))
         .center()
         .radius(sc(5.0))
-        .hover(p.hover)
+        .reacts(p.hover)
         .child(text(hand).font(style(20.0, 500.0)).color(p.text))
         .on_press(|s: &mut State| s.local.tone = (s.local.tone + 1) % (TONES.len() + 1));
     let burst = picker.burst;
     let super_button = (!composing && s.has_nitro()).then(|| {
-        el().key("emoji-super")
+        let button = el().key("emoji-super")
             .role("checkbox")
             .label(tr("Super reaction"))
             .focusable(true)
@@ -372,14 +372,13 @@ pub(in crate::app) fn picker_view(s: &State, p: &Pal) -> El {
             .size(sc(34.0), sc(34.0))
             .center()
             .radius(sc(5.0))
-            .fill(if burst { p.blurple } else { Color::TRANSPARENT })
-            .hover(if burst { p.blurple_hover } else { p.hover })
             .child(text("✦").font(style(18.0, 700.0)).color(if burst { Color::WHITE } else { p.muted }))
             .on_press(|s: &mut State| {
                 if let Some(picker) = &mut s.composing.emoji_picker {
                     picker.burst = !picker.burst;
                 }
-            })
+            });
+        if burst { button.fill(p.blurple).reacts_deep(p.blurple_hover) } else { button.reacts(p.hover) }
     });
     let close = el()
         .key("emoji-picker-close")
@@ -389,7 +388,7 @@ pub(in crate::app) fn picker_view(s: &State, p: &Pal) -> El {
         .size(sc(26.0), sc(26.0))
         .center()
         .radius(sc(4.0))
-        .hover(p.hover)
+        .reacts(p.hover)
         .child(text("×").font(style(18.0, 500.0)).color(p.muted))
         .on_press(|s: &mut State, tx: &mut Tx| s.close_emoji_picker(tx));
     let mut panel = col()
@@ -404,7 +403,7 @@ pub(in crate::app) fn picker_view(s: &State, p: &Pal) -> El {
         .child(row().w_full().gap(sc(6.0)).center_y().child(input).children(super_button).child(tone_button).child(close));
     panel = panel.child(
         row().key("emoji-all-tones").role("checkbox").label(tr("All skin tones"))
-            .checked(picker.all_tones).focusable(true).center_y().gap(sc(6.0)).w_full().h(sc(24.0)).hover(p.hover)
+            .checked(picker.all_tones).focusable(true).center_y().gap(sc(6.0)).w_full().h(sc(24.0)).reacts(p.hover)
             .child(text(if picker.all_tones { "☑" } else { "☐" }).color(p.link))
             .child(text(tr("All skin tones")).font(style(12.0, 500.0)).color(p.text))
             .on_press(|s: &mut State, tx: &mut Tx| {
@@ -439,6 +438,7 @@ pub(in crate::app) fn picker_view(s: &State, p: &Pal) -> El {
                         .center()
                         .radius(sc(4.0))
                         .fill(p.hover)
+                        .reacts(p.selected)
                         .child(text(tr("Retry")).font(style(12.0, 600.0)).color(p.link))
                         .on_press(move |s: &mut State| s.retry_guild_emojis(&guild)),
                 ),
@@ -472,7 +472,7 @@ pub(in crate::app) fn picker_view(s: &State, p: &Pal) -> El {
                     .h(sc(28.0))
                     .center()
                     .radius(sc(4.0))
-                    .hover(p.hover)
+                    .reacts(p.hover)
                     .child(text(glyph).font(style(if s.is_narrow() && !composing { 12.0 } else { 16.0 }, 500.0)).color(p.text))
                     .on_press(move |_: &mut State, tx: &mut Tx| tx.scroll_to_y("emoji-grid", at as f32 * sc(CELL)))
             });
@@ -505,7 +505,8 @@ pub(in crate::app) fn picker_view(s: &State, p: &Pal) -> El {
                         None => line,
                     }
                 },
-            )),
+            ))
+            .slim_bar(p),
     )
 }
 

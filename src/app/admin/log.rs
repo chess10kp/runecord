@@ -245,6 +245,8 @@ pub(super) fn log_view(s: &State, guild: &str, p: &Pal) -> El {
             .padding(sc(12.0))
             .gap(sc(12.0))
             .center_y()
+            .radius(sc(8.0))
+            .reacts(p.hover)
             .child(el().w(sc(4.0)).h(sc(28.0)).radius(sc(2.0)).fill(tint))
             .child(avatar(s, &name, &u.id, 32.0, u.avatar_url(), p))
             .child(

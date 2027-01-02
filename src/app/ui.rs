@@ -1,4 +1,7 @@
 use super::*;
+use rune::{Spring, SpringPair, Transition};
+use rune_kit_core::{ScrollBar as _, ScrollBarStyle};
+use std::time::Duration;
 
 pub(super) fn initials(name: &str) -> String {
     name.split_whitespace()
@@ -99,6 +102,211 @@ pub(super) fn avatar(s: &State, name: &str, id: &str, size: f32, url: Option<Str
     }
 }
 
+/// What a control held down shows: a step past `hover`, lighter on dark and darker on light.
+pub(super) fn held(hover: Color) -> Color {
+    if hover.luminance() < 0.18 { hover.mix(Color::WHITE.alpha(hover.a), 0.03) } else { hover.brightness(0.9) }
+}
+
+/// How much lighter each step of [`Feedback::over_picture`] is.
+pub(super) const OVER_PICTURE: f32 = 0.12;
+
+/// What controls and lists show under the pointer, the same for every kind.
+pub(super) trait Feedback {
+    /// Shows `hover` under the pointer and a step past it while held. Each is drawn over what is
+    /// below it, so a see-through `hover` adds to the fill.
+    fn reacts(self, hover: Color) -> El;
+    /// [`Self::reacts`] for coloured buttons, which darken so that white words stay readable.
+    fn reacts_deep(self, hover: Color) -> El;
+    /// A control on a dimmed disc over a picture, which may be anything from black to white. Both
+    /// steps lighten: a darker one would be lost on a dark picture.
+    fn over_picture(self, dim: f32) -> El;
+    /// One of several: filled while it is the chosen one, under the pointer too.
+    fn chosen(self, on: bool, p: &Pal) -> El;
+    /// [`Self::chosen`] in the accent, for choices standing side by side.
+    fn chosen_accent(self, on: bool, p: &Pal) -> El;
+    /// For controls that are a picture, which would cover a fill: a frame around it, and it sinks
+    /// a little while held.
+    fn framed(self, p: &Pal) -> El;
+    /// For swatches, whose colour must stay as it is: they swell, and shrink while held.
+    fn swells(self) -> El;
+    /// Dims a control that can't be used now and takes it out of reach.
+    fn usable(self, yes: bool) -> El;
+    /// A thin scroll bar that shows while the pointer is over the list or it scrolls. It lies over
+    /// the list's edge, so nothing moves when it comes.
+    fn slim_bar(self, p: &Pal) -> El;
+    /// [`Self::slim_bar`] for a list that scrolls sideways.
+    fn slim_bar_x(self, p: &Pal) -> El;
+    /// [`Self::slim_bar`] both ways, for a picture larger than its frame.
+    fn slim_bars_xy(self, p: &Pal) -> El;
+    /// A wide scroll bar that stays while there is more than fits. Leave 16 points for it.
+    fn wide_bar(self, p: &Pal) -> El;
+}
+
+impl Feedback for El {
+    fn reacts(self, hover: Color) -> El {
+        self.hover(hover).press(held(hover))
+    }
+
+    fn reacts_deep(self, hover: Color) -> El {
+        self.hover(hover).press(hover.brightness(0.8))
+    }
+
+    fn over_picture(self, dim: f32) -> El {
+        let step = Color::WHITE.alpha(OVER_PICTURE);
+        self.fill(Color::BLACK.alpha(dim)).hover(step).press(step)
+    }
+
+    fn chosen(self, on: bool, p: &Pal) -> El {
+        if on { self.fill(p.selected).reacts(p.selected) } else { self.reacts(p.hover) }
+    }
+
+    fn chosen_accent(self, on: bool, p: &Pal) -> El {
+        if on { self.fill(p.blurple).reacts_deep(p.blurple_hover) } else { self.fill(p.input).reacts(p.selected) }
+    }
+
+    fn framed(self, p: &Pal) -> El {
+        let all = Some(0.0);
+        let frame = el().pin(all, all, all, all).radius(sc(6.0)).border(sc(2.0), Color::TRANSPARENT).group_border(p.link);
+        self.hover_group().press_scale(0.98).child(frame)
+    }
+
+    fn swells(self) -> El {
+        self.hover_scale(1.06).press_scale(0.95)
+    }
+
+    fn usable(self, yes: bool) -> El {
+        if yes { self } else { self.disabled(true).layer_opacity(0.5) }
+    }
+
+    fn slim_bar(self, p: &Pal) -> El {
+        self.scroll_bar_styled(slim(p))
+    }
+
+    fn slim_bar_x(self, p: &Pal) -> El {
+        self.scroll_bar_styled(slim(p).horizontal())
+    }
+
+    fn slim_bars_xy(self, p: &Pal) -> El {
+        self.scroll_bars_xy_styled(slim(p), slim(p).horizontal())
+    }
+
+    fn wide_bar(self, p: &Pal) -> El {
+        self.scroll_bar_styled(thumb(p).webkit_parts(sc(16.0), sc(4.0), sc(4.0)).always_visible())
+    }
+}
+
+fn thumb(p: &Pal) -> ScrollBarStyle {
+    ScrollBarStyle::native(p.muted.alpha(0.7), p.muted).inside().min_thumb(sc(32.0))
+}
+
+fn slim(p: &Pal) -> ScrollBarStyle {
+    let style = thumb(p)
+        .webkit_parts(sc(8.0), sc(2.0), sc(4.0))
+        .hover_width(sc(6.0))
+        // Beside the thumb a press still reaches the row under it.
+        .thumb_only()
+        .hold(Duration::from_millis(800))
+        .fade(spring(0.15), spring(0.2));
+    if rune::system_scroll_bars() == rune::ScrollBars::Always { style.always_visible() } else { style }
+}
+
+/// A zero duration is no motion rather than a very quick one.
+fn spring(seconds: f32) -> Spring {
+    Spring::try_new(motion(seconds), 0.0).unwrap_or(Spring::NONE)
+}
+
+/// Something laid over the window that takes its place or dims it: it fades in and, a little
+/// quicker, out. What changes inside it later changes at once.
+pub(super) fn layer(e: El) -> El {
+    fading(e).instant_changes()
+}
+
+/// The dimmed window behind a [`dialog_card`].
+pub(super) fn fading(e: El) -> El {
+    e.transition(Transition::opacity().springs(layer_springs()))
+}
+
+/// The card of a dialog, which grows a little as the window behind it dims.
+pub(super) fn dialog_card(e: El) -> El {
+    e.transition(Transition::scale(0.95).springs(layer_springs())).instant_changes()
+}
+
+fn layer_springs() -> SpringPair {
+    SpringPair::new(spring(0.2), spring(0.15))
+}
+
+/// A menu or a popout: there at once, and gone at once.
+pub(super) fn popup(e: El) -> El {
+    e.transition(Transition::none()).instant_changes()
+}
+
+/// A bar standing in for words on their way.
+fn ghost(width: f32, height: f32, p: &Pal) -> El {
+    el().w(sc(width)).max_w_full().h(sc(height)).radius(sc(height / 2.0)).fill(p.selected)
+}
+
+fn ghost_disc(size: f32, p: &Pal) -> El {
+    el().size(sc(size), sc(size)).radius(sc(size / 2.0)).fill(p.selected)
+}
+
+/// Shapes standing in for what is on its way; screen readers hear `label` instead.
+fn ghosts(label: &str, rows: impl IntoIterator<Item = El>) -> El {
+    col().role("status").label(label.to_owned()).busy(true).w_full().children(rows)
+}
+
+/// Messages on their way, laid out as they will be.
+pub(super) fn ghost_messages(label: &str, p: &Pal) -> El {
+    const LINES: [&[f32]; 5] = [&[420.0, 260.0], &[300.0], &[460.0, 400.0, 180.0], &[220.0], &[380.0, 320.0]];
+    let face = crate::config::get().avatar_size;
+    let rows = (0..15).map(|i| {
+        let name = ghost([96.0, 130.0, 80.0][i % 3], 14.0, p);
+        row().w_full().px(sc(16.0)).gap(sc(16.0)).child(ghost_disc(face, p)).child(
+            col().w(0.0).grow(1.0).min_w(0.0).gap(sc(8.0)).child(name).children(LINES[i % LINES.len()].iter().map(|w| ghost(*w, 12.0, p))),
+        )
+    });
+    ghosts(label, rows).max_w(sc(960.0)).gap(sc(20.0)).py(sc(16.0))
+}
+
+/// People on their way, `height` a row and `gap` apart.
+pub(super) fn ghost_people(label: &str, height: f32, gap: f32, p: &Pal) -> El {
+    let rows = (0..8).map(|i| {
+        row().w_full().h(sc(height)).px(sc(8.0)).gap(sc(12.0)).center_y().child(ghost_disc(32.0, p)).child(
+            col().w(0.0).grow(1.0).min_w(0.0).gap(sc(6.0)).child(ghost([110.0, 80.0, 132.0][i % 3], 12.0, p)).child(ghost([70.0, 96.0][i % 2], 10.0, p)),
+        )
+    });
+    ghosts(label, rows).gap(sc(gap))
+}
+
+/// Message cards on their way: search results, pins, mentions and posts.
+pub(super) fn ghost_cards(label: &str, p: &Pal) -> El {
+    let rows = (0..4).map(|i| {
+        row().w_full().padding(sc(12.0)).gap(sc(12.0)).radius(sc(8.0)).fill(p.chat).border(1.0, p.edge).child(ghost_disc(32.0, p)).child(
+            col().w(0.0).grow(1.0).min_w(0.0).gap(sc(8.0)).child(ghost(110.0, 12.0, p)).child(ghost([240.0, 180.0][i % 2], 12.0, p)),
+        )
+    });
+    ghosts(label, rows).gap(sc(8.0))
+}
+
+/// A titled part of a card on its way.
+pub(super) fn ghost_section(label: &str, p: &Pal) -> El {
+    ghosts(label, [ghost(72.0, 10.0, p), row().w_full().gap(sc(6.0)).children([88.0, 64.0].map(|w| ghost(w, 22.0, p)))]).gap(sc(10.0))
+}
+
+/// Pictures on their way in a picker, `across` to a line of `height`.
+pub(super) fn ghost_tiles(label: &str, lines: usize, across: usize, height: f32, gap: f32, p: &Pal) -> El {
+    let tile = || el().w(0.0).grow(1.0).h(sc(height)).radius(sc(6.0)).fill(p.input);
+    ghosts(label, (0..lines).map(|_| row().w_full().gap(sc(gap)).children((0..across).map(|_| tile())))).gap(sc(gap))
+}
+
+/// Why something didn't load, and a way to ask again.
+pub(super) fn failed(key: impl Into<String>, why: String, p: &Pal, again: impl Fn(&mut State, &mut Tx) + 'static) -> El {
+    col()
+        .w_full()
+        .gap(sc(8.0))
+        .child(text(why).font(style(14.0, 400.0)).color(p.danger).w_full().wrap())
+        .child(row().child(dialog::button(key, tr("Try again"), dialog::Tone::Plain, p, again)))
+}
+
 pub(super) fn divider(c: Color) -> El {
     el().w_full().h(sc(1.0)).fill(c)
 }
@@ -180,23 +388,17 @@ pub(super) fn primary_button(
     p: &Pal,
     on: impl Fn(&mut State) + 'static,
 ) -> El {
-    let fill = if disabled {
-        p.blurple.alpha(0.5)
-    } else {
-        p.blurple
-    };
     outlined(el(), p)
         .key(key.to_owned())
         .role("button")
         .label(label.to_owned())
         .focusable(true)
-        .disabled(disabled)
         .w_full()
         .min_h(sc(44.0))
         .center()
         .radius(control_radius())
-        .fill(fill)
-        .hover(if disabled { fill } else { p.blurple_hover })
+        .fill(p.blurple)
+        .reacts_deep(p.blurple_hover)
         .child(
             text(label.to_owned())
                 .font(style(16.0, 500.0))
@@ -204,6 +406,7 @@ pub(super) fn primary_button(
                 .wrap(),
         )
         .on_press(on)
+        .usable(!disabled)
 }
 
 pub(super) fn link_button(key: &str, label: &str, p: &Pal, on: impl Fn(&mut State) + 'static) -> El {
@@ -216,6 +419,7 @@ pub(super) fn link_button(key: &str, label: &str, p: &Pal, on: impl Fn(&mut Stat
         .min_h(sc(28.0))
         .center()
         .radius(control_radius())
+        .reacts(p.selected)
         .child(
             text(label.to_owned())
                 .font(style(14.0, 500.0))

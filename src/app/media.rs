@@ -471,7 +471,7 @@ fn sound_view(s: &State, url: &str, name: &str, length: Option<f64>, waveform: &
         .radius(sc(17.0))
         .center()
         .fill(p.blurple)
-        .hover(p.blurple_hover)
+        .reacts_deep(p.blurple_hover)
         .child(
             text(if playing { "❚❚" } else { "▶" })
                 .font(style(13.0, 700.0))
@@ -598,13 +598,20 @@ fn text_file_view(s: &State, a: &Attachment, p: &Pal) -> El {
         let note = |t: String, color| text(t).font(style(13.0, 400.0)).color(color);
         view = view.child(match file {
             TextFile::Loading => note(tr("Loading…").into(), p.muted),
-            TextFile::Failed(e) => note(tf!("Could not load this file: {e}", e = e), p.danger),
+            TextFile::Failed(e) => {
+                let url = a.url.clone();
+                failed(format!("text-retry-{url}"), tf!("Could not load this file: {e}", e = e), p, move |s, _| {
+                    s.media.texts.remove(&url);
+                    s.toggle_text(&url);
+                })
+            }
             TextFile::Loaded(t) => el()
                 .key(format!("text-body-{}", a.url))
                 .w_full()
                 .max_h(sc(320.0))
                 .scroll(ScrollSpec::default())
-                .child(reading::code_view(Some(&a.extension()), t.clone(), p)),
+                .child(reading::code_view(Some(&a.extension()), t.clone(), p))
+                .slim_bar(p),
         });
     }
     view
@@ -699,7 +706,7 @@ pub(super) fn pending_buttons(s: &State, id: u64, p: &Pal) -> El {
             .center()
             .radius(sc(4.0))
             .fill(if on { p.wash(p.blurple, 0.35) } else { Color::TRANSPARENT })
-            .hover(p.selected)
+            .reacts(p.selected)
             .child(
                 text(if key == "alt" { "ALT" } else { tr("Spoiler") })
                     .font(style(12.0, 700.0))
@@ -774,7 +781,7 @@ pub(super) fn viewer_view(s: &State, p: &Pal, window: [f32; 2]) -> Option<El> {
         None => frame.fill(p.rail),
     };
     let stage = if v.actual && (w > room[0] || h > room[1]) {
-        el().key("viewer-scroll").w(room[0]).h(room[1]).scroll_xy().child(frame)
+        el().key("viewer-scroll").w(room[0]).h(room[1]).scroll_xy().child(frame).slim_bars_xy(p)
     } else {
         frame
     };
@@ -788,7 +795,7 @@ pub(super) fn viewer_view(s: &State, p: &Pal, window: [f32; 2]) -> Option<El> {
             .center()
             .radius(sc(22.0))
             .fill(p.panel)
-            .hover(p.selected)
+            .reacts(p.selected)
             .child(text(glyph.to_owned()).font(style(22.0, 600.0)).color(p.text))
             .on_press(move |s: &mut State| s.page_viewer(step))
     };
@@ -829,7 +836,7 @@ pub(super) fn viewer_view(s: &State, p: &Pal, window: [f32; 2]) -> Option<El> {
         .child(button("viewer-save", tr("Save"), Tone::Primary, p, |s, tx| s.save_viewed(tx)))
         .child(button("viewer-close", tr("Close"), Tone::Plain, p, |s, _| s.close_viewer()));
     Some(
-        col()
+        layer(col())
             .key("viewer")
             .role("dialog")
             .label(tr("Picture"))

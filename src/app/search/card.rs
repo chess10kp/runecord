@@ -62,7 +62,7 @@ pub(in crate::app) fn message_card(s: &State, card: MessageCard<'_>, p: &Pal) ->
         .radius(sc(8.0))
         .fill(if card.marked { p.selected } else { p.chat })
         .border(1.0, p.edge)
-        .hover(p.hover)
+        .reacts(p.hover)
         .hover_group()
         .child(avatar(s, name, &m.author.id, 32.0, face, p))
         .child(

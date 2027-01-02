@@ -226,7 +226,7 @@ pub(super) fn members_view(s: &State, guild: &str, p: &Pal) -> El {
             .on_secondary_press(move |s: &mut State, at, _: &mut Tx| s.open_menu(at, s.member_menu(&g2, &b)))
     });
     let total = v["total_result_count"].as_u64().unwrap_or(list.len() as u64);
-    let step = |key: &str, name: &str, to: usize, ok: bool| link(key, name, if ok { p.text } else { p.muted }, move |s, _| s.admin.page = to).disabled(!ok);
+    let step = |key: &str, name: &str, to: usize, ok: bool| link(key, name, p.text, move |s, _| s.admin.page = to).usable(ok);
     let mut names = vec![(tr("Name"), 0.0)];
     names.extend(joined_too.then(|| (tr("Member Since"), 104.0)));
     names.extend(made_too.then(|| (tr("Joined Discord"), 104.0)));

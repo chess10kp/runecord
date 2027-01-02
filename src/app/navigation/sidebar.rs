@@ -32,7 +32,6 @@ fn nav_item(
     on: impl Fn(&mut State, &mut Tx) + 'static,
 ) -> El {
     let NavRow { key, label, glyph, selected, unread, badge, muted, note } = item;
-    let hover = if selected { p.selected } else { p.hover };
     let mut r = keyed(el())
         .key(key)
         .role("button")
@@ -45,12 +44,7 @@ fn nav_item(
         .gap(sc(8.0))
         .center_y()
         .radius(control_radius())
-        .fill(if selected {
-            p.selected
-        } else {
-            Color::TRANSPARENT
-        })
-        .hover(hover);
+        .chosen(selected, p);
     if let Some(l) = lead {
         r = r.child(l);
     } else if let Some(glyph) = glyph {
@@ -201,7 +195,7 @@ pub(in crate::app) fn sidebar_view(s: &State, p: &Pal, width: f32) -> El {
                     .px(sc(6.0))
                     .gap(sc(4.0))
                     .center_y()
-                    .hover(p.hover)
+                    .reacts(p.hover)
                     .radius(control_radius())
                     .child(
                         text(if shut { "▸" } else { "▾" })
@@ -274,11 +268,13 @@ pub(in crate::app) fn sidebar_view(s: &State, p: &Pal, width: f32) -> El {
         .child(divider(p.edge))
         .child(
             col()
+                .key("channel-list")
                 .w_full()
                 .grow(1.0)
                 .shrink()
                 .scroll(ScrollSpec::default())
-                .child(list),
+                .child(list)
+                .slim_bar(p),
         )
 }
 
@@ -302,7 +298,7 @@ fn voice_toggle(key: &str, (label, glyph, look): (&str, &'static rune::Icon, Rou
         .center()
         .radius(control_radius())
         .fill(fill)
-        .hover(hover)
+        .reacts(hover)
         .child(rune::icon(glyph, sc(18.0)).color(color))
         .on_press(press)
 }
@@ -336,7 +332,7 @@ fn voice_area(s: &State, p: &Pal) -> El {
                 .gap(sc(8.0))
                 .center_y()
                 .radius(control_radius())
-                .hover(p.hover)
+                .reacts(p.hover)
                 .child(rune::icon(&icons::SIGNAL, sc(18.0)).color(tone))
                 .child(
                     col()
@@ -397,7 +393,7 @@ pub(in crate::app) fn account_panel(s: &State, p: &Pal) -> El {
                 .min_w(0.0)
                 .gap(sc(1.0))
                 .radius(control_radius())
-                .hover(p.hover)
+                .reacts(p.hover)
                 .child(text(me).font(style(14.0, 600.0)).color(p.text).w_full().max_lines(1))
                 .child(
                     row()

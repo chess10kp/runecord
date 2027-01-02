@@ -77,8 +77,7 @@ pub(in crate::app) fn tabs_view(s: &State, p: &Pal) -> El {
             .gap(sc(6.0))
             .center_y()
             .radius(control_radius())
-            .fill(if on { p.selected } else { Color::TRANSPARENT })
-            .hover(if on { p.selected } else { p.hover })
+            .chosen(on, p)
             .child(text(label.to_owned()).font(style(14.0, 500.0)).color(if on { p.text } else { p.muted }))
             .children(notify::badge_view(count as u64))
             .on_press(move |s: &mut State| s.people.tab = tab)
@@ -127,7 +126,7 @@ pub(in crate::app) fn page_view(s: &State, p: &Pal, layout: FriendsLayout) -> El
         .child(search)
         .children(group_bar(s, p));
     page = if s.people.friends_loading() && !s.people.friends_loaded() {
-        page.child(words(tr("Loading friends…"), p))
+        page.child(ghost_people(tr("Loading friends…"), PITCH - 2.0, 2.0, p).pt(style(12.0, 600.0).line_px() + sc(12.0)))
     } else if let Some(error) = s.people.friends_error() {
         page.child(
             text(tf!("Could not load friends: {error}", error = error)).font(style(14.0, 400.0)).color(p.danger).w_full().wrap(),
@@ -156,7 +155,8 @@ pub(in crate::app) fn page_view(s: &State, p: &Pal, layout: FriendsLayout) -> El
                     move |_: &State, i| format!("friend-{}", keys[i]).into(),
                     move |s: &State, i| s.people.relationship(&ids[i]).map_or_else(el, |r| person_row(s, r, &colors)),
                 ),
-            ),
+            )
+            .slim_bar(p),
         )
     };
     row()
@@ -229,7 +229,7 @@ fn person_row(s: &State, r: &Relationship, p: &Pal) -> El {
         .gap(sc(12.0))
         .center_y()
         .radius(control_radius())
-        .hover(p.hover)
+        .reacts(p.hover)
         .child(status::face(s, user, 32.0, p))
         .child(status::name_and_doing(name, Some(under), p.text, p))
         .on_press(move |s: &mut State, tx: &mut Tx| {
@@ -312,7 +312,7 @@ fn active_view(s: &State, p: &Pal) -> El {
                     .center_y()
                     .radius(sc(8.0))
                     .fill(p.side)
-                    .hover(p.hover)
+                    .reacts(p.hover)
                     .child(status::face(s, user, 32.0, p))
                     .child(status::name_and_doing(name, Some(doing), p.text, p))
                     .on_press(move |s: &mut State, tx: &mut Tx| s.show_profile_at(target.clone(), tx)),
@@ -335,7 +335,7 @@ fn active_view(s: &State, p: &Pal) -> El {
             .child(line(tr("It's quiet for now…"), 15.0, 600.0, p.text))
             .child(line(tr("When a friend starts a game or another activity, it shows here."), 13.0, 400.0, p.muted));
     }
-    view.children(cards)
+    view.children(cards).slim_bar(p)
 }
 
 /// Every kind of row: a long name, an offline friend, friends busy with something, and a group DM.

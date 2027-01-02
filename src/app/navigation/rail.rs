@@ -20,7 +20,17 @@ fn rail_row(tile: El, selected: bool, unread: bool, badge: u64, p: &Pal) -> El {
         }))
         .radius(sc(2.0))
         .fill(p.text);
+    // Pictures cover a fill, so the pill answers the pointer for every tile.
+    let pointed = (!selected).then(|| {
+        el().pin(Some(0.0), Some(sc(if unread { -6.0 } else { -10.0 })), None, None)
+            .size(sc(4.0), sc(20.0))
+            .radius(sc(2.0))
+            .fill(p.text)
+            .group_opacity(0.0, 1.0)
+    });
+    let mark = mark.children(pointed);
     row()
+        .hover_group()
         .w_full()
         .center_y()
         .gap(sc(12.0))
@@ -115,6 +125,7 @@ fn folder_view(
         .radius(sc(12.0))
         .center()
         .fill(color.alpha(0.3))
+        .reacts(color.alpha(0.3))
         .on_press(move |s: &mut State| s.toggle_folder(id))
         .on_secondary_press(move |s: &mut State, at, _: &mut Tx| s.open_menu(at, s.folder_menu(id)))
         .on_drag_payload(move |_: &State| Some(rune::DragPayload::new(servers::RailDrag::Folder(id))))
@@ -157,6 +168,7 @@ pub(in crate::app) fn rail_view(s: &State, p: &Pal, width: f32) -> El {
             .focus_selected(selected)
             .size(sc(40.0), sc(40.0))
             .radius(sc(12.0))
+            .press_scale(0.95)
             .on_press(move |s: &mut State, tx: &mut Tx| s.pick_guild(&picked, tx));
         let tile = if id == DMS {
             tile
@@ -185,11 +197,13 @@ pub(in crate::app) fn rail_view(s: &State, p: &Pal, width: f32) -> El {
                 };
                 tile.center()
                     .fill(if selected { p.blurple } else { tile_fill })
-                    .hover(p.blurple)
+                    .reacts_deep(p.blurple)
+                    .hover_group_pointer()
                     .child(
                         text(initial)
                             .font(style(if id == DMS { 14.0 } else { 16.0 }, 600.0))
-                            .color(if selected { Color::WHITE } else { p.text }),
+                            .color(if selected { Color::WHITE } else { p.text })
+                            .group_color(Color::WHITE),
                     )
             }
         };
@@ -254,7 +268,7 @@ pub(in crate::app) fn rail_view(s: &State, p: &Pal, width: f32) -> El {
             .center()
             .radius(sc(12.0))
             .fill(tile_fill)
-            .hover(p.hover)
+            .reacts(p.selected)
             .child(rune::icon(&icons::PLUS, sc(20.0)).color(p.green))
             .on_press(|s: &mut State, tx: &mut Tx| s.open_menu_from("add-server", s.add_server_menu(), tx));
         rail = rail.child(rail_row(tile, false, false, 0, p));

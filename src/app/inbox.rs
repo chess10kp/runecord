@@ -66,7 +66,7 @@ pub(super) fn button(s: &State, p: &Pal) -> El {
         .center()
         .radius(control_radius())
         .fill(if on { p.selected } else { Color::TRANSPARENT })
-        .hover(p.hover)
+        .reacts(p.selected)
         .child(rune::icon(&icons::INBOX, sc(18.0)).color(if on { p.text } else { p.muted }))
         .children(waiting.then(|| {
             el().pin(None, Some(sc(1.0)), Some(sc(1.0)), None).size(sc(8.0), sc(8.0)).radius(sc(4.0)).fill(c("#da373c"))
@@ -88,8 +88,7 @@ pub(super) fn view(s: &State, p: &Pal, [width, height]: [f32; 2]) -> El {
             .px(sc(12.0))
             .center()
             .radius(control_radius())
-            .fill(if on { p.selected } else { Color::TRANSPARENT })
-            .hover(if on { p.selected } else { p.hover })
+            .chosen(on, p)
             .child(text(label.to_owned()).font(style(14.0, 600.0)).color(if on { p.text } else { p.muted }))
             .on_press(move |s: &mut State| s.palette.inbox = Some(this))
     };
@@ -112,7 +111,7 @@ pub(super) fn view(s: &State, p: &Pal, [width, height]: [f32; 2]) -> El {
         Tab::Mentions => mentions_view(s, p),
         Tab::Unread => unread_view(places, p),
     };
-    col()
+    popup(col())
         .key("inbox")
         .role("dialog")
         .label(tr("Inbox"))
@@ -134,7 +133,7 @@ fn mentions_view(s: &State, p: &Pal) -> El {
     let error = s.palette.mentions_error.as_deref().filter(|_| !s.palette.mentions_loading);
     if entries.is_empty() && error.is_none() {
         return if s.palette.mentions_loading {
-            text(tr("Loading mentions…")).font(style(14.0, 500.0)).color(p.muted).w_full().wrap().padding(sc(16.0))
+            ghost_cards(tr("Loading mentions…"), p).padding(sc(12.0))
         } else {
             let hint = tr("Messages that mention you, your roles or everyone show here.");
             empty_state(&icons::INBOX, tr("No recent mentions"), Some(hint), None, p).grow(1.0).center()
@@ -190,13 +189,13 @@ fn mentions_view(s: &State, p: &Pal) -> El {
                 .radius(sc(8.0))
                 .fill(p.chat)
                 .border(1.0, p.edge)
-                .hover(p.hover)
+                .reacts(p.hover)
                 .child(text(tf!("Unread mentions in {name}", name = entry.label)).font(style(14.0, 400.0)).color(p.body).w_full().wrap()),
         };
         list = list.child(line.on_press(move |s: &mut State, tx: &mut Tx| s.pick(target.clone(), tx)));
         shown = Some(channel);
     }
-    list
+    list.slim_bar(p)
 }
 
 /// Where the mentions under it are, and a way to mark them read.
@@ -234,6 +233,7 @@ fn unread_view(places: Vec<(&str, &Channel)>, p: &Pal) -> El {
             },
         ),
     )
+    .slim_bar(p)
 }
 
 fn unread_row(s: &State, guild: &str, ch: &Channel, p: &Pal) -> El {
@@ -262,7 +262,7 @@ fn unread_row(s: &State, guild: &str, ch: &Channel, p: &Pal) -> El {
         .gap(sc(12.0))
         .center_y()
         .radius(control_radius())
-        .hover(p.hover)
+        .reacts(p.hover)
         .child(face)
         .child(
             col()

@@ -132,7 +132,7 @@ pub(in crate::app) fn search_panel(s: &State, p: &Pal) -> El {
     let idle = menu.is_none();
     body = body.children(menu);
     if s.search.loading() {
-        body = body.child(words(tr("Searching…"), p.muted));
+        body = body.child(ghost_cards(tr("Searching…"), p));
     } else if let Some(results) = s.search.results() {
         body = if results.is_empty() {
             let hint = tr("Try other words or fewer filters.");
@@ -146,5 +146,5 @@ pub(in crate::app) fn search_panel(s: &State, p: &Pal) -> El {
     shell::panel_frame(tr("Search messages"), "search-close", tr("Close search"), p)
         .child(row().w_full().px(sc(16.0)).py(sc(12.0)).child(search_box(s, p)))
         .child(search::bar_view(s, p))
-        .child(body)
+        .child(body.slim_bar(p))
 }
