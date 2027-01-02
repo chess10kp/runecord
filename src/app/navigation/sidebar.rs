@@ -1,3 +1,4 @@
+use super::NavMetrics;
 use crate::app::*;
 
 #[allow(clippy::too_many_arguments)]
@@ -11,6 +12,8 @@ fn nav_item(
     badge: u64,
     muted: bool,
     p: &Pal,
+    // Scaled row height, from the navigation density.
+    height: f32,
     lead: Option<El>,
     on: impl Fn(&mut State, &mut Tx) + 'static,
 ) -> El {
@@ -20,7 +23,7 @@ fn nav_item(
         .role("button")
         .label(label.clone())
         .w_full()
-        .h(sc(34.0))
+        .h(height)
         .px(sc(8.0))
         .gap(sc(8.0))
         .center_y()
@@ -97,14 +100,16 @@ pub(in crate::app) fn sidebar_view(s: &State, p: &Pal, width: f32) -> El {
             s.channels.get(id).unwrap_or_default(),
         ),
     };
-    let mut list = col().w_full().gap(sc(2.0)).padding(sc(8.0));
+    let m = NavMetrics::current();
+    let row_h = sc(m.row);
+    let mut list = col().w_full().gap(sc(m.gap)).padding(sc(8.0));
     if friends_page {
-        list = list.child(nav_item("back-to-dms".into(), tr("Direct Messages").into(), Some("‹"), false, false, 0, false, p, None, |s, tx| {
+        list = list.child(nav_item("back-to-dms".into(), tr("Direct Messages").into(), Some("‹"), false, false, 0, false, p, row_h, None, |s, tx| {
             s.visit_guild(DMS, tx)
         }));
     } else if matches!(s.location.guild.as_deref(), Some(DMS) | None) {
         let people = rune::icon(&icons::PEOPLE, sc(20.0)).color(p.muted);
-        list = list.child(nav_item("open-friends".into(), tr("Friends").into(), None, false, false, 0, false, p, Some(el().child(people)), |s, tx| {
+        list = list.child(nav_item("open-friends".into(), tr("Friends").into(), None, false, false, 0, false, p, row_h, Some(el().child(people)), |s, tx| {
             s.visit_guild(FRIENDS, tx)
         }));
     }
@@ -347,7 +352,7 @@ pub(in crate::app) fn sidebar_view(s: &State, p: &Pal, width: f32) -> El {
         if count > 0 {
             let g = g.to_owned();
             let label = if count == 1 { tr("1 event").to_owned() } else { tf!("{count} events", count = count) };
-            list = list.child(nav_item("server-events".into(), label, Some("◷"), false, false, 0, false, p, None, move |s, _| {
+            list = list.child(nav_item("server-events".into(), label, Some("◷"), false, false, 0, false, p, row_h, None, move |s, _| {
                 s.open_events(&g)
             }));
         }
@@ -365,14 +370,14 @@ pub(in crate::app) fn sidebar_view(s: &State, p: &Pal, width: f32) -> El {
             col()
                 .key("dm-rows")
                 .w_full()
-                .gap(sc(2.0))
+                .gap(sc(m.gap))
                 .growth(rune::GrowthSpec::default())
                 .virtual_rows(
                     ids.len(),
-                    sc(36.0),
+                    sc(m.pitch()),
                     move |_: &State, i| format!("chan-{}", keys[i]).into(),
                     move |s: &State, i| {
-                        s.location.dms.iter().find(|c| c.id == ids[i]).map_or_else(el, |c| channel_line(s, c, &colors))
+                        s.location.dms.iter().find(|c| c.id == ids[i]).map_or_else(el, |c| channel_line(s, c, &colors, row_h))
                     },
                 ),
         );
@@ -392,7 +397,7 @@ pub(in crate::app) fn sidebar_view(s: &State, p: &Pal, width: f32) -> El {
                     .role("button")
                     .label(ch.title())
                     .w_full()
-                    .h(sc(28.0))
+                    .h(sc(m.category))
                     .px(sc(6.0))
                     .gap(sc(4.0))
                     .center_y()
@@ -425,7 +430,7 @@ pub(in crate::app) fn sidebar_view(s: &State, p: &Pal, width: f32) -> El {
             list = list.children(rows.next().map(|line| arrange(line, ch))).children(rows);
             continue;
         }
-        list = list.child(arrange(channel_line(s, ch, p), ch));
+        list = list.child(arrange(channel_line(s, ch, p, row_h), ch));
         for t in s.sidebar_threads(&ch.id) {
             let (id, menu) = (t.id.clone(), t.id.clone());
             let item = nav_item(
@@ -437,6 +442,7 @@ pub(in crate::app) fn sidebar_view(s: &State, p: &Pal, width: f32) -> El {
                 s.badge(&t.id),
                 s.is_muted(&t.id),
                 p,
+                row_h,
                 None,
                 move |s: &mut State, tx: &mut Tx| s.open_channel(&id, tx),
             )
@@ -631,7 +637,7 @@ pub(in crate::app) fn sidebar_view(s: &State, p: &Pal, width: f32) -> El {
 /// A text channel, forum or DM in the sidebar, fetched ahead when the pointer rests on it.
 // Out of line for `benches/view_instructions.rs`: DM rows build during layout, outside `view`.
 #[inline(never)]
-fn channel_line(s: &State, ch: &Channel, p: &Pal) -> El {
+fn channel_line(s: &State, ch: &Channel, p: &Pal, height: f32) -> El {
     let lead = ch.is_dm().then(|| match &ch.recipients[..] {
         [u] if ch.kind == 1 => people::status::face(s, u, 28.0, p),
         _ => avatar(s, &ch.title(), &ch.id, 28.0, ch.icon_url(), p),
@@ -653,6 +659,7 @@ fn channel_line(s: &State, ch: &Channel, p: &Pal) -> El {
         s.channel_badge(ch),
         s.is_muted_channel(ch),
         p,
+        height,
         lead,
         move |s: &mut State, tx: &mut Tx| s.open_channel(&id, tx),
     )

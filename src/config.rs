@@ -54,6 +54,17 @@ impl NotificationMode {
     }
 }
 
+/// Spacing of the server rail, channel list and DM list. Independent of `compact` (messages)
+/// and `scale` (zoom).
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum NavDensity {
+    Compact,
+    #[default]
+    Default,
+    Spacious,
+}
+
 /// Optional `#rrggbb` overrides for one theme.
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]
 #[serde(default, deny_unknown_fields)]
@@ -147,6 +158,8 @@ pub struct Config {
     pub message_spacing: f32,
     /// Hide avatars and tighten messages.
     pub compact: bool,
+    /// Spacing of the navigation lists (rail, channels, DMs).
+    pub nav_density: NavDensity,
     /// Show the online members panel on the right.
     pub show_members: bool,
     /// Show avatar decorations, nameplates and server tags.
@@ -216,6 +229,7 @@ impl Default for Config {
             radius: 4.0,
             message_spacing: 16.0,
             compact: false,
+            nav_density: NavDensity::Default,
             show_members: true,
             decorations: true,
             animate_stickers: true,
@@ -292,6 +306,7 @@ sidebar_width = 240     # channel list
 radius = 4              # corners of inputs, buttons, rows
 message_spacing = 16    # gap between groups of messages
 compact = false         # true: no avatars, tighter messages
+nav_density = "default" # "compact", "default" or "spacious": rail, channel and DM lists
 show_members = true     # online members panel on the right
 decorations = true      # avatar decorations, nameplates and server tags
 animate_stickers = true
@@ -575,5 +590,27 @@ mod tests {
         assert!(NotificationMode::Priority.includes(false, true));
         assert!(!NotificationMode::Priority.includes(false, false));
         assert!(!NotificationMode::Off.includes(true, true));
+    }
+
+    #[test]
+    fn nav_density_is_independent_of_compact_messages() {
+        for density in [NavDensity::Compact, NavDensity::Default, NavDensity::Spacious] {
+            for compact in [false, true] {
+                let c = Config { nav_density: density, compact, ..Config::default() };
+                let back = parse(&written(&Config::default(), &c).unwrap()).unwrap();
+                assert_eq!((back.nav_density, back.compact, back.scale), (density, compact, 1.0));
+            }
+        }
+        assert_eq!(parse(DEFAULT_FILE).unwrap().nav_density, NavDensity::Default);
+        assert_eq!(parse("").unwrap().nav_density, NavDensity::Default);
+    }
+
+    #[test]
+    fn invalid_nav_density_is_skipped_and_named() {
+        for bad in ["nav_density = \"huge\"", "nav_density = 2", "nav_density = \"Compact\""] {
+            let c = parse(&format!("{bad}\ncompact = true")).unwrap();
+            assert_eq!((c.nav_density, c.compact), (NavDensity::Default, true));
+            assert!(warning(&c.skipped).unwrap().contains("nav_density"), "{bad}");
+        }
     }
 }

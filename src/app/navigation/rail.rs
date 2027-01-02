@@ -1,3 +1,4 @@
+use super::NavMetrics;
 use crate::app::*;
 
 impl State {
@@ -71,6 +72,7 @@ fn folder_view(
     folder: &GuildFolder,
     members: &[&Guild],
     server: impl Fn(&Guild) -> El,
+    m: NavMetrics,
 ) -> El {
     let open = s.guilds.open_folders().contains(&id);
     let color = folder.color.map_or(p.blurple, rgb);
@@ -134,8 +136,8 @@ fn folder_view(
     }
     col()
         .w_full()
-        .py(sc(4.0))
-        .gap(sc(8.0))
+        .py(sc(m.folder_pad))
+        .gap(sc(m.rail_gap))
         .radius(sc(16.0))
         .fill(color.alpha(0.12))
         .child(header)
@@ -207,12 +209,13 @@ pub(in crate::app) fn rail_view(s: &State, p: &Pal, width: f32) -> El {
             s.guild_badge(&g.id),
         )
     };
+    let m = NavMetrics::current();
     let mut rail = col()
         .key("rail")
         .w(width)
         .h_full()
-        .py(sc(12.0))
-        .gap(sc(8.0))
+        .py(sc(m.rail_pad))
+        .gap(sc(m.rail_gap))
         .fill(p.rail)
         .scroll(ScrollSpec::default());
     rail = rail.child(btn(
@@ -236,7 +239,7 @@ pub(in crate::app) fn rail_view(s: &State, p: &Pal, width: f32) -> El {
                 id,
                 folder,
                 members,
-            } => folder_view(s, p, id, folder, &members, server),
+            } => folder_view(s, p, id, folder, &members, server, m),
         });
     }
     if s.session.me.is_some() {

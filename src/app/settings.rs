@@ -187,6 +187,29 @@ pub(super) fn settings_view(s: &State, dark: bool) -> El {
         ))
         .child(divider(p.edge))
         .child(setting_row(
+            tr("Navigation density"),
+            tr("Spacing of the server, channel and DM lists."),
+            &p,
+            {
+                use crate::config::NavDensity;
+                let density = |key: &str, label: &str, d: NavDensity| {
+                    segment(key, label, cfg.nav_density == d, &p, move |s: &mut State| {
+                        tweak(s, move |c| c.nav_density = d)
+                    })
+                    .px(sc(8.0))
+                };
+                row()
+                    .gap(sc(6.0))
+                    .min_w(0.0)
+                    .shrink()
+                    .flex_wrap()
+                    .child(density("nav-density-compact", tr("Compact"), NavDensity::Compact))
+                    .child(density("nav-density-default", tr("Default"), NavDensity::Default))
+                    .child(density("nav-density-spacious", tr("Spacious"), NavDensity::Spacious))
+            },
+        ))
+        .child(divider(p.edge))
+        .child(setting_row(
             tr("Members panel"),
             tr("Show online members of the current server."),
             &p,
