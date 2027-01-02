@@ -2011,3 +2011,68 @@ Accessibility	Accesibilidad
 Notifications	Notificaciones
 Keybinds	Atajos
 Advanced	Avanzado
+Authorized apps	Aplicaciones autorizadas
+Discord's answer made no sense.	La respuesta de Discord no se entiende.
+Unknown app	Aplicación desconocida
+{name} loses everything it may do with your account. What it already saved about you stays with it. To use it again, you have to authorize it again.	{name} pierde todo lo que puede hacer con tu cuenta. Lo que ya guardó sobre ti sigue en su poder. Para volver a usarla, tendrás que autorizarla de nuevo.
+Its commands leave your account too.	Sus comandos también desaparecen de tu cuenta.
+Deauthorize {name}?	¿Desautorizar {name}?
+Deauthorize	Desautorizar
+Deauthorize {name}	Desautorizar {name}
+{name} can't use your account any more	{name} ya no puede usar tu cuenta
+Discord lists no permissions for it.	Discord no indica ningún permiso.
+It can	Puede
+Apps and websites you gave access to your Discord account. Services you linked to show on your profile are under Connections.	Aplicaciones y sitios web a los que diste acceso a tu cuenta de Discord. Los servicios que vinculaste para mostrarlos en tu perfil están en Conexiones.
+Open Connections	Abrir Conexiones
+No apps can use your account.	Ninguna aplicación puede usar tu cuenta.
+Another permission: {scope}	Otro permiso: {scope}
+Services you linked to your account, like Spotify or Steam, which you can show on your profile. Apps and websites you gave access to your account are under Authorized apps.	Servicios que vinculaste a tu cuenta, como Spotify o Steam, y que puedes mostrar en tu perfil. Las aplicaciones y sitios web a los que diste acceso a tu cuenta están en Aplicaciones autorizadas.
+Open Authorized apps	Abrir Aplicaciones autorizadas
+Change your display name	Cambiar tu nombre visible
+Send invites to what you're playing	Enviar invitaciones a lo que estás jugando
+See what you and your friends are playing	Ver a qué jugáis tú y tus amigos
+Change what you're shown as playing	Cambiar a qué se muestra que juegas
+Read the builds of apps you develop	Leer las compilaciones de las aplicaciones que desarrollas
+Upload builds to apps you develop	Subir compilaciones a las aplicaciones que desarrollas
+Add its commands, and message you directly	Añadir sus comandos y enviarte mensajes directos
+Change who may use its commands in servers you manage	Cambiar quién puede usar sus comandos en los servidores que gestionas
+Change its own commands	Cambiar sus propios comandos
+Manage purchases in apps you develop	Gestionar las compras en las aplicaciones que desarrollas
+Change the store pages of apps you develop	Cambiar las páginas de tienda de las aplicaciones que desarrollas
+Manage who you are in its games	Gestionar quién eres en sus juegos
+Add its bot to a server	Añadir su bot a un servidor
+See the services linked to your account, hidden ones too	Ver los servicios vinculados a tu cuenta, también los ocultos
+See who you have direct messages and groups with	Ver con quién tienes mensajes directos y grupos
+Read your direct and group messages	Leer tus mensajes directos y de grupo
+Send direct messages as you	Enviar mensajes directos en tu nombre
+See your email address	Ver tu correo electrónico
+Stay connected to Discord as you	Mantenerse conectada a Discord como tú
+Add you to group messages	Añadirte a mensajes de grupo
+See which servers you're in	Ver en qué servidores estás
+See the channels of your servers	Ver los canales de tus servidores
+Join servers for you	Unirse a servidores por ti
+See your nickname and roles in your servers	Ver tu apodo y tus roles en tus servidores
+See your username, avatar and banner	Ver tu nombre de usuario, avatar y banner
+Manage game lobbies for you	Gestionar salas de juego por ti
+Read messages in every channel Discord's own app shows you	Leer los mensajes de todos los canales que te muestra la aplicación de Discord
+Confirm who you are when you log in there	Confirmar quién eres cuando inicias sesión allí
+See the country of your payment method	Ver el país de tu método de pago
+See whether you and your friends are online	Ver si tú y tus amigos estáis en línea
+Change whether you're shown as online	Cambiar si apareces en línea
+See your friends, requests and blocked people	Ver tus amigos, solicitudes y personas bloqueadas
+Add, remove and block people for you	Añadir, eliminar y bloquear personas por ti
+Update what servers check before giving you a role	Actualizar lo que comprueban los servidores antes de darte un rol
+Control Discord's own app on your computer	Controlar la aplicación de Discord en tu ordenador
+Change what you're playing through Discord's own app	Cambiar a qué juegas mediante la aplicación de Discord
+Use Discord as you	Usar Discord como tú
+Read the notifications Discord's own app shows you	Leer las notificaciones que te muestra la aplicación de Discord
+See whether you're sharing your screen	Ver si compartes tu pantalla
+Start and stop sharing your screen	Empezar y dejar de compartir tu pantalla
+See whether your camera is on	Ver si tu cámara está encendida
+Turn your camera on and off	Encender y apagar tu cámara
+See your voice settings and who is talking	Ver tus ajustes de voz y quién habla
+Change your voice settings	Cambiar tus ajustes de voz
+See your friends, add and remove them, and change what you're playing, from its games	Ver tus amigos, añadirlos y eliminarlos, y cambiar a qué juegas, desde sus juegos
+Use your friends, servers and direct messages in its games, sending messages as you too	Usar tus amigos, servidores y mensajes directos en sus juegos, y enviar mensajes en tu nombre
+Join voice channels as you and see who is in them	Entrar en canales de voz como tú y ver quién está en ellos
+Post messages in a channel you picked	Publicar mensajes en un canal que elegiste

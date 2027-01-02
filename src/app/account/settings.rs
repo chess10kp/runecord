@@ -1,7 +1,7 @@
 //! The account's sections of the settings: login details, two-factor, privacy, devices and connections.
 
 use super::*;
-use crate::app::settings::screen::{card, para, strong, switch};
+use crate::app::settings::screen::{card, link, para, strong, switch};
 
 /// What the sections show, fetched when they open.
 #[derive(Default)]
@@ -68,6 +68,7 @@ impl State {
             SettingsPage::Privacy => self.load_account("/users/@me/settings", |d| &mut d.privacy),
             SettingsPage::Devices => self.load_account("/auth/sessions", |d| &mut d.sessions),
             SettingsPage::Connections => self.load_account("/users/@me/connections", |d| &mut d.connections),
+            SettingsPage::Apps => self.load_apps(),
             _ => {}
         }
     }
@@ -355,7 +356,7 @@ fn entry(key: &str, label: &str, value: &str, p: &Pal, actions: Vec<El>) -> El {
         .children(actions)
 }
 
-fn failed(page: SettingsPage, error: &str, p: &Pal) -> El {
+pub(super) fn failed(page: SettingsPage, error: &str, p: &Pal) -> El {
     col()
         .w_full()
         .gap(sc(12.0))
@@ -364,7 +365,7 @@ fn failed(page: SettingsPage, error: &str, p: &Pal) -> El {
 }
 
 /// What a section has fetched, or what stands in for it.
-fn fetched<'a>(slot: &'a Option<Result<Value, String>>, page: SettingsPage, p: &Pal) -> Result<&'a Value, El> {
+pub(super) fn fetched<'a, T>(slot: &'a Option<Result<T, String>>, page: SettingsPage, p: &Pal) -> Result<&'a T, El> {
     match slot {
         None => Err(para(tr("Loading…"), p)),
         Some(Err(e)) => Err(failed(page, e, p)),
@@ -507,7 +508,11 @@ pub(in crate::app) fn connections_page(s: &State, p: &Pal) -> El {
         let at = tx.press_point().map_or(rune::PointerPress { x: 300.0, y: 300.0 }, |p| p.window());
         s.open_menu(at, SERVICES.iter().map(|&(id, name)| MenuItem::new(name, move |s, _| s.connect_service(id))).collect())
     }));
-    let out = col().w_full().gap(sc(8.0));
+    let out = col()
+        .w_full()
+        .gap(sc(8.0))
+        .child(para(tr("Services you linked to your account, like Spotify or Steam, which you can show on your profile. Apps and websites you gave access to your account are under Authorized apps."), p))
+        .child(row().child(link("connections-apps", tr("Open Authorized apps"), p.link, |s, _| s.open_settings_page(SettingsPage::Apps)).px(0.0)));
     let v = match fetched(&s.account.data.connections, SettingsPage::Connections, p) {
         Err(note) => return out.child(note),
         Ok(v) => v,

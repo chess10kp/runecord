@@ -637,7 +637,7 @@ fn searching_the_settings_finds_sections_by_what_is_in_them() {
         let all = rt.elements().into_iter().filter_map(|e| e.key);
         all.filter(|k| k.starts_with("settings-page-")).collect()
     };
-    assert_eq!(sections(&rt).len(), 12);
+    assert_eq!(sections(&rt).len(), 13);
     assert!(shows(&rt, "settings-logout"));
     rt.update(|s, _| s.settings.find = TextEdit::new(" Noise "));
     settle(&mut rt);
