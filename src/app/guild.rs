@@ -33,10 +33,11 @@ impl State {
                 info.my_nick = nick;
                 info.timeout_until = timeout_until;
             }
-            GuildUpdate::Changed { guild, owner_id, premium_tier } => {
+            GuildUpdate::Changed { guild, owner_id, premium_tier, subscriptions } => {
                 let info = self.guilds.info_entry(guild);
                 info.owner_id = Some(owner_id);
                 info.premium_tier = premium_tier;
+                info.subscriptions = subscriptions;
             }
         }
     }

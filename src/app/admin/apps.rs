@@ -171,7 +171,7 @@ impl State {
         a.search += 1;
         let (open, page) = (a.open.clone(), a.page);
         // The language is chosen in the account's settings, which lie over the server's.
-        if self.admin.tab == Tab::Apps && self.overlays.pages.iter().any(|p| p.kind == dialog::PageKind::ServerSettings) {
+        if self.admin.tab == Tab::Apps && self.server_settings_open() {
             self.load_categories();
             self.search_apps(page.max(1));
             if let Some(id) = open {
@@ -266,8 +266,8 @@ impl State {
     }
 
     /// The window is in front again, maybe after adding an app in the browser.
-    pub(in crate::app) fn apps_returned(&mut self) {
-        let open = self.overlays.pages.last().is_some_and(|p| p.kind == dialog::PageKind::ServerSettings);
+    pub(super) fn apps_returned(&mut self) {
+        let open = self.server_settings_on_top();
         if open && self.admin.apps.adding.as_ref().is_some_and(|a| a.guild == self.admin.guild) {
             self.check_apps();
         }
@@ -275,7 +275,7 @@ impl State {
 
     /// Another device or the browser changed the apps of the server on screen.
     pub(super) fn apps_changed(&mut self, guild: &Value) {
-        let open = self.overlays.pages.last().is_some_and(|p| p.kind == dialog::PageKind::ServerSettings);
+        let open = self.server_settings_on_top();
         let shown = matches!(self.admin.tab, Tab::Apps | Tab::Integrations) && *guild == self.admin.guild.as_str();
         if open && shown && self.powers(&self.admin.guild) & perm::MANAGE_GUILD != 0 {
             self.check_apps();
@@ -287,10 +287,6 @@ impl State {
 
 fn face(s: &State, app: &Value, size: f32, p: &Pal) -> El {
     avatar(s, str_of(app, "name"), str_of(app, "id"), size, icon(app), p)
-}
-
-fn badge(words: &str, color: Color, p: &Pal) -> El {
-    el().px(sc(8.0)).py(sc(3.0)).radius(control_radius()).fill(p.panel).child(text(words.to_owned()).font(style(12.0, 600.0)).color(color))
 }
 
 /// Short facts beside each other, on more lines where they don't fit.

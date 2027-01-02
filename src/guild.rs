@@ -60,6 +60,8 @@ pub struct GuildInfo {
     pub roles: Vec<GuildRole>,
     /// Boost level.
     pub premium_tier: u8,
+    /// Whether it sells subscriptions, or did.
+    pub subscriptions: bool,
     /// Our role ids.
     pub my_roles: Vec<String>,
     pub my_nick: Option<String>,
@@ -155,6 +157,7 @@ pub enum GuildUpdate {
         guild: String,
         owner_id: String,
         premium_tier: u8,
+        subscriptions: bool,
     },
 }
 
@@ -186,10 +189,16 @@ fn premium_tier(guild: &Value) -> u8 {
     tier.map_or(0, |t| t.min(3) as u8)
 }
 
+fn subscriptions(guild: &Value) -> bool {
+    let features = guild["properties"]["features"].as_array().or_else(|| guild["features"].as_array());
+    features.into_iter().flatten().filter_map(Value::as_str).any(|f| f.starts_with("ROLE_SUBSCRIPTIONS_") || f.starts_with("CREATOR_MONETIZABLE"))
+}
+
 fn guild_info(guild: &Value, member: Option<&Value>) -> GuildInfo {
     GuildInfo {
         owner_id: owner(guild),
         premium_tier: premium_tier(guild),
+        subscriptions: subscriptions(guild),
         roles: guild["roles"]
             .as_array()
             .into_iter()
@@ -234,6 +243,7 @@ pub fn parse_dispatch(kind: &str, data: &Value, me: &str) -> Option<GuildUpdate>
             guild: text(&data["id"])?,
             owner_id: owner(data)?,
             premium_tier: premium_tier(data),
+            subscriptions: subscriptions(data),
         },
         "GUILD_ROLE_CREATE" | "GUILD_ROLE_UPDATE" => GuildUpdate::RoleUpsert {
             guild: text(&data["guild_id"])?,

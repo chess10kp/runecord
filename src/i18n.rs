@@ -139,6 +139,49 @@ impl Language {
     }
 }
 
+/// How many digits a currency, in lower case, has after the point, by ISO 4217 as of 2026-09-17; the rest have two.
+/// https://www.six-group.com/dam/download/financial-information/data-center/iso-currrency/lists/list-one.xml
+fn digits_of(currency: &str) -> u32 {
+    match currency {
+        "bif" | "clp" | "djf" | "gnf" | "isk" | "jpy" | "kmf" | "krw" | "pyg" | "rwf" | "ugx" | "uyi" | "vnd" | "vuv" | "xaf" | "xof" | "xpf" => 0,
+        "bhd" | "iqd" | "jod" | "kwd" | "lyd" | "omr" | "tnd" => 3,
+        "clf" | "uyw" => 4,
+        _ => 2,
+    }
+}
+
+fn symbol(currency: &str) -> Option<&'static str> {
+    Some(match currency {
+        // Many currencies share the sign, so languages differ on whether it is enough.
+        "usd" => tr("$"),
+        "eur" => "€",
+        "gbp" => "£",
+        "jpy" => "¥",
+        "krw" => "₩",
+        "inr" => "₹",
+        "brl" => "R$",
+        "try" => "₺",
+        "cad" => "CA$",
+        "aud" => "A$",
+        "mxn" => "MX$",
+        _ => return None,
+    })
+}
+
+/// An amount in its currency's smallest unit, as the current language writes it: "$1,499.00".
+/// `exponent` is how many decimals Discord says it has; without it the currency tells.
+pub fn money(amount: i64, currency: &str, exponent: Option<u32>) -> String {
+    let currency = currency.to_ascii_lowercase();
+    if currency == "discord_orb" {
+        return tf!("{n} Orbs", n = decimal(amount, 0));
+    }
+    let n = decimal(amount, exponent.unwrap_or_else(|| digits_of(&currency)));
+    match symbol(&currency) {
+        Some(symbol) => tf!("{symbol}{n}", symbol = symbol, n = n),
+        None => tf!("{n} {code}", n = n, code = currency.to_uppercase()),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -152,6 +195,22 @@ mod tests {
         let of = |l: &Language| [7, 482_100, 1_234_567].map(|n| l.grouped(n, 2));
         assert_eq!(of(en), ["0.07", "4,821.00", "12,345.67"]);
         assert_eq!(of(es), ["0,07", "4821,00", "12.345,67"]);
+    }
+
+    #[test]
+    fn amounts_have_as_many_decimals_as_their_currency() {
+        assert_eq!(money(999, "usd", None), "$9.99");
+        assert_eq!(money(149_900, "USD", Some(2)), "$1,499.00");
+        assert_eq!(money(5, "eur", None), "€0.05");
+        assert_eq!(money(1_100_000, "vnd", None), "1,100,000 VND");
+        assert_eq!(money(1200, "jpy", None), "¥1,200");
+        assert_eq!(money(1234, "kwd", None), "1.234 KWD");
+        assert_eq!(money(5, "kwd", None), "0.005 KWD");
+        assert_eq!(money(1200, "isk", None), "1,200 ISK");
+        assert_eq!(money(120_000, "mga", None), "1,200.00 MGA");
+        assert_eq!(money(1500, "mga", Some(0)), "1,500 MGA");
+        assert_eq!(money(1999, "xyz", Some(1)), "199.9 XYZ");
+        assert_eq!(money(700, "discord_orb", None), "700 Orbs");
     }
 
     #[test]

@@ -2447,3 +2447,138 @@ Streams at up to {height}p and 60 fps	Transmisiones de hasta {height}p y 60 fps
 Animated server icon	Icono del servidor animado
 Icons for roles	Iconos para los roles
 Animated banner over the channel list	Banner animado sobre la lista de canales
+{price} a month	{price} al mes
+{price} a year	{price} al año
+{price} a day	{price} al día
+{price} every {n} months	{price} cada {n} meses
+{price} every {n} years	{price} cada {n} años
+{price} every {n} days	{price} cada {n} días
+{price}, plus tax	{price}, más impuestos
+Loading the price…	Cargando el precio…
+Discord gave no price for this tier.	Discord no indicó el precio de este nivel.
+Server Subscriptions	Suscripciones del servidor
+Discord didn't confirm the change. This page shows what it says now.	Discord no confirmó el cambio. Esta página muestra lo que indica ahora.
+You keep {tier} and its benefits until {when}. Then they end and you aren't charged again. Until that day you can resume.	Conservas {tier} y sus beneficios hasta el {when}. Después terminan y no se te cobra más. Hasta ese día puedes reanudarla.
+You keep {tier} and its benefits until the time you already paid for runs out. Discord didn't say which day that is. You aren't charged again.	Conservas {tier} y sus beneficios hasta que se acabe el tiempo que ya pagaste. Discord no indicó qué día es. No se te cobra más.
+{tier} was cancelled	Se canceló {tier}
+{tier} no longer ends on {when}. It renews then and you pay for it as before: {price}	{tier} ya no termina el {when}. Ese día se renueva y la pagas como antes: {price}
+{tier} no longer ends. It renews and you pay for it as before: {price}	{tier} ya no termina. Se renueva y la pagas como antes: {price}
+{tier} will renew	{tier} se renovará
+Resume subscription	Reanudar suscripción
+a channel you can't see	un canal que no puedes ver
+You pay for this through Apple. Change or cancel it in your Apple subscriptions.	Pagas esto a través de Apple. Cámbialo o cancélalo en tus suscripciones de Apple.
+You pay for this through Google Play. Change or cancel it in your Google Play subscriptions.	Pagas esto a través de Google Play. Cámbialo o cancélalo en tus suscripciones de Google Play.
+Changes to {tier} on {when}.	Cambia a {tier} el {when}.
+Cancelled. You keep it until {when}.	Cancelada. La conservas hasta el {when}.
+Cancelled. You keep it until its paid time runs out.	Cancelada. La conservas hasta que se acabe el tiempo pagado.
+Discord couldn't collect the payment. Check how you pay on Discord's page, or you may lose this tier.	Discord no pudo cobrar el pago. Revisa cómo pagas en la página de Discord o podrías perder este nivel.
+Paused.	En pausa.
+Pauses on {when}.	Se pausa el {when}.
+Free trial until {when}.	Prueba gratuita hasta el {when}.
+Open billing on Discord	Abrir la facturación en Discord
+Subscribed	Suscrito
+Benefits	Beneficios
+Subscribe on Discord	Suscribirse en Discord
+Support this server with a monthly subscription and get what its tiers offer.	Apoya a este servidor con una suscripción mensual y consigue lo que ofrecen sus niveles.
+This server sells no subscriptions.	Este servidor no vende suscripciones.
+Your subscriptions	Tus suscripciones
+This server isn't taking new subscriptions now.	Este servidor no acepta suscripciones nuevas ahora.
+Subscribing and changing tiers happen on Discord's page in your browser. What you have shows here when you come back.	Suscribirse y cambiar de nivel se hace en la página de Discord, en tu navegador. Lo que tengas aparece aquí cuando vuelvas.
+Write a YouTube link that starts with https://	Escribe un enlace de YouTube que empiece por https://
+Describe these tiers	Describir estos niveles
+Edit tier	Editar nivel
+Choose a picture for the tier	Elige una imagen para el nivel
+Could not load the prices: {e}	No se pudieron cargar los precios: {e}
+The price of each period, in US dollars. You see it in other currencies before it changes.	El precio de cada periodo, en dólares estadounidenses. Lo verás en otras monedas antes de cambiarlo.
+Price	Precio
+Price of {tier}	Precio de {tier}
+Discord offers no prices now.	Discord no ofrece precios ahora.
+New subscribers to {tier} will pay:	Quienes se suscriban a {tier} pagarán:
+Change the price	Cambiar el precio
+Something else	Otra cosa
+An emoji, like 🎁	Un emoji, como 🎁
+Opens the channel	Abre el canal
+Add a benefit	Añadir un beneficio
+Name the benefit.	Ponle nombre al beneficio.
+Take {benefit} out of {tier}? Its subscribers lose it.	¿Quitar {benefit} de {tier}? Sus suscriptores lo pierden.
+Remove the benefit	Quitar el beneficio
+Nobody new can subscribe to {tier} any more. runecord can't put it back on sale.	Nadie más podrá suscribirse a {tier}. runecord no puede volver a ponerlo a la venta.
+Archive tier	Archivar nivel
+Archive	Archivar
+Tier archived	Nivel archivado
+Delete {tier}? This can't be undone.	¿Eliminar {tier}? No se puede deshacer.
+Delete tier	Eliminar nivel
+Tier deleted	Nivel eliminado
+Subscribers can see every channel	Los suscriptores pueden ver todos los canales
+New tier	Nuevo nivel
+Tier created as a draft	Nivel creado como borrador
+Discord made no group for the tier. Try again.	Discord no creó un grupo para el nivel. Inténtalo de nuevo.
+A tier's name has 1 to 100 characters.	El nombre de un nivel tiene de 1 a 100 caracteres.
+A tier's description has 1 to 1500 characters.	La descripción de un nivel tiene de 1 a 1500 caracteres.
+Discord turned monetization off for this server for good.	Discord desactivó la monetización de este servidor para siempre.
+Waiting for the new owner to finish setting it up on Discord's page.	A la espera de que el nuevo propietario termine de configurarla en la página de Discord.
+On, with restrictions from Discord.	Activada, con restricciones de Discord.
+On. This server can sell subscriptions.	Activada. Este servidor puede vender suscripciones.
+Off. This server can't sell anything yet.	Desactivada. Este servidor aún no puede vender nada.
+Nobody can buy anything new.	Nadie puede comprar nada nuevo.
+You can't apply again.	No puedes volver a solicitarlo.
+These settings can't be changed.	Estos ajustes no se pueden cambiar.
+Subscriptions were ended and paid back in full.	Las suscripciones terminaron y se devolvió todo el dinero.
+Subscriptions were ended and paid back in part.	Las suscripciones terminaron y se devolvió parte del dinero.
+Manage on Discord	Gestionar en Discord
+Set up on Discord	Configurar en Discord
+Payouts on Discord	Cobros en Discord
+Applying, agreeing to terms, publishing tiers and being paid happen on Discord's pages in your browser. What changed shows here when you come back.	Solicitarlo, aceptar las condiciones, publicar niveles y cobrar se hace en las páginas de Discord, en tu navegador. Lo que cambie aparece aquí cuando vuelvas.
+Only the owner can see whether this server is eligible.	Solo el propietario puede ver si este servidor cumple los requisitos.
+Has at least {n} members	Tiene al menos {n} miembros
+Has enough members	Tiene suficientes miembros
+Is at least {n} days old	Tiene al menos {n} días de antigüedad
+Is old enough	Tiene suficiente antigüedad
+Its owner is at least {n} years old	Su propietario tiene al menos {n} años
+Its owner is old enough	Su propietario tiene edad suficiente
+Its owner is in a country where Discord pays creators	Su propietario está en un país donde Discord paga a creadores
+Asks moderators for two-factor login	Pide a los moderadores el inicio de sesión en dos pasos
+Has no safety problems	No tiene problemas de seguridad
+New members stay	Los miembros nuevos se quedan
+Members visit and talk every week	Los miembros lo visitan y hablan cada semana
+yes	sí
+no	no
+This server meets what Discord asks for.	Este servidor cumple lo que pide Discord.
+This server can apply.	Este servidor puede solicitarlo.
+Discord didn't say whether this server can apply.	Discord no indicó si este servidor puede solicitarlo.
+This server doesn't meet what Discord asks for yet.	Este servidor aún no cumple lo que pide Discord.
+Discord is looking at your application.	Discord está revisando tu solicitud.
+Discord turned your last application down.	Discord rechazó tu última solicitud.
+Discord approved your application.	Discord aprobó tu solicitud.
+Your application needs something from you on Discord's page.	Tu solicitud necesita algo de ti en la página de Discord.
+You can apply again on {when}.	Puedes volver a solicitarlo el {when}.
+Discord is still measuring how active this server is.	Discord aún está midiendo la actividad de este servidor.
+Subscriptions first	Primero las suscripciones
+Products first	Primero los productos
+Cheapest first	Primero los más baratos
+Most expensive first	Primero los más caros
+Newest first	Primero los más nuevos
+Trailer	Tráiler
+A YouTube link shown on the shop page.	Un enlace de YouTube que se muestra en la página de la tienda.
+Colour	Color
+Order of the shop	Orden de la tienda
+Order of products	Orden de los productos
+Show how many people subscribe	Mostrar cuántas personas se suscriben
+Only subscribers can use the server	Solo los suscriptores pueden usar el servidor
+Everyone else sees just the shop page.	Los demás solo ven la página de la tienda.
+Draft	Borrador
+None yet.	Aún no hay ninguno.
+About these tiers	Sobre estos niveles
+No description yet.	Aún no hay descripción.
+Describe	Describir
+Only administrators can change tiers and see drafts.	Solo los administradores pueden cambiar los niveles y ver los borradores.
+No tiers yet.	Aún no hay niveles.
+Monetization	Monetización
+Sell subscriptions to your server and choose what each tier brings.	Vende suscripciones a tu servidor y elige qué aporta cada nivel.
+Eligibility	Requisitos
+Tiers	Niveles
+Shop page	Página de la tienda
+The price it renews at isn't known here, so resume it on Discord's page.	Aquí no se sabe a qué precio se renueva, así que reanúdala en la página de Discord.
+Resume on Discord	Reanudar en Discord
+New subscriptions	Suscripciones nuevas
+{tier} was changed by someone else meanwhile. Look at it again and repeat what you wanted to do.	Alguien cambió {tier} mientras tanto. Míralo otra vez y repite lo que querías hacer.

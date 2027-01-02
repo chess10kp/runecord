@@ -3,13 +3,12 @@
 //! Nothing here pays or changes a payment method: Discord's own pages do, in the browser. Only
 //! ending a subscription, and taking that back before it ends, are sent from here.
 
-mod money;
 mod view;
 
 pub(in crate::app) use view::*;
 
 use super::*;
-use money::{every, money};
+use crate::i18n::money;
 
 const SUBSCRIPTIONS: &str = "/users/@me/billing/subscriptions";
 /// Discord leaves "inactive" ones out unless asked, without saying which those are. One that is
@@ -647,6 +646,19 @@ fn more(result: &Result<Value, String>) -> Older {
         Ok(_) => Older::None,
         Err(e) => Older::Failed(e.clone()),
     }
+}
+
+/// How often a plan is paid, from Discord's interval and how many of them pass between payments.
+fn every(interval: u64, count: u64) -> Option<String> {
+    Some(match (interval, count) {
+        (1, 1) => tr("every month").to_owned(),
+        (1, n) => tf!("every {n} months", n = n),
+        (2, 1) => tr("every year").to_owned(),
+        (2, n) => tf!("every {n} years", n = n),
+        (3, 1) => tr("every day").to_owned(),
+        (3, n) => tf!("every {n} days", n = n),
+        _ => return None,
+    })
 }
 
 /// A day in the interface's language.

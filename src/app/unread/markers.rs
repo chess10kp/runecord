@@ -190,9 +190,8 @@ impl State {
             self.request_ack(&channel);
         }
         if on {
-            self.apps_returned();
+            self.admin_returned();
             self.back_from_checkout();
-            self.boosts_returned();
         }
     }
 

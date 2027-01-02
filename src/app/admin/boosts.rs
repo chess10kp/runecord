@@ -44,12 +44,8 @@ pub(super) fn room(server: &Value, level: u64) -> Room {
 pub(super) struct Boosts {
     /// Every booster is listed.
     all: bool,
-    /// Discord's page was opened from here, so what we show may be out of date.
-    away: bool,
     /// The boosts between two servers: taken off one, not yet on the other.
     moving: Vec<String>,
-    /// When to load everything again. It waits while another page is on top.
-    again_at: Option<f64>,
 }
 
 impl Boosts {
@@ -90,20 +86,8 @@ impl Slot<'_> {
     }
 }
 
-fn seconds(v: &Value) -> Option<i64> {
-    crate::model::epoch_seconds(v.as_str()?)
-}
-
 fn now() -> i64 {
     chrono::Utc::now().timestamp()
-}
-
-fn local(at: i64) -> chrono::DateTime<chrono::Local> {
-    chrono::DateTime::from_timestamp(at, 0).unwrap_or_default().with_timezone(&chrono::Local)
-}
-
-fn day(at: i64) -> String {
-    i18n::date(&local(at), "%B %-d, %Y")
 }
 
 fn moment(at: i64) -> String {
@@ -122,6 +106,11 @@ pub(super) fn sources(guild: &str) -> Vec<String> {
     vec![format!("/guilds/{guild}/premium/subscriptions"), SLOTS.into(), COOLDOWN.into(), PAID.into()]
 }
 
+/// Whether an event changes what the page of `guild` shows.
+pub(super) fn changed_by(kind: &str, data: &Value, guild: &str) -> bool {
+    kind.starts_with("USER_PREMIUM_GUILD_SUBSCRIPTION_SLOT_") || kind == "GUILD_APPLIED_BOOSTS_UPDATE" && data["guild_id"] == guild
+}
+
 impl State {
     /// The way in for members who can't open any other server setting.
     pub(super) fn boost_items(&self, guild: &str, items: &mut Vec<MenuItem>) {
@@ -132,57 +121,11 @@ impl State {
         }));
     }
 
-    fn boosts_open(&self) -> bool {
-        self.admin.tab == Tab::BoostStatus && self.overlays.pages.last().is_some_and(|p| p.kind == dialog::PageKind::ServerSettings)
-    }
-
-    /// The page is open, maybe with another one over it.
-    fn boosts_under(&self) -> bool {
-        self.admin.tab == Tab::BoostStatus && self.overlays.pages.iter().any(|p| p.kind == dialog::PageKind::ServerSettings)
-    }
-
-    /// Loads everything again, now or once the page is on top.
-    fn refresh_boosts(&mut self) {
-        let open = self.boosts_open();
-        self.admin.boosts.again_at = (!open && self.boosts_under()).then_some(self.now);
-        if open {
-            self.load_boosts();
-        }
-    }
-
-    fn load_boosts(&mut self) {
+    pub(super) fn load_boosts(&mut self) {
         let guild = self.admin.guild.clone();
         self.load_list(format!("/guilds/{guild}"));
         for path in sources(&guild) {
             self.load_list(path);
-        }
-    }
-
-    /// The window is in front again, maybe after buying boosts in the browser.
-    pub(in crate::app) fn boosts_returned(&mut self) {
-        if std::mem::take(&mut self.admin.boosts.away) {
-            self.refresh_boosts();
-        }
-    }
-
-    pub(super) fn boosts_dispatch(&mut self, kind: &str, data: &Value, tx: &mut Tx) {
-        let ours = kind.starts_with("USER_PREMIUM_GUILD_SUBSCRIPTION_SLOT_");
-        if self.boosts_under() && (ours || kind == "GUILD_APPLIED_BOOSTS_UPDATE" && data["guild_id"] == self.admin.guild.as_str()) {
-            // One change sends several of these.
-            self.admin.boosts.again_at = Some(self.now + 1.0);
-            tx.wake_after(std::time::Duration::from_secs(1));
-        }
-    }
-
-    pub(super) fn boosts_tick(&mut self, tx: &mut Tx) {
-        let Some(at) = self.admin.boosts.again_at else { return };
-        if !self.boosts_under() {
-            self.admin.boosts.again_at = None;
-        } else if self.boosts_open() {
-            if self.now < at {
-                return tx.wake_after(std::time::Duration::from_secs_f64(at - self.now));
-            }
-            self.refresh_boosts();
         }
     }
 
@@ -243,7 +186,7 @@ impl State {
 
     fn boosts_changed(&mut self, done: impl Into<String>) {
         self.toast(done);
-        self.refresh_boosts();
+        self.reload_page();
     }
 
     fn ask_boost(&mut self, tx: &mut Tx) {
@@ -295,7 +238,7 @@ impl State {
                         Ok(_) => s.boosts_changed(tf!("Your boost is now on {server}", server = new)),
                         Err(e) => {
                             s.overlays.notice = Some(tf!("The boost left {old}, but couldn't be put on {new}: {e}. It is unused until you place it again.", old = s.server_name(&old), new = new, e = e));
-                            s.refresh_boosts();
+                            s.reload_page();
                         }
                     }
                 });
@@ -331,15 +274,6 @@ impl State {
             s.submit_call(Request::post(path.clone(), json!({})), |s, _, _| s.boosts_changed(tr("Your boost will renew")));
         }), tx);
     }
-
-    /// Boosts are bought on Discord's own page.
-    fn buy_boosts(&mut self, tx: &mut Tx) {
-        if tx.open_url(&page_url(&self.admin.guild)).is_ok() {
-            self.admin.boosts.away = true;
-        } else {
-            self.overlays.notice = Some(tr("No browser could be opened.").into());
-        }
-    }
 }
 
 fn put_on(guild: &str, slots: &Value) -> Request {
@@ -360,10 +294,6 @@ fn missing(s: &State, path: &str, p: &Pal) -> Option<El> {
             .child(note)
             .children(refused.then(|| row().child(button(format!("boosts-retry-{path}"), tr("Retry"), Tone::Plain, p, move |s, _| s.load_list(again.clone()))))),
     )
-}
-
-fn wrapped(list: impl IntoIterator<Item = El>) -> El {
-    row().w_full().flex_wrap().gap(sc(8.0)).children(list)
 }
 
 fn status(server: &Value, p: &Pal) -> El {
@@ -483,7 +413,7 @@ fn own_boost(s: &State, b: &Slot, all_held: bool, p: &Pal) -> El {
 }
 
 fn own(s: &State, p: &Pal) -> El {
-    let buy = |tone: Tone| button("boosts-buy", tr("Get boosts"), tone, p, |s, tx| s.buy_boosts(tx));
+    let buy = |tone: Tone| button("boosts-buy", tr("Get boosts"), tone, p, |s, tx| s.open_official(&page_url(&s.admin.guild), tx));
     let hint = para(tr("Discord's page opens in your browser. New boosts show here when you come back."), p);
     if let Some(note) = missing(s, SLOTS, p) {
         return note;
@@ -569,10 +499,6 @@ pub(super) fn view(s: &State, guild: &str, p: &Pal) -> El {
 
 // Scenes
 
-fn in_days(days: i64) -> String {
-    (chrono::Utc::now() + chrono::Duration::days(days)).to_rfc3339()
-}
-
 fn slot(id: &str, guild: Option<&str>, canceled: bool, cooldown: Option<i64>) -> Value {
     let boost = guild.map(|g| json!({"id": format!("b{id}"), "user_id": "1", "guild_id": g, "ended": false, "ends_at": canceled.then(|| in_days(12)), "pause_ends_at": null}));
     json!({"id": id, "subscription_id": "70", "canceled": canceled, "cooldown_ends_at": cooldown.map(in_days), "premium_guild_subscription": boost})
@@ -644,31 +570,8 @@ pub(in crate::app) fn scene_keep(s: &mut State) {
 #[cfg(test)]
 mod tests {
     use super::super::super::rest::testing as calls;
-    use crate::app::tests::settle;
+    use super::super::subscriptions::testing::*;
     use super::*;
-    use crate::worker::Cmd;
-    use tokio::sync::mpsc::UnboundedReceiver;
-
-    fn runtime(scene: fn(&mut State)) -> (rune::Runtime<State>, UnboundedReceiver<Cmd>) {
-        let (mut s, rx) = calls::state();
-        scene(&mut s);
-        let mut rt = rune::Runtime::new(s, crate::app::view, (1040.0, 2400.0), rune::Env::new(true, 1.0));
-        settle(&mut rt);
-        (rt, rx)
-    }
-
-    fn find(rt: &rune::Runtime<State>, key: &str) -> Option<rune::ElementInfo> {
-        rt.elements().into_iter().find(|e| e.key.as_deref() == Some(key))
-    }
-
-    fn says(rt: &rune::Runtime<State>, words: &str) -> bool {
-        rt.elements().iter().any(|e| e.text.as_deref().is_some_and(|t| t.contains(words)))
-    }
-
-    /// The paths asked for since the last look.
-    fn asked(rx: &mut UnboundedReceiver<Cmd>) -> Vec<String> {
-        std::iter::from_fn(|| calls::next_call(rx)).map(|c| c.1.path).collect()
-    }
 
     /// Everything the page shows, as after a change.
     const ALL: [&str; 5] = ["/guilds/100", "/guilds/100/premium/subscriptions", SLOTS, COOLDOWN, PAID];
@@ -861,7 +764,7 @@ mod tests {
         let (mut s, mut rx) = calls::state();
         let mut tx = Tx::default();
         scene_boosts(&mut s);
-        s.admin.boosts.away = true;
+        s.admin.reload.away = true;
         s.open_page("Over it", |_, _| el());
         s.window_focus(true);
         s.admin_dispatch("USER_PREMIUM_GUILD_SUBSCRIPTION_SLOT_CREATE", &json!({"id": "5"}), &mut tx);

@@ -6,10 +6,12 @@ pub(super) mod channels;
 pub(super) mod log;
 mod members;
 pub(super) mod moderation;
+pub(super) mod monetization;
 mod onboarding;
 mod pages;
 mod roles;
 pub(super) mod settings;
+pub(super) mod subscriptions;
 
 use super::dialog::{Dialog, Field, Tone, button};
 use super::menu::MenuItem;
@@ -28,6 +30,7 @@ pub struct Admin {
     draft: settings::Draft,
     apps: apps::Apps,
     boosts: boosts::Boosts,
+    reload: Reload,
     /// The bar flashes until then: leaving would lose changes.
     nag_until: f64,
     /// The open page's search box.
@@ -56,12 +59,30 @@ pub struct Admin {
     selected_in: String,
 }
 
+/// When a page that shows what is also changed elsewhere is loaded again.
+#[derive(Default)]
+struct Reload {
+    /// Discord's page was opened from here, so what we show may be out of date.
+    away: bool,
+    /// It waits while another page is on top.
+    at: Option<f64>,
+}
+
 impl State {
     pub(super) fn admin_dispatch(&mut self, kind: &str, data: &Value, tx: &mut Tx) -> bool {
         if kind == "GUILD_INTEGRATIONS_UPDATE" {
             self.apps_changed(&data["guild_id"]);
         }
-        self.boosts_dispatch(kind, data, tx);
+        let stale = match self.admin.tab {
+            settings::Tab::BoostStatus => boosts::changed_by(kind, data, &self.admin.guild),
+            settings::Tab::Subscriptions | settings::Tab::Monetization => kind == "USER_SUBSCRIPTIONS_UPDATE",
+            _ => false,
+        };
+        if stale && self.server_settings_open() {
+            // One change sends several of these.
+            self.admin.reload.at = Some(self.now + 1.0);
+            tx.wake_after(std::time::Duration::from_secs(1));
+        }
         false
     }
 
@@ -72,7 +93,7 @@ impl State {
         if self.admin.tab == settings::Tab::Members {
             self.members_tick(tx);
         }
-        self.boosts_tick(tx);
+        self.reload_tick(tx);
         if self.admin.nag_until == 0.0 {
             return false;
         }
@@ -82,6 +103,60 @@ impl State {
         }
         self.admin.nag_until = 0.0;
         true
+    }
+
+    fn server_settings_on_top(&self) -> bool {
+        self.overlays.pages.last().is_some_and(|p| p.kind == dialog::PageKind::ServerSettings)
+    }
+
+    /// The settings are open, maybe with another page over them.
+    fn server_settings_open(&self) -> bool {
+        self.overlays.pages.iter().any(|p| p.kind == dialog::PageKind::ServerSettings)
+    }
+
+    /// Loads boosts or subscriptions again if they are on screen, now or once nothing covers them.
+    fn reload_page(&mut self) {
+        self.admin.reload.at = None;
+        let load = match self.admin.tab {
+            settings::Tab::BoostStatus => Self::load_boosts,
+            settings::Tab::Subscriptions => Self::load_tier_page,
+            settings::Tab::Monetization => Self::load_monetization,
+            _ => return,
+        };
+        if self.server_settings_on_top() {
+            load(self);
+        } else if self.server_settings_open() {
+            self.admin.reload.at = Some(self.now);
+        }
+    }
+
+    fn reload_tick(&mut self, tx: &mut Tx) {
+        let Some(at) = self.admin.reload.at else { return };
+        if !self.server_settings_open() {
+            self.admin.reload.at = None;
+        } else if self.server_settings_on_top() {
+            if self.now < at {
+                return tx.wake_after(std::time::Duration::from_secs_f64(at - self.now));
+            }
+            self.reload_page();
+        }
+    }
+
+    /// Paying and setting up happen on Discord's own pages.
+    fn open_official(&mut self, url: &str, tx: &mut Tx) {
+        if tx.open_url(url).is_ok() {
+            self.admin.reload.away = true;
+        } else {
+            self.overlays.notice = Some(tr("No browser could be opened.").into());
+        }
+    }
+
+    /// The window is in front again, maybe after a visit to one of Discord's pages.
+    pub(super) fn admin_returned(&mut self) {
+        self.apps_returned();
+        if std::mem::take(&mut self.admin.reload.away) {
+            self.reload_page();
+        }
     }
 
     /// Closes the page on top as the user asks, unless it holds unsaved changes.
@@ -107,6 +182,7 @@ impl State {
     pub(super) fn admin_guild_items(&self, guild: &str, items: &mut Vec<MenuItem>) {
         self.settings_items(guild, items);
         self.boost_items(guild, items);
+        self.subscription_items(guild, items);
     }
 
     /// Fetches a settings list again; the last one stays on screen meanwhile.
@@ -143,6 +219,31 @@ impl State {
         let list = list.to_owned();
         self.open_dialog(Dialog::confirm(title, question, tr("Delete"), move |s, _, _| s.submit_to_list(request.clone(), &list)), tx);
     }
+}
+
+fn seconds(v: &Value) -> Option<i64> {
+    crate::model::epoch_seconds(v.as_str()?)
+}
+
+fn local(at: i64) -> chrono::DateTime<chrono::Local> {
+    chrono::DateTime::from_timestamp(at, 0).unwrap_or_default().with_timezone(&chrono::Local)
+}
+
+fn day(at: i64) -> String {
+    i18n::date(&local(at), "%B %-d, %Y")
+}
+
+/// For scenes.
+fn in_days(days: i64) -> String {
+    (chrono::Utc::now() + chrono::Duration::days(days)).to_rfc3339()
+}
+
+fn wrapped(list: impl IntoIterator<Item = El>) -> El {
+    row().w_full().flex_wrap().gap(sc(8.0)).children(list)
+}
+
+fn badge(words: &str, color: Color, p: &Pal) -> El {
+    el().px(sc(8.0)).py(sc(3.0)).radius(control_radius()).fill(p.panel).child(text(words.to_owned()).font(style(12.0, 600.0)).color(color))
 }
 
 fn str_of<'a>(v: &'a Value, key: &str) -> &'a str {
