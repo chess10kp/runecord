@@ -14,7 +14,8 @@ The interface follows the system language or the one chosen in Settings. To add 
 
 `scripts/visual.py` draws the views listed in `scripts/visual.json` before and after your change, and
 writes `target/visual/index.html`. It needs Python, fontconfig and what building needs, but no
-display, graphics driver or account. The first run downloads two fonts.
+display, graphics driver or account. The first run downloads two fonts. Each run builds Runecord itself
+anew, in the same target folder as `cargo build`, and keeps the dependencies.
 
     scripts/visual.py                          # against where the branch left the default one
     scripts/visual.py --base HEAD              # only what isn't committed yet

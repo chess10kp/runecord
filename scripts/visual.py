@@ -22,6 +22,7 @@ from itertools import accumulate
 import json
 import os
 from pathlib import Path
+import secrets
 import shutil
 import signal
 import struct
@@ -316,14 +317,24 @@ def draw_all(binary, views, folder, fonts):
 
 def build(tree, target, copy):
     """Builds `tree` and keeps its program as `copy`: the next build puts its own in the same place."""
-    command = ['cargo', 'build', '--locked', '--bin', 'runecord', '--message-format=json-render-diagnostics']
     # Two trees take turns in `target`, so what an incremental build keeps would mostly fill the disk.
     env = os.environ | {'CARGO_TARGET_DIR': str(target), 'CARGO_INCREMENTAL': '0'}
+    # Cargo takes both trees for the same package, and a file older than the last build for unchanged,
+    # so it would hand out the other tree's program. Dependencies stay.
+    if subprocess.run(['cargo', 'clean', '--locked', '-p', 'runecord'], cwd=tree, env=env).returncode:
+        sys.exit(f'{tree} can not be cleaned')
+    # Proves that the program is from this very build. Two equal programs wouldn't prove the opposite:
+    # a change to a test or a comment makes no difference to them.
+    mark = secrets.token_hex(20)
+    command = ['cargo', 'rustc', '--locked', '--bin', 'runecord', '--message-format=json-render-diagnostics',
+               '--', f'-Clink-arg=-Wl,--build-id=0x{mark}']
     done = subprocess.run(command, cwd=tree, env=env, stdout=subprocess.PIPE, text=True)
     if done.returncode:
         sys.exit(f'{tree} does not build')
     made = [json.loads(line).get('executable') for line in done.stdout.splitlines() if line.startswith('{')]
     shutil.copy2(next(path for path in made if path), copy)
+    if bytes.fromhex(mark) not in copy.read_bytes():
+        sys.exit(f'Cargo did not build {tree}, but handed out an older program')
 
 
 def git(*arguments):

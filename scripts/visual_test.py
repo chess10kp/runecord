@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 """Checks visual.py without building or drawing anything: python3 scripts/visual_test.py"""
 
+import os
 from pathlib import Path
 import re
 import subprocess
+import sys
 import tempfile
 import unittest
 from unittest import mock
@@ -125,23 +127,67 @@ class Judging(unittest.TestCase):
             self.assertEqual(visual.succeeded(results, twice=True), status == 'unchanged', status)
 
 
-class Base(unittest.TestCase):
-    def test_nothing_is_left_when_it_can_not_be_checked_out_or_built(self):
-        with tempfile.TemporaryDirectory() as folder:
-            repo, temporary = Path(folder) / 'repo', Path(folder) / 'tmp'
-            temporary.mkdir()
-            subprocess.run(['git', 'init', '-q', repo], check=True)
-            subprocess.run(['git', '-C', repo, '-c', 'user.name=a', '-c', 'user.email=a@example.com', '-c',
-                            'commit.gpgsign=false', 'commit', '-q', '--allow-empty', '-m', 'a'], check=True)
-            with (mock.patch.object(visual, 'ROOT', repo), mock.patch.object(tempfile, 'tempdir', str(temporary)),
-                  mock.patch.object(visual, 'build', side_effect=SystemExit('does not build')) as build):
-                with self.assertRaises(SystemExit):
-                    visual.build_base('HEAD', None, None)
-                build.assert_called_once()
-                with self.assertRaises(subprocess.CalledProcessError):
-                    visual.build_base('no-such-revision', None, None)
-                self.assertEqual(list(temporary.iterdir()), [])
-                self.assertEqual(len(visual.git('worktree', 'list').splitlines()), 1)
+# Like Cargo, builds again only if the source is newer than the program, whichever tree it is from.
+CARGO = '''#!%s
+import json, os, pathlib, re, sys
+made, source = pathlib.Path(os.environ['CARGO_TARGET_DIR'], 'runecord'), pathlib.Path('main.rs')
+if sys.argv[1] == 'clean':
+    if 'STUCK' not in os.environ:
+        made.unlink(missing_ok=True)
+else:
+    if not made.exists() or source.stat().st_mtime > made.stat().st_mtime:
+        made.write_bytes(source.read_bytes() + bytes.fromhex(re.search('build-id=0x(.*)', sys.argv[-1])[1]))
+    print(json.dumps({'executable': str(made)}))
+''' % sys.executable
+
+
+class Building(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.folder = Path(folder.name)
+        self.repo, self.temporary, self.target = (self.folder / n for n in ('repo', 'tmp', 'target'))
+        for path in (self.repo, self.temporary, self.target):
+            path.mkdir()
+        cargo = self.folder / 'cargo'
+        cargo.write_text(CARGO)
+        cargo.chmod(0o755)
+        (self.repo / 'main.rs').write_text('old')
+        for command in (['init', '-q'], ['add', '.'], ['-c', 'user.name=a', '-c', 'user.email=a@example.com',
+                                                       '-c', 'commit.gpgsign=false', 'commit', '-q', '-m', 'a']):
+            subprocess.run(['git', '-C', self.repo, *command], check=True)
+        for patch in (mock.patch.object(visual, 'ROOT', self.repo),
+                      mock.patch.object(tempfile, 'tempdir', str(self.temporary)),
+                      mock.patch.dict(os.environ, PATH=f'{self.folder}:{os.environ["PATH"]}')):
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def build_both(self):
+        """Builds the base, then a change to it that was made long before."""
+        source, before, after = self.repo / 'main.rs', self.folder / 'before', self.folder / 'after'
+        source.write_text('new')
+        os.utime(source, (1, 1))
+        visual.build_base('HEAD', self.target, before)
+        visual.build(self.repo, self.target, after)
+        self.assertEqual(source.stat().st_mtime, 1)
+        return before.read_bytes()[:3], after.read_bytes()[:3]
+
+    def test_a_change_older_than_the_base_build_is_built(self):
+        self.assertEqual(self.build_both(), (b'old', b'new'))
+
+    def test_a_program_of_the_other_tree_is_refused(self):
+        with mock.patch.dict(os.environ, STUCK='1'), self.assertRaisesRegex(SystemExit, 'older program'):
+            self.build_both()
+
+    def test_nothing_is_left_of_a_base_that_can_not_be_checked_out_or_built(self):
+        with mock.patch.object(visual, 'build', side_effect=SystemExit('does not build')) as build:
+            with self.assertRaises(SystemExit):
+                visual.build_base('HEAD', None, None)
+            build.assert_called_once()
+        with self.assertRaises(subprocess.CalledProcessError):
+            visual.build_base('no-such-revision', None, None)
+        self.assertEqual(list(self.temporary.iterdir()), [])
+        self.assertEqual(len(visual.git('worktree', 'list').splitlines()), 1)
 
 
 class Manifest(unittest.TestCase):
