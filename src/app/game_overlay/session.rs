@@ -1,13 +1,16 @@
 //! Whether this desktop lets anything be drawn above a game.
 
+use crate::app::notify::tray::APP;
 use crate::i18n::tr;
-use std::io::{Read, Write};
+use std::io::{ErrorKind, Read, Write};
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
-use std::sync::LazyLock;
-use std::time::Duration;
+use std::sync::{Once, OnceLock};
+use std::time::{Duration, Instant};
 
 const LAYER_SHELL: &str = "zwlr_layer_shell_v1";
+/// For the compositor's whole answer.
+const PATIENCE: Duration = Duration::from_secs(5);
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Session {
@@ -38,31 +41,40 @@ impl Session {
     }
 }
 
-/// The session we run in. Only looks for the X server's socket: connecting would start XWayland
-/// on GNOME.
-static CURRENT: LazyLock<Session> = LazyLock::new(|| {
-    find(|key| std::env::var(key).ok(), layer_shell, |n| Path::new(&format!("/tmp/.X11-unix/X{n}")).exists())
-});
-
-pub fn current() -> Session {
-    *CURRENT
+/// The session we run in. The first call starts looking, away from the window's thread: a busy
+/// compositor may take its time. The app is brought up to date when it's known.
+pub fn current() -> Option<Session> {
+    static LOOK: Once = Once::new();
+    static FOUND: OnceLock<Session> = OnceLock::new();
+    LOOK.call_once(|| {
+        let look = || {
+            let _ = FOUND.set(find(|key| std::env::var(key).ok(), layer_shell));
+            if let Some(app) = APP.get() {
+                app.update(|s, tx| {
+                    s.now = tx.clock();
+                    s.overlay_tick();
+                });
+            }
+        };
+        let _ = std::thread::Builder::new().name("overlay-session".into()).spawn(look);
+    });
+    FOUND.get().copied()
 }
 
-fn find(env: impl Fn(&str) -> Option<String>, layer_shell: impl FnOnce(&Path) -> bool, x_server: impl FnOnce(&str) -> bool) -> Session {
+fn find(env: impl Fn(&str) -> Option<String>, layer_shell: impl FnOnce(&Path) -> bool) -> Session {
     let env = |key: &str| env(key).filter(|v| !v.is_empty());
     if env("GAMESCOPE_WAYLAND_DISPLAY").is_some() || env("XDG_CURRENT_DESKTOP").is_some_and(|d| d.split(':').any(|d| d.eq_ignore_ascii_case("gamescope"))) {
         return Session::Gamescope;
     }
-    let wayland = env("WAYLAND_DISPLAY").map(|name| env("XDG_RUNTIME_DIR").map(PathBuf::from).unwrap_or_default().join(name));
-    if wayland.as_deref().is_some_and(layer_shell) {
+    let wayland = env("WAYLAND_DISPLAY");
+    // A full path, or a name in the runtime directory; without one there is nowhere to ask.
+    let socket = wayland.as_ref().map(|name| PathBuf::from(env("XDG_RUNTIME_DIR").unwrap_or_default()).join(name));
+    if socket.filter(|s| s.is_absolute()).is_some_and(|s| layer_shell(&s)) {
         return Session::Layer;
     }
-    let x11 = env("DISPLAY").is_some_and(|display| match display.strip_prefix("unix").unwrap_or(&display).strip_prefix(':') {
-        Some(n) => x_server(n.split('.').next().unwrap_or(n)),
-        // On another computer, as with SSH.
-        None => true,
-    });
-    match (wayland.is_some(), x11) {
+    // GNOME names its X server before starting it, which the first connection does. So the name
+    // is trusted here; when nothing answers, the surface Rune makes says so.
+    match (wayland.is_some(), env("DISPLAY").is_some()) {
         (true, true) => Session::Xwayland,
         (false, true) => Session::X11,
         (_, false) => Session::Bare,
@@ -70,26 +82,45 @@ fn find(env: impl Fn(&str) -> Option<String>, layer_shell: impl FnOnce(&Path) ->
 }
 
 fn layer_shell(socket: &Path) -> bool {
-    UnixStream::connect(socket).is_ok_and(|mut stream| offers(&mut stream, LAYER_SHELL).unwrap_or(false))
+    UnixStream::connect(socket).is_ok_and(|mut stream| offers(&mut stream, LAYER_SHELL, PATIENCE).unwrap_or(false))
+}
+
+/// Like `read_exact`, but done by `until` however slowly the bytes come.
+fn fill(stream: &mut UnixStream, mut to: &mut [u8], until: Instant) -> std::io::Result<()> {
+    while !to.is_empty() {
+        let left = until.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return Err(ErrorKind::TimedOut.into());
+        }
+        stream.set_read_timeout(Some(left))?;
+        match stream.read(to) {
+            Ok(0) => return Err(ErrorKind::UnexpectedEof.into()),
+            Ok(n) => to = &mut to[n..],
+            Err(e) if e.kind() == ErrorKind::Interrupted => {}
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(())
 }
 
 /// Whether a Wayland compositor has this interface. Asks for its list (`wl_display.get_registry`)
 /// and for a sign of the list's end (`wl_display.sync`). A message is the object's id, the
 /// length and the kind of message in one number, then its values.
-fn offers(stream: &mut UnixStream, wanted: &str) -> std::io::Result<bool> {
+fn offers(stream: &mut UnixStream, wanted: &str, within: Duration) -> std::io::Result<bool> {
     const DISPLAY: u32 = 1;
     const REGISTRY: u32 = 2;
     const END: u32 = 3;
-    stream.set_read_timeout(Some(Duration::from_secs(1)))?;
+    let until = Instant::now() + within;
+    stream.set_write_timeout(Some(within))?;
     let ask = [DISPLAY, (12 << 16) | 1, REGISTRY, DISPLAY, 12 << 16, END];
     stream.write_all(&ask.map(u32::to_ne_bytes).concat())?;
     let number = |from: &[u8], at: usize| from.get(at..at + 4).and_then(|b| b.try_into().ok()).map_or(0, u32::from_ne_bytes);
     loop {
         let mut head = [0; 8];
-        stream.read_exact(&mut head)?;
+        fill(stream, &mut head, until)?;
         let (object, rest) = (number(&head, 0), number(&head, 4));
         let mut body = vec![0; (rest >> 16).saturating_sub(8) as usize];
-        stream.read_exact(&mut body)?;
+        fill(stream, &mut body, until)?;
         match (object, rest & 0xffff) {
             // A number, the name with a zero at its end, and a version.
             (REGISTRY, 0) => {
@@ -111,28 +142,37 @@ mod tests {
 
     #[test]
     fn each_desktop_gets_the_overlay_it_can_have() {
-        let on = |vars: &[(&str, &str)], layer: bool, x: bool| {
+        let on = |vars: &[(&str, &str)], layer: bool| {
             let env = |key: &str| vars.iter().find(|v| v.0 == key).map(|v| v.1.to_owned());
-            find(
-                env,
-                |socket| {
-                    assert_eq!(socket, Path::new("/run/user/1/wayland-0"));
-                    layer
-                },
-                |n| {
-                    assert_eq!(n, "1");
-                    x
-                },
-            )
+            find(env, |socket| {
+                assert_eq!(socket, Path::new("/run/user/1/wayland-0"));
+                layer
+            })
         };
         let wayland = [("WAYLAND_DISPLAY", "wayland-0"), ("XDG_RUNTIME_DIR", "/run/user/1"), ("DISPLAY", ":1")];
-        assert_eq!(on(&wayland, true, true), Session::Layer);
-        assert_eq!(on(&wayland, false, true), Session::Xwayland);
-        assert_eq!(on(&wayland, false, false), Session::Bare, "DISPLAY without a server behind it");
-        assert_eq!(on(&wayland[..2], false, true), Session::Bare);
-        assert_eq!(on(&[("WAYLAND_DISPLAY", ""), ("DISPLAY", ":1.0")], true, true), Session::X11);
-        assert_eq!(on(&[("DISPLAY", ":1"), ("XDG_CURRENT_DESKTOP", "gamescope")], true, true), Session::Gamescope);
+        assert_eq!(on(&wayland, true), Session::Layer);
+        assert_eq!(on(&wayland, false), Session::Xwayland);
+        assert_eq!(on(&wayland[..2], false), Session::Bare);
+        assert_eq!(on(&[("WAYLAND_DISPLAY", "/run/user/1/wayland-0")], true), Session::Layer);
+        assert_eq!(on(&[("WAYLAND_DISPLAY", "wayland-0"), ("XDG_RUNTIME_DIR", "")], true), Session::Bare, "not looked for in the working directory");
+        assert_eq!(on(&[("WAYLAND_DISPLAY", ""), ("DISPLAY", ":1.0")], true), Session::X11);
+        assert_eq!(on(&[("DISPLAY", ":1"), ("XDG_CURRENT_DESKTOP", "gamescope")], true), Session::Gamescope);
         assert!(!Session::Bare.works() && !Session::Gamescope.works() && Session::Xwayland.works());
+    }
+
+    #[test]
+    fn a_compositor_that_trickles_is_given_up_on() {
+        let (mut ours, mut theirs) = UnixStream::pair().unwrap();
+        // Each byte comes in time, but the message they belong to would take minutes.
+        let trickle = std::thread::spawn(move || {
+            let _ = theirs.write_all(&[2, 0xfff8 << 16].map(u32::to_ne_bytes).concat());
+            while theirs.write_all(&[0]).is_ok() {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        });
+        assert!(offers(&mut ours, LAYER_SHELL, Duration::from_millis(50)).is_err());
+        drop(ours);
+        trickle.join().unwrap();
     }
 
     #[test]
@@ -155,7 +195,7 @@ mod tests {
                 theirs.write_all(&global(at as u32, name)).unwrap();
             }
             theirs.write_all(&message(3, 0, &[0; 4])).unwrap();
-            offers(&mut ours, LAYER_SHELL).unwrap()
+            offers(&mut ours, LAYER_SHELL, PATIENCE).unwrap()
         };
         assert!(ask(&["wl_compositor", "zwlr_layer_shell_v1", "wl_seat"]));
         assert!(!ask(&["wl_compositor", "zwlr_layer_shell_v10", "wl_seat"]));

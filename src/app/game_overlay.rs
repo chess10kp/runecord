@@ -43,6 +43,8 @@ struct Surface {
     handle: OverlayHandle<Sheet>,
     /// The corner and scale it was made for.
     spot: (Corner, f32),
+    /// The desktop keeps it above other windows. It isn't shown before that is known.
+    stays: bool,
 }
 
 impl Drop for Surface {
@@ -90,9 +92,28 @@ impl GameOverlay {
         self.notes.retain(|n| n.channel_id != channel);
     }
 
-    fn session(&self) -> Session {
+    /// What the desktop offers, once that is known.
+    fn session(&self) -> Option<Session> {
         // Scenes and tests look the same on every desktop.
-        self.session.unwrap_or_else(|| if notify::tray::APP.get().is_some() { session::current() } else { Session::Layer })
+        self.session.or_else(|| if notify::tray::APP.get().is_some() { session::current() } else { Some(Session::Layer) })
+    }
+
+    /// Takes in what became of the surface, made but not shown yet.
+    fn settle(&mut self, answer: Availability, on_top: OverlaySupport, why: Option<String>) {
+        let Some(surface) = &mut self.surface else { return };
+        match answer {
+            Availability::Available if on_top == OverlaySupport::Supported => {
+                surface.stays = true;
+                return;
+            }
+            // Rune's last resort is an ordinary window, which would sit among the others and
+            // could take the keyboard from the game.
+            Availability::Available => self.session = Some(Session::Bare),
+            Availability::Unavailable => {}
+            _ => return,
+        }
+        self.failed = Some(why.unwrap_or_default());
+        (self.surface, self.shown) = (None, None);
     }
 }
 
@@ -165,7 +186,7 @@ impl State {
             (overlay.surface, overlay.shown) = (None, None);
             return changed | overlay.failed.take().is_some();
         }
-        let possible = self.game_overlay.failed.is_none() && self.game_overlay.session().works();
+        let possible = self.game_overlay.failed.is_none() && self.game_overlay.session().is_some_and(Session::works);
         let panel = if possible { self.overlay_panel(&cfg) } else { None };
         self.show_overlay(panel);
         changed
@@ -217,11 +238,8 @@ impl State {
         let Some(app) = notify::tray::APP.get() else { return };
         let due = std::mem::take(&mut self.game_overlay.due);
         let Some(panel) = panel else {
-            if self.game_overlay.shown.take().is_some()
-                && let Some(surface) = &self.game_overlay.surface
-            {
-                surface.handle.hide();
-            }
+            // A hidden one would be made anew to show again, with no telling as what.
+            (self.game_overlay.surface, self.game_overlay.shown) = (None, None);
             return;
         };
         if !due && self.game_overlay.shown.as_ref() == Some(&panel) {
@@ -233,8 +251,9 @@ impl State {
         let left = goes.map(|at| (at - self.now).max(0.05));
         let appears = self.game_overlay.shown.replace(panel.clone()).is_none();
         if self.game_overlay.surface.as_ref().is_none_or(|s| s.spot != spot) {
-            let handle = app.overlay(move || (sheet_spec(spot.0), Sheet::default()));
-            self.game_overlay.surface = Some(Surface { handle, spot });
+            let first = panel.clone();
+            let handle = app.overlay(move || (sheet_spec(spot.0), Sheet { panel: first, until: None }));
+            self.game_overlay.surface = Some(Surface { handle, spot, stays: false });
         }
         if let Some(surface) = &self.game_overlay.surface {
             surface.handle.update(move |sheet, tx| {
@@ -244,29 +263,25 @@ impl State {
                     tx.wake_after(Duration::from_secs_f64(left));
                 }
             });
-            // Does nothing when it's up; the desktop may have taken it away with a monitor.
-            surface.handle.show();
+            // Does nothing when it's up; layer-shell may have taken it away with a monitor.
+            // XWayland doesn't, and if it went itself an ordinary window would come instead.
+            if surface.stays && self.game_overlay.session() != Some(Session::Xwayland) {
+                surface.handle.show();
+            }
         }
         if appears {
             self.request_images();
         }
     }
 
-    /// The desktop made the surface, or couldn't.
-    fn overlay_answered(&mut self, answer: Availability) {
-        let Some(surface) = &self.game_overlay.surface else { return };
-        let why = match answer {
-            Availability::Unavailable => surface.handle.failure().unwrap_or_default(),
-            // Rune's last resort is an ordinary window, which would sit among the others and
-            // could take the keyboard from the game.
-            Availability::Available if surface.handle.capabilities().always_on_top == OverlaySupport::Unsupported => {
-                self.game_overlay.session = Some(Session::Bare);
-                String::new()
-            }
-            _ => return,
-        };
-        self.game_overlay.failed = Some(why);
-        (self.game_overlay.surface, self.game_overlay.shown) = (None, None);
+    /// The desktop made the surface, or couldn't. One replaced since has nothing to say.
+    fn overlay_answered(&mut self) {
+        let Some(Surface { handle, .. }) = &self.game_overlay.surface else { return };
+        let (answer, on_top, why) = (handle.availability(), handle.capabilities().always_on_top, handle.failure());
+        self.game_overlay.settle(answer, on_top, why);
+        if let Some(surface) = self.game_overlay.surface.as_ref().filter(|s| s.stays) {
+            surface.handle.show();
+        }
     }
 
     /// The overlay follows the account that comes to the front.
@@ -287,10 +302,10 @@ fn sheet_spec(corner: Corner) -> OverlaySpec<Sheet> {
         .margin(sc(16.0))
         .align(if corner.right() { Align::End } else { Align::Start })
         .inset(sc(16.0))
-        // Everything passes through to the game, and the keyboard is never asked for.
-        .options(OverlayOptions { input: rune::OverlayInput::None, keys: rune::KeyPolicy::None, ..Default::default() })
+        // Everything passes through to the game, and the keyboard is never asked for. `prewarm`
+        // makes the surface unseen, so that what it turned out to be is known before it shows.
+        .options(OverlayOptions { input: rune::OverlayInput::None, keys: rune::KeyPolicy::None, prewarm: true, ..Default::default() })
         .fit_content_height()
-        .release_gpu_when_hidden()
         .poll(|sheet, now, tx| {
             let Some(until) = sheet.until else { return false };
             if now < until {
@@ -307,9 +322,9 @@ fn sheet_spec(corner: Corner) -> OverlaySpec<Sheet> {
             }
             false
         })
-        .on_availability(|_, answer, _| {
+        .on_availability(|_, _, _| {
             if let Some(app) = notify::tray::APP.get() {
-                app.update(move |s, _| s.overlay_answered(answer));
+                app.update(|s, _| s.overlay_answered());
             }
         })
 }
@@ -398,8 +413,8 @@ fn page(s: &State, p: &Pal) -> El {
             p,
             switch("overlay-on", tr("Show over games"), cfg.overlay, |c| c.overlay = !c.overlay),
         ))
-        .child(note(session.note().to_owned(), if session.works() { p.muted } else { p.danger }).key("overlay-session"));
-    if session.works()
+        .children(session.map(|found| note(found.note().to_owned(), if found.works() { p.muted } else { p.danger }).key("overlay-session")));
+    if session.is_some_and(Session::works)
         && let Some(why) = &overlay.failed
     {
         out = out.child(note(tf!("The desktop refused the overlay: {e}", e = why), p.danger));
@@ -591,6 +606,40 @@ mod tests {
         s.open_channel("20", &mut Tx::default());
         says(&mut s, "5006", "off");
         assert!(s.game_overlay.notes.is_empty());
+    }
+
+    fn surface() -> Option<Surface> {
+        Some(Surface { handle: OverlayHandle::disconnected(), spot: (Corner::TopLeft, 1.0), stays: false })
+    }
+
+    #[test]
+    fn only_a_surface_that_stays_on_top_is_shown() {
+        let after = |answer, on_top, why: Option<&str>| {
+            let mut overlay = GameOverlay { surface: surface(), shown: Some(Panel::default()), ..Default::default() };
+            overlay.settle(answer, on_top, why.map(str::to_owned));
+            assert_eq!(overlay.surface.is_some(), overlay.shown.is_some());
+            (overlay.surface.map(|s| s.stays), overlay.failed, overlay.session)
+        };
+        assert_eq!(after(Availability::Unknown, OverlaySupport::Unknown, None), (Some(false), None, None));
+        assert_eq!(after(Availability::Available, OverlaySupport::Supported, None), (Some(true), None, None));
+        assert_eq!(after(Availability::Available, OverlaySupport::Unsupported, None), (None, Some(String::new()), Some(Session::Bare)));
+        assert_eq!(after(Availability::Unavailable, OverlaySupport::Supported, Some("no GPU")), (None, Some("no GPU".to_owned()), None));
+    }
+
+    #[test]
+    fn the_overlay_goes_to_the_account_in_front_without_the_others_messages() {
+        let mut from = playing();
+        says(&mut from, "5000", "for the first account");
+        from.game_overlay.surface = surface();
+        from.game_overlay.shown = Some(Panel::default());
+        let (mut to, _rx) = testing::state();
+        to.take_overlay(&mut from);
+        assert!(to.game_overlay.surface.is_some() && to.game_overlay.shown.is_some());
+        assert_eq!(to.game_overlay.games.found, ["Factorio"]);
+        assert!(to.game_overlay.notes.is_empty());
+        assert!(from.game_overlay.surface.is_none() && from.game_overlay.shown.is_none());
+        says(&mut from, "5001", "while behind");
+        assert_eq!(from.game_overlay.take_notes().len(), 1, "it still passes on its alerts");
     }
 
     #[test]

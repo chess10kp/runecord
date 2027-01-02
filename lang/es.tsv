@@ -2006,6 +2006,7 @@ Show the overlay over {name}	Mostrar la superposición sobre {name}
 Keep the overlay off {name}	No mostrar la superposición sobre {name}
 You	Tú
 {n} more	{n} más
+App {id}	App {id}
 Works on this desktop, also above fullscreen games. A game that runs outside the desktop, like one in its own gamescope session, can't be drawn over.	Funciona en este escritorio, también sobre juegos a pantalla completa. No se puede mostrar sobre un juego que se ejecuta fuera del escritorio, como en una sesión propia de gamescope.
 Works on this desktop above windowed and borderless games. One in exclusive fullscreen may cover it.	Funciona en este escritorio sobre juegos en ventana y sin bordes. Uno a pantalla completa exclusiva puede taparla.
 This desktop, like GNOME, has no layer-shell, so the overlay goes through XWayland. Some fullscreen games may cover it; borderless ones work best.	Este escritorio, como GNOME, no tiene layer-shell, así que la superposición pasa por XWayland. Algunos juegos a pantalla completa pueden taparla; los de ventana sin bordes van mejor.

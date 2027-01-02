@@ -123,23 +123,23 @@ impl State {
     }
 
     /// The names of the games running here, for the overlay, and whether all of them are known.
-    pub(in crate::app) fn games_here(&mut self, reported: Vec<(String, Value)>, running: Vec<Game>) -> (game_overlay::Running, bool) {
+    /// Asks Discord nothing: an account that hides its activity doesn't tell it of apps either.
+    pub(in crate::app) fn games_here(&self, reported: Vec<(String, Value)>, running: Vec<Game>) -> (game_overlay::Running, bool) {
         let mut here = game_overlay::Running { found: running.into_iter().map(|g| g.name).collect(), reported: Vec::new() };
         let mut known = true;
         // Listening to something or watching it isn't playing.
         for (app, activity) in reported.iter().filter(|(_, a)| !matches!(a["type"].as_u64(), Some(2 | 3))) {
-            let name = match words(activity, "name", 128) {
-                Some(name) => name.as_str().map(str::to_owned),
-                None => {
-                    if !self.people.activities.apps.contains_key(app) {
-                        self.look_up(app);
-                    }
-                    let app = self.people.activities.apps.get(app).filter(|a| a.waiting == 0);
-                    known &= app.is_some();
-                    app.map(|a| a.name.clone())
+            let looked_up = self.people.activities.apps.get(app).filter(|a| a.waiting == 0);
+            let name = words(activity, "name", 128).and_then(|n| n.as_str().map(str::to_owned));
+            match name.or_else(|| looked_up.map(|a| a.name.clone()).filter(|n| !n.is_empty())) {
+                Some(name) => here.reported.push(name),
+                None if looked_up.is_some() || self.hides_activity() => {
+                    here.reported.push(tf!("App {id}", id = app));
+                    known &= looked_up.is_some();
                 }
-            };
-            here.reported.extend(name.filter(|n| !n.is_empty()));
+                // Sharing it looks up the name.
+                None => known = false,
+            }
         }
         (here, known)
     }
@@ -408,17 +408,21 @@ mod tests {
     #[test]
     fn the_overlay_knows_games_by_name() {
         let (mut s, mut rx) = testing::state();
-        let mut tx = Tx::default();
         let running = || vec![Game { id: "2".into(), name: "Factorio".into(), since: 2000 }];
-
         let reported = || vec![("77".to_owned(), json!({"details": "x"})), ("88".to_owned(), json!({"name": "Songs", "type": 2})), ("99".to_owned(), json!({"name": "Doom"}))];
-        let (here, known) = s.games_here(reported(), running());
-        assert_eq!((here.found, here.reported, known), (vec!["Factorio".to_owned()], vec!["Doom".to_owned()], false));
-        let calls: Vec<_> = std::iter::from_fn(|| testing::next_call(&mut rx)).collect();
-        s.answer_call(calls[0].0, Ok(json!({"id": "77", "name": "Zed"})), &mut tx);
-        s.answer_call(calls[1].0, Ok(json!([])), &mut tx);
-        let (here, known) = s.games_here(reported(), Vec::new());
-        assert_eq!((here.found.len(), here.reported, known), (0, vec!["Zed".to_owned(), "Doom".to_owned()], true));
+        let named = |s: &State| {
+            let (here, known) = s.games_here(reported(), running());
+            assert_eq!(here.found, ["Factorio"]);
+            (here.reported.join(", "), known)
+        };
+        assert_eq!(named(&s), ("Doom".to_owned(), false), "its name is on the way");
+        s.people.own.private = true;
+        assert_eq!(named(&s), ("App 77, Doom".to_owned(), false));
+        assert!(testing::next_call(&mut rx).is_none(), "nothing is asked for the overlay");
+        s.people.activities.apps.insert("77".into(), App::default());
+        assert_eq!(named(&s), ("App 77, Doom".to_owned(), true), "Discord doesn't know it");
+        s.people.activities.apps.insert("77".into(), App { name: "Zed".into(), ..Default::default() });
+        assert_eq!(named(&s), ("Zed, Doom".to_owned(), true));
     }
 
     #[test]
