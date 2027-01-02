@@ -217,7 +217,7 @@ impl Default for Config {
             avatar_size: 40.0,
             rail_width: 72.0,
             sidebar_width: 240.0,
-            radius: 4.0,
+            radius: 8.0,
             message_spacing: 16.0,
             compact: false,
             show_members: true,
@@ -293,7 +293,7 @@ font_size = 16          # message text, before scale
 avatar_size = 40
 rail_width = 72         # server icon column
 sidebar_width = 240     # channel list
-radius = 4              # corners of inputs, buttons, rows
+radius = 8              # corners of inputs, buttons, rows
 message_spacing = 16    # gap between groups of messages
 compact = false         # true: no avatars, tighter messages
 show_members = true     # online members panel on the right
