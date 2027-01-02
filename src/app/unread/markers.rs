@@ -193,6 +193,7 @@ impl State {
             self.admin_returned();
             self.back_from_checkout();
             self.back_from_gift_page();
+            self.shop_refocused();
         }
     }
 

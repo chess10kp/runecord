@@ -341,6 +341,15 @@
       "client": "",
       "shows": "A gift in the chat as a card with a button to open it, a picture and when it expires; then a dialog with what it gives and I accept; the card says so once it was claimed.",
       "differs": "Cards have no picture, and name the gift and its terms. The code is never shown outside the message."
+    },
+    "shop": {
+      "title": "Shop FAQ",
+      "url": "https://support.discord.com/hc/en-us/articles/17162747936663-Shop-FAQ",
+      "edited": "2026-12-23",
+      "read": "2027-01-02",
+      "client": "",
+      "shows": "Shop in the list above the conversations; collections as banners and things as cards with picture, name and price; one thing as a dialog with a preview on a profile and in a message.",
+      "differs": "Collections are a list of cards without banners. Previews are still pictures. Buying happens on Discord's page."
     }
   },
   "views": [
@@ -456,6 +465,12 @@
     {"name": "gifts-spanish-narrow", "scene": "settings-gifts", "size": "360x700", "language": "es", "reference": "gifts"},
     {"name": "gift-cards", "scene": "gift-cards", "size": "1280x800", "reference": "gifts"},
     {"name": "gift-cards-narrow", "scene": "gift-cards", "size": "360x700", "theme": "light", "reference": "gifts"},
-    {"name": "gift-claim", "scene": "gift-claim", "size": "1280x800", "reference": "gifts"}
+    {"name": "gift-claim", "scene": "gift-claim", "size": "1280x800", "reference": "gifts"},
+    {"name": "shop", "scene": "shop-category", "size": "1280x800", "reference": "shop"},
+    {"name": "shop-narrow", "scene": "shop-category", "size": "360x700", "theme": "light", "reference": "shop"},
+    {"name": "shop-collections-spanish", "scene": "shop", "size": "1280x800", "language": "es", "reference": "shop"},
+    {"name": "shop-try-on", "scene": "shop-bundle", "size": "1280x800", "reference": "shop"},
+    {"name": "shop-try-on-spanish-narrow", "scene": "shop-bundle", "size": "360x700", "language": "es", "reference": "shop"},
+    {"name": "shop-owned", "scene": "shop-owned", "size": "1280x800", "reference": "shop"}
   ]
 }

@@ -167,11 +167,18 @@ pub struct Dialog {
     tone: Tone,
     /// What the button that gives up says, where "Cancel" could be misread.
     way_out: Option<&'static str>,
-    /// Another way to get it done, offered once the request failed.
-    other_way: Option<(&'static str, Rc<dyn Fn(&mut State, &mut Tx)>)>,
+    other_way: Option<OtherWay>,
     submit: Submit,
     pub error: Option<String>,
     pub busy: bool,
+}
+
+/// Another way to get it done, or to somewhere else, under what is asked.
+struct OtherWay {
+    label: &'static str,
+    on: Submit,
+    /// It is offered only once the request failed.
+    after_failure: bool,
 }
 
 impl Dialog {
@@ -218,8 +225,15 @@ impl Dialog {
         self
     }
 
+    /// What to offer once the request failed.
     pub fn other_way(mut self, label: &'static str, on: impl Fn(&mut State, &mut Tx) + 'static) -> Self {
-        self.other_way = Some((label, Rc::new(on)));
+        self.other_way = Some(OtherWay { label, on: Rc::new(move |s: &mut State, _: &Values, tx: &mut Tx| on(s, tx)), after_failure: true });
+        self
+    }
+
+    /// What to offer from the start; it is told what was entered so far.
+    pub fn side_way(mut self, label: &'static str, on: impl Fn(&mut State, &Values, &mut Tx) + 'static) -> Self {
+        self.other_way = Some(OtherWay { label, on: Rc::new(on), after_failure: false });
         self
     }
 
@@ -258,9 +272,17 @@ pub(super) const BARE_WIDTH: f32 = 1018.0;
 pub(super) enum PageKind {
     /// Has the plain title bar.
     Titled,
+    /// The start of the shop, titled too; told apart to load it again while it is open.
+    Shop,
     /// These draw their own title and way out.
     UserSettings,
     ServerSettings,
+}
+
+impl PageKind {
+    pub(super) fn titled(self) -> bool {
+        matches!(self, Self::Titled | Self::Shop)
+    }
 }
 
 /// A page covering the main window, under dialogs and menus.
@@ -301,6 +323,14 @@ impl State {
         d.error = None;
         let (submit, values) = (d.submit.clone(), d.values());
         submit(self, &values, tx);
+    }
+
+    pub(super) fn take_other_way(&mut self, tx: &mut Tx) {
+        let Some(d) = self.overlays.dialog.as_ref().filter(|d| !d.busy) else { return };
+        if let Some(way) = &d.other_way {
+            let (on, values) = (way.on.clone(), d.values());
+            on(self, &values, tx);
+        }
     }
 
     /// Shows `error` in the open dialog.
@@ -363,7 +393,7 @@ impl State {
         self.push_page(title.into(), kind, Rc::new(view));
     }
 
-    fn push_page(&mut self, title: String, kind: PageKind, view: Rc<dyn Fn(&State, &Pal) -> El>) {
+    pub(super) fn push_page(&mut self, title: String, kind: PageKind, view: Rc<dyn Fn(&State, &Pal) -> El>) {
         self.overlays.menu = None;
         self.overlays.pages.push(Page { title, kind, view });
     }
@@ -583,10 +613,9 @@ pub(super) fn dialog_view(d: &Dialog, p: &Pal, viewport_height: f32) -> El {
                 .w_full()
                 .wrap(),
         );
-        if let Some((label, on)) = &d.other_way {
-            let on = on.clone();
-            body = body.child(row().child(button("dialog-other-way", label, Tone::Plain, p, move |s, tx| on(s, tx))));
-        }
+    }
+    if let Some(way) = d.other_way.as_ref().filter(|way| !way.after_failure || d.error.is_some()) {
+        body = body.child(row().child(button("dialog-other-way", way.label, Tone::Plain, p, |s, tx| s.take_other_way(tx)).usable(!d.busy)));
     }
     let action = if d.busy { tr("Working…") } else { &d.action };
     let card = col()
@@ -647,7 +676,7 @@ pub(super) fn page_view(s: &State, page: &Page, p: &Pal, width: f32) -> El {
         .fill(p.chat)
         .modal_trap()
         .on_press(|_: &mut State| {});
-    if page.kind != PageKind::Titled {
+    if !page.kind.titled() {
         // The pages keep their widths; what is left over goes to both sides.
         let spare = ((width - sc(BARE_WIDTH)) / 2.0).max(0.0);
         let side = el().w(spare).h_full().fill(p.side);
@@ -674,7 +703,8 @@ pub(super) fn page_view(s: &State, page: &Page, p: &Pal, width: f32) -> El {
         .children((!alerts.is_empty()).then(|| col().w_full().px(sc(20.0)).pt(sc(12.0)).gap(sc(8.0)).children(alerts)))
         .child(
             col()
-                .key("page-body")
+                // Each page scrolls by itself.
+                .key(format!("page-body-{}", s.overlays.pages.len()))
                 .w_full()
                 .grow(1.0)
                 .shrink()
