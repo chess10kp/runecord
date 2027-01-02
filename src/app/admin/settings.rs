@@ -301,7 +301,7 @@ impl State {
         self.admin.guild = guild.to_owned();
         self.admin.draft = Draft::default();
         self.admin.lists.clear();
-        self.admin.boosts = boosts::Boosts::default();
+        self.admin.boosts.reopen();
         self.load_list(format!("/guilds/{guild}"));
         self.open_tab(tab);
         let g = guild.to_owned();

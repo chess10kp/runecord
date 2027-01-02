@@ -2016,20 +2016,19 @@ Advanced	Avanzado
 1 Boost	1 mejora
 You have used all {limit} moves Discord allows for now. You can move boosts again on {when}.	Has usado los {limit} movimientos que Discord permite por ahora. Podrás mover mejoras otra vez el {when}.
 A server you're not in	Un servidor en el que no estás
-After this the boost stays where it is until its cooldown ends, usually 7 days. Until then it can't be moved.	Después, la mejora se queda donde está hasta que termine su espera, normalmente 7 días. Hasta entonces no se puede mover.
+After this the boost can't be moved for 7 days.	Después de esto la mejora no se puede mover durante 7 días.
 You have {left} of {limit} moves left.	Te quedan {left} de {limit} movimientos.
 Use your boosts on {server}?	¿Usar tus mejoras en {server}?
 How many	Cuántas
 Boost this server	Mejorar este servidor
 Boost	Mejorar
-Thank you for boosting this server	Gracias por mejorar este servidor
+Thank you for boosting {server}	Gracias por mejorar {server}
 You're in no other server to move it to	No estás en ningún otro servidor al que moverla
 The boost leaves {server} at once. That server may drop to a lower level and lose perks.	La mejora sale de {server} al momento. Ese servidor puede bajar de nivel y perder ventajas.
 Move this boost	Mover esta mejora
 Move	Mover
 Use this boost	Usar esta mejora
-Your boost is in place	Tu mejora está colocada
-Your boost was moved	Tu mejora se ha movido
+Your boost is now on {server}	Tu mejora está ahora en {server}
 The boost left {old}, but couldn't be put on {new}: {e}. It is unused until you place it again.	La mejora salió de {old}, pero no se pudo poner en {new}: {e}. Queda sin usar hasta que la coloques de nuevo.
 It keeps boosting {server} until {when}. Then it ends and the server loses it.	Sigue mejorando {server} hasta el {when}. Después termina y el servidor la pierde.
 You can use it until {when}. Then it ends.	Puedes usarla hasta el {when}. Después termina.
@@ -2070,9 +2069,15 @@ Get boosts	Conseguir mejoras
 Discord's page opens in your browser. New boosts show here when you come back.	La página de Discord se abre en tu navegador. Las mejoras nuevas aparecen aquí cuando vuelvas.
 You have no boosts.	No tienes mejoras.
 Nobody boosts this server yet.	Nadie mejora este servidor todavía.
-ends on {when}	termina el {when}
-the first ends on {when}	la primera termina el {when}
+paid until {when}	pagada hasta el {when}
+the first is paid until {when}	la primera está pagada hasta el {when}
 Show all {n}	Mostrar las {n} personas
 Your boosts	Tus mejoras
 Perks	Ventajas
 Boosters	Quién mejora el servidor
+Paid until {when}.	Pagada hasta el {when}.
+Boosts used for other perks, like a Server Tag, don't count toward a level.	Las mejoras usadas en otras ventajas, como una etiqueta de servidor, no cuentan para el nivel.
+Streams at up to {height}p and 60 fps	Transmisiones de hasta {height}p y 60 fps
+Animated server icon	Icono del servidor animado
+Icons for roles	Iconos para los roles
+Animated banner over the channel list	Banner animado sobre la lista de canales

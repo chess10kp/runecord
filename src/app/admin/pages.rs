@@ -448,7 +448,7 @@ pub(super) fn emoji(s: &State, guild: &str, p: &Pal) -> El {
         return out.child(note);
     }
     let info = server(s, guild);
-    let slots = if has_feature(info, "MORE_EMOJI") { 200 } else { [50, 100, 150, 250][number(info, "premium_tier").min(3) as usize] };
+    let slots = super::boosts::room(info, number(info, "premium_tier")).emoji;
     let all: Vec<&Value> = s.admin.lists[&path].as_ref().ok().and_then(Value::as_array).into_iter().flatten().collect();
     let table = |name: &str, animated: bool| {
         let mut list: Vec<&Value> = all.iter().copied().filter(|e| (e["animated"] == true) == animated && e["managed"] != true).collect();
@@ -487,11 +487,20 @@ pub(super) fn stickers(s: &State, guild: &str, p: &Pal) -> El {
     if let Some(note) = waiting(s, &path, p) {
         return out.child(note);
     }
-    let tier = number(server(s, guild), "premium_tier");
+    let info = server(s, guild);
+    let tier = number(info, "premium_tier");
     let mut list = s.admin.lists[&path].as_ref().ok().and_then(Value::as_array).into_iter().flatten().peekable();
     let mut offered = false;
     let mut cards = Vec::new();
-    for (level, slots, boosts) in [(0, 5usize, 0), (1, 10, 2), (2, 15, 7), (3, 30, 14)] {
+    let mut below = 0;
+    for (level, boosts) in (0u64..).zip(std::iter::once(0).chain(super::boosts::LEVELS)) {
+        let room = super::boosts::room(info, level).stickers;
+        let slots = (room - below) as usize;
+        below = room;
+        // A server with more room from the start gets nothing from its levels.
+        if slots == 0 {
+            continue;
+        }
         let here: Vec<&Value> = std::iter::from_fn(|| list.next()).take(slots).collect();
         let open = tier >= level;
         let name = if level == 0 { tr("Free Slots").to_owned() } else { tf!("Level {level}", level = level) };
@@ -551,7 +560,8 @@ pub(super) fn soundboard(s: &State, guild: &str, p: &Pal) -> El {
     }
     let v = s.admin.lists[&path].as_ref().unwrap_or(&Value::Null);
     let list = v["items"].as_array().or(v.as_array()).map_or(&[][..], Vec::as_slice);
-    let slots = [8usize, 24, 36, 48][number(server(s, guild), "premium_tier").min(3) as usize];
+    let info = server(s, guild);
+    let slots = super::boosts::room(info, number(info, "premium_tier")).sounds as usize;
     let rows = list.iter().map(|e| {
         let (id, name) = (str_of(e, "sound_id").to_owned(), str_of(e, "name").to_owned());
         let (old, sound, g) = (e.clone(), e.clone(), guild.to_owned());
