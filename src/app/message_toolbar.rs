@@ -11,6 +11,7 @@ fn button(key: String, label: &'static str, p: &Pal) -> El {
         .role("button")
         .label(label)
         .focusable(true)
+        .focus_ring(sc(2.0), -sc(2.0), p.link)
         .h(sc(28.0))
         .center()
         .radius(sc(4.0))
@@ -119,6 +120,7 @@ pub(super) fn view(s: &State, m: &Message, p: &Pal) -> Option<El> {
 
     // It floats over the message's top-right corner, out of flow so the text keeps the width,
     // and stays inside the list when the top of the message is scrolled away.
+    // The row's hover_group also reveals the bar while a button has keyboard focus.
     Some(
         el().pr(sc(16.0))
             .group_opacity(if armed || selected { 1.0 } else { 0.0 }, 1.0)

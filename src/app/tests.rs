@@ -3343,3 +3343,113 @@ fn server_folders_group_the_rail_and_open_on_press() {
         "closed again"
     );
 }
+
+fn rect_of(rt: &rune::Runtime<State>, key: &str) -> [f32; 4] {
+    rt.elements()
+        .into_iter()
+        .find(|e| e.key.as_deref() == Some(key))
+        .unwrap_or_else(|| panic!("no element keyed {key}"))
+        .rect
+}
+
+#[test]
+fn the_footer_budget_shrinks_the_draft_before_the_timeline() {
+    let line = body_style().line_px();
+    let cap = COMPOSER_MAX_LINES as f32 * line + sc(24.0);
+    let tall = shell::footer_budget(900.0, line);
+    assert_eq!(tall.lines, COMPOSER_MAX_LINES);
+    assert!((tall.composer - cap).abs() < 0.5, "{tall:?}");
+    let short = shell::footer_budget(420.0, line);
+    assert!(short.lines >= 1 && short.lines < COMPOSER_MAX_LINES, "{short:?}");
+    assert!((short.composer - (short.lines as f32 * line + sc(24.0)).max(sc(44.0))).abs() < 0.5);
+    assert!(short.extras < tall.extras);
+    // Past the point where nothing fits, one line and two suggestions still show.
+    let tiny = shell::footer_budget(100.0, line);
+    assert_eq!(tiny.lines, 1);
+    assert!(tiny.composer >= sc(44.0) && tiny.extras >= sc(80.0) - 0.01, "{tiny:?}");
+}
+
+#[test]
+fn a_short_window_keeps_the_timeline_the_box_and_the_chosen_suggestion_in_view() {
+    const SIZE: (f32, f32) = (1040.0, 520.0);
+    let mut s = State::default();
+    scenes::scene_composer_stack(&mut s);
+    let mut rt = rune::Runtime::new(s, view, SIZE, rune::Env::new(true, 1.0));
+    settle(&mut rt);
+    assert!(rt.state.hints_open(), "the draft ends in a mention");
+
+    let bar = rect_of(&rt, "composer-bar");
+    assert!(bar[1] + bar[3] <= SIZE.1 + 0.5, "the box leaves the window: {bar:?}");
+    // What opens above the box starts below the least of the timeline.
+    let top = ["reply-cancel", "upload-files", "hints"]
+        .iter()
+        .map(|key| rect_of(&rt, key)[1])
+        .fold(f32::MAX, f32::min);
+    assert!(top >= sc(48.0 + 1.0 + 96.0) - sc(4.0) - 0.5, "the footer covers the timeline from {top}");
+    let hints = rect_of(&rt, "hints");
+    assert!(hints[1] + hints[3] <= bar[1] + 0.5, "{hints:?} over {bar:?}");
+
+    // Walking the suggestions scrolls the chosen one into the list.
+    let count = rt.elements().iter().filter(|e| e.key.as_deref().is_some_and(|k| k.starts_with("hint-"))).count();
+    assert!(count > 1);
+    for _ in 1..count {
+        rt.update(|s, tx| {
+            assert!(s.on_key(&KeyEvent { key: Key::Down, mods: Default::default() }, tx));
+        });
+        settle(&mut rt);
+    }
+    let hints = rect_of(&rt, "hints");
+    let last = rect_of(&rt, &format!("hint-{}", count - 1));
+    assert!(
+        last[1] >= hints[1] - 0.5 && last[1] + last[3] <= hints[1] + hints[3] + 0.5,
+        "hint-{} at {last:?} outside {hints:?}",
+        count - 1
+    );
+    let bar = rect_of(&rt, "composer-bar");
+    assert!(bar[1] + bar[3] <= SIZE.1 + 0.5);
+}
+
+#[test]
+fn dragged_files_say_whether_they_can_be_attached_under_the_box() {
+    let mut s = State::default();
+    scene_main(&mut s);
+    let mut rt = rune::Runtime::new(s, view, (1040.0, 700.0), rune::Env::new(true, 1.0));
+    settle(&mut rt);
+    let before = rect_of(&rt, "composer-bar");
+    let paths: Vec<std::path::PathBuf> = vec!["/scene/a.png".into(), "/scene/b.txt".into()];
+
+    rt.drag_files(paths.clone(), Some((600.0, 300.0)));
+    settle(&mut rt);
+    assert_eq!(rt.state.composing.file_drag, Some(composing::FileDrag::Accepted { files: 2 }));
+    // The feedback takes the status line's place: the box and the timeline above it stay put.
+    let (bar, note) = (rect_of(&rt, "composer-bar"), rect_of(&rt, "drop-feedback"));
+    assert!((bar[1] - before[1]).abs() < 0.5 && (bar[3] - before[3]).abs() < 0.5, "{bar:?} moved from {before:?}");
+    assert!(note[1] >= bar[1] + bar[3] - 0.5, "{note:?} over {bar:?}");
+    rt.drag_files_leave();
+    settle(&mut rt);
+    assert_eq!(rt.state.composing.file_drag, None);
+    assert!(rt.elements().iter().all(|e| e.key.as_deref() != Some("drop-feedback")));
+
+    // While files upload nothing more can be attached: the drag is refused, and so is the drop.
+    let files = rt.state.composing.attachments().len();
+    rt.state.composing.attach(|id| PendingAttachment {
+        id,
+        source: FileSource::Path("/scene/c.bin".into()),
+        name: "c.bin".into(),
+        size: Some(1),
+        content_type: "application/octet-stream".into(),
+        loading: false,
+        error: None,
+        preview: None,
+    });
+    rt.state.composing.sending("1".into(), true);
+    assert!(!rt.state.can_attach());
+    rt.drag_files(paths.clone(), Some((600.0, 300.0)));
+    settle(&mut rt);
+    assert_eq!(rt.state.composing.file_drag, Some(composing::FileDrag::Rejected));
+    assert!(rect_of(&rt, "drop-feedback")[3] > 0.0);
+    rt.drop_files(paths, Some((600.0, 300.0)));
+    settle(&mut rt);
+    assert_eq!(rt.state.composing.file_drag, None);
+    assert_eq!(rt.state.composing.attachments().len(), files + 1);
+}

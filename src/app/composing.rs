@@ -86,6 +86,17 @@ pub struct Composing {
     selected: usize,
     dismissed: bool,
     pub(super) gifs: Option<gifs::Picker>,
+    /// A file drag over the window, for the feedback under the message box.
+    pub(super) file_drag: Option<FileDrag>,
+}
+
+/// What dropping the files being dragged over the window would do.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::app) enum FileDrag {
+    /// They attach to the draft; `files` is 0 when the platform doesn't say how many.
+    Accepted { files: usize },
+    /// Files can't be attached here.
+    Rejected,
 }
 
 impl Composing {
@@ -627,6 +638,11 @@ impl State {
         tx.focus("composer", false);
     }
 
+    /// Whether suggestions show above the box.
+    pub(super) fn hints_open(&self) -> bool {
+        !self.hints().is_empty()
+    }
+
     /// Keys while suggestions show. Returns true when the key is theirs.
     pub(super) fn hint_key(&mut self, ev: &KeyEvent, tx: &mut Tx) -> bool {
         let wanted = matches!(ev.key, Key::Up | Key::Down | Key::Tab | Key::Enter | Key::Escape);
@@ -649,15 +665,22 @@ impl State {
             return false;
         }
         let at = self.hint_selection(count);
-        match ev.key {
-            Key::Down => self.select_hint((at + 1) % count),
-            Key::Up => self.select_hint((at + count - 1) % count),
+        let next = match ev.key {
+            Key::Down => (at + 1) % count,
+            Key::Up => (at + count - 1) % count,
             Key::Escape => {
                 self.composing.seen.clone_from(&self.composing.open.text.text);
                 self.composing.dismissed = true;
+                return true;
             }
-            _ => self.take_hint(&hints[at], tx),
-        }
+            _ => {
+                self.take_hint(&hints[at], tx);
+                return true;
+            }
+        };
+        self.select_hint(next);
+        // The list scrolls when the window leaves it little room.
+        tx.scroll_into_view(format!("hint-{next}"));
         true
     }
 
@@ -710,23 +733,24 @@ impl State {
     pub(super) fn composing_guild_items(&self, _guild: &str, _items: &mut Vec<MenuItem>) {}
 }
 
-/// The suggestions above the message box.
-pub(super) fn hints_view(s: &State, p: &Pal) -> Option<El> {
+/// The suggestions above the message box, at most `max_h` tall.
+pub(super) fn hints_view(s: &State, p: &Pal, max_h: f32) -> Option<El> {
     let hints = s.hints();
     if hints.is_empty() {
         return None;
     }
     let at = s.hint_selection(hints.len());
-    let mut list = col()
+    let frame = col()
         .key("hints")
         .role("listbox")
         .label(tr("Suggestions"))
         .w_full()
-        .padding(sc(6.0))
-        .gap(sc(2.0))
+        .max_h(max_h)
         .radius(sc(8.0))
         .fill(p.side)
-        .border(1.0, p.hover);
+        .border(1.0, p.hover)
+        .scroll(ScrollSpec::default());
+    let mut list = col().w_full().padding(sc(6.0)).gap(sc(2.0));
     for (i, h) in hints.into_iter().enumerate() {
         let picture = h.image.as_ref().map(|url| {
             let frame = el().size(sc(20.0), sc(20.0)).radius(sc(4.0));
@@ -759,7 +783,7 @@ pub(super) fn hints_view(s: &State, p: &Pal) -> Option<El> {
                 .on_press(move |s: &mut State, tx: &mut Tx| s.take_hint(&h, tx)),
         );
     }
-    Some(list)
+    Some(frame.child(list))
 }
 
 /// Turns the ping of the reply on or off.

@@ -1978,3 +1978,7 @@ config.toml: ignored settings this version doesn't know or can't read: {names}	c
 Not saved until you fix the file. {e}	No se guarda hasta que arregles el archivo. {e}
 ‹ All settings	‹ Todos los ajustes
 All skin tones	Todos los tonos de piel
+Drop to attach files	Suelta para adjuntar archivos
+Drop to attach 1 file	Suelta para adjuntar 1 archivo
+Drop to attach {files} files	Suelta para adjuntar {files} archivos
+You can't attach files here.	No puedes adjuntar archivos aquí.

@@ -58,7 +58,39 @@ pub(super) fn responsive_layout(width: f32, cfg: &Config) -> ResponsiveLayout {
     }
 }
 
-fn main_view(s: &State, dark: bool, layout: ResponsiveLayout) -> El {
+/// The least of the timeline kept above the message box: the newest message and a bit more.
+const TIMELINE_MIN: f32 = 96.0;
+/// The shortest a list opening above the message box gets: two suggestions.
+const EXTRAS_MIN: f32 = 80.0;
+
+/// What the message box and what opens above it may take in a window `height` tall, so the
+/// newest messages and the box stay in view however tall the draft, files and suggestions get.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct FooterBudget {
+    /// The box's viewport, its padding included.
+    pub(super) composer: f32,
+    /// How many lines of the draft show before it scrolls.
+    pub(super) lines: usize,
+    /// Files, suggestions and pickers above the box, together.
+    pub(super) extras: f32,
+}
+
+/// Splits what the header, the status line and the least of the timeline leave: the draft
+/// takes up to half, the rest goes above it.
+pub(super) fn footer_budget(height: f32, line: f32) -> FooterBudget {
+    // The header and its divider, the status line, and the gaps around the box.
+    let fixed = sc(48.0 + 1.0 + TIMELINE_MIN + 20.0 + 3.0 * 8.0);
+    let room = (height - fixed).max(0.0);
+    let padding = sc(24.0);
+    let least = (line + padding).max(sc(44.0));
+    let most = COMPOSER_MAX_LINES as f32 * line + padding;
+    let lines = (((room * 0.5).clamp(least, most) - padding) / line).floor().max(1.0) as usize;
+    let composer = (lines as f32 * line + padding).max(least);
+    FooterBudget { composer, lines, extras: (room - composer).max(sc(EXTRAS_MIN)) }
+}
+
+fn main_view(s: &State, dark: bool, layout: ResponsiveLayout, height: f32) -> El {
+    let budget = footer_budget(height, body_style().line_px());
     let p = pal(crate::config::get().theme, dark);
     let cur = s.current_channel();
     let title = cur.map(|c| c.title());
@@ -308,7 +340,6 @@ fn main_view(s: &State, dark: bool, layout: ResponsiveLayout) -> El {
             }))
     } else {
         let text_style = body_style();
-        let line = text_style.line_px();
         let field = text_input(s.composing.draft(), text_style)
             .key("composer")
             .label(tr("Message"))
@@ -328,12 +359,12 @@ fn main_view(s: &State, dark: bool, layout: ResponsiveLayout) -> El {
             .on_submit(|s: &mut State, tx: &mut Tx| s.send_draft(tx));
         // Grows with each wrapped or hard line, then scrolls with the caret kept in view. The
         // viewport's bounds include the field's padding.
-        let composer = auto_grow(field, 1, COMPOSER_MAX_LINES)
+        let composer = auto_grow(field, 1, budget.lines)
             .grow(1.0)
             .shrink()
             .min_w(0.0)
             .min_h(sc(44.0))
-            .max_h(COMPOSER_MAX_LINES as f32 * line + sc(24.0));
+            .max_h(budget.composer);
         let mut bar = row()
             .key("composer-bar")
             .w_full()
@@ -382,7 +413,9 @@ fn main_view(s: &State, dark: bool, layout: ResponsiveLayout) -> El {
         }
         bar
     };
+    let mut extras = budget.extras;
     if let Some(t) = s.reply_target() {
+        extras = (extras - sc(40.0)).max(sc(EXTRAS_MIN));
         footer = footer.child(
             row()
                 .w_full()
@@ -415,32 +448,54 @@ fn main_view(s: &State, dark: bool, layout: ResponsiveLayout) -> El {
                 ),
         );
     }
-    if !is_forum
-        && !read_only
-        && let Some(files) = composer_attachments(s, &p)
-    {
-        footer = footer.child(files);
-    }
+    let files = (!is_forum && !read_only).then(|| composer_attachments(s, &p)).flatten();
+    let mut above = Vec::new();
+    let picker = |picker: El| el().key("composer-picker").w_full().scroll(ScrollSpec::default()).child(picker);
     if s.composing.emoji_picker.as_ref().is_some_and(|picker| picker.message.is_none()) {
+        above.push(picker(composing::emoji::picker_view(s, &p)));
+    }
+    above.extend(content::sticker_picker_view(s, &p).map(picker));
+    above.extend(composing::gifs::picker_view(s, &p).map(picker));
+    // The files give up room to an open list, keeping a row in sight.
+    let files_h = if above.is_empty() && !s.hints_open() && s.slash_popup().is_none() {
+        extras
+    } else {
+        let row = sc(50.0);
+        (s.composing.attachments().len() as f32 * row).min((extras * 0.4).max(row))
+    };
+    let rest = if files.is_some() { (extras - files_h - sc(8.0)).max(sc(EXTRAS_MIN)) } else { extras };
+    if let Some(files) = files {
         footer = footer.child(
-            composing::emoji::picker_view(s, &p),
+            el().key("upload-files").w_full().max_h(files_h).scroll(ScrollSpec::default()).child(files),
         );
     }
-    if let Some(picker) = content::sticker_picker_view(s, &p) {
-        footer = footer.child(picker);
-    }
-    if let Some(picker) = composing::gifs::picker_view(s, &p) {
-        footer = footer.child(picker);
-    }
-    if let Some(hints) = composing::hints_view(s, &p) {
+    footer = footer.children(above.into_iter().map(|picker| picker.max_h(rest)));
+    if let Some(hints) = composing::hints_view(s, &p, rest) {
         footer = footer.child(hints);
     }
-    if let Some(popup) = slash::popup_view(s, &p) {
+    if let Some(popup) = slash::popup_view(s, &p, rest) {
         footer = footer.child(popup);
     }
-    let bar = media::recording_view(s, &p).unwrap_or(bar);
+    let mut bar = media::recording_view(s, &p).unwrap_or(bar);
+    // Feedback for files dragged over the window sits in the box and the line under it, not
+    // over the messages.
+    let drag = s.composing.file_drag.map(|drag| match drag {
+        composing::FileDrag::Accepted { files: 0 } => (tr("Drop to attach files").to_owned(), p.link),
+        composing::FileDrag::Accepted { files: 1 } => (tr("Drop to attach 1 file").to_owned(), p.link),
+        composing::FileDrag::Accepted { files } => (tf!("Drop to attach {files} files", files = files), p.link),
+        composing::FileDrag::Rejected => (tr("You can't attach files here.").to_owned(), p.danger),
+    });
+    if let Some((_, color)) = &drag {
+        bar = bar.border(2.0, *color);
+    }
     footer = footer.child(bar);
-    if !is_forum && !read_only {
+    if let Some((line, color)) = drag {
+        footer = footer.child(
+            el().key("drop-feedback").role("status").h(sc(20.0)).px(sc(4.0)).center_y().child(
+                text(line).font(style(12.0, 600.0)).color(color).max_lines(1),
+            ),
+        );
+    } else if !is_forum && !read_only {
         footer = footer.child(
             el().h(sc(20.0)).px(sc(4.0)).center_y().child(
                 text(s.command_status().unwrap_or_else(|| s.typing_line()))
@@ -458,11 +513,20 @@ fn main_view(s: &State, dark: bool, layout: ResponsiveLayout) -> El {
         .w_full()
         .h_full()
         .fill(p.chat)
-        // Files dragged in from a file manager, or pasted while no text field has focus.
+        // Files dragged in from a file manager, or pasted while no text field has focus. A drag
+        // where nothing can be attached is stopped here, to say so.
         .on_drop_files(|s: &mut State, files, _| {
-            if s.can_attach() {
-                s.add_attachment_paths(files.to_vec());
-            }
+            s.composing.file_drag = None;
+            s.add_attachment_paths(files.to_vec());
+        })
+        .accepts_drag(|s: &State, _| s.can_attach())
+        .on_drop_hover(|s: &mut State, over, tx: &mut Tx| {
+            let files = tx.drag_paths().map_or(0, <[_]>::len);
+            s.composing.file_drag = over.then_some(composing::FileDrag::Accepted { files });
+        })
+        .on_drop_rejected(|s: &mut State, _, _| s.composing.file_drag = None)
+        .on_drop_rejected_hover(|s: &mut State, over, _| {
+            s.composing.file_drag = over.then_some(composing::FileDrag::Rejected);
         })
         .on_paste_content(|s: &mut State, content, _| {
             s.paste_attachments(content);
@@ -490,7 +554,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     let layout = responsive_layout(width, &cfg);
     let base = match s.location.screen {
         Screen::Login => login_view(s, dark),
-        Screen::Main => main_view(s, dark, layout),
+        Screen::Main => main_view(s, dark, layout, height),
         Screen::Settings => settings_view(s, dark),
     };
     let p = pal(cfg.theme, dark);

@@ -426,6 +426,15 @@ fn scene_hover_actions(s: &mut State) {
     rune::scene_hover("msg-15");
 }
 
+pub(super) fn scene_composer_stack(s: &mut State) {
+    scene_upload(s);
+    s.composing.reply_to("12".into());
+    let draft = s.composing.draft_mut();
+    *draft = TextEdit::new("Review checklist:\n- Grouped messages\n- Reply previews\n- Attachments\n- Keyboard navigation\n\nCould you check these, @");
+    draft.set_caret(draft.text.len());
+    draft.focused = true;
+}
+
 fn scene_search_populated(s: &mut State) {
     scene_main(s);
     s.location.panel = Some(ChannelPanel::Search);
@@ -635,7 +644,7 @@ fn scene_edit_files(s: &mut State) {
     s.start_edit("15", &mut Tx::default());
 }
 
-fn scene_upload_limit(s: &mut State) {
+pub(super) fn scene_upload_limit(s: &mut State) {
     scene_upload(s);
     s.composing.draft_mut().clear();
     for _ in 3..=6 {
@@ -977,6 +986,7 @@ pub(super) const SCENES: &[(&str, fn(&mut State))] = &[
     ("narrow", scene_narrow),
     ("normal", scene_normal),
     ("hover-actions", scene_hover_actions),
+    ("composer-stack", scene_composer_stack),
     ("search", scene_search_populated),
     ("search-empty", scene_search_empty),
     ("search-error", scene_search_error),
