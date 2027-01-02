@@ -47,6 +47,8 @@ impl State {
     /// Puts this state behind another, which becomes the shown one.
     fn show_instead(&mut self, mut other: State, tx: &mut Tx) {
         self.stop_listening();
+        // Behind another, its own ticks can't wake the window.
+        self.wake_for_pause(people::listen::clock(), tx);
         if let (guild, Some(channel)) = self.voice_place() {
             self.join_voice_channel(guild, channel);
         }

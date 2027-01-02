@@ -1033,6 +1033,8 @@ pub(super) const SCENES: &[(&str, fn(&mut State))] = &[
     ("flair", people::flair::scene_flair),
     ("song-card", people::listen::scene_song),
     ("listening-bar", people::listen::scene_bar),
+    ("listening-bar-waiting", people::listen::scene_bar_waiting),
+    ("play-failed", people::listen::scene_play_failed),
     ("listen-not-shared", people::listen::scene_not_shared),
     ("listen-not-a-friend", people::listen::scene_not_a_friend),
     ("listen-not-linked", people::listen::scene_not_linked),

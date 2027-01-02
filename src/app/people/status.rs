@@ -95,7 +95,10 @@ fn parse(v: &Value) -> Presence {
 impl Presence {
     /// The lines without the song, where that is shown by itself.
     pub fn lines_beside_song(&self) -> impl Iterator<Item = &String> {
-        let song = self.song.as_ref().map(|s| listening_line("Spotify", Some(&s.title), Some(s.artists.as_str()).filter(|a| !a.is_empty())));
+        fn said(t: &str) -> Option<&str> {
+            Some(t).filter(|t| !t.is_empty())
+        }
+        let song = self.song.as_ref().map(|s| listening_line("Spotify", said(&s.title), said(&s.artists)));
         self.lines.iter().filter(move |l| Some(*l) != song.as_ref())
     }
 }

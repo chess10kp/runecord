@@ -55,6 +55,7 @@ pub struct Playing {
     pub original: Option<String>,
     pub playing: bool,
     pub at_ms: i64,
+    pub length_ms: Option<i64>,
 }
 
 impl Playing {
@@ -65,6 +66,7 @@ impl Playing {
             original: id(&v["item"]["linked_from"]),
             playing: v["is_playing"] == true,
             at_ms: v["progress_ms"].as_i64().unwrap_or(0),
+            length_ms: v["item"]["duration_ms"].as_i64(),
         })
     }
 
@@ -267,8 +269,9 @@ mod tests {
 
     #[test]
     fn a_copy_of_a_track_for_this_country_counts_as_the_track() {
-        let p = Playing::parse(&json!({"is_playing": true, "progress_ms": 5, "item": {"id": "here", "linked_from": {"id": "asked"}}})).unwrap();
+        let p = Playing::parse(&json!({"is_playing": true, "progress_ms": 5, "item": {"id": "here", "duration_ms": 9, "linked_from": {"id": "asked"}}})).unwrap();
         assert!(p.is("asked") && p.is("here") && !p.is("other"));
+        assert_eq!((p.at_ms, p.length_ms), (5, Some(9)));
         assert_eq!(Playing::parse(&Value::Null), None);
     }
 }
