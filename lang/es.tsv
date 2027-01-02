@@ -2064,7 +2064,7 @@ unread	sin leer
 muted	silenciado
 Answer an incoming call	Responder a una llamada
 Decline an incoming call	Rechazar una llamada
-Ctrl and +, − or 0 change it anywhere.	Ctrl y +, − o 0 la cambian en cualquier parte.
+Ctrl and +, − or 0 change it anywhere. A narrow window limits it.	Ctrl y +, − o 0 la cambian en cualquier parte. Una ventana estrecha la limita.
 Decrease {name}: {value}	Reducir {name}: {value}
 Increase {name}: {value}	Aumentar {name}: {value}
 High contrast	Alto contraste

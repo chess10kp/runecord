@@ -2,7 +2,7 @@ use super::*;
 
 pub(super) fn cfg_code_size() -> f32 {
     let cfg = crate::config::get();
-    (cfg.font_size - 1.0).max(10.0) * cfg.scale
+    sc((cfg.font_size - 1.0).max(10.0))
 }
 
 pub(super) fn code_color(kind: markdown::CodeKind, p: &Pal) -> Color {

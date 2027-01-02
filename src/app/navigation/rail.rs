@@ -157,7 +157,7 @@ pub(in crate::app) fn rail_view(s: &State, p: &Pal, width: f32) -> El {
             .focus_selected(selected)
             .size(sc(40.0), sc(40.0))
             .radius(sc(12.0))
-            .on_press(move |s: &mut State, tx: &mut Tx| s.visit_guild(&picked, tx));
+            .on_press(move |s: &mut State, tx: &mut Tx| s.pick_guild(&picked, tx));
         let tile = if id == DMS {
             tile
         } else {

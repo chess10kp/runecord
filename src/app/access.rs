@@ -144,10 +144,19 @@ mod tests {
     #[test]
     fn everything_the_keyboard_reaches_says_what_it_is() {
         let mut silent = Vec::new();
+        // One window for every scene: starting one costs more than drawing in it.
+        let mut rt = window(scene_main, 1280.0, 800.0);
         for (name, scene) in SCENES.iter().filter(|s| !s.0.starts_with("bench")) {
             crate::config::set(Config::default());
             i18n::choose("en");
-            for e in window(*scene, 1280.0, 800.0).elements().into_iter().filter(|e| e.focusable && !e.exiting) {
+            let (mut s, _rx) = rest::testing::state();
+            scene(&mut s);
+            rt.update(|shown, _| *shown = s);
+            for _ in 0..2 {
+                rt.settle_all();
+                rt.frame(1.0 / 60.0);
+            }
+            for e in rt.elements().into_iter().filter(|e| e.focusable && !e.exiting) {
                 let named = e.label.as_deref().or(e.accessible_name.as_deref()).is_some_and(|n| !n.trim().is_empty());
                 if !named || matches!(e.role, "" | "group" | "generic" | "none") {
                     silent.push(format!("{name}: {} ({}) {:?}", e.path, e.role, e.label));
@@ -172,9 +181,12 @@ mod tests {
             stops.push(at);
         }
         let within = |key: &str| stops.iter().filter(|e| inside(e, key)).count();
-        for list in ["rail", "rows", "member-rows"] {
+        for list in ["rail", "member-rows"] {
             assert_eq!(within(list), 1, "{list}: {:?}", stops.iter().map(|e| &e.path).collect::<Vec<_>>());
         }
+        // Of the messages Tab stops at one, and at what is in that one.
+        let other = stops.iter().find(|e| inside(e, "rows") && !inside(e, "msg-15"));
+        assert!(other.is_none(), "{:?}", other.map(|e| &e.path));
         let order = ["guild-100", "chan-20", "settings", "search-open", "msg-15", "composer"];
         let at: Vec<usize> = order.iter().map(|key| stops.iter().position(|e| e.key.as_deref() == Some(key)).unwrap_or_else(|| panic!("{key} isn't reached"))).collect();
         assert!(at.is_sorted(), "{order:?} {at:?}");
@@ -369,6 +381,35 @@ mod tests {
     }
 
     #[test]
+    fn a_zoomed_narrow_window_goes_between_channels_and_chat_by_keyboard() {
+        let mut rt = window(scenes::scene_zoomed, 1100.0, 760.0);
+        assert!(element(&rt, "nav-column").is_none());
+        focus(&mut rt, "back-to-channels");
+        press(&mut rt, Key::Enter, "");
+        assert!(element(&rt, "composer").is_none());
+        assert_eq!(focused(&rt).key.as_deref(), Some("chan-20"));
+        press(&mut rt, Key::Enter, "");
+        assert_eq!(focused(&rt).key.as_deref(), Some("composer"));
+    }
+
+    #[test]
+    fn initials_stay_inside_their_circle_at_every_scale() {
+        fn face(s: &State, _: &mut Cx<State>) -> El {
+            el().child(avatar(s, "Ann", "1", 40.0, None, &pal(Mode::Dark, true)).key("face"))
+        }
+        for scale in [1.0, 3.0] {
+            crate::config::set(Config { scale, ..Config::default() });
+            let mut rt = rune::Runtime::new(State::default(), face, (400.0, 400.0), rune::Env::new(true, 1.0));
+            settle(&mut rt);
+            let all = rt.elements();
+            let size = |e: Option<&ElementInfo>| e.unwrap().rect[3];
+            let face = size(all.iter().find(|e| e.key.as_deref() == Some("face")));
+            let text = size(all.iter().find(|e| e.text.as_deref() == Some("A")));
+            assert!(text < face * 0.75, "{text} in {face} at {scale}");
+        }
+    }
+
+    #[test]
     fn at_the_largest_scale_nothing_runs_out_of_the_window() {
         let login: fn(&mut State) = |s| {
             scenes::scene_zoomed(s);
@@ -396,7 +437,7 @@ mod tests {
         ];
         let mut out = Vec::new();
         for (name, scene) in all {
-            for (width, height) in [(1280.0, 800.0), (1920.0, 1080.0)] {
+            for (width, height) in [(360.0, 700.0), (1100.0, 760.0), (1920.0, 1080.0)] {
                 let rt = window(scene, width, height);
                 for e in rt.elements().into_iter().filter(|e| e.focusable && e.visible[2] > 0.0 && e.visible[3] > 0.0 && !e.inert && !e.exiting) {
                     let [x, _, w, _] = e.rect;

@@ -15,8 +15,9 @@ impl State {
     pub(super) fn desktop_layout(&self, width: f32, cfg: &Config) -> ResponsiveLayout {
         let mut layout = responsive_layout(width, cfg);
         if layout.members_available {
-            let limit = self.sidebar_limit(layout, width, cfg.scale);
-            layout.sidebar_width = self.sidebar_preview.unwrap_or(cfg.sidebar_width).min(limit) * cfg.scale;
+            let scale = fit_scale(cfg.scale);
+            let limit = self.sidebar_limit(layout, width, scale);
+            layout.sidebar_width = self.sidebar_preview.unwrap_or(cfg.sidebar_width).min(limit) * scale;
         }
         layout
     }

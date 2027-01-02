@@ -269,6 +269,10 @@ impl State {
             self.leave_panel(tx);
             return true;
         }
+        if self.chat_behind() {
+            self.return_to_chat(tx);
+            return true;
+        }
         if self.back_to_grid() {
             return true;
         }

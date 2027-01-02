@@ -247,7 +247,7 @@ pub(in crate::app) fn sidebar_view(s: &State, p: &Pal, width: f32) -> El {
                 p,
                 row_h,
                 None,
-                move |s: &mut State, tx: &mut Tx| s.open_channel(&id, tx),
+                move |s: &mut State, tx: &mut Tx| s.pick_channel(&id, tx),
             )
             .on_secondary_press(move |s: &mut State, at, _: &mut Tx| s.open_menu(at, s.channel_menu(&menu)));
             list = list.child(el().w_full().pl(sc(20.0)).child(reading::prefetching(item, &t.id)));
@@ -465,7 +465,7 @@ fn channel_line(s: &State, ch: &Channel, p: &Pal, height: f32) -> El {
         p,
         height,
         lead,
-        move |s: &mut State, tx: &mut Tx| s.open_channel(&id, tx),
+        move |s: &mut State, tx: &mut Tx| s.pick_channel(&id, tx),
     )
     .on_secondary_press({
         let id = ch.id.clone();

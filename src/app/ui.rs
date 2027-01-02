@@ -44,9 +44,27 @@ pub(super) fn c(h: &str) -> Color {
     rune::hex(h).unwrap_or(Color::TRANSPARENT)
 }
 
+/// The narrowest layout everything fits in, before scale.
+const LEAST_WIDTH: f32 = 360.0;
+
+thread_local! {
+    /// How far the interface can grow in the window last drawn.
+    static ROOM: std::cell::Cell<f32> = const { std::cell::Cell::new(f32::INFINITY) };
+}
+
+/// Takes in how wide the window is, in pixels.
+pub(super) fn note_width(width: f32) {
+    ROOM.set((width / LEAST_WIDTH).max(1.0));
+}
+
+/// A configured scale, held where growing further would cut things off.
+pub(super) fn fit_scale(scale: f32) -> f32 {
+    scale.min(ROOM.get())
+}
+
 /// Scales a pixel size by the configured `scale`.
 pub(super) fn sc(x: f32) -> f32 {
-    x * crate::config::get().scale
+    x * fit_scale(crate::config::get().scale)
 }
 
 pub(super) fn style(size: f32, weight: f32) -> TextStyle {
@@ -55,7 +73,7 @@ pub(super) fn style(size: f32, weight: f32) -> TextStyle {
 
 pub(super) fn body_style() -> TextStyle {
     let cfg = crate::config::get();
-    let size = cfg.font_size * cfg.scale;
+    let size = sc(cfg.font_size);
     let mut s = TextStyle::new(size, 400.0);
     s.line_height = size * 1.375;
     s
@@ -70,7 +88,7 @@ pub(super) fn avatar(s: &State, name: &str, id: &str, size: f32, url: Option<Str
         Some(img) => round.fill(p.hover).pixels_fit(img.pixels(), SurfaceFit::Fill),
         None => round.center().fill(p.avatars[name_hash(id) % 6]).child(
             text(initials(name))
-                .font(style(size * 0.4, 600.0))
+                .font(TextStyle::new(size * 0.4, 600.0))
                 .color(Color::WHITE),
         ),
     };

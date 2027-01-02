@@ -131,6 +131,14 @@ pub(super) struct SessionState {
     pub(super) ready_seen: bool,
 }
 
+/// Where the open channel was left when the navigation took its place.
+#[derive(Default)]
+pub(super) struct Behind {
+    pub(super) place: Option<rune::ScrollAnchor>,
+    /// Its newest message was in view, so the list follows what came since.
+    pub(super) at_end: bool,
+}
+
 #[derive(Default)]
 pub(super) struct LocationState {
     pub(super) screen: Screen,
@@ -141,6 +149,8 @@ pub(super) struct LocationState {
     pub(super) panel_behind: bool,
     /// The message last opened from the panel, marked there.
     pub(super) panel_jump: Option<String>,
+    /// Set while a window with room for one pane shows the navigation instead of the open channel.
+    pub(super) behind: Option<Behind>,
     /// The control that had the keyboard when the panel opened.
     pub(super) panel_return: Option<String>,
     pub(super) dms: Vec<Channel>,

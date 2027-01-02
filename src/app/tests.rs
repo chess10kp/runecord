@@ -513,8 +513,11 @@ fn a_narrow_window_keeps_everything_inside() {
             assert!(w > 0.0 && x >= 0.0 && x + w <= WIDTH, "{key}: {x} + {w}");
         }
     };
-    let rt = open(scene_main);
-    inside(&rt, &["search-open", "pins-open", "archived-open", "channel-more", "settings"]);
+    let mut rt = open(scene_main);
+    inside(&rt, &["back-to-channels", "search-open", "pins-open", "archived-open", "channel-more", "composer"]);
+    rt.click("back-to-channels");
+    settle(&mut rt);
+    inside(&rt, &["chan-20", "settings"]);
     let rect = |key: &str| rt.elements().into_iter().find(|e| e.key.as_deref() == Some(key)).unwrap().rect;
     let (rail, tile) = (rect("rail"), rect("guild-@dms"));
     assert!(tile[0] + tile[2] <= rail[0] + rail[2], "{tile:?} in {rail:?}");
@@ -830,12 +833,14 @@ fn a_private_call_sits_above_its_conversation() {
     // There is no room for both here, so the call gets the whole window instead.
     let (mut rt, _rx) = call_window(video::scene_dm_call, (360.0, 700.0));
     assert!(!shows(&rt, "call-dock"));
+    rt.click("back-to-channels");
+    settle(&mut rt);
     rt.click("call-show");
     settle(&mut rt);
     assert!(shows(&rt, "call-view") && !shows(&rt, "nav-column"));
     rt.click("call-chat");
     settle(&mut rt);
-    assert!(shows(&rt, "composer") && shows(&rt, "nav-column"));
+    assert!(shows(&rt, "composer") && !shows(&rt, "nav-column"));
 }
 
 #[test]
@@ -856,7 +861,9 @@ fn a_stage_separates_its_audience_and_answers_an_invitation() {
 
 #[test]
 fn voice_controls_stay_inside_a_narrow_sidebar() {
-    let (rt, _rx) = call_window(scene_voice, (360.0, 700.0));
+    let (mut rt, _rx) = call_window(scene_voice, (360.0, 700.0));
+    rt.click("back-to-channels");
+    settle(&mut rt);
     let nav = rect_of(&rt, "nav-column");
     for key in ["call-show", "voice-leave", "voice-mute", "voice-deafen", "voice-camera", "voice-share", "voice-participant-12-9", "stream-preview-9", "stream-watch-9", "soundboard-12"] {
         let [x, _, w, h] = rect_of(&rt, key);
@@ -1386,7 +1393,7 @@ fn a_narrow_window_goes_between_results_and_the_chat() {
     assert!(shows(&rt, "search-result-902") && !shows(&rt, "composer"));
     rt.click("search-close");
     settle(&mut rt);
-    assert!(shows(&rt, "nav-column") && rt.state.location.panel.is_none());
+    assert!(shows(&rt, "composer") && rt.state.location.panel.is_none());
 }
 
 #[test]
@@ -1409,7 +1416,10 @@ fn a_forum_fits_a_narrow_window_and_leads_back_to_the_channels() {
     assert!(pinned[1] + pinned[3] <= next[1], "the pinned post comes first: {pinned:?} {next:?}");
     rt.click("back-to-channels");
     settle(&mut rt);
-    assert!(shows(&rt, "nav-column") && rt.state.location.channel.is_none());
+    assert!(shows(&rt, "nav-column") && !shows(&rt, "forum-post-34"));
+    rt.click("chan-30");
+    settle(&mut rt);
+    assert!(shows(&rt, "forum-post-34") && !shows(&rt, "nav-column"));
 
     let mut rt = window(scene_thread, 360.0, 700.0);
     assert!(!shows(&rt, "nav-column"));
@@ -1495,6 +1505,61 @@ fn a_chat_beside_its_panel_or_opened_from_it_is_read() {
     s.jump_from_panel("20", "120", &mut tx);
     s.tick(s.now, &mut tx);
     assert_eq!(acks(&mut rx), ["141"]);
+}
+
+#[test]
+fn a_narrow_window_shows_the_channels_or_the_open_chat() {
+    let (s, mut rx) = reading();
+    let mut rt = rune::Runtime::new(s, view, (360.0, 700.0), rune::Env::new(true, 1.0));
+    settle(&mut rt);
+    assert!(shows(&rt, "composer") && !shows(&rt, "nav-column"));
+    rt.update(|s, tx| {
+        *s.composing.draft_mut() = TextEdit::new("half a thought");
+        tx.scroll_to_instant("messages-20", 0.0, 250.0);
+    });
+    settle(&mut rt);
+    let below_top = |rt: &rune::Runtime<State>, key: &str| rect_of(rt, key)[1] - rect_of(rt, "messages-20")[1];
+    let rows = rt.elements().into_iter().filter_map(|e| e.key).filter(|k| k.starts_with("msg-"));
+    let row = rows.into_iter().find(|k| below_top(&rt, k) > 50.0).expect("a message in view");
+    let before = below_top(&rt, &row);
+
+    rt.click("back-to-channels");
+    settle(&mut rt);
+    assert!(!shows(&rt, "composer") && rect_of(&rt, "nav-column")[2] == 360.0);
+    rt.update(|s, tx| s.apply(Event::Message(numbered(140)), tx));
+    settle(&mut rt);
+    assert!(rt.state.channel_unread("20") && acks(&mut rx).is_empty(), "nobody saw it");
+
+    rt.click("chan-20");
+    settle(&mut rt);
+    assert!(shows(&rt, "composer") && !shows(&rt, "nav-column"));
+    assert_eq!(rt.state.composing.draft().text, "half a thought");
+    assert!((below_top(&rt, &row) - before).abs() < 1.0, "{row} was at {before}, is at {}", below_top(&rt, &row));
+    rt.update(|s, tx| _ = s.tick(s.now + 2.0, tx));
+    assert_eq!(acks(&mut rx), ["140"]);
+
+    // Everything that leads to a channel shows its chat.
+    let ways: [fn(&mut State, &mut Tx); 4] = [
+        |s, tx| s.visit_guild("100", tx),
+        |s, _| s.jump_to_message("20", "120", Some("100")),
+        |s, tx| s.open_channel("22", tx),
+        |s, tx| _ = s.on_key(&KeyEvent { key: Key::Escape, mods: Default::default() }, tx),
+    ];
+    for (i, way) in ways.into_iter().enumerate() {
+        rt.update(|s, tx| s.show_navigation(tx));
+        settle(&mut rt);
+        assert!(shows(&rt, "nav-column"), "{i}");
+        rt.update(way);
+        settle(&mut rt);
+        assert!(shows(&rt, "chat") && !shows(&rt, "nav-column"), "{i}");
+    }
+
+    // Another server shows what it has before anything in it is opened.
+    rt.update(|s, tx| s.show_navigation(tx));
+    settle(&mut rt);
+    rt.click("guild-101");
+    settle(&mut rt);
+    assert!(shows(&rt, "nav-column") && rt.state.location.guild.as_deref() == Some("101") && rt.state.location.channel.is_none());
 }
 
 #[test]
@@ -3929,7 +3994,7 @@ fn dialog_fits_a_narrow_window_and_returns_focus_after_dismissal() {
     let mut rt = rune::Runtime::new(s, view, (400.0, 380.0), rune::Env::new(true, 1.0));
     settle(&mut rt);
     for backdrop in [false, true] {
-        rt.update(|_, tx| tx.focus("settings", true));
+        rt.update(|_, tx| tx.focus("channel-more", true));
         settle(&mut rt);
         rt.update(|s, tx| {
             let field = dialog::Field::text("name", "Name", "general");
@@ -3947,7 +4012,7 @@ fn dialog_fits_a_narrow_window_and_returns_focus_after_dismissal() {
         }
         settle(&mut rt);
         assert!(rt.state.overlays.dialog.is_none());
-        assert!(rt.elements().iter().any(|e| e.focused && e.key.as_deref() == Some("settings")));
+        assert!(rt.elements().iter().any(|e| e.focused && e.key.as_deref() == Some("channel-more")));
     }
 }
 
@@ -3995,7 +4060,7 @@ fn narrow_window_gif_picker_keeps_search_and_all_tabs_visible() {
     rt.update(|s, tx| assert!(s.on_key(&KeyEvent { key: Key::Escape, mods: Default::default() }, tx)));
     settle(&mut rt);
     assert!(!rt.state.composer_picker_open());
-    assert!(rect_of(&rt, "rail")[2] > 0.0, "navigation returns on dismissal");
+    assert!(rect_of(&rt, "composer")[2] > 0.0, "the message box returns on dismissal");
 }
 
 #[test]

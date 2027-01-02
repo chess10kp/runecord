@@ -129,6 +129,10 @@ impl State {
     pub(super) fn show_call(&mut self, on: bool) {
         self.video.open = on;
         self.video.focus = None;
+        if on {
+            // Its way back is to the chat.
+            self.location.behind = None;
+        }
     }
 
     pub(super) fn toggle_camera(&mut self) {

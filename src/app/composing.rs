@@ -409,6 +409,7 @@ impl State {
     /// Opens a channel's composer in place of the open one's. Every change of channel goes
     /// through here, so nothing written in one can be sent to another.
     pub(super) fn set_channel(&mut self, id: Option<String>) {
+        self.location.behind = None;
         if self.location.channel == id {
             return;
         }

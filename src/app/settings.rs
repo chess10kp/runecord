@@ -325,7 +325,7 @@ fn accessibility(p: &Pal) -> El {
     let rows = [
         follow_row("high-contrast", tr("High contrast"), tr("Readable text and outlined controls in every theme."), cfg.high_contrast, p, |c, to| c.high_contrast = to),
         follow_row("reduce-motion", tr("Reduce motion"), tr("Nothing slides, and moving pictures play only under the pointer."), cfg.reduce_motion, p, |c, to| c.reduce_motion = to),
-        setting_row(tr("Interface scale"), tr("Ctrl and +, − or 0 change it anywhere."), p, scale_stepper("zoom", &cfg, p)),
+        setting_row(tr("Interface scale"), tr("Ctrl and +, − or 0 change it anywhere. A narrow window limits it."), p, scale_stepper("zoom", &cfg, p)),
         flag_row("decorations", tr("Decorations"), tr("Show people's avatar decorations, nameplates and server tags."), cfg.decorations, p, |c| c.decorations = !c.decorations),
         flag_row("animate-stickers", tr("Animated stickers"), tr("Play them while they're on screen."), cfg.animate_stickers, p, |c| c.animate_stickers = !c.animate_stickers),
     ];

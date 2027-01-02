@@ -201,10 +201,10 @@ impl State {
         // The reaction grid also shares the row with the message avatar.
         let cfg = crate::config::get();
         let width = self.admin.width.get();
-        let layout = self.desktop_layout(width * cfg.scale, &cfg);
+        let layout = self.desktop_layout(sc(width), &cfg);
         let mut available = width - 32.0;
         if !self.navigation_hidden() {
-            available -= (layout.rail_width + layout.sidebar_width) / cfg.scale;
+            available -= (layout.rail_width + layout.sidebar_width) / sc(1.0);
         }
         if let Some(shell::PanelPlace::Beside(width)) = self.panel_place() {
             available -= width;
