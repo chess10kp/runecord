@@ -1360,7 +1360,6 @@ Watch	Ver
 Leave full screen	Salir de pantalla completa
 Full screen	Pantalla completa
 Camera	Cámara
-Share	Compartir
 Back to chat	Volver al chat
 No camera is connected.	No hay ninguna cámara conectada.
 Camera preview	Vista previa de la cámara
@@ -1973,7 +1972,6 @@ Spacing of the server, channel and DM lists.	Espaciado de las listas de servidor
 Compact	Compacta
 Spacious	Amplia
 Go forward	Ir adelante
-Deafened	Ensordecido
 Resize channel list	Cambiar el tamaño de la lista de canales
 1 mutual friend	1 amigo en común
 {count} mutual friends	{count} amigos en común
@@ -1992,3 +1990,15 @@ Pick at least one more friend.	Elige al menos un amigo más.
 View full profile	Ver perfil completo
 Member since	Miembro desde
 Note (only visible to you)	Nota (solo visible para ti)
+No one is speaking yet.	Nadie está hablando todavía.
+ · raised hand	 · mano levantada
+Expand the call	Ampliar la llamada
+Turn on camera	Activar la cámara
+Turn off camera	Desactivar la cámara
+Calling…	Llamando…
+Incoming group call	Llamada de grupo entrante
+LIVE	EN VIVO
+ · live	 · en vivo
+1 in the audience	1 en el público
+{count} in the audience	{count} en el público
+Raised hands: {count}	Manos levantadas: {count}

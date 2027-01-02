@@ -139,28 +139,16 @@ fn main_view(s: &State, dark: bool, layout: ResponsiveLayout) -> El {
         let active = s.voice_call.is_in(&channel_id);
         let call_available = s.voice_call.anyone_in(&channel_id);
         if s.session.worker.is_some() {
-            let action = if active { tr("Leave call") } else if call_available { tr("Join call") } else { tr("Call") };
-            head = head.child(
-                el().key("private-voice")
-                    .role("button")
-                    .label(action)
-                    .h(sc(28.0))
-                    .px(sc(10.0))
-                    .center()
-                    .radius(sc(4.0))
-                    .fill(if active {
-                        p.selected
-                    } else {
-                        Color::TRANSPARENT
-                    })
-                    .hover(p.hover)
-                    .child(
-                        text(action)
-                            .font(style(13.0, 600.0))
-                            .color(if active { p.link } else { p.muted }),
-                    )
-                    .on_press(move |s: &mut State| if active { s.disconnect_voice() } else { s.start_call(&channel_id) }),
-            );
+            let (action, glyph) = if active {
+                (tr("Leave call"), &icons::HANG_UP)
+            } else if call_available {
+                (tr("Join call"), &icons::PHONE)
+            } else {
+                (tr("Call"), &icons::PHONE)
+            };
+            head = head.child(icons::icon_button("private-voice", action, glyph, active || call_available, &p, move |s, _| {
+                if active { s.disconnect_voice() } else { s.start_call(&channel_id) }
+            }));
         }
     }
     if layout.members_available && friends.is_none() {
@@ -206,7 +194,8 @@ fn main_view(s: &State, dark: bool, layout: ResponsiveLayout) -> El {
         .radius(sc(8.0))
         .min_w(0.0)
         .child(head)
-        .child(divider(p.edge));
+        .child(divider(p.edge))
+        .children(video::dock_view(s, &p));
     main = match s.location.panel {
         Some(ChannelPanel::Search) => main.child(search_panel(s, &p)),
         Some(ChannelPanel::Pins) => main.child(pins_panel(s, &p)),
@@ -240,26 +229,7 @@ fn main_view(s: &State, dark: bool, layout: ResponsiveLayout) -> El {
     if let Some(banner) = notification_banner(s, &p) {
         footer = footer.child(banner);
     }
-    if let Some(n) = &s.overlays.notice {
-        footer = footer.child(
-            el().key("notice")
-                .role("button")
-                .label(tr("Dismiss"))
-                .w_full()
-                .padding(sc(12.0))
-                .radius(sc(4.0))
-                .fill(p.danger.alpha(0.14))
-                .hover(p.danger.alpha(0.22))
-                .child(
-                    text(tf!("{n}  (click to dismiss)", n = n))
-                        .font(style(14.0, 500.0))
-                        .color(p.danger)
-                        .w_full()
-                        .wrap(),
-                )
-                .on_press(|s: &mut State| s.overlays.notice = None),
-        );
-    }
+    footer = footer.children(notice_view(s, &p));
     let can_send = s.can_send() && !read_only;
     let placeholder = match (&title, is_dm) {
         _ if s.slow_left() > 0 => tf!("Slowmode: wait {slow_left}", slow_left = servers::access::span(s.slow_left())),
@@ -469,8 +439,8 @@ fn main_view(s: &State, dark: bool, layout: ResponsiveLayout) -> El {
         main = main.child(footer);
     }
 
-    // A narrow window gives the friends page all its room; its back button returns here.
-    let beside = s.call_shown() || friends.is_none_or(|f| f.navigation);
+    // A narrow window gives the call and the friends page all its room; their back buttons return here.
+    let beside = if s.call_shown() { s.admin.width.get() >= people::friends_page::ALONE } else { friends.is_none_or(|f| f.navigation) };
     let left = col()
         .key("nav-column")
         .w(layout.rail_width + layout.sidebar_width)
@@ -494,7 +464,9 @@ fn main_view(s: &State, dark: bool, layout: ResponsiveLayout) -> El {
         .children(beside.then_some(left))
         .children(beside.then(|| s.sidebar_divider(&p, layout)))
         .child(if s.call_shown() { video::call_view(s, &p) } else { main });
+    // Who is in the call matters there, not who is in the channel behind it.
     if layout.members_visible
+        && !s.call_shown()
         && let Some(members) = members_view(s, &p, sc(resize::MEMBERS_WIDTH))
     {
         body = body.child(divider_v(p.edge)).child(members);
@@ -515,6 +487,29 @@ fn main_view(s: &State, dark: bool, layout: ResponsiveLayout) -> El {
         })
         .child(top_bar(s, &p))
         .child(body)
+}
+
+/// What went wrong last, until it is dismissed.
+pub(super) fn notice_view(s: &State, p: &Pal) -> Option<El> {
+    let n = s.overlays.notice.as_ref()?;
+    Some(
+        el().key("notice")
+            .role("button")
+            .label(tr("Dismiss"))
+            .w_full()
+            .padding(sc(12.0))
+            .radius(sc(4.0))
+            .fill(p.danger.alpha(0.14))
+            .hover(p.danger.alpha(0.22))
+            .child(
+                text(tf!("{n}  (click to dismiss)", n = n))
+                    .font(style(14.0, 500.0))
+                    .color(p.danger)
+                    .w_full()
+                    .wrap(),
+            )
+            .on_press(|s: &mut State| s.overlays.notice = None),
+    )
 }
 
 /// The window's own title bar: visit history and where you are.
@@ -574,6 +569,12 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         .unwrap_or([1040.0, 700.0]);
     s.content.hold_still(cx.system_reduced_motion());
     s.admin.width.set(width / cfg.scale);
+    s.note_window_height(height / cfg.scale);
+    if s.call_seen()
+        && let Some([w, h]) = cx.layout_size("call-stage")
+    {
+        s.note_call_room([w / cfg.scale, h / cfg.scale]);
+    }
     let layout = s.desktop_layout(width, &cfg);
     let base = match s.location.screen {
         Screen::Login => login_view(s, dark),
@@ -582,6 +583,8 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     };
     let p = pal(cfg.theme, dark);
     let mut overlays = Vec::new();
+    // Under the rest: what its controls open has to show over it.
+    overlays.extend(video::full_view(s, &p));
     if s.location.screen == Screen::Main && s.people.profile().is_some() {
         overlays.push(profile_view(s, dark, [width, height]));
     }
@@ -593,7 +596,6 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     } else if s.location.screen == Screen::Main && s.palette.switcher.is_some() {
         overlays.push(shortcuts::palette::view(s, dark, height));
     }
-    overlays.extend(video::full_view(s, &p));
     overlays.extend(calls::ring_view(s, &p));
     overlays.extend(s.overlays.menu.as_ref().map(|menu| menu::view(menu, &p)));
     overlays.extend(s.overlays.toast.as_ref().map(|(message, _)| rest::toast_view(message, &p)));

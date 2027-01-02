@@ -1,6 +1,7 @@
 //! Voice channels in the sidebar, ringing, stages, the soundboard, and moderating people in voice.
 
 use super::dialog::{Dialog, Field, Tone, button};
+use super::icons::Round;
 use super::menu::MenuItem;
 use super::*;
 use crate::worker::sounds::{self, Sound};
@@ -19,6 +20,62 @@ struct Standing {
     suppress: bool,
     /// They raised their hand, or were invited to speak when not suppressed.
     hand: bool,
+}
+
+/// Why someone's voice is held back.
+pub(super) struct Held {
+    pub(super) glyph: &'static rune::Icon,
+    pub(super) words: &'static str,
+    /// A moderator did it, so they can't undo it themselves.
+    pub(super) by_server: bool,
+}
+
+/// A change to whether we speak on a stage.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum StageStep {
+    Accept,
+    Refuse,
+    StepDown,
+    Speak,
+    Lower,
+    Raise,
+}
+
+impl StageStep {
+    /// It answers an invitation.
+    pub(super) fn answers(self) -> bool {
+        matches!(self, Self::Accept | Self::Refuse)
+    }
+
+    pub(super) fn key(self) -> &'static str {
+        match self {
+            Self::Accept => "stage-accept",
+            Self::Refuse => "stage-refuse",
+            Self::StepDown => "stage-step-down",
+            Self::Speak => "stage-speak",
+            Self::Lower => "stage-lower",
+            Self::Raise => "stage-raise",
+        }
+    }
+
+    pub(super) fn label(self) -> &'static str {
+        match self {
+            Self::Accept | Self::Speak => tr("Speak"),
+            Self::Refuse => tr("Stay in the audience"),
+            Self::StepDown => tr("Move to audience"),
+            Self::Lower => tr("Lower hand"),
+            Self::Raise => tr("Raise hand"),
+        }
+    }
+
+    pub(super) fn glyph(self) -> &'static rune::Icon {
+        match self {
+            Self::Accept | Self::Speak => &icons::MIC,
+            Self::Refuse | Self::StepDown => &icons::PEOPLE,
+            Self::Lower => &icons::HAND_DOWN,
+            Self::Raise => &icons::HAND,
+        }
+    }
 }
 
 #[derive(Default)]
@@ -313,6 +370,124 @@ impl State {
         self.call_or_notice(tr("Changing the stage"), Request::patch(format!("/guilds/{guild}/voice-states/@me"), body));
     }
 
+    /// What we may do about speaking on this stage now.
+    pub(super) fn stage_steps(&self, channel: &str) -> &'static [StageStep] {
+        if !self.voice_call.is_in(channel) || !self.in_stage() {
+            return &[];
+        }
+        let me = self.standing(self.my_id());
+        if me.hand && !me.suppress {
+            &[StageStep::Accept, StageStep::Refuse]
+        } else if !me.suppress {
+            &[StageStep::StepDown]
+        } else if self.can(channel, perm::MUTE_MEMBERS) {
+            &[StageStep::Speak]
+        } else if me.hand {
+            &[StageStep::Lower]
+        } else if self.can(channel, perm::REQUEST_TO_SPEAK) {
+            &[StageStep::Raise]
+        } else {
+            &[]
+        }
+    }
+
+    pub(super) fn take_stage_step(&mut self, channel: &str, step: StageStep) {
+        let change = match step {
+            StageStep::Accept => json!({"suppress": false, "request_to_speak_timestamp": null}),
+            StageStep::Refuse => json!({"suppress": true, "request_to_speak_timestamp": null}),
+            StageStep::StepDown => json!({"suppress": true}),
+            StageStep::Speak => json!({"suppress": false}),
+            StageStep::Lower => json!({"request_to_speak_timestamp": null}),
+            StageStep::Raise => {
+                let now = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+                json!({"request_to_speak_timestamp": now})
+            }
+        };
+        self.change_my_standing(channel, change);
+    }
+
+    // The call as shown
+
+    pub(super) fn in_stage(&self) -> bool {
+        self.voice_call.channel().and_then(|id| self.channel(id)).is_some_and(|c| c.kind == STAGE)
+    }
+
+    /// On a stage: they only listen, or haven't answered an invitation to speak.
+    pub(super) fn listens(&self, user: &str) -> bool {
+        self.calling.standing.get(user).is_some_and(|s| s.suppress || s.hand)
+    }
+
+    pub(super) fn raised_hand(&self, user: &str) -> bool {
+        self.calling.standing.get(user).is_some_and(|s| s.suppress && s.hand)
+    }
+
+    /// We are in a stage's audience.
+    pub(super) fn in_audience(&self) -> bool {
+        self.in_stage() && self.listens(self.my_id())
+    }
+
+    /// Who only listens to our stage: raised hands first, then by id, as looking up the names of
+    /// thousands takes too long.
+    pub(super) fn audience(&self) -> Vec<String> {
+        let Some(channel) = self.voice_call.channel().filter(|_| self.in_stage()) else { return Vec::new() };
+        let mut list: Vec<&String> = self.voice_call.participants_in(channel).map(|(user, _)| user).filter(|user| self.listens(user)).collect();
+        list.sort_by_cached_key(|user| (!self.raised_hand(user), user.len(), *user));
+        list.into_iter().cloned().collect()
+    }
+
+    /// Why someone isn't heard or doesn't hear, if so.
+    pub(super) fn voice_held(&self, user: &str) -> Option<Held> {
+        let standing = self.standing(user);
+        let (muted, deafened) = match self.voice_call.participant(user) {
+            // Ours is known before Discord repeats it.
+            Some(at) if user == self.my_id() && self.voice_call.is_in(&at.channel) => (self.voice_call.muted(), self.voice_call.deafened()),
+            Some(at) => (at.muted, at.deafened),
+            None => (false, false),
+        };
+        let held = |glyph: &'static rune::Icon, words: &'static str, by_server: bool| Some(Held { glyph, words, by_server });
+        if standing.deaf {
+            held(&icons::HEADPHONES_OFF, tr(" · server deafened"), true)
+        } else if standing.mute {
+            held(&icons::MIC_OFF, tr(" · server muted"), true)
+        } else if deafened {
+            held(&icons::HEADPHONES_OFF, tr(" · deafened"), false)
+        } else if muted {
+            held(&icons::MIC_OFF, tr(" · muted"), false)
+        } else {
+            None
+        }
+    }
+
+    /// The voice connection in words, and their colour.
+    pub(super) fn voice_status_line(&self, p: &Pal) -> (String, Color) {
+        match self.voice_call.status() {
+            None | Some(VoiceStatus::Connecting) => (tr("Voice connecting…").to_owned(), p.muted),
+            Some(VoiceStatus::Connected | VoiceStatus::Speaking(..) | VoiceStatus::CameraFailed(_)) => (tr("Voice connected").to_owned(), p.green),
+            Some(VoiceStatus::Retrying(why)) => (tf!("Voice reconnecting: {why}", why = why), p.danger),
+            Some(VoiceStatus::Failed(why)) => (tf!("Voice failed: {why}", why = why), p.danger),
+        }
+    }
+
+    /// What keeps the call from going on, for a line above its tiles.
+    pub(super) fn call_trouble(&self, p: &Pal) -> Option<(String, Color)> {
+        match self.voice_call.status() {
+            Some(VoiceStatus::Connected | VoiceStatus::Speaking(..) | VoiceStatus::CameraFailed(_)) => {
+                self.calling_out().then(|| (tr("Calling…").to_owned(), p.muted))
+            }
+            _ => Some(self.voice_status_line(p)),
+        }
+    }
+
+    /// The stage's topic, or the server the call is in.
+    pub(super) fn call_about(&self) -> Option<String> {
+        let topic = self.voice_call.channel().and_then(|c| self.calling.stages.get(c)).filter(|topic| !topic.is_empty());
+        topic.cloned().or_else(|| self.call_server())
+    }
+
+    pub(super) fn call_server(&self) -> Option<String> {
+        self.voice_call.guild().and_then(|g| self.guilds.get(g)).map(|g| g.name.clone())
+    }
+
     fn ask_stage(&mut self, channel: &str, tx: &mut Tx) {
         let now = self.calling.stages.get(channel).cloned();
         let running = now.is_some();
@@ -482,9 +657,18 @@ pub(super) fn ring_view(s: &State, p: &Pal) -> Option<El> {
         [u] if c.kind == 1 => u.avatar_url(),
         _ => c.icon_url(),
     });
-    let answer = |key: &'static str, label: &str, tone, accept: bool| {
+    let members = channel.filter(|c| c.kind == 3).map(|c| c.recipients.len() + 1);
+    let kind = if members.is_some() { tr("Incoming group call") } else { tr("Incoming call") };
+    let line = |words: String, size: f32, weight: f32, color: Color| {
+        text(words).font(style(size, weight)).color(color).w_full().align(rune::Align::Center).max_lines(1)
+    };
+    let answer = |key: &'static str, label: &str, glyph: &'static rune::Icon, look: Round, accept: bool| {
         let id = id.clone();
-        button(key, label, tone, p, move |s: &mut State, _| s.answer_ring(&id, accept))
+        col()
+            .items_center()
+            .gap(sc(6.0))
+            .child(icons::round_button(key, label, glyph, look, p, move |s, _| s.answer_ring(&id, accept)))
+            .child(text(label.to_owned()).font(style(12.0, 500.0)).color(p.muted))
     };
     let card = col()
         .key("incoming-call")
@@ -492,59 +676,99 @@ pub(super) fn ring_view(s: &State, p: &Pal) -> Option<El> {
         .label(tf!("{name} is calling", name = title))
         .w(sc(280.0))
         .padding(sc(20.0))
-        .gap(sc(14.0))
+        .gap(sc(6.0))
         .items_center()
         .radius(sc(10.0))
         .fill(p.panel)
         .border(1.0, p.edge)
-        .child(avatar(s, &title, &id, 72.0, icon, p))
-        .child(text(title).font(style(18.0, 700.0)).color(p.text).max_lines(1))
-        .child(text(tr("Incoming call")).font(style(14.0, 400.0)).color(p.muted))
-        .child(row().gap(sc(10.0)).child(answer("call-decline", tr("Decline"), Tone::Danger, false)).child(answer("call-accept", tr("Accept"), Tone::Primary, true)));
+        .shadow(sc(8.0), sc(32.0), Color::BLACK.alpha(0.35))
+        .child(avatar(s, &title, &id, 80.0, icon, p))
+        .child(line(title, 18.0, 700.0, p.text))
+        .child(line(kind.to_owned(), 14.0, 400.0, p.muted))
+        .children(members.map(|count| line(tf!("{count} members", count = count), 13.0, 400.0, p.muted)))
+        .child(
+            row()
+                .gap(sc(40.0))
+                .pt(sc(10.0))
+                .child(answer("call-decline", tr("Decline"), &icons::HANG_UP, Round::Leave, false))
+                .child(answer("call-accept", tr("Accept"), &icons::PHONE, Round::Accept, true)),
+        );
     Some(col().pin(Some(0.0), Some(sc(56.0)), Some(0.0), None).items_center().modal_exempt(true).child(card))
 }
 
-fn small_link(key: String, label: &str, p: &Pal, press: impl Fn(&mut State, &mut Tx) + 'static) -> El {
-    el().key(key)
-        .role("button")
-        .label(label.to_owned())
-        .px(sc(8.0))
-        .h(sc(28.0))
-        .ml(sc(26.0))
-        .center_y()
-        .radius(sc(4.0))
-        .hover(p.hover)
-        .child(text(label.to_owned()).font(style(12.0, 600.0)).color(p.link))
-        .on_press(press)
+/// Marks a shared screen.
+pub(super) fn live_badge() -> El {
+    el().h(sc(16.0)).px(sc(6.0)).center().radius(sc(8.0)).fill(c("#da373c")).child(text(tr("LIVE")).font(style(10.0, 700.0)).color(Color::WHITE))
 }
 
-fn participant(s: &State, channel: &str, user: &str, muted: bool, deafened: bool, p: &Pal) -> El {
+/// An invitation to speak on the stage, with its answers.
+pub(super) fn invitation_view(s: &State, p: &Pal) -> Option<El> {
+    let channel = s.voice_call.channel()?;
+    let steps = s.stage_steps(channel);
+    steps.iter().any(|step| step.answers()).then(|| {
+        row()
+            .key("call-invitation")
+            .role("status")
+            .w_full()
+            .flex_wrap()
+            .justify_center()
+            .center_y()
+            .gap(sc(8.0))
+            .padding(sc(8.0))
+            .radius(sc(8.0))
+            .fill(p.panel)
+            .border(1.0, p.green)
+            .child(text(tr("You're invited to speak.")).font(style(14.0, 600.0)).color(p.text))
+            .children(steps.iter().copied().map(|step| {
+                let id = channel.to_owned();
+                let tone = if step == StageStep::Accept { Tone::Primary } else { Tone::Plain };
+                button(format!("call-{}", step.key()), step.label(), tone, p, move |s, _| s.take_stage_step(&id, step))
+            }))
+    })
+}
+
+/// A compact action under a voice channel; a long name is cut short.
+fn chip(key: String, label: &str, glyph: &'static rune::Icon, p: &Pal, press: impl Fn(&mut State, &mut Tx) + 'static) -> El {
+    row().w_full().pl(sc(28.0)).pr(sc(4.0)).child(
+        row()
+            .key(key)
+            .role("button")
+            .label(label.to_owned())
+            .help(label.to_owned())
+            .focusable(true)
+            .shrink()
+            .min_w(0.0)
+            .h(sc(28.0))
+            .px(sc(8.0))
+            .gap(sc(6.0))
+            .center_y()
+            .radius(control_radius())
+            .fill(p.hover)
+            .hover(p.selected)
+            .child(rune::icon(glyph, sc(16.0)).color(p.muted))
+            .child(text(label.to_owned()).font(style(12.0, 600.0)).color(p.text).max_lines(1).shrink().min_w(0.0))
+            .on_press(press),
+    )
+}
+
+fn participant(s: &State, channel: &str, user: &str, p: &Pal) -> El {
     let person = s.voice_user(user);
-    let (speaking, standing) = (s.is_speaking(user), s.standing(user));
-    let flags = if standing.deaf {
-        tr(" · server deafened")
-    } else if standing.mute {
-        tr(" · server muted")
-    } else if deafened {
-        tr(" · deafened")
-    } else if muted {
-        tr(" · muted")
-    } else {
-        ""
-    };
-    let hand = if standing.suppress && standing.hand { " ✋" } else { "" };
+    let (speaking, held, live) = (s.is_speaking(user), s.voice_held(user), s.voice_call.is_live(user));
     let name = voice_display_name(s, user);
+    let words = if speaking { tr(" · speaking") } else { held.as_ref().map_or("", |h| h.words) };
+    let flags = format!("{words}{}", if live { tr(" · live") } else { "" });
     row()
         .key(format!("voice-participant-{channel}-{user}"))
         .role("button")
-        .label(tf!("Voice participant {name}{flags}", name = name, flags = if speaking { tr(" · speaking") } else { flags }))
+        .label(tf!("Voice participant {name}{flags}", name = name, flags = flags))
+        .focusable(true)
         .w_full()
         .h(sc(30.0))
         .pl(sc(32.0))
         .pr(sc(8.0))
-        .gap(sc(8.0))
+        .gap(sc(6.0))
         .center_y()
-        .radius(sc(4.0))
+        .radius(control_radius())
         .hover(p.hover)
         .child(
             avatar(s, person.display(), user, 20.0, person.avatar_url(), p)
@@ -552,19 +776,45 @@ fn participant(s: &State, channel: &str, user: &str, muted: bool, deafened: bool
                 .border(2.0, if speaking { p.green } else { Color::TRANSPARENT }),
         )
         .child(
-            text(format!("{name}{flags}{hand}"))
+            text(name)
                 .font(style(13.0, if speaking { 600.0 } else { 400.0 }))
-                .color(if standing.mute || standing.deaf { p.danger } else if speaking { p.text } else { p.muted })
+                .color(if speaking { p.text } else { p.muted })
                 .w(0.0)
                 .grow(1.0)
                 .min_w(0.0)
                 .max_lines(1),
         )
+        .children(held.map(|h| rune::icon(h.glyph, sc(14.0)).color(if h.by_server { p.danger } else { p.muted })))
+        .children(live.then(live_badge))
         .on_press({
             let person = person.clone();
             move |s: &mut State, tx: &mut Tx| s.show_profile_at(person.clone(), tx)
         })
         .on_secondary_press(move |s: &mut State, at, _: &mut Tx| s.open_menu(at, s.user_menu(&person)))
+}
+
+/// How many listen to a stage, and how many of them want to speak.
+fn audience_line(channel: &str, count: usize, hands: usize, p: &Pal) -> El {
+    let words = if count == 1 { tr("1 in the audience").to_owned() } else { tf!("{count} in the audience", count = count) };
+    row()
+        .key(format!("voice-audience-{channel}"))
+        .w_full()
+        .h(sc(28.0))
+        .pl(sc(32.0))
+        .pr(sc(8.0))
+        .gap(sc(8.0))
+        .center_y()
+        .child(rune::icon(&icons::HEADPHONES, sc(16.0)).color(p.muted))
+        .child(text(words).font(style(13.0, 400.0)).color(p.muted).w(0.0).grow(1.0).min_w(0.0).max_lines(1))
+        .children((hands > 0).then(|| {
+            row()
+                .role("img")
+                .label(tf!("Raised hands: {count}", count = hands))
+                .gap(sc(2.0))
+                .center_y()
+                .child(rune::icon(&icons::HAND, sc(14.0)).color(p.link))
+                .child(text(hands.to_string()).font(style(12.0, 600.0)).color(p.link))
+        }))
 }
 
 /// A voice or stage channel in the sidebar, with the people in it and what we can do there.
@@ -580,15 +830,17 @@ pub(super) fn voice_channel_view(s: &State, ch: &Channel, p: &Pal) -> Vec<El> {
             .key(format!("voice-{id}"))
             .role("button")
             .label(format!("{} ({})", ch.title(), if active { "show" } else { "join" }))
+            .focusable(true)
             .w_full()
             .min_h(sc(34.0))
             .px(sc(8.0))
             .py(sc(4.0))
             .gap(sc(8.0))
             .center_y()
-            .radius(sc(4.0))
+            .radius(control_radius())
+            .fill(if active && s.call_shown() { p.selected } else { Color::TRANSPARENT })
             .hover(p.hover)
-            .child(text(if active { "◉" } else if stage { "◖" } else { "♪" }).font(style(18.0, 500.0)).color(if active { p.green } else { p.muted }).w(sc(22.0)))
+            .child(rune::icon(if stage { &icons::STAGE } else { &icons::SPEAKER }, sc(20.0)).color(if active { p.green } else { p.muted }))
             .child(
                 col()
                     .w(0.0)
@@ -603,67 +855,57 @@ pub(super) fn voice_channel_view(s: &State, ch: &Channel, p: &Pal) -> Vec<El> {
                 move |s: &mut State, at, _: &mut Tx| s.open_menu(at, s.channel_menu(&id))
             }),
     ];
-    let mut people: Vec<_> = s.voice_call.participants_in(&id).map(|(user, at)| (voice_display_name(s, user).to_lowercase(), user, at.muted, at.deafened)).collect();
+    let mut people: Vec<_> = s
+        .voice_call
+        .participants_in(&id)
+        .filter(|(user, _)| !(stage && s.listens(user)))
+        .map(|(user, _)| (voice_display_name(s, user).to_lowercase(), user))
+        .collect();
     people.sort();
-    let (audience, speakers): (Vec<_>, Vec<_>) = people.into_iter().partition(|(_, user, ..)| stage && s.standing(user).suppress);
-    let heading = |label: &str, n: usize| text(format!("{} — {n}", label.to_uppercase())).font(style(11.0, 700.0)).color(p.muted).pl(sc(34.0)).py(sc(4.0));
-    for (label, group) in [(tr("Speakers"), speakers), (tr("Audience"), audience)] {
-        if group.is_empty() {
-            continue;
+    for (_, user) in people {
+        out.push(participant(s, &id, user, p));
+        if let Some(image) = s.voice_call.preview(user) {
+            // Smaller where the sidebar is narrow.
+            let still = el().key(format!("stream-preview-{user}")).aspect_fit(16.0 / 9.0).max_w(sc(160.0)).max_h(sc(90.0)).radius(sc(4.0));
+            out.push(col().w_full().pl(sc(34.0)).pr(sc(8.0)).child(still.pixels_fit(image.pixels(), SurfaceFit::Fit)));
         }
-        if stage {
-            out.push(heading(label, group.len()));
+    }
+    if stage {
+        // An audience can be thousands; the call itself lists them.
+        let (mut count, mut hands) = (0, 0);
+        for (user, _) in s.voice_call.participants_in(&id).filter(|(user, _)| s.listens(user)) {
+            count += 1;
+            hands += usize::from(s.raised_hand(user));
         }
-        for (_, user, muted, deafened) in group {
-            out.push(participant(s, &id, user, muted, deafened, p));
-            if let Some(image) = s.voice_call.preview(user) {
-                out.push(el().key(format!("stream-preview-{user}")).w(sc(160.0)).h(sc(90.0)).ml(sc(34.0)).pixels_fit(image.pixels(), SurfaceFit::Fit));
-            }
+        if count > 0 {
+            out.push(audience_line(&id, count, hands, p));
         }
     }
     if !active || s.session.worker.is_none() {
         return out;
     }
-    if stage {
-        let me = s.standing(s.my_id());
-        let button = |key: &str, label: &str, change: Value| {
-            let id = id.clone();
-            small_link(format!("{key}-{id}"), label, p, move |s, _| s.change_my_standing(&id, change.clone()))
-        };
-        if me.hand && !me.suppress {
-            out.push(text(tr("You're invited to speak.")).font(style(12.0, 600.0)).color(p.text).pl(sc(34.0)));
-            out.push(button("stage-accept", tr("Speak"), json!({"suppress": false, "request_to_speak_timestamp": null})));
-            out.push(button("stage-refuse", tr("Stay in the audience"), json!({"suppress": true, "request_to_speak_timestamp": null})));
-        } else if !me.suppress {
-            out.push(button("stage-step-down", tr("Move to audience"), json!({"suppress": true})));
-        } else if s.can(&id, perm::MUTE_MEMBERS) {
-            out.push(button("stage-speak", tr("Speak"), json!({"suppress": false})));
-        } else if me.hand {
-            out.push(button("stage-lower", tr("Lower hand"), json!({"request_to_speak_timestamp": null})));
-        } else if s.can(&id, perm::REQUEST_TO_SPEAK) {
-            let c = id.clone();
-            out.push(small_link(format!("stage-raise-{id}"), tr("Raise hand"), p, move |s, _| {
-                let now = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
-                s.change_my_standing(&c, json!({"request_to_speak_timestamp": now}));
-            }));
-        }
+    let steps = s.stage_steps(&id);
+    if steps.iter().any(|step| step.answers()) {
+        out.push(text(tr("You're invited to speak.")).font(style(12.0, 600.0)).color(p.text).w_full().pl(sc(34.0)).pr(sc(8.0)).wrap());
     }
-    if s.voice_call.guild().is_some() {
-        if s.can(&id, perm::USE_SOUNDBOARD) {
-            out.push(small_link(format!("soundboard-{id}"), tr("Soundboard"), p, |s, _| s.open_soundboard()));
-        }
+    for step in steps.iter().copied() {
+        let channel = id.clone();
+        out.push(chip(format!("{}-{id}", step.key()), step.label(), step.glyph(), p, move |s, _| s.take_stage_step(&channel, step)));
+    }
+    if s.voice_call.guild().is_some() && s.can(&id, perm::USE_SOUNDBOARD) {
+        out.push(chip(format!("soundboard-{id}"), tr("Soundboard"), &icons::SOUNDBOARD, p, |s, _| s.open_soundboard()));
     }
     // Discord sends stream details only once asked, so offer what voice states announce.
-    for user in s.voice_call.sharers_in(&id) {
-        if user == s.my_id() {
-            continue;
-        }
-        let guild = s.voice_call.guild().unwrap_or_default();
+    let guild = s.voice_call.guild().unwrap_or_default();
+    let mut sharers: Vec<&String> = s.voice_call.sharers_in(&id).filter(|user| user.as_str() != s.my_id()).collect();
+    sharers.sort();
+    for user in sharers {
         let key = format!("guild:{guild}:{id}:{user}");
         let watching = s.voice_call.watching() == Some(key.as_str());
         let name = voice_display_name(s, user);
         let label = if watching { tf!("Stop watching {name}", name = name) } else { tf!("Watch {name}", name = name) };
-        out.push(small_link(format!("stream-watch-{user}"), &label, p, move |s, _| s.toggle_watch_key(&key)));
+        let glyph = if watching { &icons::CLOSE } else { &icons::SCREEN };
+        out.push(chip(format!("stream-watch-{user}"), &label, glyph, p, move |s, _| s.toggle_watch_key(&key)));
     }
     out
 }
@@ -694,11 +936,63 @@ pub(super) fn scene_incoming(s: &mut State) {
     s.calling.calls.insert("70".into(), vec!["1".into()]);
 }
 
+pub(super) fn scene_incoming_group(s: &mut State) {
+    scene_incoming(s);
+    let long = "The Northern Reaches Weekend Board Game and Hiking Society";
+    s.location.dms = vec![Channel { kind: 3, name: Some(long.into()), recipients: vec![demo_user("9", "Bob"), demo_user("8", "Cleo")], ..bobs_dm() }];
+}
+
+/// Our call gets `count` more people, some with long names.
+pub(super) fn scene_join(s: &mut State, count: usize) {
+    const NAMES: [&str; 5] = ["Dana", "Maximiliana Featherstonehaugh-Cholmondeley of the Northern Reaches", "Eve", "Frank Ocean-Liner", "Grace"];
+    let recipients: Vec<User> = (0..count).map(|i| demo_user(&(300 + i).to_string(), NAMES[i % NAMES.len()])).collect();
+    let channel = s.voice_call.channel().map(str::to_owned);
+    for (i, user) in recipients.iter().enumerate() {
+        s.voice_call.note_participant(user.id.clone(), channel.clone(), format!("session-{}", user.id), i % 3 == 0, i % 7 == 2, false);
+    }
+    // Names are known from conversations too.
+    s.location.dms.push(Channel { id: "79".into(), kind: 3, recipients, ..Default::default() });
+}
+
+/// Everyone who joins only listens, and one of them raised a hand.
+pub(super) fn scene_audience(s: &mut State, count: usize) {
+    scene_join(s, count);
+    for i in 0..count {
+        s.calling.standing.insert((300 + i).to_string(), Standing { suppress: true, hand: i == 4, ..Default::default() });
+    }
+}
+
 pub(super) fn scene_stage(s: &mut State) {
     scene_people(s, STAGE);
     s.calling.stages.insert("12".into(), "How we made the launcher fast".into());
     s.calling.standing.insert("8".into(), Standing { suppress: true, hand: true, ..Default::default() });
     s.calling.standing.insert("1".into(), Standing { suppress: true, ..Default::default() });
+}
+
+pub(super) fn scene_invited(s: &mut State) {
+    scene_stage(s);
+    s.calling.standing.insert("1".into(), Standing { hand: true, ..Default::default() });
+    s.calling.standing.insert("9".into(), Standing { suppress: true, ..Default::default() });
+}
+
+/// We are in a group's call, with its conversation open.
+pub(super) fn scene_private(s: &mut State) {
+    scene_main(s);
+    s.composing.take_reply();
+    s.location.dms = vec![Channel { kind: 3, name: Some("Game Night".into()), recipients: vec![demo_user("9", "Bob"), demo_user("8", "Cleo")], ..bobs_dm() }];
+    let mut list = s.timeline.messages.take("20");
+    for m in &mut list {
+        m.channel_id = "70".into();
+    }
+    s.timeline.messages.replace("70", list);
+    s.location.guild = Some(DMS.into());
+    s.location.channel = Some("70".into());
+    s.voice_call.note_own_state(None, Some("70".into()), false, false, false, true);
+    for (id, muted) in [("1", false), ("9", false), ("8", true)] {
+        s.voice_call.note_participant(id.into(), Some("70".into()), format!("session-{id}"), muted, false, false);
+    }
+    s.voice_call.set_status(VoiceStatus::Connected);
+    s.note_speaking("9".into(), true);
 }
 
 pub(super) fn scene_soundboard(s: &mut State) {

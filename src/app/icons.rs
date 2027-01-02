@@ -46,6 +46,27 @@ line_icon!(CHECK = "M20 6L9 17l-5-5");
 line_icon!(CLOSE = "M18 6L6 18M6 6l12 12");
 line_icon!(BACK = "M15 18l-6-6 6-6");
 
+line_icon!(MIC = "M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3zM19 10v2a7 7 0 0 1-14 0v-2M12 19v3");
+line_icon!(MIC_OFF = "M2 2l20 20M18.89 13.23A7.12 7.12 0 0 0 19 12v-2M5 10v2a7 7 0 0 0 12 5M15 9.34V5a3 3 0 0 0-5.68-1.33M9 9v3a3 3 0 0 0 5.12 2.12M12 19v3");
+line_icon!(HEADPHONES = "M3 14h3a2 2 0 0 1 2 2v3a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-7a9 9 0 0 1 18 0v7a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3");
+line_icon!(HEADPHONES_OFF = "M21 14h-1.343M9.128 3.47A9 9 0 0 1 21 12v3.343M2 2l20 20M20.414 20.414A2 2 0 0 1 19 21h-1a2 2 0 0 1-2-2v-3M3 14h3a2 2 0 0 1 2 2v3a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-7a9 9 0 0 1 2.636-6.364");
+line_icon!(CAMERA = "M16 13l5.223 3.482a.5.5 0 0 0 .777-.416V7.87a.5.5 0 0 0-.752-.432L16 10.5M4 6h10a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2z");
+line_icon!(CAMERA_OFF = "M10.66 6H14a2 2 0 0 1 2 2v2.5l5.248-3.062A.5.5 0 0 1 22 7.87v8.196M16 16a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h2M2 2l20 20");
+line_icon!(SCREEN = "M4 3h16a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zM8 21h8M12 17v4");
+line_icon!(SHARE = "M13 3H4a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-3M8 21h8M12 17v4M17 8l5-5M17 3h5v5");
+line_icon!(SHARE_OFF = "M13 3H4a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-3M8 21h8M12 17v4M22 3l-5 5M17 3l5 5");
+line_icon!(PHONE = "M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z");
+line_icon!(HANG_UP = "M10.68 13.31a16 16 0 0 0 3.41 2.6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7 2 2 0 0 1 1.72 2v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.42 19.42 0 0 1-3.33-2.67m-2.67-3.34a19.79 19.79 0 0 1-3.07-8.63A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91M22 2L2 22");
+line_icon!(MORE_ROOM = "M8 3H5a2 2 0 0 0-2 2v3M21 8V5a2 2 0 0 0-2-2h-3M3 16v3a2 2 0 0 0 2 2h3M16 21h3a2 2 0 0 0 2-2v-3");
+line_icon!(LESS = "M8 3v3a2 2 0 0 1-2 2H3M21 8h-3a2 2 0 0 1-2-2V3M3 16h3a2 2 0 0 1 2 2v3M16 21v-3a2 2 0 0 1 2-2h3");
+line_icon!(EXPAND = "M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7");
+line_icon!(SPEAKER = "M11 4.702a.705.705 0 0 0-1.203-.498L6.413 7.587A1.4 1.4 0 0 1 5.416 8H3a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2.416a1.4 1.4 0 0 1 .997.413l3.383 3.384A.705.705 0 0 0 11 19.298zM16 9a5 5 0 0 1 0 6M19.364 18.364a9 9 0 0 0 0-12.728");
+line_icon!(STAGE = "M16.85 18.58a9 9 0 1 0-9.7 0M8 14a5 5 0 1 1 8 0M12 10a1 1 0 1 0 0 2 1 1 0 0 0 0-2M13 17a1 1 0 1 0-2 0l.5 4.5a.5.5 0 1 0 1 0z");
+line_icon!(HAND = "M18 11V6a2 2 0 0 0-4 0M14 10V4a2 2 0 0 0-4 0v2M10 10.5V6a2 2 0 0 0-4 0v8M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.86-5.99-2.34l-3.6-3.6a2 2 0 0 1 2.83-2.82L7 15");
+line_icon!(HAND_DOWN = "M12 17V3M6 11l6 6 6-6M19 21H5");
+line_icon!(SOUNDBOARD = "M9 18V5l12-2v13M9 18a3 3 0 1 1-6 0 3 3 0 0 1 6 0zM21 16a3 3 0 1 1-6 0 3 3 0 0 1 6 0z");
+line_icon!(SIGNAL = "M2 20h.01M7 20v-4M12 20v-8M17 20V8M22 4v16");
+
 /// A square button showing only an icon, named by its tooltip.
 pub(super) fn icon_button(
     key: impl Into<String>,
@@ -66,5 +87,47 @@ pub(super) fn icon_button(
         .fill(if on { p.selected } else { Color::TRANSPARENT })
         .hover(p.hover)
         .child(icon(glyph, sc(20.0)).color(if on { p.link } else { p.muted }))
+        .on_press(press)
+}
+
+/// How a round call button looks.
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum Round {
+    Plain,
+    /// Something of ours goes out: the camera or the screen.
+    On,
+    /// Muted or deafened.
+    Held,
+    Leave,
+    Accept,
+}
+
+/// A round button of a call, named by its tooltip.
+pub(super) fn round_button(
+    key: impl Into<String>,
+    label: &str,
+    glyph: &'static Icon,
+    look: Round,
+    p: &Pal,
+    press: impl Fn(&mut State, &mut Tx) + 'static,
+) -> El {
+    let (fill, hover, color) = match look {
+        Round::Plain => (p.hover, p.selected, p.text),
+        Round::On => (p.text, p.body, p.rail),
+        Round::Held => (p.danger.alpha(0.2), p.danger.alpha(0.35), p.danger),
+        Round::Leave => (c("#da373c"), c("#a12d2f"), Color::WHITE),
+        Round::Accept => (c("#248046"), c("#1a6334"), Color::WHITE),
+    };
+    el().key(key.into())
+        .role("button")
+        .label(label.to_owned())
+        .help(label.to_owned())
+        .focusable(true)
+        .size(sc(44.0), sc(44.0))
+        .center()
+        .radius(sc(22.0))
+        .fill(fill)
+        .hover(hover)
+        .child(icon(glyph, sc(22.0)).color(color))
         .on_press(press)
 }
