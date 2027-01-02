@@ -979,6 +979,7 @@ pub(super) const SCENES: &[(&str, fn(&mut State))] = &[
     ("settings-connections-empty", account::settings::scene_connections_empty),
     ("settings-apps", account::apps::scene_apps),
     ("settings-apps-loading", account::apps::scene_loading),
+    ("settings-apps-incomplete", account::apps::scene_incomplete),
     ("settings-apps-empty", account::apps::scene_empty),
     ("settings-apps-error", account::apps::scene_error),
     ("settings-apps-deauthorize", account::apps::scene_deauthorize),
