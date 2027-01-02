@@ -107,6 +107,9 @@ impl State {
         self.set_channel(Some(id.to_owned()));
         self.timeline.viewing_around = false;
         self.record_visit();
+        if self.fills_screen() {
+            self.leave_picture(tx);
+        }
         self.show_call(false);
         if self.channel(id).is_some_and(Channel::is_forum) {
             // Threads of servers not opened yet change unseen, so a list isn't kept for long.

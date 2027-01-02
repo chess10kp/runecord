@@ -1,4 +1,5 @@
 use super::NavMetrics;
+use crate::app::icons::Round;
 use crate::app::*;
 
 /// What a sidebar row shows and which state it is in.
@@ -276,19 +277,86 @@ pub(in crate::app) fn sidebar_view(s: &State, p: &Pal, width: f32) -> El {
         )
 }
 
-/// A voice toggle: tinted red while on, so a muted or deafened call shows at a glance.
-fn voice_toggle(key: &str, on: bool, label: &str, caption: &str, p: &Pal, press: impl Fn(&mut State) + 'static) -> El {
+/// A compact call button; its look follows the one in the call, and its icon says the same as its colour.
+fn voice_toggle(key: &str, (label, glyph, look): (&str, &'static rune::Icon, Round), p: &Pal, press: impl Fn(&mut State, &mut Tx) + 'static) -> El {
+    let (fill, hover, color) = match look {
+        Round::Held => (p.danger.alpha(0.18), p.danger.alpha(0.3), p.danger),
+        Round::On => (p.green.alpha(0.18), p.green.alpha(0.3), p.green),
+        _ => (p.hover, p.selected, p.text),
+    };
     el().key(key.to_owned())
         .role("button")
         .label(label.to_owned())
+        .help(label.to_owned())
+        .focusable(true)
+        .w(0.0)
         .grow(1.0)
-        .h(sc(28.0))
+        .min_w(0.0)
+        .h(sc(32.0))
         .center()
         .radius(control_radius())
-        .fill(if on { p.danger.alpha(0.18) } else { Color::TRANSPARENT })
-        .hover(if on { p.danger.alpha(0.3) } else { p.hover })
-        .child(text(caption.to_owned()).font(style(12.0, 600.0)).color(if on { p.danger } else { p.text }))
-        .on_press(move |s: &mut State| press(s))
+        .fill(fill)
+        .hover(hover)
+        .child(rune::icon(glyph, sc(18.0)).color(color))
+        .on_press(press)
+}
+
+/// Our call: its connection and place, leading back to it, and the quick controls.
+fn voice_area(s: &State, p: &Pal) -> El {
+    let call = &s.voice_call;
+    let (status, tone) = s.voice_status_line(p);
+    let channel = call.channel().and_then(|id| s.channel(id)).map(Channel::title).unwrap_or_default();
+    let place = match s.call_server() {
+        Some(server) => format!("{channel} / {server}"),
+        None => channel,
+    };
+    let shown = if s.call_shown() { tr("Back to chat") } else { tr("Show the call") };
+    let head = row()
+        .w_full()
+        .gap(sc(4.0))
+        .center_y()
+        .child(
+            row()
+                .key("call-show")
+                .role("button")
+                .label(format!("{shown}: {status}, {place}"))
+                .help(shown)
+                .focusable(true)
+                .w(0.0)
+                .grow(1.0)
+                .min_w(0.0)
+                .px(sc(4.0))
+                .py(sc(2.0))
+                .gap(sc(8.0))
+                .center_y()
+                .radius(control_radius())
+                .hover(p.hover)
+                .child(rune::icon(&icons::SIGNAL, sc(18.0)).color(tone))
+                .child(
+                    col()
+                        .w(0.0)
+                        .grow(1.0)
+                        .min_w(0.0)
+                        .child(text(status).font(style(13.0, 600.0)).color(tone).w_full().wrap().max_lines(3))
+                        .child(text(place).font(style(12.0, 400.0)).color(p.muted).w_full().max_lines(1)),
+                )
+                .on_press(|s: &mut State| s.show_call(!s.call_shown())),
+        )
+        .child(icons::icon_button("voice-leave", tr("Leave call"), &icons::HANG_UP, false, p, |s, _| s.disconnect_voice()));
+    let mute = if call.muted() { (tr("Unmute microphone"), &icons::MIC_OFF, Round::Held) } else { (tr("Mute microphone"), &icons::MIC, Round::Plain) };
+    let deafen = if call.deafened() { (tr("Undeafen"), &icons::HEADPHONES_OFF, Round::Held) } else { (tr("Deafen"), &icons::HEADPHONES, Round::Plain) };
+    let mut controls = row()
+        .w_full()
+        .gap(sc(6.0))
+        .child(voice_toggle("voice-mute", mute, p, |s, _| s.toggle_voice_mute()))
+        .child(voice_toggle("voice-deafen", deafen, p, |s, _| s.toggle_voice_deafen()));
+    if s.may_show_video() {
+        controls = controls.child(voice_toggle("voice-camera", video::camera_face(s), p, |s, _| s.toggle_camera()));
+        if call.guild().is_some() {
+            controls = controls.child(voice_toggle("voice-share", video::share_face(s), p, State::ask_screen_share));
+        }
+    }
+    col().key("voice-area").w_full().padding(sc(8.0)).gap(sc(6.0)).child(head).child(controls)
 }
 
 /// The floating account and connected-voice area, spanning the server rail and the channel list.
@@ -351,67 +419,14 @@ pub(in crate::app) fn account_panel(s: &State, p: &Pal) -> El {
         )
         .child(icons::icon_button("panel-logout", tr("Log out"), &icons::SIGN_OUT, false, p, |s, _| s.logout()))
         .child(icons::icon_button("settings", tr("Settings"), &icons::SETTINGS, false, p, |s, _| s.open_user_settings()));
-    let voice_controls = (s.voice_call.is_connected() && s.session.worker.is_some()).then(|| {
-        let muted = s.voice_call.muted();
-        let deafened = s.voice_call.deafened();
-        row()
-            .w_full()
-            .gap(sc(6.0))
-            .child(voice_toggle(
-                "voice-mute",
-                muted,
-                if muted { tr("Unmute microphone") } else { tr("Mute microphone") },
-                if muted { tr("Muted") } else { tr("Mute") },
-                p,
-                |s| s.toggle_voice_mute(),
-            ))
-            .child(voice_toggle(
-                "voice-deafen",
-                deafened,
-                if deafened { tr("Undeafen") } else { tr("Deafen") },
-                if deafened { tr("Deafened") } else { tr("Deafen") },
-                p,
-                |s| s.toggle_voice_deafen(),
-            ))
-    });
     let mut panel = col()
         .key("account-panel")
         .w_full()
         .fill(p.panel)
         .radius(sc(8.0))
         .border(1.0, p.edge);
-    if let Some(controls) = voice_controls {
-        let (status, tone) = match s.voice_call.status() {
-            None | Some(VoiceStatus::Connecting) => (tr("Voice connecting…").to_owned(), p.muted),
-            Some(VoiceStatus::Connected | VoiceStatus::Speaking(..) | VoiceStatus::CameraFailed(_)) => (tr("Voice connected").to_owned(), p.green),
-            Some(VoiceStatus::Retrying(why)) => (tf!("Voice reconnecting: {why}", why = why), p.danger),
-            Some(VoiceStatus::Failed(why)) => (tf!("Voice failed: {why}", why = why), p.danger),
-        };
-        panel = panel
-            .child(
-                col()
-                    .key("voice-area")
-                    .w_full()
-                    .padding(sc(8.0))
-                    .gap(sc(6.0))
-                    .child(
-                        row()
-                            .key("call-show")
-                            .role("button")
-                            .label(tr("Show the call"))
-                            .w_full()
-                            .gap(sc(8.0))
-                            .center_y()
-                            .radius(control_radius())
-                            .hover(p.hover)
-                            .child(el().size(sc(8.0), sc(8.0)).radius(sc(4.0)).fill(tone))
-                            .child(text(status).font(style(13.0, 600.0)).color(tone).w(0.0).grow(1.0).min_w(0.0).wrap())
-                            .on_press(|s: &mut State| s.show_call(!s.call_shown())),
-                    )
-                    .child(controls)
-                    .child(video::call_buttons(s, p)),
-            )
-            .child(divider(p.edge));
+    if s.voice_call.is_connected() && s.session.worker.is_some() {
+        panel = panel.child(voice_area(s, p)).child(divider(p.edge));
     }
     panel.child(user_row)
 }

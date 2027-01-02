@@ -1,5 +1,5 @@
 use super::*;
-use people::friends_page::{ALONE, FriendsLayout};
+use people::friends_page::FriendsLayout;
 
 /// What the chat keeps when a panel opens beside it, before scale.
 const CHAT_MIN: f32 = 380.0;
@@ -60,6 +60,7 @@ impl State {
     pub(super) fn chat_hidden(&self) -> bool {
         self.chat_covered()
             || self.call_shown()
+            || self.fills_screen()
             || !self.overlays.pages.is_empty()
             || self.age_gate().is_some()
     }
@@ -166,10 +167,16 @@ pub(super) struct ResponsiveLayout {
 
 /// Windows below this width, before scale, get the tightest layout.
 const NARROW: f32 = 680.0;
+/// Windows below this width, before scale, show a page with its own way back instead of the navigation.
+pub(super) const SINGLE_PANE: f32 = 544.0;
 
 impl State {
     pub(super) fn is_narrow(&self) -> bool {
         self.admin.width.get() < NARROW
+    }
+
+    pub(super) fn is_single_pane(&self) -> bool {
+        self.admin.width.get() < SINGLE_PANE
     }
 }
 
@@ -220,9 +227,9 @@ pub(super) fn alerts_view(s: &State, p: &Pal) -> Vec<El> {
     notification_banner(s, p).into_iter().chain(notice).collect()
 }
 
-/// The alerts in the main pane, unless a page covers it and shows them itself.
-fn pane_alerts(s: &State, p: &Pal) -> Vec<El> {
-    if s.overlays.pages.is_empty() { alerts_view(s, p) } else { Vec::new() }
+/// The alerts in the main pane, unless a page or a call over the whole window shows them itself.
+pub(super) fn pane_alerts(s: &State, p: &Pal) -> Vec<El> {
+    if s.overlays.pages.is_empty() && !s.fills_screen() { alerts_view(s, p) } else { Vec::new() }
 }
 
 /// The channel's header, its content and the message box.
@@ -316,28 +323,16 @@ fn chat_view(s: &State, p: &Pal, layout: ResponsiveLayout, pane: Pane) -> El {
         let active = s.voice_call.is_in(&channel_id);
         let call_available = s.voice_call.anyone_in(&channel_id);
         if s.session.worker.is_some() {
-            let action = if active { tr("Leave call") } else if call_available { tr("Join call") } else { tr("Call") };
-            head = head.child(
-                el().key("private-voice")
-                    .role("button")
-                    .label(action)
-                    .h(sc(28.0))
-                    .px(sc(10.0))
-                    .center()
-                    .radius(sc(4.0))
-                    .fill(if active {
-                        p.selected
-                    } else {
-                        Color::TRANSPARENT
-                    })
-                    .hover(p.hover)
-                    .child(
-                        text(action)
-                            .font(style(13.0, 600.0))
-                            .color(if active { p.link } else { p.muted }),
-                    )
-                    .on_press(move |s: &mut State| if active { s.disconnect_voice() } else { s.start_call(&channel_id) }),
-            );
+            let (action, glyph) = if active {
+                (tr("Leave call"), &icons::HANG_UP)
+            } else if call_available {
+                (tr("Join call"), &icons::PHONE)
+            } else {
+                (tr("Call"), &icons::PHONE)
+            };
+            head = head.child(icons::icon_button("private-voice", action, glyph, active || call_available, p, move |s, _| {
+                if active { s.disconnect_voice() } else { s.start_call(&channel_id) }
+            }));
         }
     }
     if layout.members_available && friends.is_none() {
@@ -388,7 +383,8 @@ fn chat_view(s: &State, p: &Pal, layout: ResponsiveLayout, pane: Pane) -> El {
         .radius(sc(8.0))
         .min_w(0.0)
         .child(head)
-        .child(divider(p.edge));
+        .child(divider(p.edge))
+        .children(video::dock_view(s, p));
     main = if title.is_none() {
         main.child(match friends {
             Some(layout) => people::friends_page::page_view(s, p, layout),
@@ -630,10 +626,11 @@ fn main_view(s: &State, dark: bool, layout: ResponsiveLayout) -> El {
     let calling = s.call_shown();
     let place = s.panel_place();
     // A narrow window gives a pane with its own way back all its room.
-    let goes_back = friends.is_some()
+    let goes_back = calling
+        || friends.is_some()
         || matches!(place, Some(PanelPlace::Cover | PanelPlace::Behind))
         || s.current_channel().is_some_and(|c| c.is_forum() || c.is_thread() && c.parent_id.as_deref().is_some_and(|id| s.channel(id).is_some()));
-    let alone = !calling && goes_back && width < ALONE;
+    let alone = goes_back && s.is_single_pane();
     let left = (!alone).then(|| {
         col()
             .key("nav-column")
@@ -650,12 +647,12 @@ fn main_view(s: &State, dark: bool, layout: ResponsiveLayout) -> El {
             )
             .child(el().w_full().px(sc(8.0)).pt(sc(4.0)).pb(sc(8.0)).child(navigation::sidebar::account_panel(s, &p)))
     });
-    // An open panel takes the members' place.
+    // An open panel takes the members' place. A call has neither: who is in it matters there.
     let panel = s.location.panel.filter(|_| !calling);
     let aside = match (panel, place) {
         (Some(panel), Some(PanelPlace::Beside(width))) => Some((panel_view(s, panel, &p).w(sc(width)), width)),
         (Some(_), Some(PanelPlace::Cover)) => None,
-        _ if layout.members_visible => members_view(s, &p, sc(resize::MEMBERS_WIDTH)).map(|view| (view, resize::MEMBERS_WIDTH)),
+        _ if layout.members_visible && !calling => members_view(s, &p, sc(resize::MEMBERS_WIDTH)).map(|view| (view, resize::MEMBERS_WIDTH)),
         _ => None,
     };
     let main = match panel {
@@ -665,6 +662,7 @@ fn main_view(s: &State, dark: bool, layout: ResponsiveLayout) -> El {
             .grow(1.0)
             .min_w(0.0)
             .h_full()
+            .children(video::dock_view(s, &p))
             .child(panel_view(s, panel, &p).h(0.0).grow(1.0).min_h(0.0))
             .child(col().w_full().px(sc(16.0)).gap(sc(8.0)).children(pane_alerts(s, &p))),
         _ => {
@@ -761,6 +759,12 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     s.content.hold_still(cx.system_reduced_motion());
     s.admin.width.set(width / cfg.scale);
     s.settings.dark.set(dark);
+    s.note_window_height(height / cfg.scale);
+    if s.call_seen()
+        && let Some([w, h]) = cx.layout_size("call-stage")
+    {
+        s.note_call_room([w / cfg.scale, h / cfg.scale]);
+    }
     let layout = s.desktop_layout(width, &cfg);
     let base = match s.location.screen {
         Screen::Login => login_view(s, dark),
@@ -768,6 +772,8 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     };
     let p = pal(cfg.theme, dark);
     let mut overlays = Vec::new();
+    // Under the rest: what its controls open has to show over it.
+    overlays.extend(video::full_view(s, &p));
     if s.location.screen == Screen::Main && s.people.profile().is_some() {
         overlays.push(profile_view(s, dark, [width, height]));
     }
@@ -782,7 +788,6 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     } else if s.location.screen == Screen::Main && s.palette.switcher.is_some() {
         overlays.push(shortcuts::palette::view(s, dark, height));
     }
-    overlays.extend(video::full_view(s, &p));
     overlays.extend(calls::ring_view(s, &p));
     overlays.extend(s.overlays.menu.as_ref().map(|menu| menu::view(menu, &p)));
     overlays.extend(s.overlays.toast.as_ref().map(|(message, _)| rest::toast_view(message, &p)));

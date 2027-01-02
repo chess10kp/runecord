@@ -156,10 +156,10 @@ impl State {
             self.overlays.notice = res.err();
             return true;
         }
-        if ev.key == Key::Escape && self.overlays.dialog.is_none() && self.overlays.pages.is_empty() && self.overlays.menu.is_none() && self.leave_picture(tx) {
+        if self.viewer_key(ev, tx) {
             return true;
         }
-        if self.viewer_key(ev, tx) {
+        if ev.key == Key::Escape && self.call_on_top() && self.leave_picture(tx) {
             return true;
         }
         if self.overlays.menu.is_some() {
@@ -258,6 +258,9 @@ impl State {
         if self.location.panel.is_some() {
             self.close_panel();
             tx.focus("composer", false);
+            return true;
+        }
+        if self.back_to_grid() {
             return true;
         }
         if self.thread_tools.writing_post() && !self.thread_tools.post_sending() {

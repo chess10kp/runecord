@@ -70,10 +70,10 @@ impl State {
         }
         self.sync_talk_key();
         self.ask_statuses();
-        self.video_tick(tx);
+        let changed = self.video_tick(tx);
         self.sync_ring();
         if self.voice.test.is_none() {
-            return false;
+            return changed;
         }
         if self.settings_page() != Some(SettingsPage::Voice) {
             self.voice.test = None;

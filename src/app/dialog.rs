@@ -48,6 +48,8 @@ pub enum FieldKind {
     Toggle(bool),
     /// One of `(value, label)`.
     Choice(Vec<(String, String)>, usize),
+    /// The same, side by side.
+    Segments(Vec<(String, String)>, usize),
     /// Any of `(value, label, checked)`.
     Checks(Vec<(String, String, bool)>),
     /// Files, at most so many.
@@ -100,6 +102,20 @@ impl Field {
             .collect();
         let at = options.iter().position(|o| o.0 == selected).unwrap_or(0);
         Self::new(key, label, FieldKind::Choice(options, at))
+    }
+
+    /// [`Self::choice`] side by side, for a few short options.
+    pub fn segments<V: Into<String>, L: Into<String>>(
+        key: &'static str,
+        label: impl Into<String>,
+        options: impl IntoIterator<Item = (V, L)>,
+        selected: &str,
+    ) -> Self {
+        let mut field = Self::choice(key, label, options, selected);
+        if let FieldKind::Choice(options, at) = field.kind {
+            field.kind = FieldKind::Segments(options, at);
+        }
+        field
     }
 
     pub fn checks(
@@ -198,7 +214,7 @@ impl Dialog {
                         FieldKind::Text(e) | FieldKind::Area(e) => vec![e.text.clone()],
                         FieldKind::Secret(e) => vec![e.expose_secret(|p| p.to_owned())],
                         FieldKind::Toggle(on) => on.then(|| "true".to_owned()).into_iter().collect(),
-                        FieldKind::Choice(options, at) => {
+                        FieldKind::Choice(options, at) | FieldKind::Segments(options, at) => {
                             options.get(*at).map(|o| o.0.clone()).into_iter().collect()
                         }
                         FieldKind::Checks(options) => {
@@ -438,6 +454,28 @@ fn field_view(i: usize, f: &Field, p: &Pal) -> El {
                     },
                 )
             })),
+        FieldKind::Segments(options, at) => row().w_full().gap(sc(4.0)).children(options.iter().enumerate().map(|(n, (_, label))| {
+            let on = n == *at;
+            el().key(format!("{key}-{n}"))
+                .role("radio")
+                .label(label.clone())
+                .checked(on)
+                .focusable(true)
+                .w(0.0)
+                .grow(1.0)
+                .min_w(0.0)
+                .h(sc(36.0))
+                .center()
+                .radius(control_radius())
+                .fill(if on { p.blurple } else { p.input })
+                .hover(if on { p.blurple_hover } else { p.hover })
+                .child(text(label.clone()).font(style(14.0, 600.0)).color(if on { Color::WHITE } else { p.text }))
+                .on_press(move |s: &mut State| {
+                    if let Some(FieldKind::Segments(_, at)) = s.dialog_field(i) {
+                        *at = n;
+                    }
+                })
+        })),
         FieldKind::Files(paths, most) => {
             let full = paths.len() >= *most;
             let listed = paths.iter().enumerate().map(|(n, path)| {
@@ -512,6 +550,7 @@ pub(super) fn dialog_view(d: &Dialog, p: &Pal, viewport_height: f32) -> El {
         .role("dialog")
         .label(d.title.clone())
         .w(sc(460.0))
+        .max_w_full()
         .max_h((viewport_height - sc(80.0)).max(sc(200.0)))
         .radius(sc(8.0))
         .fill(p.side)
@@ -546,6 +585,7 @@ pub(super) fn dialog_view(d: &Dialog, p: &Pal, viewport_height: f32) -> El {
         .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
         .fill(Color::BLACK.alpha(0.58))
         .center()
+        .px(sc(8.0))
         .modal_trap()
         .child(card)
         .on_press(|s: &mut State, tx: &mut Tx| s.dismiss_dialog(tx))

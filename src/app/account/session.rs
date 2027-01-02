@@ -40,12 +40,15 @@ impl State {
         let system_notifications = self.notify.system_enabled;
         let people = self.people.for_next_login();
         let players = self.assets.players.for_next_login();
+        let mut video = video::Video::default();
+        video.take_window(&mut self.video);
         *self = State {
             session: SessionState { worker, persist_token, ..Default::default() },
             navigation,
             notify: notify::Notify::new(notification_mode, system_notifications),
             people,
             assets: AssetsState { players, cache, ..Default::default() },
+            video,
             ..State::default()
         };
         if let Err(e) = self.navigation.forget_saved() {

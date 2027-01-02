@@ -217,7 +217,7 @@ pub(super) fn scene_main(s: &mut State) {
     people::status::scene_presences(s);
 }
 
-fn scene_voice(s: &mut State) {
+pub(super) fn scene_voice(s: &mut State) {
     scene_main(s);
     s.voice_call.note_own_state(Some("100".into()), Some("12".into()), false, false, false, true);
     s.voice_call.set_status(VoiceStatus::Connected);
@@ -1091,9 +1091,19 @@ pub(super) const SCENES: &[(&str, fn(&mut State))] = &[
     ("notification-settings", notify::settings::scene_settings),
     ("voice-settings", voice::scene_voice_settings),
     ("incoming-call", calls::scene_incoming),
+    ("incoming-group-call", calls::scene_incoming_group),
     ("stage", calls::scene_stage),
     ("soundboard", calls::scene_soundboard),
     ("call-video", video::scene_call),
+    ("call-alone", video::scene_alone),
+    ("call-crowd", video::scene_crowd),
+    ("call-deafened", video::scene_deafened),
+    ("call-focus", video::scene_focus),
+    ("call-full", video::scene_full),
+    ("call-reconnecting", video::scene_reconnecting),
+    ("call-stage", video::scene_stage_call),
+    ("call-stage-invited", video::scene_stage_invited),
+    ("call-dm", video::scene_dm_call),
     ("flair", people::flair::scene_flair),
     ("discovery", servers::discovery::scene_discovery),
     ("onboarding", admin::settings::scene_onboarding),

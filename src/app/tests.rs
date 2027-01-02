@@ -541,7 +541,7 @@ fn settle(rt: &mut rune::Runtime<State>) {
 }
 
 fn shows(rt: &rune::Runtime<State>, key: &str) -> bool {
-    rt.elements().iter().any(|e| e.key.as_deref() == Some(key))
+    rt.elements().iter().any(|e| !e.exiting && e.key.as_deref() == Some(key))
 }
 
 fn press(rt: &mut rune::Runtime<State>, key: Key) {
@@ -678,6 +678,222 @@ fn rect_of(rt: &rune::Runtime<State>, key: &str) -> [f32; 4] {
         .find(|e| e.key.as_deref() == Some(key))
         .unwrap_or_else(|| panic!("no element keyed {key}"))
         .rect
+}
+
+/// A scene whose commands are taken, as those of a logged-in account.
+fn call_window(scene: fn(&mut State), size: (f32, f32)) -> (rune::Runtime<State>, tokio::sync::mpsc::UnboundedReceiver<Cmd>) {
+    let (mut s, rx) = rest::testing::state();
+    scene(&mut s);
+    let mut rt = rune::Runtime::new(s, view, size, rune::Env::new(true, 1.0));
+    settle(&mut rt);
+    (rt, rx)
+}
+
+fn label_of(rt: &rune::Runtime<State>, key: &str) -> String {
+    rt.elements().into_iter().find(|e| e.key.as_deref() == Some(key)).and_then(|e| e.label).unwrap_or_else(|| panic!("no label on {key}"))
+}
+
+#[test]
+fn calls_fit_every_window_and_nothing_in_them_overlaps() {
+    let scenes: [(&str, fn(&mut State)); 9] = [
+        ("video", video::scene_call),
+        ("alone", video::scene_alone),
+        ("crowd", video::scene_crowd),
+        ("deafened", video::scene_deafened),
+        ("focus", video::scene_focus),
+        ("full", video::scene_full),
+        ("reconnecting", video::scene_reconnecting),
+        ("stage", video::scene_stage_call),
+        ("invited", video::scene_stage_invited),
+    ];
+    for (name, scene) in scenes {
+        for (width, height) in [(360.0, 700.0), (560.0, 700.0), (1280.0, 800.0)] {
+            let (rt, _rx) = call_window(scene, (width, height));
+            let at = format!("{name} at {width}x{height}");
+            let full = name == "full";
+            for key in if full { &["call-controls", "call-full", "call-leave"][..] } else { &["call-chat", "call-full-open", "call-stage", "call-controls", "call-deafen", "call-leave"] } {
+                let [x, y, w, h] = rect_of(&rt, key);
+                assert!(w > 0.0 && h > 0.0 && x >= 0.0 && y >= 0.0 && x + w <= width + 0.5 && y + h <= height + 0.5, "{key} in {at}: {:?}", [x, y, w, h]);
+            }
+            assert!(!shows(&rt, "nav-column") || width > 544.0, "{at}");
+            let tiles: Vec<(String, [f32; 4])> = rt
+                .elements()
+                .into_iter()
+                .filter_map(|e| Some((e.key?, e.rect)))
+                .filter(|(key, _)| key.starts_with("tile-camera:") || key.starts_with("tile-stream:") || key.starts_with("audience-"))
+                .collect();
+            assert!(!tiles.is_empty(), "{at}");
+            for (i, (a, [ax, ay, aw, ah])) in tiles.iter().enumerate() {
+                for (b, [bx, by, bw, bh]) in &tiles[i + 1..] {
+                    let apart = ax + aw <= bx + 0.5 || bx + bw <= ax + 0.5 || ay + ah <= by + 0.5 || by + bh <= ay + 0.5;
+                    assert!(apart, "{a} over {b} in {at}");
+                }
+            }
+            if !full {
+                let (stage, controls) = (rect_of(&rt, "call-stage"), rect_of(&rt, "call-controls"));
+                assert!(stage[1] + stage[3] <= controls[1] + 0.5, "{at}: {stage:?} {controls:?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn muting_shows_everywhere_the_call_does() {
+    let (mut rt, _rx) = call_window(video::scene_call, (1280.0, 800.0));
+    assert_eq!(label_of(&rt, "tile-camera:1"), "Ann");
+    rt.click("call-mute");
+    settle(&mut rt);
+    assert!(rt.state.voice_call.muted());
+    assert_eq!(label_of(&rt, "call-mute"), "Unmute microphone");
+    assert_eq!(label_of(&rt, "voice-mute"), "Unmute microphone");
+    assert_eq!(label_of(&rt, "tile-camera:1"), "Ann · muted");
+    assert_eq!(label_of(&rt, "voice-participant-12-1"), "Voice participant Ann · muted");
+    rt.click("voice-deafen");
+    settle(&mut rt);
+    assert_eq!(label_of(&rt, "call-deafen"), "Undeafen");
+    assert_eq!(label_of(&rt, "tile-camera:1"), "Ann · deafened");
+    assert_eq!(label_of(&rt, "tile-camera:9"), "Bob · speaking");
+    assert_eq!(label_of(&rt, "voice-participant-12-8"), "Voice participant Cleo · muted · live");
+}
+
+#[test]
+fn a_tile_grows_when_pressed_and_escape_goes_back_step_by_step() {
+    let (mut rt, _rx) = call_window(video::scene_call, (1280.0, 800.0));
+    let small = rect_of(&rt, "tile-camera:9")[2];
+    rt.click("tile-camera:9");
+    settle(&mut rt);
+    assert!(rect_of(&rt, "tile-camera:9")[2] > small && shows(&rt, "call-strip"));
+    rt.click("tile-camera:9");
+    settle(&mut rt);
+    assert!(rect_of(&rt, "tile-camera:9")[2] <= small + 0.5 && !shows(&rt, "call-strip"));
+    // Everyone together fills the screen as well.
+    rt.click("call-full-open");
+    settle(&mut rt);
+    assert!(shows(&rt, "full-picture") && shows(&rt, "tile-camera:1"));
+    press(&mut rt, Key::Escape);
+    assert!(!shows(&rt, "full-picture") && shows(&rt, "call-view"));
+    rt.click("tile-watch-8");
+    settle(&mut rt);
+    assert_eq!(rt.state.voice_call.watching(), Some("guild:100:12:8"));
+    assert!(shows(&rt, "call-strip"), "a stream we start to watch is large");
+    rt.click("call-full-open");
+    settle(&mut rt);
+    assert!(shows(&rt, "full-picture") && !shows(&rt, "tile-camera:1"));
+    press(&mut rt, Key::Escape);
+    assert!(!shows(&rt, "full-picture") && shows(&rt, "call-strip"));
+    press(&mut rt, Key::Escape);
+    assert!(!shows(&rt, "call-strip") && shows(&rt, "call-view"));
+    rt.click("call-chat");
+    settle(&mut rt);
+    assert!(shows(&rt, "composer") && !shows(&rt, "call-view"));
+    rt.click("call-show");
+    settle(&mut rt);
+    assert!(shows(&rt, "call-view"));
+}
+
+#[test]
+fn settings_opened_from_a_full_screen_call_end_the_full_screen() {
+    let (mut rt, _rx) = call_window(video::scene_full, (1280.0, 800.0));
+    assert!(shows(&rt, "full-picture"));
+    rt.update(|s, tx| {
+        let mods = rune::Mods { cmd: true, ctrl: true, ..Default::default() };
+        s.on_key(&KeyEvent { key: Key::Command(','), mods }, tx);
+    });
+    settle(&mut rt);
+    assert!(!shows(&rt, "full-picture"), "nothing covers the settings");
+    rt.update(|s, tx| {
+        s.tick(1.0, tx);
+    });
+    press(&mut rt, Key::Escape);
+    assert!(shows(&rt, "call-view") && shows(&rt, "call-strip") && !shows(&rt, "full-picture"));
+}
+
+#[test]
+fn a_private_call_sits_above_its_conversation() {
+    let (mut rt, _rx) = call_window(video::scene_dm_call, (1280.0, 800.0));
+    let (dock, composer) = (rect_of(&rt, "call-dock"), rect_of(&rt, "composer"));
+    assert!(dock[1] + dock[3] < composer[1], "{dock:?} {composer:?}");
+    assert!(!shows(&rt, "call-share"), "private calls can't share a screen");
+    let small = rect_of(&rt, "tile-camera:9")[2];
+    rt.click("tile-camera:9");
+    settle(&mut rt);
+    assert!(rect_of(&rt, "tile-camera:9")[2] > small);
+    press(&mut rt, Key::Escape);
+    assert!(rect_of(&rt, "tile-camera:9")[2] <= small + 0.5);
+    rt.click("call-expand");
+    settle(&mut rt);
+    assert!(shows(&rt, "call-view") && !shows(&rt, "call-dock") && !shows(&rt, "composer"));
+    rt.click("call-chat");
+    settle(&mut rt);
+    assert!(shows(&rt, "call-dock") && shows(&rt, "composer"));
+
+    // There is no room for both here, so the call gets the whole window instead.
+    let (mut rt, _rx) = call_window(video::scene_dm_call, (360.0, 700.0));
+    assert!(!shows(&rt, "call-dock"));
+    rt.click("call-show");
+    settle(&mut rt);
+    assert!(shows(&rt, "call-view") && !shows(&rt, "nav-column"));
+    rt.click("call-chat");
+    settle(&mut rt);
+    assert!(shows(&rt, "composer") && shows(&rt, "nav-column"));
+}
+
+#[test]
+fn a_stage_separates_its_audience_and_answers_an_invitation() {
+    let (rt, _rx) = call_window(video::scene_stage_call, (1280.0, 800.0));
+    let (speaker, listener) = (rect_of(&rt, "tile-camera:9"), rect_of(&rt, "audience-8"));
+    assert!(speaker[1] + speaker[3] <= listener[1], "{speaker:?} {listener:?}");
+    assert_eq!(label_of(&rt, "audience-8"), "Cleo · raised hand");
+    assert!(!shows(&rt, "call-mute") && !shows(&rt, "call-camera"), "the audience isn't heard or seen");
+
+    let (mut rt, mut rx) = call_window(video::scene_stage_invited, (360.0, 700.0));
+    rt.click("call-stage-accept");
+    settle(&mut rt);
+    let (_, request) = rest::testing::next_call(&mut rx).expect("an answer");
+    assert_eq!(request.path, "/guilds/100/voice-states/@me");
+    assert_eq!(request.body.unwrap()["suppress"], false);
+}
+
+#[test]
+fn voice_controls_stay_inside_a_narrow_sidebar() {
+    let (rt, _rx) = call_window(scene_voice, (360.0, 700.0));
+    let nav = rect_of(&rt, "nav-column");
+    for key in ["call-show", "voice-leave", "voice-mute", "voice-deafen", "voice-camera", "voice-share", "voice-participant-12-9", "stream-preview-9", "stream-watch-9", "soundboard-12"] {
+        let [x, _, w, h] = rect_of(&rt, key);
+        assert!(w > 0.0 && h > 0.0 && x >= nav[0] && x + w <= nav[0] + nav[2] + 0.5, "{key}: {x} + {w} in {nav:?}");
+    }
+    assert!(label_of(&rt, "call-show").ends_with("Lounge / Rune Club"));
+}
+
+#[test]
+fn ringing_and_sharing_fit_a_narrow_window() {
+    let inside = |rt: &rune::Runtime<State>, key: &str| {
+        let [x, y, w, h] = rect_of(rt, key);
+        assert!(w > 0.0 && x >= 0.0 && y >= 0.0 && x + w <= 360.0 && y + h <= 700.0, "{key}: {:?}", [x, y, w, h]);
+        [x, y, w, h]
+    };
+    let (mut rt, _rx) = call_window(calls::scene_incoming_group, (360.0, 700.0));
+    inside(&rt, "incoming-call");
+    let (decline, accept) = (inside(&rt, "call-decline"), inside(&rt, "call-accept"));
+    assert!(decline[0] + decline[2] < accept[0]);
+    rt.click("call-decline");
+    settle(&mut rt);
+    assert!(!shows(&rt, "incoming-call"));
+
+    let (mut rt, _rx) = call_window(video::scene_share, (360.0, 700.0));
+    let (slow, fast) = (inside(&rt, "dialog-1-0"), inside(&rt, "dialog-1-1"));
+    assert_eq!(slow[1], fast[1], "choices stand side by side");
+    inside(&rt, "dialog-submit");
+    rt.click("dialog-1-0");
+    settle(&mut rt);
+    let chosen = |rt: &rune::Runtime<State>| match rt.state.overlays.dialog.as_ref().unwrap().fields[1].kind {
+        dialog::FieldKind::Segments(_, at) => at,
+        _ => panic!("not side by side"),
+    };
+    assert_eq!(chosen(&rt), 0);
+    rt.click("dialog-1-1");
+    settle(&mut rt);
+    assert_eq!(chosen(&rt), 1);
 }
 
 #[test]
@@ -1137,10 +1353,6 @@ fn window(scene: fn(&mut State), width: f32, height: f32) -> rune::Runtime<State
     let mut rt = rune::Runtime::new(s, view, (width, height), rune::Env::new(true, 1.0));
     settle(&mut rt);
     rt
-}
-
-fn shows(rt: &rune::Runtime<State>, key: &str) -> bool {
-    rt.elements().iter().any(|e| e.key.as_deref() == Some(key) && !e.exiting)
 }
 
 #[test]
