@@ -138,7 +138,7 @@ fn folder_view(
         .w_full()
         .py(m.folder_pad)
         .gap(m.rail_gap)
-        .radius(sc(16.0))
+        .radius(sc(12.0))
         .fill(color.alpha(0.12))
         .child(header)
         .children(members.iter().map(|g| server(g)))
