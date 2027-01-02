@@ -1300,17 +1300,14 @@ mod tests {
         let mut s = State::default();
         scene_stickers(&mut s);
         let mut rt = rune::Runtime::new(s, view, (WIDTH, 700.0), rune::Env::new(true, 1.0));
-        for _ in 0..3 {
-            rt.settle_all();
-            rt.frame(1.0 / 60.0);
-        }
+        crate::app::tests::settle(&mut rt);
         let elements = rt.elements();
         let rect = |key: &str| elements.iter().find(|e| e.key.as_deref() == Some(key)).unwrap_or_else(|| panic!("no {key}")).rect;
         let [px, _, pw, _] = rect("sticker-picker");
         assert!(px >= 0.0 && px + pw <= WIDTH, "picker {px} + {pw}");
         for name in ["Wave", "Party", "Nope", "Coffee", "Ship it"] {
             let [x, _, w, h] = rect(&format!("sticker-{name}"));
-            assert!(w > 0.0 && x >= px && x + w <= px + pw + 0.5, "{name}: {x} + {w} outside {px} + {pw}");
+            assert!(w >= sc(60.0) && x >= px && x + w <= px + pw + 0.5, "{name}: {x} + {w} outside {px} + {pw}");
             assert!((h - sc(92.0)).abs() < 0.5, "{name} keeps its height for the jumps");
         }
     }

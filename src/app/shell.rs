@@ -38,6 +38,13 @@ impl State {
     pub(super) fn is_narrow(&self) -> bool {
         self.admin.width.get() < NARROW
     }
+
+    // On phone-sized windows even the compact rail and sidebar leave less than a
+    // search field and three tabs. Give the picker the chat width until dismissal.
+    pub(super) fn picker_needs_full_width(&self) -> bool {
+        self.admin.width.get() < 544.0
+            && (self.composing.emoji_picker.is_some() || self.composer_picker_open())
+    }
 }
 
 pub(super) fn responsive_layout(width: f32, cfg: &Config) -> ResponsiveLayout {
@@ -574,11 +581,13 @@ fn main_view(s: &State, dark: bool, layout: ResponsiveLayout, height: f32) -> El
         })
         .on_paste_content(|s: &mut State, content, _| {
             s.paste_attachments(content);
-        })
-        .child(rail_view(s, &p, layout.rail_width))
-        .child(sidebar_view(s, &p, layout.sidebar_width))
-        .child(divider_v(p.edge))
-        .child(if s.call_shown() { video::call_view(s, &p) } else { main });
+        });
+    if !s.picker_needs_full_width() {
+        root = root.child(rail_view(s, &p, layout.rail_width))
+            .child(sidebar_view(s, &p, layout.sidebar_width))
+            .child(divider_v(p.edge));
+    }
+    root = root.child(if s.call_shown() { video::call_view(s, &p) } else { main });
     if layout.members_visible
         && let Some(members) = members_view(s, &p, sc(240.0))
     {

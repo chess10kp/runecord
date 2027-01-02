@@ -202,7 +202,10 @@ impl State {
         let cfg = crate::config::get();
         let width = self.admin.width.get();
         let layout = responsive_layout(width * cfg.scale, &cfg);
-        let mut available = width - (layout.rail_width + layout.sidebar_width) / cfg.scale - 32.0;
+        let mut available = width - 32.0;
+        if !self.picker_needs_full_width() {
+            available -= (layout.rail_width + layout.sidebar_width) / cfg.scale;
+        }
         if layout.members_visible && self.location.guild.as_deref().is_some_and(|g| g != DMS && g != FRIENDS) {
             available -= 240.0;
         }
@@ -595,18 +598,17 @@ mod tests {
         const WIDTH: f32 = 360.0;
         let mut s = State::default();
         scene_emoji_picker(&mut s);
+        // A second guild forces the jump bar to wrap onto another line.
+        s.guilds.set_emojis("101".into(), vec![custom("3", "crab", false)]);
         if reaction {
             let id = s.current_messages().last().expect("a message").id.clone();
             s.composing.emoji_picker.as_mut().unwrap().message = Some(id);
         }
         let mut rt = rune::Runtime::new(s, view, (WIDTH, 700.0), rune::Env::new(true, 1.0));
-        for _ in 0..3 {
-            rt.settle_all();
-            rt.frame(1.0 / 60.0);
-        }
+        crate::app::tests::settle(&mut rt);
         let elements = rt.elements();
         let [px, _, pw, _] = elements.iter().find(|e| e.key.as_deref() == Some("emoji-picker")).expect("picker").rect;
-        assert!(px >= 0.0 && px + pw <= WIDTH, "picker {px} + {pw}");
+        assert!(px >= 0.0 && px + pw <= WIDTH && pw >= 240.0, "picker {px} + {pw}");
         let (mut jumps, mut cells) = (0, 0);
         for e in &elements {
             let Some(key) = e.key.as_deref() else { continue };

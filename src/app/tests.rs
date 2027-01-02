@@ -3411,6 +3411,23 @@ fn picker_switches_without_stacking_and_outside_press_reaches_the_draft() {
 }
 
 #[test]
+fn narrow_window_gif_picker_keeps_search_and_all_tabs_visible() {
+    let mut s = State::default();
+    composing::gifs::scene_gif_picker(&mut s);
+    let mut rt = rune::Runtime::new(s, view, (360.0, 700.0), rune::Env::new(true, 1.0));
+    settle(&mut rt);
+    let [left, top, width, height] = rect_of(&rt, "composer-picker");
+    assert!(left >= 0.0 && left + width <= 360.0 && top >= 0.0 && top + height <= 700.0);
+    for key in ["picker-gifs", "picker-stickers", "picker-emoji", "gif-search-input"] {
+        let [x, y, w, h] = rect_of(&rt, key);
+        assert!(w >= 44.0 && x >= left && x + w <= left + width && y >= top && y + h <= top + height, "{key}");
+    }
+    rt.key(KeyEvent { key: Key::Escape, mods: Default::default() });
+    settle(&mut rt);
+    assert!(rect_of(&rt, "composer")[0] >= 224.0, "navigation returns on dismissal");
+}
+
+#[test]
 fn picker_tooltip_waits_for_hover_and_dismisses_on_leave() {
     let mut s = State::default();
     scene_main(&mut s);
