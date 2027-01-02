@@ -385,10 +385,13 @@ mod tests {
         assert_eq!(sees.recv_timeout(Duration::from_secs(20)), Ok(9), "the newest one");
     }
 
-    fn gstreamer() -> bool {
-        ["videotestsrc", "videoscale", "rawvideoparse", "x264enc", "h264parse"].iter().all(|element| {
-            std::process::Command::new("gst-inspect-1.0").arg(element).output().is_ok_and(|o| o.status.success())
-        })
+    /// Fails rather than skips: a skipped test would count as passed.
+    fn need_gstreamer() {
+        let missing: Vec<&str> = ["videotestsrc", "videoscale", "rawvideoparse", "x264enc", "h264parse"]
+            .into_iter()
+            .filter(|element| !std::process::Command::new("gst-inspect-1.0").arg(element).output().is_ok_and(|o| o.status.success()))
+            .collect();
+        assert!(missing.is_empty(), "this test needs gst-inspect-1.0, gst-launch-1.0 and the base, bad and ugly plugins; not found: {missing:?}");
     }
 
     fn test_camera() -> Arc<Feed> {
@@ -409,9 +412,7 @@ mod tests {
 
     #[tokio::test(flavor = "multi_thread")]
     async fn effects_change_mid_call_and_leave_a_running_screen_share_alone() {
-        if !gstreamer() {
-            return;
-        }
+        need_gstreamer();
         let alone = whole_share().await;
         assert!(alone.len() > 20);
 
@@ -443,9 +444,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_camera_that_cant_be_opened_says_so_and_can_be_tried_again() {
-        if !gstreamer() {
-            return;
-        }
+        need_gstreamer();
         for _ in 0..2 {
             let mut outgoing = Outgoing::start("/dev/no-such-camera", Look::default).unwrap();
             let why = loop {

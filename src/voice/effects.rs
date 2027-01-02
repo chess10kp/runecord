@@ -8,7 +8,7 @@
 
 use std::{
     io::{Read, Write},
-    os::unix::fs::OpenOptionsExt,
+    os::unix::fs::{DirBuilderExt, OpenOptionsExt},
     path::{Path, PathBuf},
     sync::Arc,
     time::Instant,
@@ -87,6 +87,8 @@ struct Scratch {
 #[derive(Default)]
 pub(super) struct Effects {
     finder: Option<Finder>,
+    /// The last search failed.
+    faulty: bool,
     /// How sure we are of a person at each point, steadied over time.
     person: Vec<f32>,
     /// The same with soft edges, 255 for the person.
@@ -112,8 +114,10 @@ impl Effects {
         if look.background == Background::None {
             out.copy_from_slice(frame);
         } else {
-            if self.mask.is_empty() || self.age >= self.find_every() {
-                self.find(frame);
+            if (self.mask.is_empty() || self.age >= self.find_every())
+                && let Some(fault) = self.find(frame)
+            {
+                log(format_args!("could not find the person: {fault}"));
             }
             let started = Instant::now();
             match look.background {
@@ -139,13 +143,17 @@ impl Effects {
         ((self.find_ms / left).ceil() as u32).clamp(1, MAX_AGE)
     }
 
-    fn find(&mut self, frame: &[u8]) {
+    /// Gives what went wrong when it starts to, not again for every picture after.
+    fn find(&mut self, frame: &[u8]) -> Option<String> {
         let finder = self.finder.get_or_insert_with(|| {
             model().unwrap_or_else(|error| Box::new(move |_| Err(error.clone())))
         });
         let started = Instant::now();
         scale_for_model(frame, &mut self.scratch.picture);
-        match finder(&self.scratch.picture) {
+        let found = finder(&self.scratch.picture);
+        let fault = found.as_ref().err().filter(|_| !self.faulty).cloned();
+        self.faulty = found.is_err();
+        match found {
             // Something from long ago would only leave a ghost.
             Ok(found) if self.person.len() != found.len() || self.age > 2 * MAX_AGE => self.person = found,
             Ok(found) => {
@@ -155,15 +163,13 @@ impl Effects {
                     *old += change * (0.4 + 0.6 * change.abs());
                 }
             }
-            Err(error) => {
-                // Hide everything: the room must not show because of a fault.
-                log(format_args!("could not find the person: {error}"));
-                self.person = vec![0.0; MARK.0 * MARK.1];
-            }
+            // Hide everything: the room must not show because of a fault.
+            Err(_) => self.person = vec![0.0; MARK.0 * MARK.1],
         }
         soften(&self.person, &mut self.mask);
         self.age = 0;
         self.find_ms = average(self.find_ms, started);
+        fault
     }
 
     fn blur(&mut self, frame: &[u8], reach: usize, out: &mut [u8]) {
@@ -507,7 +513,10 @@ pub fn import(file: &Path, dir: &Path) -> Result<String, Refused> {
     let png = rune::encode_png_rgba8(width, height, &rgba).map_err(|e| Refused::Disk(e.0))?;
     let name = format!("{:x}.png", Sha256::digest(&png));
     let temp = dir.join(format!("{name}.tmp"));
-    std::fs::create_dir_all(dir)
+    std::fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(dir)
         .and_then(|()| std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(&temp))
         .and_then(|mut f| f.write_all(&png))
         .and_then(|()| std::fs::rename(&temp, dir.join(&name)))
@@ -713,6 +722,14 @@ mod tests {
     }
 
     #[test]
+    fn a_fault_is_told_once_until_it_passes() {
+        let mut answers = [false, false, true, false].into_iter();
+        let mut effects = effects(move |picture| if answers.next().unwrap() { right_half(picture) } else { Err("broken".into()) });
+        let told = [(); 4].map(|()| effects.find(&stripes()).is_some());
+        assert_eq!(told, [true, false, false, true]);
+    }
+
+    #[test]
     fn every_change_shows_on_the_next_picture() {
         let frame = stripes();
         let mut effects = effects(right_half);
@@ -799,7 +816,9 @@ mod tests {
 
     #[test]
     fn a_users_picture_is_copied_in_and_fills_the_frame() {
-        let (from, to) = (folder("from"), folder("to"));
+        use std::os::unix::fs::PermissionsExt;
+        let (from, home) = (folder("from"), folder("to"));
+        let to = home.join("runecord/camera-backgrounds");
         // Tall, wide, tiny and larger than the camera's.
         for (width, height) in [(300, 900), (900, 300), (1, 1), (3000, 2000)] {
             let name = import(&picture(&from, "mine.png", width, height, [200, 30, 30, 255]), &to).unwrap();
@@ -816,7 +835,10 @@ mod tests {
         assert_eq!(std::fs::read_dir(&to).unwrap().count(), 1);
         assert!(load(&to, &last).is_some() && from.join("mine.png").exists());
         assert!(load(&to, "../from/mine.png").is_none() && load(&to, "").is_none());
-        let _ = (std::fs::remove_dir_all(from), std::fs::remove_dir_all(to));
+        for made in [&to, &home.join("runecord")] {
+            assert_eq!(std::fs::metadata(made).unwrap().permissions().mode() & 0o777, 0o700, "nobody else may look");
+        }
+        let _ = (std::fs::remove_dir_all(from), std::fs::remove_dir_all(home));
     }
 
     #[test]

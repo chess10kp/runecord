@@ -54,7 +54,7 @@ fn main() {
         // In the tray nothing is drawn, and the graphics driver holds most of our memory.
         .release_gpu_when_closed()
         .on_close(|s: &mut app::State, tx: &mut rune::Tx| {
-            s.window_focus(false);
+            s.window_closed();
             if !app::notify::tray::keeps_running() {
                 tx.quit();
             }

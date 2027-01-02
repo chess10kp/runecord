@@ -138,7 +138,19 @@ impl State {
         }
     }
 
-    fn leave_camera_page(&mut self) {
+    /// The program may go on in the tray, where nobody would see that the camera is on.
+    pub fn window_closed(&mut self) {
+        self.window_focus(false);
+        self.leave_camera_page();
+    }
+
+    #[cfg(test)]
+    pub(super) fn previewing(&self) -> bool {
+        self.video.preview.is_some() || self.video.trying.is_some()
+    }
+
+    /// Turns the preview off and forgets what was tried.
+    pub(super) fn leave_camera_page(&mut self) {
         self.video.preview = None;
         self.video.trying = None;
         if std::mem::take(&mut self.video.choosing) {
