@@ -617,9 +617,9 @@ fn settings_sections_open_at_their_top_and_closing_returns_to_the_channel() {
     rt.update(|_, tx| tx.scroll_to_y("settings-body-Appearance", 200.0));
     settle(&mut rt);
     assert!(rect_of(&rt, "theme-preview-auto")[1] < top[1] - 100.0);
-    rt.click("settings-page-language");
+    rt.click("settings-page-accessibility");
     settle(&mut rt);
-    assert!(shows(&rt, "language-system") && !shows(&rt, "theme-preview-auto"));
+    assert!(rt.state.settings_page() == Some(SettingsPage::Accessibility) && !shows(&rt, "theme-preview-auto"));
     rt.click("settings-page-appearance");
     settle(&mut rt);
     assert_eq!(rect_of(&rt, "theme-preview-auto"), top);
@@ -4428,8 +4428,8 @@ fn escape_twice_closes_the_dialog_and_then_the_page_under_it() {
     rt.update(|s, _| s.open_user_settings());
     run(&mut rt, 0.5);
     assert!(shows(&rt, "page") && !closing(&rt, "page"));
-    click_now(&mut rt, "settings-page-language");
-    assert_eq!(rt.state.settings_page(), Some(SettingsPage::Language));
+    click_now(&mut rt, "settings-page-accessibility");
+    assert_eq!(rt.state.settings_page(), Some(SettingsPage::Accessibility));
 }
 
 #[test]
