@@ -467,7 +467,6 @@ impl State {
     pub(super) fn switcher_key(&mut self, ev: &KeyEvent, tx: &mut Tx) -> bool {
         if ev.is_command('k') || (ev.is_command('t') && !ev.mods.shift) {
             self.palette.switcher = None;
-            tx.focus("composer", false);
             return true;
         }
         if !matches!(ev.key, Key::Escape | Key::Down | Key::Up | Key::Enter) {
@@ -476,10 +475,7 @@ impl State {
         let entries = self.switcher_entries();
         let sel = self.palette.switcher.as_ref().map_or(0, |s| s.selection(&entries));
         match &ev.key {
-            Key::Escape => {
-                self.palette.switcher = None;
-                tx.focus("composer", false);
-            }
+            Key::Escape => self.palette.switcher = None,
             Key::Down | Key::Up => {
                 if let Some(sw) = &mut self.palette.switcher {
                     let n = entries.len().max(1);
@@ -505,7 +501,7 @@ pub(in crate::app) fn view(s: &State, dark: bool, viewport_height: f32) -> El {
     let sel = sw.selection(&entries);
     let recent = sw.query.text.trim_start().starts_with('!');
     let note = |words: String| text(words).font(style(14.0, 400.0)).color(p.muted).padding(sc(8.0));
-    let mut list = col().w_full().gap(sc(2.0)).padding(sc(8.0));
+    let mut list = col().role("listbox").label(tr("Results")).w_full().gap(sc(2.0)).padding(sc(8.0));
     if let Some(error) = s.palette.mentions_error.clone().filter(|_| recent) {
         list = list.child(note(error));
     } else if entries.is_empty() {
@@ -529,8 +525,9 @@ pub(in crate::app) fn view(s: &State, dark: bool, viewport_height: f32) -> El {
         list = list.child(
             row()
                 .key(format!("sw-{i}"))
-                .role("button")
-                .label(e.label.clone())
+                .role("option")
+                .label(if e.hint.is_empty() { e.label.clone() } else { format!("{}, {}", e.label, e.hint) })
+                .a11y_selected(i == sel)
                 .w_full()
                 .h(sc(36.0))
                 .px(sc(10.0))
@@ -554,6 +551,7 @@ pub(in crate::app) fn view(s: &State, dark: bool, viewport_height: f32) -> El {
     let input = text_input(&sw.query, body_style())
         .key("switcher-input")
         .label(tr("Command palette"))
+        .active_descendant(if entries.is_empty() { String::new() } else { format!("sw-{sel}") })
         .placeholder(tr("Go somewhere or run a command"), p.muted)
         .color(p.text)
         .w_full()
@@ -579,12 +577,15 @@ pub(in crate::app) fn view(s: &State, dark: bool, viewport_height: f32) -> El {
         );
     layer(col())
         .key("switcher")
+        .role("dialog")
+        .label(tr("Command palette"))
+        .modal_trap()
         .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
         .fill(Color::BLACK.alpha(0.55))
         .items_center()
         .pt(sc(80.0))
         .px(sc(16.0))
-        .child(panel)
+        .child(panel.on_background_press(|_: &mut State| {}))
         .on_press(|s: &mut State| s.palette.switcher = None)
 }
 

@@ -13,11 +13,20 @@ impl State {
         if let Some(c) = &self.location.channel {
             self.timeline.messages.retain(c, |m| m.id != id);
         }
+        self.drop_marks(id);
+    }
+
+    /// A message that is gone is neither selected nor pointed at.
+    fn drop_marks(&mut self, id: &str) {
+        for mark in [&mut self.timeline.selected_message, &mut self.content.pointed] {
+            mark.take_if(|m| m.as_str() == id);
+        }
     }
 
     pub(super) fn remove_message(&mut self, channel: &str, id: &str) {
         self.timeline.messages.retain(channel, |m| m.id != id);
         self.composing.stop_editing(id);
+        self.drop_marks(id);
     }
 
     /// Reserve a history slot even for an empty page. Prefer evicting unsolicited
@@ -252,6 +261,8 @@ impl State {
             self.thread_tools.note_message(&m, is_new);
         }
         let mine = self.is_mine(&m);
+        // Streamer mode shows no banner, and a stream would carry the voice.
+        let heard = is_new && !mine && !self.is_hidden(&m.author.id) && !self.unread.window_unfocused && !m.is_ephemeral() && !self.hides_personal();
         // Around an older message the newest ones aren't loaded: adding this one would
         // hide the gap. It loads on the way back to the present.
         let away = here && self.timeline.viewing_around && !ephemeral;
@@ -282,7 +293,12 @@ impl State {
             self.post_system_notification(&notification);
             crate::worker::sounds::play(crate::worker::sounds::Sound::Message);
             self.game_overlay.note(notification.clone());
+            if heard {
+                tx.announce(tf!("{author} in {channel}: {preview}", author = notification.author, channel = notification.channel_name, preview = notification.preview), rune::LiveRegion::Polite);
+            }
             self.notify.current = Some(notification);
+        } else if heard && inserted && here && !self.chat_hidden() {
+            tx.announce(format!("{author}: {preview}"), rune::LiveRegion::Polite);
         }
         if here && !away {
             self.ack_soon(tx);
@@ -362,6 +378,8 @@ fn reply_preview(s: &State, m: &Message, p: &Pal) -> Option<El> {
     Some(
         row()
             .key(format!("reply-to-{}", m.id))
+            .focusable(true)
+            .keyboard_focus_only()
             .role("button")
             .label(tf!("Go to {display}'s message", display = r.author.display()))
             .radius(sc(3.0))
@@ -373,7 +391,7 @@ fn reply_preview(s: &State, m: &Message, p: &Pal) -> Option<El> {
             .child(
                 text(format!("@{}", s.name_here(&r.author)))
                     .font(style(13.0, 600.0))
-                    .color(s.color_here(&r.author.id).unwrap_or(p.muted)),
+                    .color(s.color_here(&r.author.id).map_or(p.muted, |c| p.legible(c))),
             )
             .child(text(snippet).font(style(13.0, 400.0)).color(p.muted).w(0.0).grow(1.0).min_w(0.0).max_lines(1))
             .w_full(),
@@ -443,7 +461,7 @@ fn message_row(s: &State, m: &Message, first: bool, p: &Pal) -> El {
     let main = if cfg.compact {
         let lead = (!m.is_notice()).then(|| Lead {
             name: s.name_here(&m.author).to_owned(),
-            color: s.color_here(&m.author.id).unwrap_or(p.text),
+            color: s.color_here(&m.author.id).map_or(p.text, |c| p.legible(c)),
             user: m.author.id.clone(),
         });
         let marks = lead.as_ref().and_then(|_| {
@@ -491,8 +509,27 @@ fn message_row(s: &State, m: &Message, first: bool, p: &Pal) -> El {
             .child(col().w(0.0).grow(1.0).min_w(0.0).child(message_body(s, m, p)))
     };
     let id = m.id.clone();
-    let line = col()
+    // What is open inside the message keeps its Tab stops; the others are reached from the
+    // selected message.
+    let busy = s.composing.editing().is_some_and(|e| e.id == m.id)
+        || s.composing.emoji_picker.as_ref().is_some_and(|e| e.message.as_deref() == Some(m.id.as_str()));
+    let inside = busy || s.timeline.selected_message.as_deref() == Some(m.id.as_str());
+    let last = s.current_messages().last().is_some_and(|l| l.id == m.id);
+    let (enter, point) = (m.id.clone(), m.id.clone());
+    let said = search::card::shown_text(s, m);
+    let line = ring_inside(keyed(col()), p)
         .key(format!("msg-{}", m.id))
+        .role("article")
+        .label(tf!("{author}, {time}: {text}", author = s.name_here(&m.author), time = m.clock(), text = said))
+        .focus_selected(last)
+        .on_focus_within_change(move |s: &mut State, on, tx: &mut Tx| {
+            let selected = &mut s.timeline.selected_message;
+            if on && tx.focus_visible() && !tx.text_focused() {
+                *selected = Some(enter.clone());
+            } else if !on && selected.as_ref() == Some(&enter) {
+                *selected = None;
+            }
+        })
         .w_full()
         .px(sc(16.0))
         .py(sc(if first { 2.0 } else { 1.0 }))
@@ -503,10 +540,24 @@ fn message_row(s: &State, m: &Message, first: bool, p: &Pal) -> El {
         .child(main)
         .children(message_toolbar::view(s, m, p))
         .on_secondary_press(move |s: &mut State, at, _: &mut Tx| s.open_menu(at, s.message_menu(&id)));
+    let line = if inside { line } else { skip_inside(line) };
+    let line = if still() {
+        line.on_hover_change(move |s: &mut State, on, tx: &mut Tx| {
+            if on {
+                s.content.pointed = Some(point.clone());
+                // A sticker starts moving.
+                tx.wake_after(std::time::Duration::ZERO);
+            } else if s.content.pointed.as_ref() == Some(&point) {
+                s.content.pointed = None;
+            }
+        })
+    } else {
+        line
+    };
     if selected {
         line.fill(p.selected)
     } else if s.is_flashing(&m.id) {
-        line.fill(p.blurple.alpha(0.25))
+        line.fill(p.wash(p.blurple, 0.25))
     } else if s.mentions_me(m) {
         line.fill(c("#f0b232").alpha(0.1)).child(
             el().pin(Some(0.0), Some(0.0), None, Some(0.0)).w(sc(3.0)).fill(c("#f0b232")),
@@ -524,7 +575,8 @@ fn name_row(s: &State, m: &Message, p: &Pal) -> El {
         .gap(sc(8.0))
         .center_y()
         .child(
-            el().role("button")
+            keyed(el())
+                .role("button")
                 .label(tf!("View {display}'s profile", display = author.display()))
                 .reacts(p.hover)
                 .radius(sc(3.0))
@@ -533,7 +585,7 @@ fn name_row(s: &State, m: &Message, p: &Pal) -> El {
                 .child(
                     text(s.name_here(&author).to_owned())
                         .font(style(crate::config::get().font_size, 600.0))
-                        .color(s.color_here(&author.id).unwrap_or(p.text))
+                        .color(s.color_here(&author.id).map_or(p.text, |c| p.legible(c)))
                         .max_lines(1),
                 )
                 .on_press(move |s: &mut State, tx: &mut Tx| s.show_profile_at(author.clone(), tx)),
@@ -558,8 +610,10 @@ pub(super) fn messages_view(s: &State, p: &Pal) -> El {
         shown: |first: &str| s.run_shown(first),
     });
     let (keys, shown, colors) = (lines.clone(), lines.clone(), p.clone());
-    let rows = col()
+    let rows = arrow_list(col())
         .key("rows")
+        .role("feed")
+        .label(tr("Messages"))
         .w_full()
         .max_w(sc(960.0))
         .py(sc(16.0))
@@ -580,7 +634,11 @@ pub(super) fn messages_view(s: &State, p: &Pal) -> El {
                     Line::Date { at } => all.get(*at).map_or_else(el, |m| date_separator(&m.date_label(), p)),
                     Line::Divider => reading::divider_view(p),
                     Line::Gap { .. } => el().h(sc(crate::config::get().message_spacing)),
-                    Line::Message { at, first } => all.get(*at).map_or_else(el, |m| message_row(s, m, *first, p)),
+                    Line::Message { at, first } => all.get(*at).map_or_else(el, |m| {
+                        let here = |id: &Option<String>| id.as_deref() == Some(m.id.as_str());
+                        let lively = here(&s.content.pointed) || here(&s.timeline.selected_message);
+                        s.assets.images.drawing(lively, || message_row(s, m, *first, p))
+                    }),
                     Line::Newer => reading::newer_view(s, p),
                 }
             },

@@ -23,6 +23,7 @@ impl State {
         if self.current_search_target().is_none() {
             return;
         }
+        self.enter_panel(tx);
         self.search.open();
         self.show_panel(ChannelPanel::Search);
         tx.focus_when_shown("search-input", false);
@@ -86,7 +87,7 @@ fn results_view(s: &State, results: &[Message], p: &Pal) -> Vec<El> {
         }
         let card = MessageCard {
             key: format!("search-result-{}", m.id),
-            label: tf!("{display} in {channel_id}", display = m.author.display(), channel_id = channel_label(s, &m.channel_id)),
+            label: tf!("{author} in {place}, {time}: {text}", author = m.author.display(), place = channel_label(s, &m.channel_id), time = m.clock(), text = plain_text(s, m)),
             message: m,
             terms: s.search.terms(),
             marked: s.location.panel_jump.as_deref() == Some(m.id.as_str()),
@@ -113,7 +114,7 @@ fn place_view(s: &State, id: &str, p: &Pal) -> El {
 pub(in crate::app) fn search_panel(s: &State, p: &Pal) -> El {
     let menu = search::menu_view(s, p);
     let words = |words: &str, color| text(words.to_owned()).font(style(14.0, 500.0)).color(color).w_full().wrap();
-    let mut body = col()
+    let mut body = arrow_list(col())
         .key("search-results")
         .w_full()
         .grow(1.0)

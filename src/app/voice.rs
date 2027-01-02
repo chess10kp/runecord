@@ -134,8 +134,7 @@ impl State {
         let now = self.volume_of(&user.id);
         let choices = [2.0, 1.5, 1.25, 1.0, 0.75, 0.5, 0.25].map(|volume: f32| {
             let id = user.id.clone();
-            let mark = if volume == now { "✓ " } else { "" };
-            MenuItem::new(format!("{mark}{:.0}%", volume * 100.0), move |s, _| s.set_volume_of(&id, volume))
+            MenuItem::choice(format!("{:.0}%", volume * 100.0), volume == now, move |s, _| s.set_volume_of(&id, volume))
         });
         items.push(MenuItem::Separator);
         items.push(MenuItem::sub(tf!("Volume: {percent}%", percent = format!("{:.0}", now * 100.0)), choices.into()));
@@ -276,9 +275,9 @@ pub(super) fn page(s: &State, p: &Pal) -> El {
     ];
     rows.extend(video::camera_settings(s, p));
     rows.extend([
-        setting_row(tr("Microphone volume"), tr("How loud you are for others."), p, stepper("mic-volume", percent(cfg.input_volume), p,
+        setting_row(tr("Microphone volume"), tr("How loud you are for others."), p, stepper("mic-volume", tr("Microphone volume"), percent(cfg.input_volume), p,
             |s| tweak(s, |c| step(&mut c.input_volume, -0.1)), |s| tweak(s, |c| step(&mut c.input_volume, 0.1)))),
-        setting_row(tr("Speaker volume"), tr("Calls and sounds."), p, stepper("speaker-volume", percent(cfg.output_volume), p,
+        setting_row(tr("Speaker volume"), tr("Calls and sounds."), p, stepper("speaker-volume", tr("Speaker volume"), percent(cfg.output_volume), p,
             |s| tweak(s, |c| step(&mut c.output_volume, -0.1)), |s| tweak(s, |c| step(&mut c.output_volume, 0.1)))),
         setting_row(tr("Test microphone"), tr("Only shows how loud you are; nothing is sent or recorded."), p, row().gap(sc(12.0)).center_y()
             .children(testing.then(|| meter(&cfg, p)))
@@ -289,7 +288,7 @@ pub(super) fn page(s: &State, p: &Pal) -> El {
             .child(talk("talk-always", tr("Always"), Talk::Always))),
     ]);
     match cfg.talk {
-        Talk::Voice => rows.push(setting_row(tr("Sensitivity"), tr("Sound quieter than this isn't sent."), p, stepper("threshold", format!("{:.0} dB", cfg.voice_threshold_db), p,
+        Talk::Voice => rows.push(setting_row(tr("Sensitivity"), tr("Sound quieter than this isn't sent."), p, stepper("threshold", tr("Sensitivity"), format!("{:.0} dB", cfg.voice_threshold_db), p,
             |s| tweak(s, |c| c.voice_threshold_db -= 5.0), |s| tweak(s, |c| c.voice_threshold_db += 5.0)))),
         Talk::Key => rows.push(talk_key_row(s, p)),
         Talk::Always => {}

@@ -430,7 +430,7 @@ pub(in crate::app) fn privacy_page(s: &State, p: &Pal) -> El {
         Ok(v) => v,
     };
     let flag = |key: &'static str, label: &str, on: bool, change: Value| {
-        setting_row(label, "", p, switch(key, label, on, move |s: &mut State, _: &mut Tx| s.change_privacy(change.clone())))
+        setting_row(label, "", p, switch(key, label, on, p, move |s: &mut State, _: &mut Tx| s.change_privacy(change.clone())))
     };
     let open = v["default_guilds_restricted"] != true;
     let from = |k: &str| v["friend_source_flags"][k] == true;
@@ -495,8 +495,8 @@ pub(in crate::app) fn devices_page(s: &State, p: &Pal) -> El {
 
 pub(in crate::app) fn connections_page(s: &State, p: &Pal) -> El {
     let add = row().pt(sc(8.0)).child(button("connection-add", tr("Connect a service"), Tone::Primary, p, |s, tx| {
-        let at = tx.press_point().map_or(rune::PointerPress { x: 300.0, y: 300.0 }, |p| p.window());
-        s.open_menu(at, SERVICES.iter().map(|&(id, name)| MenuItem::new(name, move |s, _| s.connect_service(id, tr("Finish in your browser, then open this page again")))).collect())
+        let services = SERVICES.iter().map(|&(id, name)| MenuItem::new(name, move |s, _| s.connect_service(id, tr("Finish in your browser, then open this page again"))));
+        s.open_menu_from("connection-add", services.collect(), tx)
     }));
     let out = col()
         .w_full()

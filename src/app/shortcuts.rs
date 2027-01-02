@@ -23,6 +23,10 @@ const HELP: &[(&str, &[(&str, &str)])] = &[
             ("Ctrl+B", "Previous channel (empty message box)"),
             ("Ctrl+Shift+T", "New group DM"),
             ("Ctrl+I", "Inbox"),
+            ("F6 / Shift+F6", "Next / previous part of the window"),
+            ("Tab / Shift+Tab", "Next / previous control"),
+            ("↑ / ↓", "Move through a list"),
+            ("Shift+F10 / Menu", "Menu of the selected item"),
         ],
     ),
     (
@@ -53,6 +57,8 @@ const HELP: &[(&str, &[(&str, &str)])] = &[
             ("Ctrl+Shift+E", "Disconnect from voice"),
             ("Ctrl+Shift+G", "Start / stop screen sharing"),
             ("Ctrl+Shift+W", "Watch / stop watching a live stream"),
+            ("Ctrl+Enter", "Answer an incoming call"),
+            ("Esc", "Decline an incoming call"),
         ],
     ),
     (
@@ -64,7 +70,6 @@ const HELP: &[(&str, &[(&str, &str)])] = &[
             ("Ctrl+B / I / U", "Bold / italic / underline selection"),
             ("Ctrl+Shift+S", "Strikethrough selection"),
             ("Shift+Tab", "Select messages"),
-            ("Tab", "Back to the message box"),
             ("/", "Commands"),
             ("↑ / ↓, Tab, Enter", "Pick a command suggestion"),
             ("/gif …", "Search GIFs; arrows or Tab, then Enter sends"),
@@ -74,6 +79,7 @@ const HELP: &[(&str, &[(&str, &str)])] = &[
         "Selected message",
         &[
             ("↑ / ↓", "Previous / next message"),
+            ("Tab", "Its links and buttons"),
             ("E", "Edit"),
             ("Backspace", "Delete (press twice)"),
             ("R", "Reply"),
@@ -163,17 +169,36 @@ impl State {
             self.overlays.notice = res.err();
             return true;
         }
-        if self.viewer_key(ev, tx) {
-            return true;
-        }
-        if ev.key == Key::Escape && self.call_on_top() && self.leave_picture(tx) {
-            return true;
-        }
+        // From the topmost thing down, in the order they are drawn.
         if self.overlays.menu.is_some() {
             self.menu_key(ev, tx);
             return true;
         }
-        if self.palette.switcher.is_none() && (self.overlays.dialog.is_some() || !self.overlays.pages.is_empty()) {
+        // On the card of a call they are its keys, whatever is under it.
+        if tx.focused_path().is_some_and(|path| path.split('/').any(|key| key == "ring-area")) && self.ring_key(ev) {
+            return true;
+        }
+        if self.palette.shortcuts_open {
+            match ev.key {
+                Key::PageUp => tx.scroll_page("shortcuts-list", -1),
+                Key::PageDown => tx.scroll_page("shortcuts-list", 1),
+                _ if ev.key == Key::Escape || is_help_key(ev) => self.palette.shortcuts_open = false,
+                _ => return false,
+            }
+            return true;
+        }
+        if self.palette.switcher.is_some() {
+            return self.switcher_key(ev, tx);
+        }
+        if self.overlays.dialog.is_none()
+            && let Some(taken) = self.viewer_key(ev, tx)
+        {
+            return taken;
+        }
+        if ev.key == Key::Escape && self.call_on_top() && self.leave_picture(tx) {
+            return true;
+        }
+        if self.overlays.dialog.is_some() || !self.overlays.pages.is_empty() {
             // The chord that opens the settings closes them too.
             let again = ev.is_command(',') && self.overlays.dialog.is_none() && self.settings_page().is_some();
             if ev.key != Key::Escape && !again {
@@ -186,32 +211,17 @@ impl State {
             }
             return true;
         }
-        if self.palette.switcher.is_some() {
-            return self.switcher_key(ev, tx);
-        }
         if self.palette.inbox.is_some() {
             let palette = ev.is_command('k');
             let close = ev.key == Key::Escape || ev.is_command('i');
             if close || palette {
                 self.palette.inbox = None;
             }
-            if close {
-                tx.focus("composer", false);
-            }
             if !palette {
                 return close;
             }
         }
-        if self.palette.shortcuts_open {
-            match ev.key {
-                Key::PageUp => tx.scroll_page("shortcuts-list", -1),
-                Key::PageDown => tx.scroll_page("shortcuts-list", 1),
-                _ if ev.key == Key::Escape || is_help_key(ev) => {
-                    self.palette.shortcuts_open = false;
-                    tx.focus("composer", false);
-                }
-                _ => return false,
-            }
+        if ev.key == Key::Enter && self.is_idle(tx) && self.ring_key(ev) {
             return true;
         }
         // Typing in a field ends message selection.
@@ -239,7 +249,21 @@ impl State {
         self.selection_key(ev, tx) || self.navigation_key(ev, tx) || self.composer_key(ev, tx)
     }
 
-    /// Closes the topmost thing; with nothing open, marks the channel read (Shift: the server).
+    /// Nothing is open over the chat and nothing is being written. The message box has the
+    /// keyboard most of the time, so an empty one doesn't count.
+    fn is_idle(&self, tx: &Tx) -> bool {
+        self.people.profile().is_none()
+            && self.composing.emoji_picker.is_none()
+            && self.composing.gifs.is_none()
+            && !self.sticker_picker_open()
+            && self.composing.editing().is_none()
+            && self.composing.draft().text.is_empty()
+            && self.composing.attachments().is_empty()
+            && (!tx.text_focused() || tx.focused() == Some("composer"))
+    }
+
+    /// Closes the topmost thing; with nothing open, declines a call that rings, else marks the
+    /// channel read (Shift: the server).
     fn escape_key(&mut self, shift: bool, tx: &mut Tx) -> bool {
         if self.people.profile().is_some() {
             self.close_profile();
@@ -260,8 +284,11 @@ impl State {
             return true;
         }
         if self.location.panel.is_some() {
-            self.close_panel();
-            tx.focus("composer", false);
+            self.leave_panel(tx);
+            return true;
+        }
+        if self.chat_behind() {
+            self.return_to_chat(tx);
             return true;
         }
         if self.back_to_grid() {
@@ -273,6 +300,8 @@ impl State {
         }
         if shift {
             self.mark_server_read()
+        } else if self.is_idle(tx) && self.answer_incoming(false) {
+            true
         } else {
             self.mark_channel_read(tx)
         }
@@ -289,10 +318,7 @@ impl State {
             ('\'', false, false) => self.join_open_dm_call(),
             ('k', _, false) | ('t', false, false) => self.open_switcher(tx),
             ('t', true, false) => self.new_group_dm(tx),
-            ('/' | '?', _, false) => {
-                self.palette.shortcuts_open = true;
-                tx.blur();
-            }
+            ('/' | '?', _, false) => self.palette.shortcuts_open = true,
             (',', false, false) => self.open_user_settings(),
             ('h', true, false) => self.open_help(tx),
             ('r', false, false) => self.reload(tx),
@@ -417,7 +443,6 @@ impl State {
                 let Some(id) = self.current_messages().last().map(|m| m.id.clone()) else {
                     return false;
                 };
-                tx.blur();
                 self.select_message(id, tx);
                 true
             }
@@ -433,7 +458,7 @@ impl State {
             }
             Key::Text(t)
                 if plain
-                    && tx.focused().is_none()
+                    && self.takes_typing(tx, t)
                     && self.composer_available()
                     && !t.chars().any(char::is_control) =>
             {
@@ -481,8 +506,20 @@ impl State {
     }
 
     fn select_message(&mut self, id: String, tx: &mut Tx) {
-        tx.scroll_into_view(format!("msg-{id}"));
+        let key = format!("msg-{id}");
+        tx.scroll_into_view(key.clone());
+        tx.focus_when_shown(key, true);
         self.timeline.selected_message = Some(id);
+    }
+
+    /// Whether typed text goes to the message box: with nothing focused, or on a selected message,
+    /// where Space still presses.
+    fn takes_typing(&self, tx: &Tx, typed: &str) -> bool {
+        match (tx.focused(), &self.timeline.selected_message) {
+            (None, _) => true,
+            (Some(key), Some(id)) => typed != " " && key.strip_prefix("msg-") == Some(id.as_str()),
+            _ => false,
+        }
     }
 
     /// Up/Down over messages; Down past the newest returns to the message box.
@@ -1079,17 +1116,24 @@ pub(super) fn help_rows(p: &Pal) -> impl Iterator<Item = El> {
 
 pub(super) fn help_view(dark: bool, viewport_height: f32) -> El {
     let p = pal(crate::config::get().theme, dark);
+    let close = icons::icon_button("shortcuts-close", tr("Close"), &icons::CLOSE, false, &p, |s, _| s.palette.shortcuts_open = false);
+    let head = row()
+        .w_full()
+        .gap(sc(8.0))
+        .center_y()
+        .child(text(tr("Keyboard shortcuts")).font(style(18.0, 700.0)).color(p.text).w(0.0).grow(1.0).min_w(0.0).wrap())
+        .child(close);
     let list = col()
         .w_full()
         .gap(sc(4.0))
         .padding(sc(16.0))
-        .child(text(tr("Keyboard shortcuts")).font(style(18.0, 700.0)).color(p.text))
+        .child(head)
         .children(help_rows(&p));
     let panel = col()
         .key("shortcuts-list")
         .w_full()
         .max_w(sc(520.0))
-        .max_h((viewport_height - sc(80.0)).max(sc(200.0)))
+        .max_h((viewport_height - sc(80.0)).max(0.0))
         .radius(sc(8.0))
         .fill(p.side)
         .border(1.0, p.hover)
@@ -1098,12 +1142,15 @@ pub(super) fn help_view(dark: bool, viewport_height: f32) -> El {
         .slim_bar(&p);
     layer(col())
         .key("shortcuts")
+        .role("dialog")
+        .label(tr("Keyboard shortcuts"))
+        .modal_trap()
         .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
         .fill(Color::BLACK.alpha(0.55))
         .items_center()
         .pt(sc(40.0))
         .px(sc(16.0))
-        .child(panel)
+        .child(panel.on_background_press(|_: &mut State| {}))
         .on_press(|s: &mut State| s.palette.shortcuts_open = false)
 }
 

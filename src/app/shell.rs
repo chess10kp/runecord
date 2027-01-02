@@ -38,12 +38,26 @@ impl State {
         self.search.cancel();
     }
 
+    /// Notes what has the keyboard, for [`Self::leave_panel`] to give it back.
+    pub(super) fn enter_panel(&mut self, tx: &Tx) {
+        if self.location.panel.is_none() {
+            self.location.panel_return = tx.focused().map(str::to_owned);
+        }
+    }
+
+    /// Closes the panel, back where the keyboard was when it opened.
+    pub(super) fn leave_panel(&mut self, tx: &mut Tx) {
+        self.close_panel();
+        let back = self.location.panel_return.take();
+        tx.focus(back.unwrap_or_else(|| "composer".to_owned()), tx.by_keys());
+    }
+
     pub(super) fn panel_place(&self) -> Option<PanelPlace> {
         self.location.panel?;
         let cfg = crate::config::get();
         let width = self.admin.width.get();
-        let layout = self.desktop_layout(width * cfg.scale, &cfg);
-        let room = width - (layout.rail_width + layout.sidebar_width) / cfg.scale;
+        let layout = self.desktop_layout(sc(width), &cfg);
+        let room = width - (layout.rail_width + layout.sidebar_width) / sc(1.0);
         Some(match panel_width(room) {
             Some(width) => PanelPlace::Beside(width),
             None if self.location.panel_behind => PanelPlace::Behind,
@@ -51,12 +65,18 @@ impl State {
         })
     }
 
-    /// A panel hides the chat and its message box.
+    /// A panel or the navigation hides the chat and its message box.
     pub(super) fn chat_covered(&self) -> bool {
-        self.panel_place() == Some(PanelPlace::Cover)
+        self.panel_place() == Some(PanelPlace::Cover) || self.chat_behind()
     }
 
-    /// Nothing of the open channel shows: a panel, a call, a page or a question is in its place.
+    /// The navigation is in the open channel's place.
+    pub(super) fn chat_behind(&self) -> bool {
+        self.location.behind.is_some() && self.is_single_pane() && !self.navigation_hidden()
+    }
+
+    /// Nothing of the open channel shows: a panel, the navigation, a call, a page or a question is
+    /// in its place.
     pub(super) fn chat_hidden(&self) -> bool {
         self.chat_covered()
             || self.call_shown()
@@ -72,8 +92,7 @@ impl State {
         } else if self.panel_place() == Some(PanelPlace::Behind) {
             self.return_to_panel(tx);
         } else {
-            self.close_panel();
-            tx.focus("composer", false);
+            self.leave_panel(tx);
         }
     }
 
@@ -122,10 +141,7 @@ pub(super) fn panel_frame(title: &str, close: &str, close_label: &str, p: &Pal) 
                 .gap(sc(8.0))
                 .center_y()
                 .child(text(title.to_owned()).font(style(16.0, 700.0)).color(p.text).w(0.0).grow(1.0).min_w(0.0).max_lines(1))
-                .child(icons::icon_button(close, close_label, &icons::CLOSE, false, p, |s, tx| {
-                    s.close_panel();
-                    tx.focus("composer", false);
-                })),
+                .child(icons::icon_button(close, close_label, &icons::CLOSE, false, p, |s, tx| s.leave_panel(tx))),
         )
         .child(divider(p.edge))
 }
@@ -137,6 +153,12 @@ fn panel_view(s: &State, panel: ChannelPanel, p: &Pal) -> El {
         ChannelPanel::ArchivedThreads => archived_threads_panel(s, p),
     }
     .key("side-panel")
+    .role("complementary")
+    .label(match panel {
+        ChannelPanel::Search => tr("Search messages"),
+        ChannelPanel::Pins => tr("Pinned messages"),
+        ChannelPanel::ArchivedThreads => tr("Archived threads"),
+    })
     .fill(p.side)
     .radius(sc(8.0))
 }
@@ -167,7 +189,8 @@ pub(super) struct ResponsiveLayout {
 
 /// Windows below this width, before scale, get the tightest layout.
 const NARROW: f32 = 680.0;
-/// Windows below this width, before scale, show a page with its own way back instead of the navigation.
+/// Windows below this width, before scale, show either the navigation or what it leads to, with a
+/// way back.
 pub(super) const SINGLE_PANE: f32 = 544.0;
 
 impl State {
@@ -179,8 +202,8 @@ impl State {
         self.admin.width.get() < SINGLE_PANE
     }
 
-    /// A narrow window gives all its room to a pane with its own way back, and to an open picker,
-    /// whose search field and tabs don't fit beside the navigation.
+    /// A narrow window gives all its room to what is open, until its way back shows the navigation
+    /// again.
     pub(super) fn navigation_hidden(&self) -> bool {
         self.is_single_pane()
             && (self.call_shown()
@@ -188,14 +211,12 @@ impl State {
                 || matches!(self.panel_place(), Some(PanelPlace::Cover | PanelPlace::Behind))
                 || self.composing.emoji_picker.is_some()
                 || self.composer_picker_open()
-                || self.current_channel().is_some_and(|c| {
-                    c.is_forum() || c.is_thread() && c.parent_id.as_deref().is_some_and(|id| self.channel(id).is_some())
-                }))
+                || self.location.channel.is_some() && self.location.behind.is_none())
     }
 }
 
 pub(super) fn responsive_layout(width: f32, cfg: &Config) -> ResponsiveLayout {
-    let scale = cfg.scale;
+    let scale = fit_scale(cfg.scale);
     let narrow = width < 900.0 * scale;
     let compact = width < NARROW * scale;
     ResponsiveLayout {
@@ -229,13 +250,13 @@ pub(super) fn alerts_view(s: &State, p: &Pal) -> Vec<El> {
     let notice = s.overlays.notice.as_ref().map(|n| {
         el().key("notice")
             .role("button")
-            .label(tr("Dismiss"))
+            .label(tf!("{n}  (click to dismiss)", n = n))
             .focusable(true)
             .w_full()
             .padding(sc(12.0))
             .radius(sc(4.0))
-            .fill(p.danger.alpha(0.14))
-            .reacts(p.danger.alpha(0.22))
+            .fill(p.wash(p.danger, 0.14))
+            .reacts(p.wash_hover(p.danger, 0.22))
             .child(text(tf!("{n}  (click to dismiss)", n = n)).font(style(14.0, 500.0)).color(p.danger).w_full().wrap())
             .on_press(|s: &mut State| s.overlays.notice = None)
     });
@@ -339,6 +360,7 @@ fn composer_bar(s: &State, p: &Pal, budget: FooterBudget) -> El {
         let field = text_input(s.composing.draft(), text_style)
             .key("composer")
             .label(tr("Message"))
+            .active_descendant(s.active_hint().or_else(|| s.active_command()).unwrap_or_default())
             .placeholder(placeholder, p.muted)
             .color(p.text)
             .pill_colors(p.blurple.alpha(0.3), Some(p.text))
@@ -376,16 +398,16 @@ fn composer_bar(s: &State, p: &Pal, budget: FooterBudget) -> El {
                     .role("button")
                     .label(tr("Attach files and more"))
                     .help(tr("Attach files and more (Ctrl+O uploads)"))
+                    .has_popup(rune::HasPopup::Menu)
+                    .focusable(true)
+                    .keyboard_focus_only()
                     .size(sc(32.0), sc(32.0))
                     .ml(6.0)
                     .center()
                     .radius(sc(4.0))
                     .reacts(p.selected)
                     .child(rune::icon(&icons::PLUS, sc(20.0)).color(p.muted))
-                    .on_press(|s: &mut State, tx: &mut Tx| {
-                        let at = tx.press_point().map_or(rune::PointerPress { x: 320.0, y: 560.0 }, |p| p.window());
-                        s.open_menu(at, s.attach_menu())
-                    }),
+                    .on_press(|s: &mut State, tx: &mut Tx| s.open_menu_from("attach", s.attach_menu(), tx)),
             );
         }
         bar = bar.child(composer);
@@ -397,6 +419,8 @@ fn composer_bar(s: &State, p: &Pal, budget: FooterBudget) -> El {
                 el().key("send")
                     .role("button")
                     .label(tr("Send"))
+                    .focusable(true)
+                    .keyboard_focus_only()
                     .h(sc(32.0))
                     .px(sc(14.0))
                     .mr(6.0)
@@ -435,12 +459,9 @@ fn chat_view(s: &State, p: &Pal, layout: ResponsiveLayout, pane: Pane) -> El {
     if let Some(panel) = behind {
         let label = if panel == ChannelPanel::Pins { tr("Back to pinned messages") } else { tr("Back to search results") };
         head = head.child(icons::icon_button("panel-back", label, &icons::BACK, false, p, |s, tx| s.return_to_panel(tx)));
-    } else if alone && is_forum {
-        head = head.child(icons::icon_button("back-to-channels", tr("Back to channels"), &icons::BACK, false, p, |s, _| {
-            if let Some(guild) = s.location.guild.clone() {
-                s.open_guild(&guild);
-            }
-        }));
+    } else if alone && cur.is_some() && thread_parent.is_none() {
+        let label = if is_dm { tr("Direct Messages") } else { tr("Back to channels") };
+        head = head.child(icons::icon_button("back-to-channels", label, &icons::BACK, false, p, |s, tx| s.show_navigation(tx)));
     }
     if let Some(parent) = thread_parent.filter(|_| behind.is_none()) {
         let parent_id = parent.id.clone();
@@ -474,7 +495,7 @@ fn chat_view(s: &State, p: &Pal, layout: ResponsiveLayout, pane: Pane) -> El {
         head = head.child(if layout.navigation {
             rune::icon(&icons::PEOPLE, sc(22.0)).color(p.muted)
         } else {
-            icons::icon_button("back-to-dms", tr("Direct Messages"), &icons::BACK, false, p, |s, tx| s.visit_guild(DMS, tx))
+            icons::icon_button("back-to-dms", tr("Direct Messages"), &icons::BACK, false, p, |s, _| s.open_guild(DMS))
         });
     }
     head = head
@@ -540,8 +561,7 @@ fn chat_view(s: &State, p: &Pal, layout: ResponsiveLayout, pane: Pane) -> El {
     if let Some(c) = cur {
         let id = c.id.clone();
         head = head.child(icons::icon_button("channel-more", tr("More"), &icons::MORE, false, p, move |s, tx| {
-            let at = tx.press_point().map_or(rune::PointerPress { x: 700.0, y: 40.0 }, |p| p.window());
-            s.open_menu(at, s.channel_menu(&id))
+            s.open_menu_from("channel-more", s.channel_menu(&id), tx)
         }));
     }
     if !s.session.online {
@@ -555,6 +575,10 @@ fn chat_view(s: &State, p: &Pal, layout: ResponsiveLayout, pane: Pane) -> El {
     }
 
     let mut main = col()
+        // The same place in the tree with and without the navigation beside it.
+        .key("chat")
+        .role("main")
+        .label(title.clone().unwrap_or_else(|| tr("Friends").to_owned()))
         .grow(1.0)
         .shrink()
         .h_full()
@@ -619,13 +643,18 @@ fn chat_view(s: &State, p: &Pal, layout: ResponsiveLayout, pane: Pane) -> El {
                     text(tf!("Replying to {display}", display = t.author.display()))
                         .font(style(13.0, 500.0))
                         .color(p.muted)
-                        .grow(1.0),
+                        .w(0.0)
+                        .grow(1.0)
+                        .min_w(0.0)
+                        .max_lines(1),
                 )
                 .child(composing::ping_toggle(s, p))
                 .child(
                     el().key("reply-cancel")
                         .role("button")
                         .label(tr("Cancel reply"))
+                        .focusable(true)
+                        .keyboard_focus_only()
                         .h(sc(24.0))
                         .px(sc(6.0))
                         .center()
@@ -663,7 +692,7 @@ fn chat_view(s: &State, p: &Pal, layout: ResponsiveLayout, pane: Pane) -> El {
                 ("picker-stickers", tr("Stickers"), s.sticker_picker_open()),
                 ("picker-emoji", tr("Emoji"), s.composing.emoji_picker.is_some()),
             ].into_iter().map(|(key, label, active)| {
-                el().key(key).role("tab").label(label).focusable(true).focus_selected(active)
+                el().key(key).role("tab").label(label).focusable(true).focus_selected(active).a11y_selected(active)
                     .h(sc(28.0)).px(sc(8.0)).center().radius(sc(4.0))
                     .chosen(active, p)
                     .child(text(label).font(style(13.0, 600.0)).color(if active { p.text } else { p.muted }))
@@ -732,15 +761,18 @@ fn drag_note(s: &State, p: &Pal) -> Option<(El, Color)> {
 fn main_view(s: &State, dark: bool, layout: ResponsiveLayout, height: f32) -> El {
     let p = pal(crate::config::get().theme, dark);
     let width = s.admin.width.get();
-    let navigation = (layout.rail_width + layout.sidebar_width) / crate::config::get().scale;
+    let navigation = (layout.rail_width + layout.sidebar_width) / sc(1.0);
     let friends = (s.location.guild.as_deref() == Some(FRIENDS)).then(|| people::friends_page::friends_layout(width, navigation));
     let calling = s.call_shown();
     let place = s.panel_place();
     let alone = s.navigation_hidden();
+    // With room for one of the two, the navigation has the window until something is open.
+    let only = s.is_single_pane() && !alone;
+    let sidebar_width = if only { sc(width) - layout.rail_width } else { layout.sidebar_width };
     let left = (!alone).then(|| {
         col()
             .key("nav-column")
-            .w(layout.rail_width + layout.sidebar_width)
+            .w(layout.rail_width + sidebar_width)
             .h_full()
             .child(
                 row()
@@ -749,8 +781,9 @@ fn main_view(s: &State, dark: bool, layout: ResponsiveLayout, height: f32) -> El
                     .shrink()
                     .min_h(0.0)
                     .child(rail_view(s, &p, layout.rail_width))
-                    .child(sidebar_view(s, &p, layout.sidebar_width)),
+                    .child(sidebar_view(s, &p, sidebar_width)),
             )
+            .children(only.then(|| col().w_full().px(sc(8.0)).gap(sc(8.0)).children(pane_alerts(s, &p))))
             .child(el().w_full().px(sc(8.0)).pt(sc(4.0)).pb(sc(8.0)).child(navigation::sidebar::account_panel(s, &p)))
     });
     // An open panel takes the members' place. A call has neither: who is in it matters there.
@@ -762,19 +795,20 @@ fn main_view(s: &State, dark: bool, layout: ResponsiveLayout, height: f32) -> El
         _ => None,
     };
     let main = match panel {
-        _ if calling => video::call_view(s, &p),
-        Some(panel) if place == Some(PanelPlace::Cover) => col()
+        _ if only => None,
+        _ if calling => Some(video::call_view(s, &p)),
+        Some(panel) if place == Some(PanelPlace::Cover) => Some(col()
             .w(0.0)
             .grow(1.0)
             .min_w(0.0)
             .h_full()
             .children(video::dock_view(s, &p))
             .child(panel_view(s, panel, &p).h(0.0).grow(1.0).min_h(0.0))
-            .child(col().w_full().px(sc(16.0)).gap(sc(8.0)).children(pane_alerts(s, &p)).children(drag_note(s, &p).map(|(note, _)| note))),
+            .child(col().w_full().px(sc(16.0)).gap(sc(8.0)).children(pane_alerts(s, &p)).children(drag_note(s, &p).map(|(note, _)| note)))),
         _ => {
             let beside = aside.as_ref().map_or(0.0, |a| a.1) + if alone { 0.0 } else { navigation };
             let budget = footer_budget(height - sc(TOP_BAR) - video::dock_height(s), body_style().line_px());
-            chat_view(s, &p, layout, Pane { friends, panel: place, alone, room: width - beside, budget })
+            Some(chat_view(s, &p, layout, Pane { friends, panel: place, alone, room: width - beside, budget }))
         }
     };
     let mut body = row()
@@ -784,8 +818,8 @@ fn main_view(s: &State, dark: bool, layout: ResponsiveLayout, height: f32) -> El
         .shrink()
         .min_h(0.0)
         .children(left)
-        .children((!alone).then(|| s.sidebar_divider(&p, layout)))
-        .child(main);
+        .children((!s.is_single_pane()).then(|| s.sidebar_divider(&p, layout)))
+        .children(main);
     if let Some((aside, _)) = aside {
         body = body.child(divider_v(p.edge)).child(aside);
     }
@@ -874,14 +908,16 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     let [width, height] = cx
         .layout_size("app-root")
         .unwrap_or([1040.0, 700.0]);
-    s.content.hold_still(cx.system_reduced_motion());
-    s.admin.width.set(width / cfg.scale);
+    note_width(width);
+    let scale = fit_scale(cfg.scale);
+    access::prepare(s, cx, dark);
+    s.admin.width.set(width / scale);
     s.settings.dark.set(dark);
-    s.note_window_height(height / cfg.scale);
+    s.note_window_height(height / scale);
     if s.call_seen()
         && let Some([w, h]) = cx.layout_size("call-stage")
     {
-        s.note_call_room([w / cfg.scale, h / cfg.scale]);
+        s.note_call_room([w / scale, h / scale]);
     }
     let layout = s.desktop_layout(width, &cfg);
     let base = match s.location.screen {
@@ -912,6 +948,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     overlays.extend(calls::ring_view(s, &p));
     overlays.extend(s.overlays.menu.as_ref().map(|menu| menu::view(menu, &p)));
     overlays.extend(s.overlays.toast.as_ref().map(|(message, _)| rest::toast_view(message, &p)));
+    // Also with nothing over it: what has the keyboard is found again by its place in the tree.
     let mut root = el().key("window").w_full().h_full().child(base).children(overlays);
     if uncovered {
         // Files pasted while no text field has focus: only the outermost element hears of those.

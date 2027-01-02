@@ -40,8 +40,7 @@ pub(in crate::app) fn profile_view(s: &State, dark: bool, [width, height]: [f32;
     let margin = sc(EDGE) * 2.0;
     let card = col()
         .key("profile-card")
-        .role("dialog")
-        .label(tf!("{name}'s profile", name = user.display()))
+        .role("group")
         .w(sc(look.width).min(width - margin))
         .max_h(height - margin)
         .radius(sc(10.0))
@@ -57,9 +56,12 @@ pub(in crate::app) fn profile_view(s: &State, dark: bool, [width, height]: [f32;
                 .child(details(s, user, at.is_some(), &p))
                 .slim_bar(&p),
         )
-        .on_press(|_: &mut State| {});
+        .on_background_press(|_: &mut State| {});
     let overlay = col()
         .key("profile-overlay")
+        .role("dialog")
+        .label(tf!("{name}'s profile", name = user.display()))
+        .modal_trap()
         .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
         .on_press(|s: &mut State| s.close_profile());
     match at {
@@ -100,6 +102,7 @@ fn header(s: &State, user: &User, look: &Look, popout: bool, p: &Pal) -> El {
             .label(label.to_owned())
             .help(label.to_owned())
             .focusable(true)
+            .focus_ring(sc(2.0), -sc(2.0), Color::WHITE)
             .size(sc(32.0), sc(32.0))
             .center()
             .radius(sc(16.0))
@@ -111,8 +114,7 @@ fn header(s: &State, user: &User, look: &Look, popout: bool, p: &Pal) -> El {
         .pin(None, Some(sc(12.0)), Some(sc(12.0)), None)
         .gap(sc(8.0))
         .child(round("profile-more", tr("More"), &icons::MORE).on_press(move |s: &mut State, tx: &mut Tx| {
-            let at = tx.press_point().map_or(rune::PointerPress { x: 520.0, y: 200.0 }, |p| p.window());
-            s.open_menu(at, s.user_menu(&more))
+            s.open_menu_from("profile-more", s.user_menu(&more), tx)
         }))
         .child(round("profile-close", tr("Close profile"), &icons::CLOSE).on_press(|s: &mut State| s.close_profile()));
     el().w_full().h(sc(look.banner + ring / 2.0)).child(banner).child(face).child(top)

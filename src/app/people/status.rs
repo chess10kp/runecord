@@ -304,8 +304,7 @@ impl State {
             .iter()
             .map(|&(id, label)| {
                 let on = self.people.own.status == id;
-                let label = tr(label);
-                MenuItem::new(if on { format!("✓ {label}") } else { label.to_owned() }, move |s, _| s.set_status(id))
+                MenuItem::choice(tr(label), on, move |s, _| s.set_status(id))
             })
             .collect();
         items.push(MenuItem::Separator);

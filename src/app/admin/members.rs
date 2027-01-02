@@ -221,8 +221,7 @@ pub(super) fn members_view(s: &State, guild: &str, p: &Pal) -> El {
             .children(how_too.then(|| cell(104.0, word(how(m), p.muted))))
             .child(cell(130.0, row().gap(sc(4.0)).center_y().children(role).children(more)))
             .child(round(format!("member-more-{}", user.id), tr("More Options"), &icons::MORE, p.muted, p, move |s, tx| {
-                let at = tx.press_point().map_or(rune::PointerPress { x: 600.0, y: 300.0 }, |p| p.window());
-                s.open_menu(at, s.member_menu(&g, &a))
+                s.open_menu_from(format!("member-more-{}", a.id), s.member_menu(&g, &a), tx)
             }))
             .on_secondary_press(move |s: &mut State, at, _: &mut Tx| s.open_menu(at, s.member_menu(&g2, &b)))
     });

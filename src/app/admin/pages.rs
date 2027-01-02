@@ -58,7 +58,7 @@ fn preview(s: &State, guild: &str, p: &Pal) -> El {
     let shown = s.assets.images.get(NEW_ICON).filter(|_| changed.is_some()).or_else(|| s.assets.images.get(url.as_deref()?));
     let tile = match shown {
         Some(img) => tile.pixels_fit(img.pixels(), SurfaceFit::Fill),
-        None => tile.center().fill(p.side).child(text(initials(name)).font(style(20.0, 600.0)).color(Color::WHITE)),
+        None => tile.center().fill(p.side).child(text(initials(name)).font(style(20.0, 600.0)).color(p.text)),
     };
     let tile = match url {
         Some(u) => composing::emoji::wanting(tile, u),
@@ -126,7 +126,7 @@ pub(super) fn profile(s: &State, guild: &str, p: &Pal) -> El {
             el().key(format!("brand-{hex}"))
                 .role("radio")
                 .label(tf!("Banner {hex}", hex = hex))
-                .a11y_selected(on)
+                .checked(on)
                 .focusable(true)
                 .size(sc(96.0), sc(58.0))
                 .radius(sc(8.0))
@@ -768,17 +768,23 @@ pub(super) fn access(s: &State, guild: &str, p: &Pal) -> El {
             .key(format!("access-{i}"))
             .role("radio")
             .label(name)
-            .a11y_selected(on)
+            .description(hint)
+            .checked(on)
+            .focusable(true)
             .padding(sc(16.0))
             .gap(sc(8.0))
             .items_center()
             .radius(sc(8.0))
-            .fill(if on { p.hover } else { Color::TRANSPARENT })
+            .chosen(on, p)
             .child(rune::icon(glyph, sc(24.0)).color(color))
             .child(text(name).font(style(16.0, 600.0)).color(color))
             .child(text(hint).font(style(12.0, 500.0)).color(color).w_full().wrap().align(rune::Align::Center));
         // Switching takes steps only Discord's own page has.
-        if on { way } else { way.focusable(true).reacts(p.hover).on_press(move |s: &mut State, tx: &mut Tx| s.follow_link(&url, tx)) }
+        way.on_press(move |s: &mut State, tx: &mut Tx| {
+            if !on {
+                s.follow_link(&url, tx)
+            }
+        })
     });
     let mut out = sheet()
         .child(title(tr("Access"), p))
@@ -1104,7 +1110,7 @@ pub(super) fn automod(s: &State, guild: &str, p: &Pal) -> El {
         let end = vec![
             round(format!("rule-edit-{id}"), tr("Edit"), &icons::EDIT, p.muted, p, move |s, tx| s.edit_rule(&g, Some(&old), tx)),
             round(format!("rule-delete-{id}"), tr("Delete"), &icons::DELETE, p.danger, p, move |s, tx| s.ask_delete(tr("Delete rule"), tf!("Delete {name}?", name = what), Request::delete(target.clone()), &reload, tx)),
-            switch(format!("rule-flip-{id}"), &name, on, move |s, _| s.change_list(Request::patch(flip.clone(), json!({"enabled": !on})), &back)),
+            switch(format!("rule-flip-{id}"), &name, on, p, move |s, _| s.change_list(Request::patch(flip.clone(), json!({"enabled": !on})), &back)),
         ];
         let kinds = r["actions"].as_array().into_iter().flatten().filter_map(|a| a["type"].as_u64()).collect();
         let about = KINDS.iter().find(|k| k.0 == kind).map_or("", |k| tr(k.1));

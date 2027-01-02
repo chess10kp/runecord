@@ -107,6 +107,8 @@ fn subscription_view(s: &State, sub: &Subscription, p: &Pal) -> El {
     }
     card(p)
         .key(format!("subscription-{}", sub.id))
+        .role("group")
+        .label(s.plan_names(sub, &sub.items))
         .padding(sc(16.0))
         .gap(sc(10.0))
         .child(strong(&s.plan_names(sub, &sub.items), p).w_full().wrap())
@@ -206,6 +208,8 @@ fn payment_view(v: &Payment, p: &Pal) -> El {
     documents.extend(v.has_refund_invoice.then(|| document("refund-invoice", tr("Refund invoice"), true)));
     col()
         .key(format!("payment-{}", v.id))
+        .role("group")
+        .label(about.iter().fold(v.what.clone(), |said, more| format!("{said}, {more}")))
         .w_full()
         .padding(sc(12.0))
         .gap(sc(4.0))
@@ -246,7 +250,7 @@ pub(in crate::app) fn billing_page(s: &State, p: &Pal) -> El {
     let history = part(tr("Billing history"));
     let history = match &b.payments {
         Some(Ok(all)) if all.is_empty() => history.child(para(tr("No payments yet."), p)),
-        Some(Ok(all)) => history.children(all.iter().map(|v| payment_view(v, p))).children(match &b.older {
+        Some(Ok(all)) => history.child(arrow_list(col()).w_full().gap(sc(8.0)).children(all.iter().map(|v| payment_view(v, p)))).children(match &b.older {
             Older::None => None,
             Older::Loading => Some(para(tr("Loading…"), p)),
             Older::Some => Some(row().child(button("payments-older", tr("Show older payments"), Tone::Plain, p, |s, _| s.load_older_payments()))),

@@ -103,7 +103,7 @@ pub(super) fn view(s: &State, m: &Message, p: &Pal) -> Option<El> {
             button(key, tr("Delete message"), p)
                 .help(tr("Press again to delete"))
                 .px(sc(8.0))
-                .fill(p.danger.alpha(0.2))
+                .fill(p.wash(p.danger, 0.2))
                 .child(text(tr("Sure?")).font(style(12.0, 600.0)).color(p.danger))
         } else {
             button(key, tr("Delete message"), p)
@@ -113,7 +113,7 @@ pub(super) fn view(s: &State, m: &Message, p: &Pal) -> Option<El> {
         };
         bar = bar.child(
             delete
-                .reacts(p.danger.alpha(0.2))
+                .reacts(p.wash_hover(p.danger, 0.2))
                 .on_press(move |s: &mut State| s.delete_message(&id)),
         );
     }

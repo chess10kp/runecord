@@ -750,6 +750,11 @@ fn view(s: &State, guild: &str, p: &Pal) -> El {
     let community = server.is_some_and(|g| has_feature(g, "COMMUNITY"));
     let name = s.guilds.list().iter().find(|g| g.id == guild).map_or("", |g| g.name.as_str());
     let mut nav = Vec::new();
+    let mut page = match a.tab {
+        Tab::BoostStatus => tr("Server Boost Status"),
+        Tab::Subscriptions => tr("Server Subscriptions"),
+        _ => tr("Server settings"),
+    };
     for (heading, pages) in GROUPS {
         let open: Vec<_> = pages.iter().filter(|t| opens(t.0, t.2, powers) && (!matches!(t.0, Tab::Welcome | Tab::Onboarding) || community)).collect();
         if open.is_empty() {
@@ -765,6 +770,9 @@ fn view(s: &State, guild: &str, p: &Pal) -> El {
         }
         for &&(tab, name, _) in &open {
             let name = if tab == Tab::Community && !community { tr("Enable Community") } else { tr(name) };
+            if a.tab == tab {
+                page = name;
+            }
             nav.push(screen::section(format!("server-tab-{tab:?}"), name, a.tab == tab, p, move |s| s.open_tab(tab)));
         }
     }
@@ -816,6 +824,7 @@ fn view(s: &State, guild: &str, p: &Pal) -> El {
     };
     let parts = screen::Parts {
         title: tr("Server settings"),
+        page,
         section: format!("{:?}{}{}{}", a.tab, if a.tab == Tab::Apps { a.apps.section() } else { String::new() }, if a.sub { "-sub" } else { "" }, a.role.as_ref().map_or(String::new(), |r| format!("-{r}-{:?}", a.role_tab))),
         search: None,
         list: nav,
@@ -957,7 +966,7 @@ pub(super) fn switch_row(key: impl Into<String>, name: &str, hint: &str, on: boo
                 .child(text(name.to_owned()).font(style(16.0, 500.0)).color(p.text).w_full().wrap())
                 .children((!hint.is_empty()).then(|| para(hint, p))),
         )
-        .child(switch(key, name, on, press))
+        .child(switch(key, name, on, p, press))
 }
 
 /// A one-line field of the draft.
@@ -1016,10 +1025,12 @@ pub(super) fn find_box(s: &State, hint: &str, p: &Pal) -> El {
 
 /// A closed list that opens as a menu.
 pub(super) fn select(key: impl Into<String>, label: &str, shown: &str, options: Vec<(String, String)>, p: &Pal, pick: impl Fn(&mut State, &str) + 'static) -> El {
-    let pick = Rc::new(pick);
-    row()
-        .key(key.into())
+    let (pick, key): (_, String) = (Rc::new(pick), key.into());
+    let at = key.clone();
+    outlined(row(), p)
+        .key(key)
         .role("combobox")
+        .has_popup(rune::HasPopup::Menu)
         .label(format!("{label}: {shown}"))
         .focusable(true)
         .w_full()
@@ -1032,12 +1043,11 @@ pub(super) fn select(key: impl Into<String>, label: &str, shown: &str, options: 
         .child(text(shown.to_owned()).font(style(16.0, 400.0)).color(p.text).grow(1.0).shrink())
         .child(text("⌄").font(style(16.0, 700.0)).color(p.muted))
         .on_press(move |s: &mut State, tx: &mut Tx| {
-            let at = tx.press_point().map_or(rune::PointerPress { x: 600.0, y: 300.0 }, |p| p.window());
             let items = options.iter().map(|(value, label)| {
                 let (pick, value) = (pick.clone(), value.clone());
                 MenuItem::new(label.clone(), move |s, _| pick(s, &value))
             });
-            s.open_menu(at, items.collect())
+            s.open_menu_from(at.clone(), items.collect(), tx)
         })
 }
 
@@ -1061,7 +1071,8 @@ pub(super) fn answer(key: impl Into<String>, name: &str, hint: &str, mark: Optio
         .key(key.into())
         .role("radio")
         .label(name.to_owned())
-        .a11y_selected(on)
+        .description(hint.to_owned())
+        .checked(on)
         .focusable(true)
         .w_full()
         .radius(sc(4.0))

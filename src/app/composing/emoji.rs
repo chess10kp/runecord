@@ -201,10 +201,10 @@ impl State {
         // The reaction grid also shares the row with the message avatar.
         let cfg = crate::config::get();
         let width = self.admin.width.get();
-        let layout = self.desktop_layout(width * cfg.scale, &cfg);
+        let layout = self.desktop_layout(sc(width), &cfg);
         let mut available = width - 32.0;
         if !self.navigation_hidden() {
-            available -= (layout.rail_width + layout.sidebar_width) / cfg.scale;
+            available -= (layout.rail_width + layout.sidebar_width) / sc(1.0);
         }
         if let Some(shell::PanelPlace::Beside(width)) = self.panel_place() {
             available -= width;
@@ -351,6 +351,7 @@ pub(in crate::app) fn picker_view(s: &State, p: &Pal) -> El {
     let hand = emoji::by_name("raised_hand").map_or("✋".into(), |i| i.toned(tone));
     let tone_button = el()
         .key("emoji-tone")
+        .focusable(true)
         .role("button")
         .label(tr("Change skin tone"))
         .help(tr("Change skin tone"))
@@ -365,6 +366,7 @@ pub(in crate::app) fn picker_view(s: &State, p: &Pal) -> El {
         let button = el().key("emoji-super")
             .role("checkbox")
             .label(tr("Super reaction"))
+            .focusable(true)
             .help(tr("Super reaction"))
             .checked(burst)
             .size(sc(34.0), sc(34.0))
@@ -380,6 +382,7 @@ pub(in crate::app) fn picker_view(s: &State, p: &Pal) -> El {
     });
     let close = el()
         .key("emoji-picker-close")
+        .focusable(true)
         .role("button")
         .label(tr("Close emoji picker"))
         .size(sc(26.0), sc(26.0))
@@ -400,7 +403,7 @@ pub(in crate::app) fn picker_view(s: &State, p: &Pal) -> El {
         .child(row().w_full().gap(sc(6.0)).center_y().child(input).children(super_button).child(tone_button).child(close));
     panel = panel.child(
         row().key("emoji-all-tones").role("checkbox").label(tr("All skin tones"))
-            .checked(picker.all_tones).center_y().gap(sc(6.0)).w_full().h(sc(24.0)).reacts(p.hover)
+            .checked(picker.all_tones).focusable(true).center_y().gap(sc(6.0)).w_full().h(sc(24.0)).reacts(p.hover)
             .child(text(if picker.all_tones { "☑" } else { "☐" }).color(p.link))
             .child(text(tr("All skin tones")).font(style(12.0, 500.0)).color(p.text))
             .on_press(|s: &mut State, tx: &mut Tx| {
@@ -427,6 +430,7 @@ pub(in crate::app) fn picker_view(s: &State, p: &Pal) -> El {
                 )
                 .child(
                     el().key("emoji-picker-retry")
+                        .focusable(true)
                         .role("button")
                         .label(tr("Retry custom emoji load"))
                         .h(sc(26.0))

@@ -301,6 +301,9 @@ fn status(server: &Value, p: &Pal) -> El {
             row()
                 .w_full()
                 .h(sc(8.0))
+                .role("progressbar")
+                .label(tf!("Level {level}", level = level + 1))
+                .range_value(f64::from(done), 0.0, 1.0)
                 .radius(sc(4.0))
                 .fill(p.input)
                 .children((done > 0.0).then(|| fill(done, p.blurple)))
@@ -389,11 +392,14 @@ fn own_boost(s: &State, b: &Slot, all_held: bool, p: &Pal) -> El {
     };
     let go = act("boost-move", if b.used.is_some() { tr("Move") } else { tr("Use") }, Tone::Primary, State::ask_move);
     let end = if b.canceled { act("boost-keep", tr("Keep boost"), Tone::Plain, State::ask_keep_boost) } else { act("boost-cancel", tr("Cancel boost"), Tone::Plain, State::ask_cancel_boost) };
+    let place = place.unwrap_or_else(|| tr("Unused boost").to_owned());
     card(p)
         .key(format!("boost-{id}"))
+        .role("group")
+        .label(place.clone())
         .padding(sc(16.0))
         .gap(sc(6.0))
-        .child(text(place.unwrap_or_else(|| tr("Unused boost").to_owned())).font(style(16.0, 600.0)).color(p.text).w_full().wrap())
+        .child(text(place).font(style(16.0, 600.0)).color(p.text).w_full().wrap())
         .children(lines.into_iter().map(|l| para(l, p)))
         .child(wrapped([locked(go, b.moving || all_held || b.held.is_some()), locked(end, b.moving)]).pt(sc(6.0)))
 }

@@ -623,20 +623,9 @@ pub(in crate::app) fn card(s: &State, m: &Message, p: &Pal) -> Option<El> {
     };
     let offer = if kind == JOIN_REQUEST { request(s, m, app, &name, p) } else { invitation(s, m, app, &name, kind, p) };
     let line = |t: String, size: f32, weight: f32, color: Color| text(t).font(style(size, weight)).color(color).w_full().wrap();
-    // A small window leaves little beside the channel list: first the picture goes, then the frame.
-    let width = s.admin.width.get();
-    let (pictured, framed) = (width >= 520.0, width >= 440.0);
-    let picture = pictured.then(|| {
-        let icon = m.application.as_deref().and_then(|a| a.icon_url());
-        avatar(s, &name, app, 44.0, icon, p)
-    });
-    let buttons = (!offer.buttons.is_empty()).then(|| {
-        if framed {
-            row().w_full().flex_wrap().gap(sc(8.0)).pt(sc(6.0)).children(offer.buttons)
-        } else {
-            col().w_full().gap(sc(6.0)).pt(sc(6.0)).children(offer.buttons.into_iter().map(|b| b.w_full().px(0.0)))
-        }
-    });
+    let icon = m.application.as_deref().and_then(|a| a.icon_url());
+    let buttons = (!offer.buttons.is_empty()).then(|| row().w_full().flex_wrap().gap(sc(8.0)).pt(sc(6.0)).children(offer.buttons));
+    let label = format!("{heading}: {name}");
     let words = col()
         .w(0.0)
         .grow(1.0)
@@ -647,8 +636,21 @@ pub(in crate::app) fn card(s: &State, m: &Message, p: &Pal) -> Option<El> {
         .children(offer.size.filter(|s| s.1 > 0).map(|(now, most)| line(tf!("{now} of {most} in the party", now = now, most = most), 12.0, 400.0, p.muted)))
         .children(offer.line.map(|t| line(t, 13.0, 400.0, p.body)))
         .children(buttons);
-    let card = row().key(format!("game-{}", m.id)).max_w(sc(420.0)).w_full().gap(sc(12.0)).children(picture).child(words);
-    Some(if framed { card.padding(sc(12.0)).radius(sc(8.0)).fill(p.side).border(1.0, p.edge) } else { card })
+    Some(
+        row()
+            .key(format!("game-{}", m.id))
+            .role("group")
+            .label(label)
+            .max_w(sc(420.0))
+            .w_full()
+            .padding(sc(12.0))
+            .gap(sc(12.0))
+            .radius(sc(8.0))
+            .fill(p.side)
+            .border(1.0, p.edge)
+            .child(avatar(s, &name, app, 44.0, icon, p))
+            .child(words),
+    )
 }
 
 /// Buttons on a friend's profile for the games they can be joined in.

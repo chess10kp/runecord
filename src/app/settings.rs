@@ -4,7 +4,7 @@ pub(super) mod screen;
 
 use super::*;
 use super::dialog::{Dialog, PageKind};
-use crate::config::NavDensity;
+use crate::config::{Follow, NavDensity};
 use screen::{heading, item, line, narrow, para, section, sheet, strong, switch, title};
 
 pub(super) fn tweak(s: &mut State, f: impl FnOnce(&mut Config)) {
@@ -32,12 +32,14 @@ pub(super) fn darken(hex: &str) -> String {
 }
 
 pub(super) fn segment(key: &str, label: &str, on: bool, p: &Pal, press: impl Fn(&mut State) + 'static) -> El {
-    el().key(key.to_owned())
+    outlined(el(), p)
+        .key(key.to_owned())
         .role("button")
         .label(label.to_owned())
-        .a11y_selected(on)
+        .checked(on)
         .focusable(true)
-        .h(sc(32.0))
+        .min_h(sc(32.0))
+        .max_w_full()
         .px(sc(14.0))
         .center()
         .radius(control_radius())
@@ -45,13 +47,16 @@ pub(super) fn segment(key: &str, label: &str, on: bool, p: &Pal, press: impl Fn(
         .child(
             text(label.to_owned())
                 .font(style(14.0, 500.0))
-                .color(if on { Color::WHITE } else { p.muted }),
+                .color(if on { Color::WHITE } else { p.muted })
+                .wrap(),
         )
         .on_press(press)
 }
 
+/// A number with buttons on both sides; `name` is the setting's.
 pub(super) fn stepper(
     key: &str,
+    name: &str,
     value: String,
     p: &Pal,
     minus: impl Fn(&mut State) + 'static,
@@ -60,13 +65,29 @@ pub(super) fn stepper(
     row()
         .gap(sc(8.0))
         .center_y()
-        .child(segment(&format!("{key}-minus"), "−", false, p, minus))
+        .child(step_button(format!("{key}-minus"), "−", tf!("Decrease {name}: {value}", name = name, value = value), p, minus))
         .child(
             el().w(sc(56.0))
                 .center()
-                .child(text(value).font(style(15.0, 600.0)).color(p.text)),
+                .child(text(value.clone()).font(style(15.0, 600.0)).color(p.text)),
         )
-        .child(segment(&format!("{key}-plus"), "+", false, p, plus))
+        .child(step_button(format!("{key}-plus"), "+", tf!("Increase {name}: {value}", name = name, value = value), p, plus))
+}
+
+fn step_button(key: String, sign: &str, label: String, p: &Pal, press: impl Fn(&mut State) + 'static) -> El {
+    outlined(el(), p)
+        .key(key)
+        .role("button")
+        .label(label)
+        .focusable(true)
+        .h(sc(32.0))
+        .px(sc(14.0))
+        .center()
+        .radius(control_radius())
+        .fill(p.input)
+        .reacts(p.selected)
+        .child(text(sign.to_owned()).font(style(14.0, 500.0)).color(p.muted))
+        .on_press(press)
 }
 
 /// A section of the settings.
@@ -123,7 +144,7 @@ static GROUPS: [(&str, &[(SettingsPage, &str, &[&str])]); 3] = [
             "Navigation density",
             "Members panel",
         ]),
-        (SettingsPage::Accessibility, "Accessibility", &["Decorations", "Animated stickers"]),
+        (SettingsPage::Accessibility, "Accessibility", &["High contrast", "Reduce motion", "Decorations", "Animated stickers"]),
         (SettingsPage::Voice, "Voice and video", &[
             "Microphone",
             "Speaker",
@@ -242,7 +263,7 @@ pub(super) fn setting_row(label: &str, hint: &str, p: &Pal, control: El) -> El {
 
 /// A setting that is on or off in the configuration.
 pub(super) fn flag_row(key: &str, label: &str, hint: &str, on: bool, p: &Pal, flip: fn(&mut Config)) -> El {
-    setting_row(label, hint, p, switch(key, label, on, move |s, _| tweak(s, flip)))
+    setting_row(label, hint, p, switch(key, label, on, p, move |s, _| tweak(s, flip)))
 }
 
 /// Answers beside each other, on more lines where they don't fit.
@@ -264,25 +285,19 @@ fn appearance(s: &State, p: &Pal) -> El {
             tr("Text size"),
             tr("Message text, in points."),
             p,
-            stepper("font", format!("{:.0}", cfg.font_size), p, |s| tweak(s, |c| c.font_size -= 1.0), |s| tweak(s, |c| c.font_size += 1.0)),
+            stepper("font", tr("Text size"), format!("{:.0}", cfg.font_size), p, |s| tweak(s, |c| c.font_size -= 1.0), |s| tweak(s, |c| c.font_size += 1.0)),
         ),
         setting_row(
             tr("Interface scale"),
             tr("Scales everything, text and spacing."),
             p,
-            stepper(
-                "scale",
-                format!("{:.1}×", cfg.scale),
-                p,
-                |s| tweak(s, |c| c.scale = ((c.scale - 0.1) * 10.0).round() / 10.0),
-                |s| tweak(s, |c| c.scale = ((c.scale + 0.1) * 10.0).round() / 10.0),
-            ),
+            scale_stepper("scale", &cfg, p),
         ),
         setting_row(
             tr("Channel list width"),
             tr("Pixels, before scale."),
             p,
-            stepper("sidebar", format!("{:.0}", cfg.sidebar_width), p, |s| tweak(s, |c| c.sidebar_width -= 20.0), |s| tweak(s, |c| c.sidebar_width += 20.0)),
+            stepper("sidebar", tr("Channel list width"), format!("{:.0}", cfg.sidebar_width), p, |s| tweak(s, |c| c.sidebar_width -= 20.0), |s| tweak(s, |c| c.sidebar_width += 20.0)),
         ),
         flag_row("compact", tr("Compact messages"), tr("Hide avatars and tighten spacing."), cfg.compact, p, |c| c.compact = !c.compact),
         setting_row(
@@ -299,9 +314,36 @@ fn appearance(s: &State, p: &Pal) -> El {
     setting_list(rows, p)
 }
 
+fn scale_stepper(key: &str, cfg: &Config, p: &Pal) -> El {
+    let by = |step: f32| move |s: &mut State| tweak(s, |c| c.scale = ((c.scale + step) * 10.0).round() / 10.0);
+    stepper(key, tr("Interface scale"), format!("{:.1}×", cfg.scale), p, by(-0.1), by(0.1))
+}
+
+/// Whether a setting follows the system's, or is on or off here.
+fn follow_row(key: &str, label: &str, hint: &str, now: Follow, p: &Pal, set: fn(&mut Config, Follow)) -> El {
+    let choice = |to: Follow, name: &str| {
+        let key = format!("{key}-{to:?}").to_lowercase();
+        segment(&key, name, now == to, p, move |s| tweak(s, |c| set(c, to)))
+            .role("radio")
+            .label(tf!("{label}: {name}", label = label, name = name))
+            .focus_selected(now == to)
+    };
+    let all = choices()
+        .role("radiogroup")
+        .label(label.to_owned())
+        .focus_group()
+        .child(choice(Follow::System, tr("System default")))
+        .child(choice(Follow::On, tr("On")))
+        .child(choice(Follow::Off, tr("Off")));
+    setting_row(label, hint, p, all)
+}
+
 fn accessibility(p: &Pal) -> El {
     let cfg = crate::config::get();
     let rows = [
+        follow_row("high-contrast", tr("High contrast"), tr("Readable text and outlined controls in every theme."), cfg.high_contrast, p, |c, to| c.high_contrast = to),
+        follow_row("reduce-motion", tr("Reduce motion"), tr("Nothing slides, and moving pictures play only under the pointer."), cfg.reduce_motion, p, |c, to| c.reduce_motion = to),
+        setting_row(tr("Interface scale"), tr("Ctrl and +, − or 0 change it anywhere. A narrow window limits it."), p, scale_stepper("zoom", &cfg, p)),
         flag_row("decorations", tr("Decorations"), tr("Show people's avatar decorations, nameplates and server tags."), cfg.decorations, p, |c| c.decorations = !c.decorations),
         flag_row("animate-stickers", tr("Animated stickers"), tr("Play them while they're on screen."), cfg.animate_stickers, p, |c| c.animate_stickers = !c.animate_stickers),
     ];
@@ -446,6 +488,7 @@ fn view(s: &State, p: &Pal) -> El {
     };
     let parts = screen::Parts {
         title: tr("Settings"),
+        page: name_of(open),
         section: format!("{open:?}"),
         search: Some(search),
         list,

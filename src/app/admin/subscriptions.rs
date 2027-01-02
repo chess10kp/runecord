@@ -300,6 +300,8 @@ fn tier_card(s: &State, guild: &str, tier: &Tier, open: bool, p: &Pal) -> El {
     let benefits = benefits_of(listing);
     let out = card(p)
         .key(format!("tier-{id}"))
+        .role("group")
+        .label(str_of(listing, "name").to_owned())
         .padding(sc(16.0))
         .gap(sc(12.0))
         .child(tier_head(s, listing, mine.map(|_| badge(tr("Subscribed"), p.green, p)), p))

@@ -1,5 +1,6 @@
 //! Rune application wiring and shared interface.
 
+mod access;
 mod account;
 mod admin;
 mod calls;

@@ -69,6 +69,26 @@ pub enum NavDensity {
     Spacious,
 }
 
+/// A setting that the system has one of too.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum Follow {
+    #[default]
+    System,
+    On,
+    Off,
+}
+
+impl Follow {
+    pub fn or_system(self, system: bool) -> bool {
+        match self {
+            Self::System => system,
+            Self::On => true,
+            Self::Off => false,
+        }
+    }
+}
+
 /// Optional `#rrggbb` overrides for one theme.
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]
 #[serde(default, deny_unknown_fields)]
@@ -220,6 +240,10 @@ pub struct Config {
     pub decorations: bool,
     /// Play animated stickers.
     pub animate_stickers: bool,
+    /// Readable text and outlined controls in every theme.
+    pub high_contrast: Follow,
+    /// Nothing slides, and pictures play only under the pointer.
+    pub reduce_motion: Follow,
     /// Mark misspelled words in the message box.
     pub spellcheck: bool,
     /// Its language, like "en_US"; empty follows the system.
@@ -302,6 +326,8 @@ impl Default for Config {
             show_members: true,
             decorations: true,
             animate_stickers: true,
+            high_contrast: Follow::System,
+            reduce_motion: Follow::System,
             spellcheck: true,
             spellcheck_language: String::new(),
             rich_presence: true,
@@ -392,6 +418,8 @@ nav_density = "default" # "compact", "default" or "spacious": rail, channel and 
 show_members = true     # online members panel on the right
 decorations = true      # avatar decorations, nameplates and server tags
 animate_stickers = true
+high_contrast = "system" # "on", "off" or "system": readable text and outlined controls
+reduce_motion = "system" # "on", "off" or "system": nothing slides or plays by itself
 spellcheck = true
 spellcheck_language = ""  # like "en_US"; empty follows the system
 rich_presence = true    # show what games and players on this computer report
@@ -539,9 +567,19 @@ fn written(old: &Config, next: &Config) -> Result<String, String> {
     toml::to_string_pretty(&out).map_err(|e| e.to_string())
 }
 
+#[cfg(not(test))]
 fn cell() -> &'static RwLock<Arc<Config>> {
     static C: OnceLock<RwLock<Arc<Config>>> = OnceLock::new();
     C.get_or_init(|| RwLock::new(Arc::new(Config::default())))
+}
+
+/// Tests run side by side, so each has a configuration of its own.
+#[cfg(test)]
+fn cell() -> &'static RwLock<Arc<Config>> {
+    thread_local! {
+        static C: OnceLock<&'static RwLock<Arc<Config>>> = const { OnceLock::new() };
+    }
+    C.with(|c| *c.get_or_init(|| Box::leak(Box::new(RwLock::new(Arc::new(Config::default()))))))
 }
 
 pub fn get() -> Arc<Config> {
@@ -695,6 +733,19 @@ mod tests {
         }
         assert_eq!(parse(DEFAULT_FILE).unwrap().nav_density, NavDensity::Default);
         assert_eq!(parse("").unwrap().nav_density, NavDensity::Default);
+    }
+
+    #[test]
+    fn contrast_and_motion_follow_the_system_until_chosen() {
+        let c = parse(DEFAULT_FILE).unwrap();
+        assert_eq!((c.high_contrast, c.reduce_motion), (Follow::System, Follow::System));
+        let c = parse("high_contrast = \"on\"\nreduce_motion = \"off\"").unwrap();
+        for system in [false, true] {
+            assert!(c.high_contrast.or_system(system) && !c.reduce_motion.or_system(system));
+            assert_eq!(Follow::System.or_system(system), system);
+        }
+        let back = parse(&written(&Config::default(), &c).unwrap()).unwrap();
+        assert_eq!((back.high_contrast, back.reduce_motion), (Follow::On, Follow::Off));
     }
 
     #[test]

@@ -92,8 +92,7 @@ impl State {
         let (created, gallery) = self.forum_look(c);
         let item = |on: bool, label: &str, change: fn(&mut View)| {
             let id = forum.to_owned();
-            let label = if on { format!("✓ {label}") } else { label.to_owned() };
-            MenuItem::new(label, move |s, _| change(s.thread_tools.forums.entry(id.clone()).or_default()))
+            MenuItem::choice(label, on, move |s, _| change(s.thread_tools.forums.entry(id.clone()).or_default()))
         };
         vec![
             item(!created, tr("Sort by recent activity"), |v| v.by_creation = Some(false)),
@@ -196,8 +195,7 @@ pub(in crate::app) fn toolbar(s: &State, forum: &Channel, p: &Pal) -> El {
         .gap(sc(8.0))
         .center_y()
         .child(icons::tool_button("forum-view", tr("Sort and view"), &icons::SORT, false, p, move |s, tx| {
-            let at = tx.press_point().map_or(rune::PointerPress { x: 340.0, y: 120.0 }, |p| p.window());
-            s.open_menu(at, s.forum_menu(&id))
+            s.open_menu_from("forum-view", s.forum_menu(&id), tx)
         }))
         .child(el().grow(1.0))
         .child(button("forum-new-post", tr("New post"), Tone::Primary, p, |s, tx| {
@@ -395,7 +393,7 @@ pub(in crate::app) fn posts_view(s: &State, forum: &Channel, posts: &[&Channel],
     let (across, width) = cells.map_or((1, None), |(across, width)| (across, Some(width)));
     let ids: Rc<[String]> = posts.iter().map(|t| t.id.clone()).collect();
     let (keys, shown, colors, forum) = (ids.clone(), ids.clone(), p.clone(), forum.id.clone());
-    col()
+    arrow_list(col())
         .key("forum-rows")
         .w_full()
         .px(sc(16.0))

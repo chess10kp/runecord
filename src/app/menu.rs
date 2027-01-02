@@ -11,6 +11,8 @@ pub enum MenuItem {
     Action {
         label: String,
         danger: bool,
+        /// For one of several to choose from: whether it's the one in use.
+        chosen: Option<bool>,
         run: Action,
     },
     /// Opens beside its item, on hover after a pause, a press, or Right/Enter.
@@ -35,6 +37,17 @@ impl MenuItem {
         Self::Action {
             label: label.into(),
             danger: false,
+            chosen: None,
+            run: Rc::new(run),
+        }
+    }
+
+    /// One of several to choose from, checked while it's in use.
+    pub fn choice(label: impl Into<String>, on: bool, run: impl Fn(&mut State, &mut Tx) + 'static) -> Self {
+        Self::Action {
+            label: label.into(),
+            danger: false,
+            chosen: Some(on),
             run: Rc::new(run),
         }
     }
@@ -43,6 +56,7 @@ impl MenuItem {
         Self::Action {
             label: label.into(),
             danger: true,
+            chosen: None,
             run: Rc::new(run),
         }
     }
@@ -163,6 +177,21 @@ impl State {
         });
     }
 
+    /// Opens the menu of the control `key`: where the pointer pressed it, or under it when a key did.
+    pub(super) fn open_menu_from(&mut self, key: impl Into<String>, items: Vec<MenuItem>, tx: &mut Tx) {
+        match tx.press_point() {
+            Some(press) => self.open_menu(press.window(), items),
+            None => tx.read_layout(key, move |s: &mut State, rect, tx: &mut Tx| match rect {
+                Some([x, y, _, h]) => s.open_menu(PointerPress { x, y: y + h }, items),
+                // Gone since, as when a list moved on: in the window's middle it is still found.
+                None => tx.read_layout("window", move |s: &mut State, rect, _| {
+                    let [x, y, w, h] = rect.unwrap_or_default();
+                    s.open_menu(PointerPress { x: x + w / 2.0, y: y + h / 3.0 }, items);
+                }),
+            }),
+        }
+    }
+
     fn choose_menu_item(&mut self, level: usize, i: usize, tx: &mut Tx) {
         let Some(menu) = &mut self.overlays.menu else { return };
         if let Some(MenuItem::Action { run, .. }) = menu.levels.get(level).and_then(|l| l.items.get(i)) {
@@ -221,10 +250,11 @@ impl State {
     pub(super) fn menu_key(&mut self, ev: &KeyEvent, tx: &mut Tx) {
         let Some(menu) = &mut self.overlays.menu else { return };
         let level = menu.levels.len() - 1;
+        let press = ev.key == Key::Enter || matches!(&ev.key, Key::Text(t) if t == " ");
         match ev.key {
             Key::Escape if level == 0 => self.overlays.menu = None,
             Key::Escape | Key::Left => menu.close_sub(),
-            Key::Right | Key::Enter => {
+            _ if press || ev.key == Key::Right => {
                 let Some(i) = menu.levels[level].selected else { return };
                 if menu.open_sub(level, i) {
                     let child = level + 1;
@@ -233,7 +263,7 @@ impl State {
                     if let Some(first) = first {
                         tx.scroll_into_view_in(list_key(child), item_key(child, first));
                     }
-                } else if ev.key == Key::Enter {
+                } else if press {
                     self.choose_menu_item(level, i, tx);
                 }
             }
@@ -439,7 +469,7 @@ pub(super) fn view(menu: &Menu, p: &Pal) -> El {
         .key("menu")
         .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
         .preserve_focus_on_press(true)
-        .on_press(|s: &mut State| s.overlays.menu = None)
+        .on_background_press(|s: &mut State| s.overlays.menu = None)
         .on_secondary_press(|s: &mut State, _, _: &mut Tx| s.overlays.menu = None)
         // Pages and dialogs make everything else inert.
         .modal_exempt(true)
@@ -457,21 +487,28 @@ fn panel(menu: &Menu, level: usize, p: &Pal) -> El {
     let mut list = col()
         .key(list_key(level))
         .role("menu")
+        .label(match level {
+            0 => tr("Menu"),
+            _ => match &menu.levels[level - 1].items[lvl.parent] {
+                MenuItem::Sub { label, .. } => label.as_str(),
+                _ => "",
+            },
+        }.to_owned())
         .w(sc(220.0))
         .shrink()
         .min_h(0.0)
         .padding(sc(6.0))
         .scroll(ScrollSpec::default());
     for (i, item) in lvl.items.iter().enumerate() {
-        let (label, color, more) = match item {
+        let (label, color, more, chosen) = match item {
             MenuItem::Separator => {
                 list = list.child(el().w_full().py(sc(4.0)).child(divider(p.edge)));
                 continue;
             }
-            MenuItem::Action { label, danger, .. } => {
-                (label, if *danger { p.danger } else { p.text }, false)
+            MenuItem::Action { label, danger, chosen, .. } => {
+                (label, if *danger { p.danger } else { p.text }, false, *chosen)
             }
-            MenuItem::Sub { label, .. } => (label, p.text, true),
+            MenuItem::Sub { label, .. } => (label, p.text, true, None),
             MenuItem::Locked { label, why } => {
                 list = list.child(
                     col()
@@ -490,11 +527,21 @@ fn panel(menu: &Menu, level: usize, p: &Pal) -> El {
             }
         };
         let open = more && menu.levels.get(level + 1).is_some_and(|l| l.parent == i);
+        let mut line = match chosen {
+            Some(on) => row().role("menuitemradio").checked(on),
+            None => row().role("menuitem"),
+        };
+        line = line.label(label.clone());
+        let words = if chosen == Some(true) { format!("✓ {label}") } else { label.clone() };
+        if more {
+            line = line.has_popup(rune::HasPopup::Menu).expanded(open);
+        }
+        // The keyboard stays on what opened the menu, so the reader is told where it really is.
+        if level + 1 == menu.levels.len() && lvl.selected == Some(i) {
+            line = line.a11y_focused();
+        }
         list = list.child(
-            row()
-                .key(item_key(level, i))
-                .role("menuitem")
-                .label(label.clone())
+            line.key(item_key(level, i))
                 .preserve_focus_on_press(true)
                 .w_full()
                 .h(sc(32.0))
@@ -503,20 +550,24 @@ fn panel(menu: &Menu, level: usize, p: &Pal) -> El {
                 .radius(sc(4.0))
                 .fill(if lvl.selected == Some(i) || open { p.selected } else { Color::TRANSPARENT })
                 .reacts(p.selected)
-                .child(text(label.clone()).font(style(14.0, 500.0)).color(color)
+                .child(text(words).font(style(14.0, 500.0)).color(color)
                     .grow(1.0).min_w(0.0).max_lines(1).help_when_truncated(label.clone()))
                 .children(more.then(|| text("›").font(style(16.0, 500.0)).color(p.muted)))
                 .on_hover_change(move |s: &mut State, on, tx: &mut Tx| s.hover_menu_item(level, i, on, tx))
                 .on_press(move |s: &mut State, tx: &mut Tx| s.choose_menu_item(level, i, tx)),
         );
     }
+    if level + 1 == menu.levels.len() && lvl.selected.is_none() {
+        list = list.a11y_focused();
+    }
     col()
+        .role("group")
         .radius(sc(8.0))
         .fill(p.panel)
         .border(1.0, p.edge)
         .min_h(0.0)
         .preserve_focus_on_press(true)
-        .on_press(|_: &mut State| {})
+        .on_background_press(|_: &mut State| {})
         .child(list.slim_bar(p))
 }
 

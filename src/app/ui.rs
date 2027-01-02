@@ -37,15 +37,37 @@ pub struct Pal {
     pub(super) danger: Color,
     pub(super) link: Color,
     pub(super) avatars: [Color; 6],
+    /// The accent, where it is the colour of words.
+    pub(super) accent_text: Color,
+    /// What controls are outlined with in high contrast.
+    pub(super) outline: Option<Color>,
 }
 
 pub(super) fn c(h: &str) -> Color {
     rune::hex(h).unwrap_or(Color::TRANSPARENT)
 }
 
+/// The narrowest layout everything fits in, before scale.
+const LEAST_WIDTH: f32 = 360.0;
+
+thread_local! {
+    /// How far the interface can grow in the window last drawn.
+    static ROOM: std::cell::Cell<f32> = const { std::cell::Cell::new(f32::INFINITY) };
+}
+
+/// Takes in how wide the window is, in pixels.
+pub(super) fn note_width(width: f32) {
+    ROOM.set((width / LEAST_WIDTH).max(1.0));
+}
+
+/// A configured scale, held where growing further would cut things off.
+pub(super) fn fit_scale(scale: f32) -> f32 {
+    scale.min(ROOM.get())
+}
+
 /// Scales a pixel size by the configured `scale`.
 pub(super) fn sc(x: f32) -> f32 {
-    x * crate::config::get().scale
+    x * fit_scale(crate::config::get().scale)
 }
 
 pub(super) fn style(size: f32, weight: f32) -> TextStyle {
@@ -54,7 +76,7 @@ pub(super) fn style(size: f32, weight: f32) -> TextStyle {
 
 pub(super) fn body_style() -> TextStyle {
     let cfg = crate::config::get();
-    let size = cfg.font_size * cfg.scale;
+    let size = sc(cfg.font_size);
     let mut s = TextStyle::new(size, 400.0);
     s.line_height = size * 1.375;
     s
@@ -77,11 +99,10 @@ pub(super) fn face(name: &str, id: &str, size: f32, picture: Option<&Image>, p: 
     let round = el().size(size, size).radius(size / 2.0);
     match picture {
         Some(img) => round.fill(p.hover).pixels_fit(img.pixels(), SurfaceFit::Fill),
-        None => round.center().fill(p.avatars[name_hash(id) % 6]).child(
-            text(initials(name))
-                .font(style(size * 0.4, 600.0))
-                .color(Color::WHITE),
-        ),
+        None => {
+            let fill = p.avatars[name_hash(id) % 6];
+            round.center().fill(fill).child(text(initials(name)).font(TextStyle::new(size * 0.4, 600.0)).color(p.words_on(fill)))
+        }
     }
 }
 
@@ -192,11 +213,6 @@ fn slim(p: &Pal) -> ScrollBarStyle {
         .hold(Duration::from_millis(800))
         .fade(spring(0.15), spring(0.2));
     if rune::system_scroll_bars() == rune::ScrollBars::Always { style.always_visible() } else { style }
-}
-
-/// How long a transition meant to take `seconds` takes.
-pub(super) fn motion(seconds: f32) -> f32 {
-    seconds
 }
 
 /// A zero duration is no motion rather than a very quick one.
@@ -324,11 +340,50 @@ pub(super) fn field_label(label: &str, p: &Pal) -> El {
 }
 
 pub(super) fn boxed(e: El, p: &Pal) -> El {
-    e.w_full()
-        .h(sc(42.0))
-        .padding(sc(12.0))
-        .radius(control_radius())
-        .fill(p.input)
+    outlined(e.w_full().h(sc(42.0)).padding(sc(12.0)).radius(control_radius()).fill(p.input), p)
+}
+
+/// Draws the edge of a control in high contrast, where its fill alone doesn't tell it apart.
+pub(super) fn outlined(e: El, p: &Pal) -> El {
+    match p.outline {
+        Some(color) => e.outline(1.0, -1.0, color),
+        None => e,
+    }
+}
+
+/// The focus ring for what fills its own edge with the ring's colour or a picture: outside it.
+pub(super) fn ring_outside(e: El, p: &Pal) -> El {
+    e.focus_ring(sc(2.0), sc(2.0), p.text)
+}
+
+/// The focus ring inside an element, for items of menus and lists, which get none by default.
+pub(super) fn ring_inside(e: El, p: &Pal) -> El {
+    e.focus_ring(sc(2.0), -sc(2.0), p.text)
+}
+
+/// Puts a control within reach of the keyboard, while a press leaves typing in the message box.
+pub(super) fn keyed(e: El) -> El {
+    e.focusable(true).keyboard_focus_only()
+}
+
+/// Makes the focusable things in `list` one stop for Tab, with the arrow keys going through them.
+pub(super) fn arrow_list(list: El) -> El {
+    list.focus_group().focus_group_axis(rune::FocusGroupAxis::Vertical).focus_group_wrap(false)
+}
+
+/// Takes the controls inside `e` out of the Tab order, `e` itself stays.
+pub(super) fn skip_inside(mut e: El) -> El {
+    // In place: every row that is drawn goes through here, and elements are large to move.
+    fn skip(children: &mut [El]) {
+        for child in children {
+            if child.cold.focus.enabled {
+                *child = std::mem::replace(child, el()).tab_index(-1);
+            }
+            skip(&mut child.children);
+        }
+    }
+    skip(&mut e.children);
+    e
 }
 
 pub(super) fn labelled(label: &str, p: &Pal, e: El) -> El {
@@ -346,10 +401,13 @@ pub(super) fn primary_button(
     p: &Pal,
     on: impl Fn(&mut State) + 'static,
 ) -> El {
-    el().key(key.to_owned())
+    outlined(el(), p)
+        .key(key.to_owned())
         .role("button")
+        .label(label.to_owned())
+        .focusable(true)
         .w_full()
-        .h(sc(44.0))
+        .min_h(sc(44.0))
         .center()
         .radius(control_radius())
         .fill(p.blurple)
@@ -357,7 +415,8 @@ pub(super) fn primary_button(
         .child(
             text(label.to_owned())
                 .font(style(16.0, 500.0))
-                .color(Color::WHITE),
+                .color(Color::WHITE)
+                .wrap(),
         )
         .on_press(on)
         .usable(!disabled)
@@ -366,14 +425,19 @@ pub(super) fn primary_button(
 pub(super) fn link_button(key: &str, label: &str, p: &Pal, on: impl Fn(&mut State) + 'static) -> El {
     el().key(key.to_owned())
         .role("button")
-        .h(sc(28.0))
+        .label(label.to_owned())
+        .focusable(true)
+        .max_w_full()
+        .px(sc(6.0))
+        .min_h(sc(28.0))
         .center()
         .radius(control_radius())
         .reacts(p.selected)
         .child(
             text(label.to_owned())
                 .font(style(14.0, 500.0))
-                .color(p.link),
+                .color(p.link)
+                .wrap(),
         )
         .on_press(on)
 }
@@ -397,4 +461,26 @@ pub(super) fn empty_state(icon: &'static rune::Icon, title: &str, hint: Option<&
 
 pub(super) fn control_radius() -> f32 {
     sc(crate::config::get().radius)
+}
+
+thread_local! {
+    /// Whether things move less than they could, as of the last time the window was drawn.
+    static STILL: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Takes in what the system asks for; the configuration may say otherwise.
+pub(super) fn note_motion(system: bool) -> bool {
+    let still = crate::config::get().reduce_motion.or_system(system);
+    STILL.set(still);
+    still
+}
+
+/// Whether motion is reduced.
+pub(super) fn still() -> bool {
+    STILL.get()
+}
+
+/// How long something that moves for `seconds` takes: no time while motion is reduced.
+pub(super) fn motion(seconds: f32) -> f32 {
+    if still() { 0.0 } else { seconds }
 }

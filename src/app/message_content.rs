@@ -2,16 +2,17 @@ use super::*;
 
 pub(super) fn cfg_code_size() -> f32 {
     let cfg = crate::config::get();
-    (cfg.font_size - 1.0).max(10.0) * cfg.scale
+    sc((cfg.font_size - 1.0).max(10.0))
 }
 
 pub(super) fn code_color(kind: markdown::CodeKind, p: &Pal) -> Color {
     match kind {
-        markdown::CodeKind::Keyword => p.blurple,
+        markdown::CodeKind::Keyword => p.accent_text,
         markdown::CodeKind::String => p.green,
         markdown::CodeKind::Number => p.danger,
         markdown::CodeKind::Comment => p.muted,
         markdown::CodeKind::Function => p.link,
+        markdown::CodeKind::Type if p.outline.is_some() => p.accent_text,
         markdown::CodeKind::Type => p.blurple_hover,
         markdown::CodeKind::Punctuation => p.muted,
     }
@@ -94,8 +95,8 @@ pub(super) fn markdown_el_led(
                 .strip_prefix("mention:&")
                 .and_then(|id| s.role(id))
                 .filter(|role| role.color != 0)
-                .map_or(p.link, |role| rgb(role.color));
-            sp = sp.color(color).bg(color.alpha(0.18), 1.0).weight(500.0);
+                .map_or(p.link, |role| p.legible(rgb(role.color)));
+            sp = sp.color(color).bg(p.wash(color, 0.18), 1.0).weight(500.0);
             if !target.is_empty() && !target.starts_with("mention:&") {
                 links.push(Link::new(start..end, target.to_owned()));
             }
@@ -280,7 +281,7 @@ pub(super) fn message_body_led(s: &State, m: &Message, p: &Pal, lead: Option<&Le
                     .focusable(true)
                     .px(sc(4.0))
                     .radius(sc(3.0))
-                    .reacts(p.danger.alpha(0.2))
+                    .reacts(p.wash_hover(p.danger, 0.2))
                     .child(text(tr("Delete message")).font(style(12.0, 600.0)).color(p.danger))
                     .on_press(move |s: &mut State, tx: &mut Tx| s.ask_delete_message(&id, tx)),
             );
@@ -329,16 +330,18 @@ pub(super) fn message_body_led(s: &State, m: &Message, p: &Pal, lead: Option<&Le
                     .pixels_fit(img.pixels(), SurfaceFit::Fit),
                 None => text(r.emoji.label()).font(style(15.0, 500.0)).color(p.text),
             };
-            let mut chip = row()
+            let mut chip = keyed(outlined(row(), p))
                 .key(format!("react-{}-{}", m.id, r.emoji.api_key()))
                 .role("button")
                 .label(tf!("React {label}", label = r.emoji.label()))
+                .a11y_value(r.count.to_string())
+                .checked(r.me || r.me_burst)
                 .h(sc(26.0))
                 .px(sc(8.0))
                 .gap(sc(6.0))
                 .center_y()
                 .radius(sc(6.0))
-                .fill(if r.me || r.me_burst { p.blurple.alpha(0.25) } else { p.hover })
+                .fill(if r.me || r.me_burst { p.wash(p.blurple, 0.25) } else { p.hover })
                 .border(1.0, reactions::burst_color(r).unwrap_or(if r.me || r.me_burst { p.blurple } else { Color::TRANSPARENT }))
                 .reacts(p.selected)
                 .child(glyph)

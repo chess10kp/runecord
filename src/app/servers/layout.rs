@@ -69,6 +69,36 @@ impl State {
         }
     }
 
+    /// Moves a server or folder one place, a server in a folder only inside it.
+    fn step_on_rail(&mut self, what: &RailDrag, down: bool) {
+        let next = |at: usize| if down { at + 1 } else { at.wrapping_sub(1) };
+        self.save_layout(|layout| {
+            if let RailDrag::Server(g) = what
+                && let Some(f) = layout.iter_mut().find(|f| f.id.is_some() && f.guild_ids.contains(g))
+            {
+                let at = f.guild_ids.iter().position(|x| x == g).unwrap_or(0);
+                if next(at) < f.guild_ids.len() {
+                    f.guild_ids.swap(at, next(at));
+                }
+                return;
+            }
+            let at = layout.iter().position(|f| match what {
+                RailDrag::Folder(id) => f.id == Some(*id),
+                RailDrag::Server(g) => f.guild_ids.contains(g),
+            });
+            if let Some(at) = at.filter(|at| next(*at) < layout.len()) {
+                layout.swap(at, next(at));
+            }
+        });
+    }
+
+    fn step_items(what: RailDrag) -> [MenuItem; 2] {
+        [(tr("Move up"), false), (tr("Move down"), true)].map(|(name, down)| {
+            let what = what.clone();
+            MenuItem::new(name, move |s, _| s.step_on_rail(&what, down))
+        })
+    }
+
     fn move_to_folder(&mut self, guild: &str, folder: Option<u64>) {
         self.save_layout(|layout| {
             let at = layout.iter().position(|f| f.guild_ids.iter().any(|g| g == guild)).unwrap_or(0);
@@ -125,12 +155,16 @@ impl State {
             let g = guild.to_owned();
             sub.push(MenuItem::new(tr("Out of the folder"), move |s, _| s.move_to_folder(&g, None)));
         }
+        items.extend(Self::step_items(RailDrag::Server(guild.to_owned())));
         items.push(MenuItem::sub(tr("Move to folder"), sub));
     }
 
     pub(in crate::app) fn folder_menu(&self, id: u64) -> Vec<MenuItem> {
+        let [up, down] = Self::step_items(RailDrag::Folder(id));
         vec![
             MenuItem::new(tr("Edit folder"), move |s, tx| s.edit_folder(Some(id), None, tx)),
+            up,
+            down,
             MenuItem::danger(tr("Delete folder"), move |s, _| {
                 s.save_layout(|layout| {
                     let Some(at) = layout.iter().position(|f| f.id == Some(id)) else { return };
@@ -208,9 +242,16 @@ mod tests {
         s.drop_on_rail(&RailDrag::Folder(id), &RailDrag::Server(ids[1].clone()));
         s.drop_on_rail(&RailDrag::Server(ids[1].clone()), &RailDrag::Server(ids[2].clone()));
         assert_eq!(shape(&s)[0].1, [ids[0].clone(), ids[1].clone(), ids[2].clone()]);
+        // The menu moves without dragging, and stops at the ends.
+        s.step_on_rail(&RailDrag::Server(ids[1].clone()), false);
+        assert_eq!(shape(&s)[0].1, [ids[1].clone(), ids[0].clone(), ids[2].clone()]);
+        s.step_on_rail(&RailDrag::Server(ids[1].clone()), false);
+        assert_eq!(shape(&s)[0].1[0], ids[1]);
         s.move_to_folder(&ids[1], None);
         assert_eq!(shape(&s)[1].1, [ids[1].clone()]);
-        s.folder_menu(id)[1].run(&mut s, &mut tx);
+        s.step_on_rail(&RailDrag::Folder(id), true);
+        assert_eq!(shape(&s)[0].1, [ids[1].clone()]);
+        s.folder_menu(id)[3].run(&mut s, &mut tx);
         assert!(s.guilds.folders().iter().all(|f| f.id.is_none()));
         assert_eq!(shape(&s).len(), s.guilds.list().len());
     }

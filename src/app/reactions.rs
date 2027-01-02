@@ -245,7 +245,7 @@ fn page(s: &State, p: &Pal) -> El {
         return el();
     };
     let reactions = s.message_reactions(message);
-    let mut tabs = col().w(sc(150.0)).gap(sc(2.0));
+    let mut tabs = arrow_list(col()).role("tablist").label(tr("Reactions")).w(sc(150.0)).gap(sc(2.0));
     for r in reactions {
         let key = r.emoji.api_key();
         let on = key == *emoji;
@@ -259,6 +259,9 @@ fn page(s: &State, p: &Pal) -> El {
                 .key(format!("reaction-tab-{key}"))
                 .role("tab")
                 .label(format!("{}, {}", r.emoji.label(), r.count))
+                .focusable(true)
+                .focus_selected(on)
+                .a11y_selected(on)
                 .w_full()
                 .h(sc(36.0))
                 .px(sc(10.0))
@@ -295,6 +298,7 @@ fn page(s: &State, p: &Pal) -> El {
                     el().key(format!("reactor-{}", u.id))
                         .role("button")
                         .label(tf!("View {display}'s profile", display = u.display()))
+                        .focusable(true)
                         .grow(1.0)
                         .radius(sc(4.0))
                         .reacts(p.hover)

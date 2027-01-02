@@ -369,7 +369,7 @@ pub(in crate::app) fn game_rows<'a>(
     let row_of = |name: &str| {
         let game = name.to_owned();
         let shown = !hidden.iter().any(|h| h == name);
-        let control = switch(format!("{key}-{name}"), &label(name), shown, move |s, _| {
+        let control = switch(format!("{key}-{name}"), &label(name), shown, p, move |s, _| {
             tweak(s, |c| {
                 let list = list(c);
                 match list.iter().position(|h| *h == game) {

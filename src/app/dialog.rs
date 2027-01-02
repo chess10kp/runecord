@@ -26,16 +26,18 @@ pub(super) fn button(
         Tone::Primary => (p.blurple, p.blurple_hover, Color::WHITE),
         Tone::Danger => (c("#da373c"), c("#a12d2f"), Color::WHITE),
     };
-    let frame = el().key(key.into())
+    let frame = outlined(el(), p)
+        .key(key.into())
         .role("button")
         .label(label.to_owned())
         .focusable(true)
-        .h(sc(32.0))
+        .min_h(sc(32.0))
+        .max_w_full()
         .px(sc(12.0))
         .center()
         .radius(control_radius())
         .fill(fill)
-        .child(text(label.to_owned()).font(style(13.0, 500.0)).color(color))
+        .child(text(label.to_owned()).font(style(13.0, 500.0)).color(color).wrap())
         .on_press(on);
     if tone == Tone::Plain { frame.reacts(hover) } else { frame.reacts_deep(hover) }
 }
@@ -395,6 +397,7 @@ pub(super) fn option_row(key: String, role: &'static str, label: &str, on: bool,
         .key(key)
         .role(role)
         .label(label.to_owned())
+        .checked(on)
         .focusable(true)
         .w_full()
         .min_h(sc(30.0))
@@ -421,7 +424,8 @@ pub(super) fn option_row(key: String, role: &'static str, label: &str, on: bool,
 fn field_view(i: usize, f: &Field, p: &Pal) -> El {
     let key = format!("dialog-{i}");
     let input = |e: El| {
-        e.key(key.clone())
+        outlined(e, p)
+            .key(key.clone())
             .label(f.label.clone())
             .color(p.text)
             .w_full()
@@ -457,11 +461,14 @@ fn field_view(i: usize, f: &Field, p: &Pal) -> El {
             .on_secret_edit(move |s: &mut State| s.dialog_secret(i))
             .on_submit(|s: &mut State, tx: &mut Tx| s.submit_dialog(tx)),
         FieldKind::Choice(options, at) => col()
+            .role("radiogroup")
+            .label(f.label.clone())
+            .focus_group()
             .w_full()
             .max_h(sc(220.0))
             .scroll(ScrollSpec::default())
             .children(options.iter().enumerate().map(|(n, (_, label))| {
-                option_row(format!("{key}-{n}"), "radio", label, n == *at, p).on_press(
+                option_row(format!("{key}-{n}"), "radio", label, n == *at, p).focus_selected(n == *at).on_press(
                     move |s: &mut State| {
                         if let Some(FieldKind::Choice(_, at)) = s.dialog_field(i) {
                             *at = n;
@@ -470,12 +477,14 @@ fn field_view(i: usize, f: &Field, p: &Pal) -> El {
                 )
             }))
             .slim_bar(p),
-        FieldKind::Segments(options, at) => row().w_full().gap(sc(4.0)).children(options.iter().enumerate().map(|(n, (_, label))| {
+        FieldKind::Segments(options, at) => row().role("radiogroup").label(f.label.clone()).focus_group().w_full().gap(sc(4.0)).children(options.iter().enumerate().map(|(n, (_, label))| {
             let on = n == *at;
-            el().key(format!("{key}-{n}"))
+            outlined(el(), p)
+                .key(format!("{key}-{n}"))
                 .role("radio")
                 .label(label.clone())
                 .checked(on)
+                .focus_selected(on)
                 .focusable(true)
                 .w(0.0)
                 .grow(1.0)
@@ -520,7 +529,9 @@ fn field_view(i: usize, f: &Field, p: &Pal) -> El {
             });
             col().w_full().gap(sc(6.0)).children(listed).child(row().child(pick.usable(!full)))
         }
-        FieldKind::Checks(options) => col()
+        FieldKind::Checks(options) => arrow_list(col())
+            .role("group")
+            .label(f.label.clone())
             .w_full()
             .max_h(sc(260.0))
             .scroll(ScrollSpec::default())
@@ -568,8 +579,7 @@ pub(super) fn dialog_view(d: &Dialog, p: &Pal, viewport_height: f32) -> El {
     let action = if d.busy { tr("Working…") } else { &d.action };
     let card = col()
         .key("dialog-card")
-        .role("dialog")
-        .label(d.title.clone())
+        .role("group")
         .w_full()
         .max_w(sc(460.0))
         .max_h((viewport_height - sc(32.0)).max(0.0))
@@ -600,9 +610,12 @@ pub(super) fn dialog_view(d: &Dialog, p: &Pal, viewport_height: f32) -> El {
                         .usable(!d.busy),
                 ),
         )
-        .on_press(|_: &mut State| {});
+        // A button would be read as one thing, without what is in it.
+        .on_background_press(|_: &mut State| {});
     let dim = col()
         .key("dialog")
+        .role(if d.tone == Tone::Danger { "alertdialog" } else { "dialog" })
+        .label(d.title.clone())
         .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
         .fill(Color::BLACK.alpha(0.58))
         .px(sc(16.0))

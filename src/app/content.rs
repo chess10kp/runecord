@@ -53,6 +53,8 @@ pub struct Content {
     moving: HashMap<String, String>,
     /// The system asks for no motion.
     still: std::cell::Cell<bool>,
+    /// The message under the pointer, kept only while motion is reduced.
+    pub(super) pointed: Option<String>,
     /// Answers ticked but not yet sent, by message.
     ballots: HashMap<String, HashSet<u32>>,
     /// Polls showing results before we voted.
@@ -320,10 +322,12 @@ impl State {
     /// Moves the stickers on screen on, and asks for the next picture while there are any.
     pub(super) fn play_stickers(&mut self, now: f64, tx: &mut Tx) {
         const STEP: std::time::Duration = std::time::Duration::from_millis(33);
-        if self.content.still.get() || !crate::config::get().animate_stickers || self.is_behind() {
+        if !crate::config::get().animate_stickers || self.is_behind() {
             return;
         }
-        let urls: HashSet<&String> = self.content.moving.values().collect();
+        let still = self.content.still.get();
+        let moving = self.content.moving.iter().filter(|(key, _)| !still || self.reaches_sticker(key));
+        let urls: HashSet<&String> = moving.map(|(_, url)| url).collect();
         let mut advancing = false;
         for control in urls.into_iter().filter_map(|url| self.content.lotties.get(url)) {
             let step = control.step(now, false, true);
@@ -332,6 +336,13 @@ impl State {
         if advancing {
             tx.wake_after(STEP);
         }
+    }
+
+    /// Whether the message of a sticker on screen is pointed at or selected.
+    fn reaches_sticker(&self, key: &str) -> bool {
+        let messages = [&self.content.pointed, &self.timeline.selected_message];
+        let sticker = key.strip_prefix("sticker-").unwrap_or(key);
+        messages.into_iter().flatten().any(|m| sticker.strip_prefix(m.as_str()).is_some_and(|rest| rest.starts_with('-')))
     }
 
     /// The sticker picker from the keyboard: dismissing it goes back to the message box.
@@ -691,7 +702,8 @@ pub(super) fn notice_view(m: &Message, p: &Pal) -> El {
         });
     if m.kind != 24 {
         line = line.child(
-            el().role("button")
+            keyed(el())
+                .role("button")
                 .label(tf!("View {display}'s profile", display = author.display()))
                 .radius(sc(3.0))
                 .reacts(p.hover)
@@ -714,7 +726,7 @@ pub(super) fn notice_view(m: &Message, p: &Pal) -> El {
         _ => None,
     };
     if let Some((label, go)) = go {
-        said = el()
+        said = keyed(el())
             .key(format!("notice-go-{}", m.id))
             .role("button")
             .label(label)
@@ -786,7 +798,8 @@ fn forward_view(s: &State, m: &Message, forwarded: &SnapshotMessage, p: &Pal) ->
     let when = [copy.date_label(), copy.clock()].join(" ");
     quote = quote.child(match source {
         Some((channel, id)) if s.channel(&channel).is_some() => {
-            el().key(format!("forward-source-{}", m.id))
+            keyed(el())
+                .key(format!("forward-source-{}", m.id))
                 .role("button")
                 .label(tr("Go to the original message"))
                 .radius(sc(3.0))
@@ -886,10 +899,12 @@ fn poll_view(s: &State, m: &Message, poll: &Poll, p: &Pal) -> El {
         let bar = el()
             .pin(Some(0.0), Some(0.0), None, Some(0.0))
             .w_frac(if results { percent as f32 / 100.0 } else { 0.0 })
-            .fill(if winner { p.green.alpha(0.3) } else { p.blurple.alpha(if mine { 0.4 } else { 0.2 }) });
-        let mut answer = el()
+            .fill(if winner { p.wash(p.green, 0.3) } else { p.wash(p.blurple, if mine { 0.4 } else { 0.2 }) });
+        let mut answer = outlined(el(), p)
             .key(format!("poll-{}-{}", m.id, a.answer_id))
             .role(if poll.allow_multiselect { "checkbox" } else { "radio" })
+            .checked(if results { mine } else { ticked })
+            .description(if winner { tr("Most votes") } else { "" })
             .label(if results { tf!("{label}, {count} votes, {percent}%", label = label, count = count, percent = percent) } else { label })
             .w_full()
             .radius(sc(6.0))
@@ -900,7 +915,7 @@ fn poll_view(s: &State, m: &Message, poll: &Poll, p: &Pal) -> El {
             .child(line);
         if !results {
             let (id, answer_id, multi) = (m.id.clone(), a.answer_id, poll.allow_multiselect);
-            answer = answer
+            answer = keyed(answer)
                 .reacts(p.selected)
                 .on_press(move |s: &mut State| s.tick_answer(&id, answer_id, multi));
         }
@@ -1094,7 +1109,7 @@ fn forward_page(s: &State, p: &Pal) -> El {
             Some(f) => &mut f.comment,
             None => &mut s.overlays.scratch,
         });
-    let mut list = col().w_full().gap(sc(2.0));
+    let mut list = arrow_list(col()).role("group").label(tr("Forward to")).w_full().gap(sc(2.0));
     for (c, place) in s.forward_targets(&f.query.text) {
         let on = f.to.contains(&c.id);
         let id = c.id.clone();
@@ -1102,7 +1117,9 @@ fn forward_page(s: &State, p: &Pal) -> El {
             row()
                 .key(format!("forward-{}", c.id))
                 .role("checkbox")
-                .label(c.title())
+                .label(format!("{}, {place}", channel_label(s, &c.id)))
+                .checked(on)
+                .focusable(true)
                 .w_full()
                 .h(sc(38.0))
                 .px(sc(10.0))

@@ -77,6 +77,11 @@ line_icon!(HAND_DOWN = "M12 17V3M6 11l6 6 6-6M19 21H5");
 line_icon!(SOUNDBOARD = "M9 18V5l12-2v13M9 18a3 3 0 1 1-6 0 3 3 0 0 1 6 0zM21 16a3 3 0 1 1-6 0 3 3 0 0 1 6 0z");
 line_icon!(SIGNAL = "M2 20h.01M7 20v-4M12 20v-8M17 20V8M22 4v16");
 
+/// Says that a button is pressed in. One that isn't may not be a switch at all.
+pub(super) fn pressed(button: El, on: bool) -> El {
+    if on { button.checked(true) } else { button }
+}
+
 /// A square button showing only an icon, named by its tooltip.
 pub(super) fn icon_button(
     key: impl Into<String>,
@@ -86,8 +91,7 @@ pub(super) fn icon_button(
     p: &Pal,
     press: impl Fn(&mut State, &mut Tx) + 'static,
 ) -> El {
-    el().key(key.into())
-        .role("button")
+    pressed(el().key(key.into()).role("button"), on)
         .label(label.to_owned())
         .help(label.to_owned())
         .focusable(true)
@@ -110,9 +114,7 @@ pub(super) fn tool_button(
     p: &Pal,
     press: impl Fn(&mut State, &mut Tx) + 'static,
 ) -> El {
-    row()
-        .key(key.to_owned())
-        .role("button")
+    pressed(outlined(row(), p).key(key.to_owned()).role("button"), on)
         .label(label.to_owned())
         .focusable(true)
         .h(sc(32.0))
@@ -151,11 +153,12 @@ pub(super) fn round_button(
     let (fill, hover, color) = match look {
         Round::Plain => (p.hover, p.selected, p.text),
         Round::On => (p.text, p.body, p.rail),
-        Round::Held => (p.danger.alpha(0.2), p.danger.alpha(0.35), p.danger),
+        Round::Held => (p.wash(p.danger, 0.2), p.wash_hover(p.danger, 0.35), p.danger),
         Round::Leave => (c("#da373c"), c("#a12d2f"), Color::WHITE),
         Round::Accept => (c("#248046"), c("#1a6334"), Color::WHITE),
     };
-    el().key(key.into())
+    ring_outside(outlined(el(), p), p)
+        .key(key.into())
         .role("button")
         .label(label.to_owned())
         .help(label.to_owned())

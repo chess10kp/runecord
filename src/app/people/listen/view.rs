@@ -52,6 +52,8 @@ pub(in crate::app) fn song_view(s: &State, user: &User, p: &Pal) -> Option<El> {
         .child(small(media::clock_time(length_s)));
     let mut card = col()
         .key("song")
+        .role("group")
+        .label(tr("Listening to Spotify"))
         .w_full()
         .gap(sc(10.0))
         .padding(sc(12.0))

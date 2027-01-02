@@ -409,6 +409,7 @@ impl State {
     /// Opens a channel's composer in place of the open one's. Every change of channel goes
     /// through here, so nothing written in one can be sent to another.
     pub(super) fn set_channel(&mut self, id: Option<String>) {
+        self.location.behind = None;
         if self.location.channel == id {
             return;
         }
@@ -427,6 +428,7 @@ impl State {
         }
         self.composing.switch(self.location.channel.take(), id.as_deref());
         self.location.channel = id;
+        self.content.pointed = None;
     }
 
     pub(super) fn drop_draft(&mut self, channel: &str) {
@@ -767,6 +769,14 @@ impl State {
     pub(super) fn composing_guild_items(&self, _guild: &str, _items: &mut Vec<MenuItem>) {}
 }
 
+impl State {
+    /// The suggestion the arrow keys are on while the message box keeps the keyboard.
+    pub(super) fn active_hint(&self) -> Option<String> {
+        let count = self.hints().len();
+        (count > 0).then(|| format!("hint-{}", self.hint_selection(count)))
+    }
+}
+
 /// The suggestions above the message box, at most `max_h` tall.
 pub(super) fn hints_view(s: &State, p: &Pal, max_h: f32) -> Option<El> {
     let hints = s.hints();
@@ -803,6 +813,7 @@ pub(super) fn hints_view(s: &State, p: &Pal, max_h: f32) -> Option<El> {
                 .key(format!("hint-{i}"))
                 .role("option")
                 .label(h.label.clone())
+                .a11y_selected(i == at)
                 .w_full()
                 .h(sc(32.0))
                 .px(sc(8.0))
@@ -824,8 +835,10 @@ pub(super) fn hints_view(s: &State, p: &Pal, max_h: f32) -> Option<El> {
 /// Turns the ping of the reply on or off.
 pub(super) fn ping_toggle(s: &State, p: &Pal) -> El {
     let on = !s.composing.open.quiet_reply;
-    el().key("reply-ping")
+    keyed(el())
+        .key("reply-ping")
         .role("switch")
+        .checked(on)
         .label(tr("Notify the author of the message"))
         .h(sc(24.0))
         .px(sc(8.0))

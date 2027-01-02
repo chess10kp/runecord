@@ -315,6 +315,7 @@ fn card_of(s: &State, guild: &str, app: &Value, p: &Pal) -> El {
         .key(format!("app-{id}"))
         .role("button")
         .label(name.to_owned())
+        .description(summary(app).to_owned())
         .focusable(true)
         .w_full()
         .padding(sc(14.0))
@@ -334,7 +335,12 @@ fn card_of(s: &State, guild: &str, app: &Value, p: &Pal) -> El {
                 .child(text(summary(app).to_owned()).font(style(14.0, 400.0)).color(p.body).w_full().wrap().max_lines(2))
                 .child(facts(s, guild, app, p)),
         )
-        .on_press(move |s: &mut State| s.open_app(&id))
+        .on_press(move |s: &mut State, tx: &mut Tx| {
+            s.open_app(&id);
+            if tx.by_keys() {
+                tx.focus_when_shown("app-back", true);
+            }
+        })
 }
 
 pub(super) fn view(s: &State, guild: &str, p: &Pal) -> El {
@@ -363,12 +369,18 @@ pub(super) fn view(s: &State, guild: &str, p: &Pal) -> El {
         )
         .child(button("apps-go", tr("Search"), Tone::Primary, p, |s, _| s.search_words()));
     let chip = |key: String, name: &str, id: Option<u64>| {
-        segment(&key, name, a.category == id, p, move |s: &mut State| {
+        let on = a.category == id;
+        let pick = move |s: &mut State| {
             s.admin.apps.category = id;
             s.search_apps(1);
-        })
+        };
+        segment(&key, name, on, p, pick).role("radio").focus_selected(on)
     };
-    let chips = badges(std::iter::once(chip("apps-all".into(), tr("All"), None)).chain(a.categories.iter().map(|(id, name)| chip(format!("apps-category-{id}"), name, Some(*id)))));
+    let chips = badges(std::iter::once(chip("apps-all".into(), tr("All"), None)).chain(a.categories.iter().map(|(id, name)| chip(format!("apps-category-{id}"), name, Some(*id)))))
+        .role("radiogroup")
+        .label(tr("Categories"))
+        .focus_group()
+        .no_focus_follows();
     let out = sheet()
         .child(title(tr("App Directory"), p))
         .child(para(tr("Find apps for your server and see what they ask for before you add them."), p))
@@ -382,7 +394,7 @@ pub(super) fn view(s: &State, guild: &str, p: &Pal) -> El {
     let out = if list.is_empty() {
         out.child(para(tr("No apps match."), p))
     } else {
-        out.child(col().w_full().gap(sc(8.0)).children(list.iter().map(|app| card_of(s, guild, app, p))))
+        out.child(arrow_list(col()).w_full().gap(sc(8.0)).children(list.iter().map(|app| card_of(s, guild, app, p))))
     };
     let (page, pages) = (a.page, a.pages.max(a.page));
     let turn = |key: &str, label: &str, to: u64, on: bool| locked(button(key, label, Tone::Plain, p, move |s, _| s.search_apps(to)), !on);
@@ -516,7 +528,13 @@ fn pictures(s: &State, app: &Value) -> Vec<El> {
 
 fn details(s: &State, guild: &str, id: &str, p: &Pal) -> El {
     let a = &s.admin.apps;
-    let out = sheet().child(row().child(link("app-back", tr("‹ App Directory"), p.link, |s, _| s.admin.apps.open = None).px(0.0)));
+    let out = sheet().child(row().child(link("app-back", tr("‹ App Directory"), p.link, |s, tx| {
+        if let Some(id) = s.admin.apps.open.take()
+            && tx.by_keys()
+        {
+            tx.focus_when_shown(format!("app-{id}"), true);
+        }
+    }).px(0.0)));
     let app = match a.details.get(id) {
         None => return out.child(ghost_cards(tr("Loading…"), p)),
         Some(Err(e)) => {
