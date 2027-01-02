@@ -164,13 +164,13 @@ pub(in crate::app) fn settings_rows(p: &Pal) -> Vec<El> {
             tr("Close to tray"),
             tr("Closing the window keeps runecord running for notifications."),
             p,
-            switch("set-tray", tr("Close to tray"), on, move |s, _| tweak(s, |c| c.close_to_tray = !on)),
+            switch("set-tray", tr("Close to tray"), on, p, move |s, _| tweak(s, |c| c.close_to_tray = !on)),
         ),
         setting_row(
             tr("Start at login"),
             tr("Opens hidden in the tray when \"Close to tray\" is on."),
             p,
-            switch("set-login", tr("Start at login"), login, move |s, _| {
+            switch("set-login", tr("Start at login"), login, p, move |s, _| {
                 if let Err(e) = rune::login_item::set_enabled_with(!login, &login_item()) {
                     s.overlays.notice = Some(tf!("Could not change what starts at login: {e}", e = e));
                 }

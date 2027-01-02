@@ -438,7 +438,7 @@ pub(in crate::app) fn privacy_page(s: &State, p: &Pal) -> El {
         Ok(v) => v,
     };
     let flag = |key: &'static str, label: &str, on: bool, change: Value| {
-        setting_row(label, "", p, switch(key, label, on, move |s: &mut State, _: &mut Tx| s.change_privacy(change.clone())))
+        setting_row(label, "", p, switch(key, label, on, p, move |s: &mut State, _: &mut Tx| s.change_privacy(change.clone())))
     };
     let open = v["default_guilds_restricted"] != true;
     let from = |k: &str| v["friend_source_flags"][k] == true;

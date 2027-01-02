@@ -1093,7 +1093,7 @@ pub(super) fn automod(s: &State, guild: &str, p: &Pal) -> El {
         let end = vec![
             round(format!("rule-edit-{id}"), tr("Edit"), &icons::EDIT, p.muted, p, move |s, tx| s.edit_rule(&g, Some(&old), tx)),
             round(format!("rule-delete-{id}"), tr("Delete"), &icons::DELETE, p.danger, p, move |s, tx| s.ask_delete(tr("Delete rule"), tf!("Delete {name}?", name = what), Request::delete(target.clone()), &reload, tx)),
-            switch(format!("rule-flip-{id}"), &name, on, move |s, _| s.change_list(Request::patch(flip.clone(), json!({"enabled": !on})), &back)),
+            switch(format!("rule-flip-{id}"), &name, on, p, move |s, _| s.change_list(Request::patch(flip.clone(), json!({"enabled": !on})), &back)),
         ];
         let kinds = r["actions"].as_array().into_iter().flatten().filter_map(|a| a["type"].as_u64()).collect();
         let about = KINDS.iter().find(|k| k.0 == kind).map_or("", |k| tr(k.1));

@@ -933,7 +933,7 @@ pub(super) fn switch_row(key: impl Into<String>, name: &str, hint: &str, on: boo
                 .child(text(name.to_owned()).font(style(16.0, 500.0)).color(p.text).w_full().wrap())
                 .children((!hint.is_empty()).then(|| para(hint, p))),
         )
-        .child(switch(key, name, on, press))
+        .child(switch(key, name, on, p, press))
 }
 
 /// A one-line field of the draft.

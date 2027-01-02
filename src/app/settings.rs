@@ -245,7 +245,7 @@ pub(super) fn setting_row(label: &str, hint: &str, p: &Pal, control: El) -> El {
 
 /// A setting that is on or off in the configuration.
 pub(super) fn flag_row(key: &str, label: &str, hint: &str, on: bool, p: &Pal, flip: fn(&mut Config)) -> El {
-    setting_row(label, hint, p, switch(key, label, on, move |s, _| tweak(s, flip)))
+    setting_row(label, hint, p, switch(key, label, on, p, move |s, _| tweak(s, flip)))
 }
 
 /// Answers beside each other, on more lines where they don't fit.
