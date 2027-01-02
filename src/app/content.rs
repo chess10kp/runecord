@@ -330,12 +330,18 @@ impl State {
         }
     }
 
+    /// The sticker picker from the keyboard: dismissing it goes back to the message box.
     pub fn toggle_sticker_picker(&mut self, tx: &mut Tx) {
-        if self.content.picker.take().is_some() {
-            tx.focus("composer", false);
+        self.toggle_sticker_picker_from(PickerOrigin::Composer, tx);
+    }
+
+    /// Opens or closes the sticker picker; dismissing it returns focus to `origin`.
+    pub(super) fn toggle_sticker_picker_from(&mut self, origin: PickerOrigin, tx: &mut Tx) {
+        if self.content.picker.is_some() {
+            self.dismiss_picker(tx);
             return;
         }
-        self.close_emoji_picker(tx);
+        self.begin_picker(origin);
         self.content.picker = Some(StickerPicker::default());
         tx.focus_when_shown("sticker-search", false);
         self.load_sticker_packs();
@@ -426,12 +432,24 @@ impl State {
             .collect()
     }
 
+    /// Enter moves into the grid. Sending requires an explicit choice, even with one result.
+    fn focus_first_sticker(&self, tx: &mut Tx) {
+        if let Some(sticker) = self
+            .sticker_groups()
+            .into_iter()
+            .flat_map(|g| g.1)
+            .find(|s| self.sticker_blocked(s).is_none())
+        {
+            tx.focus(format!("sticker-{}", sticker.id), true);
+        }
+    }
+
     fn send_sticker(&mut self, sticker: &Sticker, tx: &mut Tx) {
         if let Some(why) = self.sticker_blocked(sticker) {
             self.toast(why);
             return;
         }
-        self.content.picker = None;
+        self.hide_picker();
         self.send_special(json!({"sticker_ids": [sticker.id]}), tr("Sending the sticker"), tx);
     }
 
@@ -938,7 +956,12 @@ pub(super) fn parts(s: &State, m: &Message, p: &Pal) -> Vec<El> {
 
 /// The sticker picker above the message box, when open.
 pub(super) fn sticker_picker_view(s: &State, p: &Pal) -> Option<El> {
+    // Fixed sizes keep the grid bounded and let category jumps land on their headings.
     const COLUMNS: usize = 4;
+    const CELL: f32 = 92.0;
+    const HEADING: f32 = 20.0;
+    const GAP: f32 = 6.0;
+    const JUMPS: usize = 10;
     let picker = s.content.picker.as_ref()?;
     let input = text_input(&picker.query, body_style())
         .key("sticker-search")
@@ -950,54 +973,91 @@ pub(super) fn sticker_picker_view(s: &State, p: &Pal) -> Option<El> {
         .padding(sc(8.0))
         .radius(sc(5.0))
         .fill(p.input)
-        .on_edit(|s: &mut State| &mut s.content.picker.get_or_insert_with(StickerPicker::default).query);
+        .on_edit(|s: &mut State| match &mut s.content.picker {
+            Some(picker) => &mut picker.query,
+            None => &mut s.overlays.scratch,
+        })
+        .on_submit(|s: &mut State, tx: &mut Tx| s.focus_first_sticker(tx));
     let groups = s.sticker_groups();
-    let mut list = col()
-        .key("sticker-list")
-        .w_full()
-        .max_h(sc(320.0))
-        .gap(sc(8.0))
-        .scroll(ScrollSpec::default());
     let note = |t: String, color| text(t).font(style(13.0, 400.0)).color(color).w_full().wrap();
+    let mut panel = col()
+        .key("sticker-picker")
+        .w_full()
+        .max_w(sc(COLUMNS as f32 * (CELL + GAP) + 20.0))
+        .gap(sc(8.0))
+        .padding(sc(10.0))
+        .radius(sc(8.0))
+        .fill(p.panel)
+        .border(1.0, p.edge)
+        .child(input);
     if let Packs::Failed(e) = &s.content.packs {
-        list = list.child(note(tf!("Discord's sticker packs are unavailable: {e}", e = e), p.danger));
+        panel = panel.child(note(tf!("Discord's sticker packs are unavailable: {e}", e = e), p.danger));
     }
     if groups.is_empty() {
         let loading = matches!(s.content.packs, Packs::Loading);
-        list = list.child(note(if loading { tr("Loading stickers…") } else { tr("No stickers found.") }.into(), p.muted));
+        return Some(panel.child(note(if loading { tr("Loading stickers…") } else { tr("No stickers found.") }.into(), p.muted)));
     }
+    // Where each section starts in the scrolled list.
+    let mut starts = Vec::with_capacity(groups.len());
+    let mut y = 0.0;
+    for (_, stickers) in &groups {
+        starts.push(y);
+        y += HEADING + GAP + stickers.len().div_ceil(COLUMNS) as f32 * (CELL + GAP);
+    }
+    if picker.query.text.trim().is_empty() && groups.len() > 1 {
+        let jumps = groups.iter().zip(&starts).enumerate().map(|(i, ((name, stickers), &at))| {
+            el().key(format!("sticker-group-{i}"))
+                .role("button")
+                .focusable(true)
+                .label(name.as_str())
+                .help(name.as_str())
+                .h(sc(34.0))
+                .center()
+                .radius(sc(4.0))
+                .hover(p.hover)
+                .children(stickers.first().map(|first| sticker_view(s, first, None, 26.0, p)))
+                .on_press(move |_: &mut State, tx: &mut Tx| tx.scroll_to_y("sticker-list", sc(at)))
+        });
+        panel = panel.child(jump_bar("sticker-groups", jumps, JUMPS, 2.0));
+    }
+    // Cells share the row's width so four fit a narrow window; their height stays fixed so jumps
+    // still land on their headings.
+    let art = if s.is_narrow() { 60.0 } else { 84.0 };
+    let mut list = col()
+        .key("sticker-list")
+        .directional_focus()
+        .w_full()
+        .h(sc(y.min(320.0)))
+        .gap(sc(GAP))
+        .scroll(ScrollSpec::default());
     for (name, stickers) in groups {
-        list = list.child(text(name.to_uppercase()).font(style(11.0, 700.0)).color(p.muted));
+        list = list.child(
+            text(name.to_uppercase()).font(style(11.0, 700.0)).color(p.muted).h(sc(HEADING)).w_full(),
+        );
         for line in stickers.chunks(COLUMNS) {
-            list = list.child(row().gap(sc(6.0)).children(line.iter().map(|sticker| {
+            let pad = COLUMNS - line.len();
+            list = list.child(row().w_full().h(sc(CELL)).gap(sc(GAP)).children(line.iter().map(|sticker| {
                 let blocked = s.sticker_blocked(sticker);
                 let chosen = (*sticker).clone();
+                let opacity = if blocked.is_some() { 0.35 } else { 1.0 };
                 el().key(format!("sticker-{}", sticker.id))
                     .role("button")
+                    .focusable(blocked.is_none())
                     .label(tf!("Send {name}", name = sticker.name))
                     .help(blocked.map_or_else(|| sticker.name.clone(), str::to_owned))
-                    .padding(sc(4.0))
+                    .w(sc(0.0))
+                    .grow(1.0)
+                    .h(sc(CELL))
+                    .center()
                     .radius(sc(6.0))
                     .hover(p.hover)
-                    .group_opacity(if blocked.is_some() { 0.35 } else { 1.0 }, if blocked.is_some() { 0.35 } else { 1.0 })
-                    .child(sticker_view(s, sticker, None, 84.0, p))
+                    .group_opacity(opacity, opacity)
+                    .child(sticker_view(s, sticker, None, art, p))
                     .on_press(move |s: &mut State, tx: &mut Tx| s.send_sticker(&chosen, tx))
-            })));
+            })).children((0..pad).map(|_| el().w(sc(0.0)).grow(1.0))));
         }
     }
-    Some(
-        col()
-            .key("sticker-picker")
-            .w_full()
-            .max_w(sc(410.0))
-            .gap(sc(8.0))
-            .padding(sc(10.0))
-            .radius(sc(8.0))
-            .fill(p.panel)
-            .border(1.0, p.edge)
-            .child(input)
-            .child(list),
-    )
+    Some(panel.child(list))
 }
 
 fn forward_page(s: &State, p: &Pal) -> El {
@@ -1232,6 +1292,24 @@ mod tests {
             {"name": "poll_question_text", "value": "Lunch?"}, {"name": "victor_answer_text", "value": "Soup"},
             {"name": "victor_answer_votes", "value": "3"}, {"name": "total_votes", "value": "4"}]}]}));
         assert_eq!(summary(&closed).unwrap(), "poll “Lunch?” has closed. The winner is Soup with 3 of 4 votes.");
+    }
+
+    #[test]
+    fn the_sticker_grid_fits_a_narrow_window() {
+        const WIDTH: f32 = 360.0;
+        let mut s = State::default();
+        scene_stickers(&mut s);
+        let mut rt = rune::Runtime::new(s, view, (WIDTH, 700.0), rune::Env::new(true, 1.0));
+        crate::app::tests::settle(&mut rt);
+        let elements = rt.elements();
+        let rect = |key: &str| elements.iter().find(|e| e.key.as_deref() == Some(key)).unwrap_or_else(|| panic!("no {key}")).rect;
+        let [px, _, pw, _] = rect("sticker-picker");
+        assert!(px >= 0.0 && px + pw <= WIDTH, "picker {px} + {pw}");
+        for name in ["Wave", "Party", "Nope", "Coffee", "Ship it"] {
+            let [x, _, w, h] = rect(&format!("sticker-{name}"));
+            assert!(w >= sc(60.0) && x >= px && x + w <= px + pw + 0.5, "{name}: {x} + {w} outside {px} + {pw}");
+            assert!((h - sc(92.0)).abs() < 0.5, "{name} keeps its height for the jumps");
+        }
     }
 
     #[test]

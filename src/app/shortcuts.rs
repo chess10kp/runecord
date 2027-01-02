@@ -37,6 +37,7 @@ const HELP: &[(&str, &[(&str, &str)])] = &[
             ("Ctrl+P", "Pinned messages"),
             ("Ctrl+U", "Member list"),
             ("Ctrl+E", "Emoji picker"),
+            ("Ctrl+G", "GIF picker"),
             ("Ctrl+O / Ctrl+Shift+U", "Upload a file"),
             ("Ctrl+Shift+L", "Copy channel link"),
             ("Ctrl+Shift+A", "Collapse / expand categories"),
@@ -214,7 +215,9 @@ impl State {
         if ev.key == Key::Tab && !ev.mods.shift && self.search_tab(tx) {
             return true;
         }
-        if self.hint_key(ev, tx) || self.slash_key(ev, tx) {
+        if self.composing.emoji_picker.is_none() && self.composing.gifs.is_none() && !self.sticker_picker_open()
+            && (self.hint_key(ev, tx) || self.slash_key(ev, tx))
+        {
             return true;
         }
         if ev.key == Key::Escape {
@@ -236,12 +239,7 @@ impl State {
             self.close_profile();
             return true;
         }
-        if self.close_sticker_picker() || self.close_gif_picker() {
-            tx.focus("composer", false);
-            return true;
-        }
-        if self.composing.emoji_picker.is_some() {
-            self.close_emoji_picker(tx);
+        if self.dismiss_picker(tx) {
             return true;
         }
         if self.composing.cancel_edit() {
@@ -296,6 +294,7 @@ impl State {
             ('f', false, false) => self.search_channel(tx),
             ('f', true, false) => self.open_search(tx),
             ('e', false, false) => self.toggle_composer_emoji_picker(tx),
+            ('g', false, false) if self.composer_available() => self.toggle_gif_picker(tx),
             // Input methods often take Ctrl+Shift+U for typing Unicode.
             ('o', false, false) | ('u', true, false) => self.pick_attachments(tx),
             ('u', false, false) => {

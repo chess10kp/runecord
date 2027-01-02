@@ -409,47 +409,99 @@ fn line_key(line: &Line, all: &[Message]) -> String {
     }
 }
 
+/// Width of compact mode's timestamp column.
+const STAMP_W: f32 = 44.0;
+
+/// The height of one line of message text, so things beside it centre on its first line.
+fn first_line_h() -> f32 {
+    body_style().line_px()
+}
+
+/// A message's time beside its first line. A grouped follow-up only shows it when the message
+/// is hovered or selected.
+fn stamp(m: &Message, w: f32, always: bool, p: &Pal) -> El {
+    el().key(format!("time-{}", m.id))
+        .w(sc(w))
+        .h(first_line_h())
+        .center()
+        .group_opacity(if always { 1.0 } else { 0.0 }, 1.0)
+        .child(text(m.clock()).font(style(11.0, 400.0)).color(p.muted).max_lines(1))
+}
+
 fn message_row(s: &State, m: &Message, first: bool, p: &Pal) -> El {
     let cfg = crate::config::get();
-    let gutter = if cfg.compact { 0.0 } else { cfg.avatar_size };
-    let body = message_body(s, m, p);
-    let line = row()
-        .key(format!("msg-{}", m.id))
-        .w_full()
-        .gap(sc(16.0))
-        .px(sc(16.0))
-        .hover(p.hover.alpha(0.5))
-        .hover_group();
-    let line = if first {
-        let mut r = line.py(sc(2.0));
-        if m.is_notice() {
-            r = r.child(el().w(sc(gutter)));
-        } else if !cfg.compact {
+    let selected = s.timeline.selected_message.as_deref() == Some(m.id.as_str()) || s.is_selected(&m.id);
+    // Replies and command invocations sit above the row; in cozy mode they start at the
+    // avatar's centre, in compact mode at the author block (including any badges).
+    let indent = if cfg.compact { STAMP_W + 8.0 } else { cfg.avatar_size / 2.0 };
+    let above = reply_preview(s, m, p)
+        .into_iter()
+        .chain(if first { invocation_line(m, p) } else { None })
+        .map(|a| row().w_full().pl(sc(indent)).child(a));
+    let main = if cfg.compact {
+        let lead = (!m.is_notice()).then(|| Lead {
+            name: s.name_here(&m.author).to_owned(),
+            color: s.color_here(&m.author.id).unwrap_or(p.text),
+            user: m.author.id.clone(),
+        });
+        let marks = lead.as_ref().and_then(|_| {
+            let role = s.role_mark(&m.author.id, p);
+            let tag = people::flair::tag(s, &m.author, p);
+            (role.is_some() || tag.is_some()).then(|| {
+                row().h(first_line_h()).gap(sc(4.0)).center_y().children(role).children(tag)
+            })
+        });
+        row()
+            .w_full()
+            .gap(sc(8.0))
+            .child(stamp(m, STAMP_W, first || selected, p))
+            .children(marks)
+            .child(
+                col()
+                    .w(0.0)
+                    .grow(1.0)
+                    .min_w(0.0)
+                    .gap(sc(2.0))
+                    .children(m.is_notice().then(|| content::notice_view(m, p)))
+                    .child(message_body_led(s, m, p, lead.as_ref())),
+            )
+    } else if first {
+        let side = if m.is_notice() {
+            el().w(sc(cfg.avatar_size))
+        } else {
             let picture = avatar(s, m.author.display(), &m.author.id, cfg.avatar_size, s.avatar_url_here(&m.author), p);
-            r = r.child(people::flair::decorated(s, &m.author, cfg.avatar_size, picture));
-        }
-        r.child(
+            people::flair::decorated(s, &m.author, cfg.avatar_size, picture)
+        };
+        row().w_full().gap(sc(16.0)).child(side).child(
             col()
+                .w(0.0)
                 .grow(1.0)
-                .shrink()
+                .min_w(0.0)
                 .gap(sc(2.0))
-                .children(reply_preview(s, m, p))
-                .children(invocation_line(m, p))
                 .child(if m.is_notice() { content::notice_view(m, p) } else { name_row(s, m, p) })
-                .child(body),
+                .child(message_body(s, m, p)),
         )
     } else {
-        let mut r = line.py(sc(1.0));
-        if !cfg.compact {
-            r = r.child(el().w(sc(gutter)));
-        }
-        r.child(col().grow(1.0).shrink().children(reply_preview(s, m, p)).child(body))
+        row()
+            .w_full()
+            .gap(sc(16.0))
+            .child(stamp(m, cfg.avatar_size, selected, p))
+            .child(col().w(0.0).grow(1.0).min_w(0.0).child(message_body(s, m, p)))
     };
     let id = m.id.clone();
-    let line = line
+    let line = col()
+        .key(format!("msg-{}", m.id))
+        .w_full()
+        .px(sc(16.0))
+        .py(sc(if first { 2.0 } else { 1.0 }))
+        .gap(sc(4.0))
+        .hover(p.hover.alpha(0.5))
+        .hover_group()
+        .children(above)
+        .child(main)
         .children(message_toolbar::view(s, m, p))
         .on_secondary_press(move |s: &mut State, at, _: &mut Tx| s.open_menu(at, s.message_menu(&id)));
-    if s.timeline.selected_message.as_deref() == Some(m.id.as_str()) || s.is_selected(&m.id) {
+    if selected {
         line.fill(p.selected)
     } else if s.is_flashing(&m.id) {
         line.fill(p.blurple.alpha(0.25))
@@ -462,10 +514,11 @@ fn message_row(s: &State, m: &Message, first: bool, p: &Pal) -> El {
     }
 }
 
-/// Who wrote a message and when, above the first of a group.
+/// Who wrote a message and when, above the first of a group in cozy mode.
 fn name_row(s: &State, m: &Message, p: &Pal) -> El {
     let author = m.author.clone();
     row()
+        .w_full()
         .gap(sc(8.0))
         .center_y()
         .child(
@@ -473,16 +526,19 @@ fn name_row(s: &State, m: &Message, p: &Pal) -> El {
                 .label(tf!("View {display}'s profile", display = author.display()))
                 .hover(p.hover)
                 .radius(sc(3.0))
+                .min_w(0.0)
+                .shrink()
                 .child(
                     text(s.name_here(&author).to_owned())
                         .font(style(crate::config::get().font_size, 600.0))
-                        .color(s.color_here(&author.id).unwrap_or(p.text)),
+                        .color(s.color_here(&author.id).unwrap_or(p.text))
+                        .max_lines(1),
                 )
                 .on_press(move |s: &mut State, tx: &mut Tx| s.show_profile_at(author.clone(), tx)),
         )
         .children(s.role_mark(&m.author.id, p))
         .children(people::flair::tag(s, &m.author, p))
-        .child(text(m.clock().to_owned()).font(style(12.0, 400.0)).color(p.muted))
+        .child(text(m.clock()).font(style(12.0, 400.0)).color(p.muted).max_lines(1))
 }
 
 pub(super) fn messages_view(s: &State, p: &Pal) -> El {
@@ -558,4 +614,70 @@ pub(super) fn messages_view(s: &State, p: &Pal) -> El {
         .min_h(0.0)
         .children(reading::unread_bar(s, p))
         .child(reading::observe_scroll(list))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::{scene_main, tests::settle, view as app_view};
+    use super::*;
+
+    /// #general, where Bob's 12 replies to his 11 and Ann's 15 follows her 14.
+    fn window(setup: impl FnOnce(&mut State)) -> rune::Runtime<State> {
+        let mut s = State::default();
+        scene_main(&mut s);
+        setup(&mut s);
+        let mut rt = rune::Runtime::new(s, app_view, (1040.0, 700.0), rune::Env::new(true, 1.0));
+        settle(&mut rt);
+        rt
+    }
+
+    fn find(rt: &rune::Runtime<State>, key: &str) -> rune::ElementInfo {
+        rt.elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some(key))
+            .unwrap_or_else(|| panic!("no {key}"))
+    }
+
+    #[test]
+    fn a_reply_preview_sits_above_the_avatar_and_name_starting_at_the_avatar() {
+        let rt = window(|s| {
+            s.timeline.messages.edit("20", |list| list.truncate(2)).unwrap();
+        });
+        let row = find(&rt, "msg-12").rect;
+        let reply = find(&rt, "reply-to-12").rect;
+        let body = rt
+            .elements()
+            .into_iter()
+            .find(|e| e.text.as_deref().is_some_and(|t| t.contains("one pass")))
+            .expect("reply text")
+            .rect;
+        let avatar = crate::config::get().avatar_size;
+        assert!(reply[1] + reply[3] <= body[1], "preview above the text: {reply:?} {body:?}");
+        assert!(reply[1] - row[1] < 8.0, "preview starts the row: {reply:?} {row:?}");
+        assert!(reply[0] > row[0] + 16.0 && reply[0] < row[0] + 16.0 + avatar, "starts under the avatar: {reply:?} {row:?}");
+    }
+
+    #[test]
+    fn a_grouped_follow_up_shows_its_time_only_when_hovered_or_selected() {
+        let mut rt = window(|_| {});
+        assert_eq!(find(&rt, "time-15").opacity, 0.0);
+
+        let row = find(&rt, "msg-15").rect;
+        rt.pointer_move(row[0] + 300.0, row[1] + row[3] / 2.0);
+        settle(&mut rt);
+        assert_eq!(find(&rt, "time-15").opacity, 1.0);
+        // The time sits in the avatar gutter, left of the text.
+        let time = find(&rt, "time-15").rect;
+        assert!(time[0] + time[2] <= row[0] + 16.0 + crate::config::get().avatar_size + 0.5);
+
+        rt.pointer_move(1.0, 1.0);
+        // Rune fades the hover group out over multiple frames.
+        for _ in 0..30 {
+            rt.frame(1.0 / 60.0);
+        }
+        assert_eq!(find(&rt, "time-15").opacity, 0.0);
+        rt.state.timeline.selected_message = Some("15".into());
+        settle(&mut rt);
+        assert_eq!(find(&rt, "time-15").opacity, 1.0);
+    }
 }

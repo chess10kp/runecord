@@ -669,14 +669,34 @@ pub(super) fn code_view(lang: Option<&str>, code: String, p: &Pal) -> El {
 
 /// A message's text as blocks. `scope` tells its spoilers from others with the same words.
 pub(super) fn prose(s: &State, scope: &str, content: &str, mentions: &[User], p: &Pal) -> Vec<El> {
+    prose_led(s, scope, content, mentions, p, None)
+}
+
+/// [`prose`] starting with `lead`: inside the first block when that is plain text, so the text
+/// wraps under it, otherwise on a line of its own above.
+pub(super) fn prose_led(
+    s: &State,
+    scope: &str,
+    content: &str,
+    mentions: &[User],
+    p: &Pal,
+    mut lead: Option<&Lead>,
+) -> Vec<El> {
     use markdown::Block;
     let line = |src: &str| markdown_el(s, scope, src, mentions, p);
-    markdown::blocks(content)
+    let mut alone = None;
+    let mut out: Vec<El> = markdown::blocks(content)
         .into_iter()
         .filter_map(|block| {
+            if matches!(&block, Block::Text(t) if t.is_empty()) {
+                return None;
+            }
+            let led = lead.take();
+            if !matches!(block, Block::Text(_)) {
+                alone = alone.or(led);
+            }
             Some(match block {
-                Block::Text(t) if t.is_empty() => return None,
-                Block::Text(t) => line(&t),
+                Block::Text(t) => markdown_el_led(s, scope, &t, mentions, p, led),
                 Block::Code { lang, body } => code_view(lang.as_deref(), body, p),
                 Block::Heading(level, t) => {
                     let size = body_style().size / crate::config::get().scale.max(0.01);
@@ -706,7 +726,11 @@ pub(super) fn prose(s: &State, scope: &str, content: &str, mentions: &[User], p:
                 })),
             })
         })
-        .collect()
+        .collect();
+    if let Some(l) = alone.or(lead) {
+        out.insert(0, markdown_el_led(s, scope, "", mentions, p, Some(l)));
+    }
+    out
 }
 
 /// Covers something spoilered until it's pressed.

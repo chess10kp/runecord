@@ -112,7 +112,7 @@ const COMMANDS: &[Command] = &[
     command("Mark server read", "", "Shift+Esc", in_server, |s, _| _ = s.mark_server_read()),
     command("Copy channel link", "url", "Ctrl+Shift+L", in_channel, State::copy_channel_link),
     command("Emoji picker", "", "Ctrl+E", State::composer_available, State::toggle_composer_emoji_picker),
-    command("GIF picker", "", "", State::composer_available, State::toggle_gif_picker),
+    command("GIF picker", "", "Ctrl+G", State::composer_available, State::toggle_gif_picker),
     command("Sticker picker", "", "", State::composer_available, State::toggle_sticker_picker),
     command("Create a poll", "vote", "", State::can_attach, State::create_poll),
     command("Record a voice message", "audio microphone", "", State::can_record, State::start_recording),

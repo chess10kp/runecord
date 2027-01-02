@@ -350,6 +350,7 @@ pub(super) fn scene_read(s: &mut State) {
 #[cfg(test)]
 mod tests {
     use super::super::rest::testing;
+    use crate::app::tests::settle;
     // The whole window, which the inbox is part of.
     use super::super::view;
     use super::*;
@@ -361,13 +362,6 @@ mod tests {
         let mut rt = rune::Runtime::new(s, view, size, rune::Env::new(true, 1.0));
         settle(&mut rt);
         rt
-    }
-
-    fn settle(rt: &mut rune::Runtime<State>) {
-        for _ in 0..3 {
-            rt.settle_all();
-            rt.frame(1.0 / 60.0);
-        }
     }
 
     fn rect(rt: &rune::Runtime<State>, key: &str) -> Option<[f32; 4]> {

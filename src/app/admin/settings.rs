@@ -1268,6 +1268,7 @@ pub(in crate::app) fn scene_automod(s: &mut State) {
 mod tests {
     use super::super::super::rest::testing as calls;
     use super::super::testing::with_role;
+    use crate::app::tests::settle;
     use super::*;
 
     #[test]
@@ -1373,13 +1374,6 @@ mod tests {
         let mut rt = rune::Runtime::new(s, crate::app::view, size, rune::Env::new(true, 1.0));
         settle(&mut rt);
         rt
-    }
-
-    fn settle(rt: &mut rune::Runtime<State>) {
-        for _ in 0..3 {
-            rt.settle_all();
-            rt.frame(1.0 / 60.0);
-        }
     }
 
     fn find(rt: &rune::Runtime<State>, key: &str) -> Option<rune::ElementInfo> {

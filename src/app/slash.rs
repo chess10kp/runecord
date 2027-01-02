@@ -1273,8 +1273,8 @@ impl State {
     }
 }
 
-/// The suggestion list above the message box.
-pub(super) fn popup_view(s: &State, p: &Pal) -> Option<El> {
+/// The suggestion list above the message box, at most `max_h` tall.
+pub(super) fn popup_view(s: &State, p: &Pal, max_h: f32) -> Option<El> {
     let popup = s.slash_popup()?;
     let grid = match (&popup.command, &s.slash.gifs) {
         (Some(Command::Builtin(Builtin::Gif)), Some(gifs)) if !gifs.results().is_empty() => {
@@ -1344,7 +1344,7 @@ pub(super) fn popup_view(s: &State, p: &Pal) -> Option<El> {
         col()
             .key("slash-popup")
             .w_full()
-            .max_h(sc(if grid.is_some() { 380.0 } else { 300.0 }))
+            .max_h(sc(if grid.is_some() { 380.0 } else { 300.0 }).min(max_h))
             .radius(sc(8.0))
             .fill(p.side)
             .border(1.0, p.hover)
@@ -1441,7 +1441,7 @@ fn signature(command: &Command, active: Option<usize>, p: &Pal) -> El {
 
 #[cfg(test)]
 mod tests {
-    use super::super::{demo_commands, demo_gif, demo_png, demo_user, scene_main, scene_slash};
+    use super::super::{demo_commands, demo_gif, demo_png, demo_user, scene_main, scene_slash, tests::settle};
     use super::*;
     use crate::slash::parse_index;
     use tokio::sync::mpsc::UnboundedReceiver;
@@ -1793,13 +1793,6 @@ mod tests {
             Cmd::DeleteMessage { .. } => false,
             _ => true,
         }));
-    }
-
-    fn settle(rt: &mut rune::Runtime<State>) {
-        for _ in 0..3 {
-            rt.settle_all();
-            rt.frame(1.0 / 60.0);
-        }
     }
 
     #[test]

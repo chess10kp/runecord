@@ -97,9 +97,7 @@ impl State {
             self.assets.players.clear();
         }
         self.timeline.jump_request = self.timeline.jump_request.wrapping_add(1);
-        self.composing.emoji_picker = None;
-        self.close_gif_picker();
-        self.close_sticker_picker();
+        self.hide_picker();
         self.timeline.selected_message = None;
         self.unread.clear_manual();
         self.timeline.loading_older = false;

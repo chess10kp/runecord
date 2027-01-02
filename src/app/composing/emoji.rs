@@ -202,8 +202,13 @@ impl State {
         let cfg = crate::config::get();
         let width = self.admin.width.get();
         let layout = self.desktop_layout(width * cfg.scale, &cfg);
-        let mut available = width - (layout.rail_width + layout.sidebar_width) / cfg.scale - 32.0;
-        if layout.members_visible && self.location.guild.as_deref().is_some_and(|g| g != DMS && g != FRIENDS) {
+        let mut available = width - 32.0;
+        if !self.navigation_hidden() {
+            available -= (layout.rail_width + layout.sidebar_width) / cfg.scale;
+        }
+        if let Some(shell::PanelPlace::Beside(width)) = self.panel_place() {
+            available -= width;
+        } else if layout.members_visible && self.location.guild.as_deref().is_some_and(|g| g != DMS && g != FRIENDS) {
             available -= 240.0;
         }
         if self.composing.emoji_picker.as_ref().is_some_and(|picker| picker.message.is_some()) {
@@ -275,10 +280,12 @@ impl State {
         self.select_picker_emoji(&choice.emoji, tx);
     }
 
-    /// The first emoji found, for Enter in the search box.
+    /// The first emoji found that can be used here, for Enter in the search box.
     pub(in crate::app) fn use_first_emoji(&mut self, tx: &mut Tx) {
         let first = self.picker_rows().into_iter().find_map(|r| match r {
-            Row::Emoji(choices) => choices.into_iter().next(),
+            Row::Emoji(choices) => {
+                choices.into_iter().find(|c| self.emoji_blocked(&c.emoji, c.guild.as_deref()).is_none())
+            }
             Row::Heading(_) => None,
         });
         if let Some(choice) = first {
@@ -303,6 +310,7 @@ fn cell(s: &State, c: &Choice, composing: bool, p: &Pal) -> El {
     let opacity = if blocked.is_some() { 0.35 } else { 1.0 };
     el().key(format!("emoji-choice-{}", c.emoji.api_key()))
         .role("button")
+        .focusable(blocked.is_none())
         .label(if composing {
             tf!("Insert {name}", name = c.name)
         } else {
@@ -333,7 +341,11 @@ pub(in crate::app) fn picker_view(s: &State, p: &Pal) -> El {
         .padding(sc(8.0))
         .radius(sc(5.0))
         .fill(p.input)
-        .on_edit(|s: &mut State| &mut s.composing.emoji_picker.get_or_insert_with(EmojiPicker::default).query)
+        // An outside press can close the panel before the input's blur edit arrives.
+        .on_edit(|s: &mut State| match &mut s.composing.emoji_picker {
+            Some(picker) => &mut picker.query,
+            None => &mut s.overlays.scratch,
+        })
         .on_submit(|s: &mut State, tx: &mut Tx| s.use_first_emoji(tx));
     let tone = s.local.tone;
     let hand = emoji::by_name("raised_hand").map_or("✋".into(), |i| i.toned(tone));
@@ -433,27 +445,34 @@ pub(in crate::app) fn picker_view(s: &State, p: &Pal) -> El {
         return panel.child(text(tr("No emoji matches.")).font(style(12.0, 400.0)).color(p.muted));
     }
     if picker.query.text.trim().is_empty() {
-        let mut bar = row().w_full().gap(sc(1.0));
-        for (title, glyph) in GROUPS {
-            let at = rows.iter().position(|r| matches!(r, Row::Heading(t) if t == title));
-            bar = bar.child(
-                el().key(format!("emoji-group-{title}"))
+        // One jump per section, like Discord's category rail: recent, each server, then categories.
+        let frequent = tr("Frequently used");
+        let jumps = rows
+            .iter()
+            .enumerate()
+            .filter_map(|(at, r)| match r {
+                Row::Heading(t) => Some((at, t.clone())),
+                Row::Emoji(_) => None,
+            })
+            .map(|(at, title)| {
+                let glyph = match GROUPS.iter().find(|(t, _)| *t == title) {
+                    Some((_, glyph)) => (*glyph).to_owned(),
+                    None if title == frequent => "🕘".to_owned(),
+                    None => title.chars().next().map_or_else(String::new, |c| c.to_uppercase().collect()),
+                };
+                el().key(format!("emoji-group-{at}"))
                     .role("button")
-                    .label(title)
-                    .help(title)
-                    .w(sc(0.0))
-                    .grow(1.0)
+                    .focusable(true)
+                    .label(title.as_str())
+                    .help(title.as_str())
                     .h(sc(28.0))
                     .center()
                     .radius(sc(4.0))
                     .hover(p.hover)
                     .child(text(glyph).font(style(if s.is_narrow() && !composing { 12.0 } else { 16.0 }, 500.0)).color(p.text))
-                    .on_press(move |_: &mut State, tx: &mut Tx| {
-                        tx.scroll_to_y("emoji-grid", at.unwrap_or(0) as f32 * sc(CELL))
-                    }),
-            );
-        }
-        panel = panel.child(bar);
+                    .on_press(move |_: &mut State, tx: &mut Tx| tx.scroll_to_y("emoji-grid", at as f32 * sc(CELL)))
+            });
+        panel = panel.child(jump_bar("emoji-groups", jumps, 11, 1.0));
     }
     let count = rows.len();
     let colors = p.clone();
@@ -461,6 +480,7 @@ pub(in crate::app) fn picker_view(s: &State, p: &Pal) -> El {
     panel.child(
         col()
             .key("emoji-grid")
+            .directional_focus()
             .w_full()
             .h(sc(height))
             .scroll(ScrollSpec::default())
@@ -573,6 +593,57 @@ mod tests {
         s.use_emoji(&far, &mut tx);
         assert_eq!(s.composing.draft().text, "<:crab:9>");
         assert_eq!(s.local.emoji["<:crab:9>"], 1);
+    }
+
+    /// Opens the picker in a narrow window and checks that its grid and jumps stay inside it.
+    fn fits_narrow(reaction: bool) {
+        const WIDTH: f32 = 360.0;
+        let mut s = State::default();
+        scene_emoji_picker(&mut s);
+        // A second guild forces the jump bar to wrap onto another line.
+        s.guilds.set_emojis("101".into(), vec![custom("3", "crab", false)]);
+        if reaction {
+            let id = s.current_messages().last().expect("a message").id.clone();
+            s.composing.emoji_picker.as_mut().unwrap().message = Some(id);
+        }
+        let mut rt = rune::Runtime::new(s, view, (WIDTH, 700.0), rune::Env::new(true, 1.0));
+        crate::app::tests::settle(&mut rt);
+        let elements = rt.elements();
+        let [px, _, pw, _] = elements.iter().find(|e| e.key.as_deref() == Some("emoji-picker")).expect("picker").rect;
+        assert!(px >= 0.0 && px + pw <= WIDTH && pw >= 240.0, "picker {px} + {pw}");
+        let (mut jumps, mut cells) = (0, 0);
+        for e in &elements {
+            let Some(key) = e.key.as_deref() else { continue };
+            let count = match key {
+                k if k.starts_with("emoji-group-") => &mut jumps,
+                k if k.starts_with("emoji-choice-") => &mut cells,
+                _ => continue,
+            };
+            *count += 1;
+            let [x, _, w, _] = e.rect;
+            assert!(w > 0.0 && x >= px && x + w <= px + pw + 0.5, "{key}: {x} + {w} outside {px} + {pw}");
+        }
+        assert!(jumps > 11 && cells > 0, "{jumps} jumps, {cells} cells");
+    }
+
+    #[test]
+    fn the_composer_picker_fits_a_narrow_window() {
+        fits_narrow(false);
+    }
+
+    #[test]
+    fn the_reaction_picker_fits_a_narrow_window() {
+        fits_narrow(true);
+    }
+
+    #[test]
+    fn enter_skips_locked_results() {
+        let (mut s, _rx) = testing::state();
+        s.guilds.set_emojis("100".into(), vec![custom("7", "crabby", true)]);
+        s.composing.emoji_picker = Some(EmojiPicker { query: TextEdit::new("crab"), ..Default::default() });
+        s.use_first_emoji(&mut Tx::default());
+        assert_eq!(s.composing.draft().text, "🦀");
+        assert!(s.composing.emoji_picker.is_none());
     }
 
     #[test]

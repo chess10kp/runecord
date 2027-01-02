@@ -178,6 +178,20 @@ impl State {
     pub(super) fn is_single_pane(&self) -> bool {
         self.admin.width.get() < SINGLE_PANE
     }
+
+    /// A narrow window gives all its room to a pane with its own way back, and to an open picker,
+    /// whose search field and tabs don't fit beside the navigation.
+    pub(super) fn navigation_hidden(&self) -> bool {
+        self.is_single_pane()
+            && (self.call_shown()
+                || self.location.guild.as_deref() == Some(FRIENDS)
+                || matches!(self.panel_place(), Some(PanelPlace::Cover | PanelPlace::Behind))
+                || self.composing.emoji_picker.is_some()
+                || self.composer_picker_open()
+                || self.current_channel().is_some_and(|c| {
+                    c.is_forum() || c.is_thread() && c.parent_id.as_deref().is_some_and(|id| self.channel(id).is_some())
+                }))
+    }
 }
 
 pub(super) fn responsive_layout(width: f32, cfg: &Config) -> ResponsiveLayout {
@@ -206,6 +220,7 @@ struct Pane {
     alone: bool,
     /// The pane's width, before scale.
     room: f32,
+    budget: FooterBudget,
 }
 
 /// The latest alert, and what went wrong last until it is clicked away. Whatever covers the rest
@@ -232,14 +247,177 @@ pub(super) fn pane_alerts(s: &State, p: &Pal) -> Vec<El> {
     if s.overlays.pages.is_empty() && !s.fills_screen() { alerts_view(s, p) } else { Vec::new() }
 }
 
-/// The channel's header, its content and the message box.
-fn chat_view(s: &State, p: &Pal, layout: ResponsiveLayout, pane: Pane) -> El {
-    let Pane { friends, panel, alone, room } = pane;
+/// The least of the timeline kept above the message box: the newest message and a bit more.
+const TIMELINE_MIN: f32 = 96.0;
+/// The shortest a list opening above the message box gets: two suggestions.
+const EXTRAS_MIN: f32 = 80.0;
+
+/// What the message box and what opens above it may take in a window `height` tall, so the
+/// newest messages and the box stay in view however tall the draft, files and suggestions get.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct FooterBudget {
+    /// The box's viewport, its padding included.
+    pub(super) composer: f32,
+    /// How many lines of the draft show before it scrolls.
+    pub(super) lines: usize,
+    /// Files, suggestions and pickers above the box, together.
+    pub(super) extras: f32,
+}
+
+/// Splits what the header, the status line and the least of the timeline leave: the draft
+/// takes up to half, the rest goes above it.
+pub(super) fn footer_budget(height: f32, line: f32) -> FooterBudget {
+    // The header and its divider, the status line, and the gaps around the box.
+    let fixed = sc(48.0 + 1.0 + TIMELINE_MIN + 20.0 + 3.0 * 8.0);
+    let room = (height - fixed).max(0.0);
+    let padding = sc(24.0);
+    let least = (line + padding).max(sc(44.0));
+    let most = COMPOSER_MAX_LINES as f32 * line + padding;
+    let lines = (((room * 0.5).clamp(least, most) - padding) / line).floor().max(1.0) as usize;
+    let composer = (lines as f32 * line + padding).max(least);
+    FooterBudget { composer, lines, extras: (room - composer).max(sc(EXTRAS_MIN)) }
+}
+
+/// The message box, or the note standing in for it where posting is impossible.
+fn composer_bar(s: &State, p: &Pal, budget: FooterBudget) -> El {
     let cur = s.current_channel();
     let title = cur.map(|c| c.title());
     let is_dm = cur.is_some_and(|c| c.is_dm());
     let is_forum = cur.is_some_and(Channel::is_forum);
     let is_thread = cur.is_some_and(Channel::is_thread);
+    let read_only = s.is_read_only_channel();
+    let narrow = s.is_narrow();
+    let can_send = s.can_send() && !read_only;
+    let placeholder = match (&title, is_dm) {
+        _ if s.slow_left() > 0 => tf!("Slowmode: wait {slow_left}", slow_left = servers::access::span(s.slow_left())),
+        // The channel's name would wrap.
+        (Some(_), _) if narrow => tr("Message").into(),
+        (Some(t), true) => tf!("Message @{t}", t = t),
+        (Some(t), false) => tf!("Message #{t}", t = t),
+        _ => tr("Select a channel to chat").into(),
+    };
+    if is_forum {
+        // Posts are written in the form above their list.
+        el()
+    } else if read_only {
+        row()
+            .w_full()
+            .min_h(sc(40.0))
+            .py(sc(8.0))
+            .px(sc(12.0))
+            .center_y()
+            .radius(sc(8.0))
+            .fill(p.composer)
+            .child(
+                text(if let Some(reason) = s.closed_reason() {
+                    reason
+                } else if is_thread {
+                    if cur
+                        .and_then(|channel| channel.thread_metadata.as_ref())
+                        .is_some_and(|metadata| metadata.archived)
+                    {
+                        tr("Archived threads are read-only.").to_owned()
+                    } else {
+                        tr("This thread is locked and read-only.").to_owned()
+                    }
+                } else {
+                    tr("This channel is read-only.").to_owned()
+                })
+                .font(style(13.0, 500.0))
+                .color(p.muted)
+                .w(0.0)
+                .grow(1.0)
+                .min_w(0.0)
+                .wrap(),
+            )
+            .children(s.rules_wanted().map(|g| {
+                let g = g.to_owned();
+                dialog::button("read-rules", tr("Read the rules"), dialog::Tone::Primary, p, move |s, _| s.open_rules(&g))
+            }))
+    } else {
+        let text_style = body_style();
+        let field = text_input(s.composing.draft(), text_style)
+            .key("composer")
+            .label(tr("Message"))
+            .placeholder(placeholder, p.muted)
+            .color(p.text)
+            .w_full()
+            .padding(sc(12.0))
+            .spellcheck(crate::config::get().spellcheck)
+            .spellcheck_skip(composing::spelling::skipped(&s.composing.draft().text))
+            .on_edit(|s: &mut State| s.composing.draft_mut())
+            .on_input_change(|s: &mut State, tx: &mut Tx| {
+                s.sync_commands(tx);
+                s.composer_edited();
+            })
+            .on_input_selection(|s: &mut State, tx: &mut Tx| s.sync_commands(tx))
+            .on_input_paste(|s: &mut State, content, _| s.paste_attachments(content))
+            .on_submit(|s: &mut State, tx: &mut Tx| s.send_draft(tx));
+        // Grows with each wrapped or hard line, then scrolls with the caret kept in view. The
+        // viewport's bounds include the field's padding.
+        let composer = auto_grow(field, 1, budget.lines)
+            .grow(1.0)
+            .shrink()
+            .min_w(0.0)
+            .min_h(sc(44.0))
+            .max_h(budget.composer);
+        let mut bar = row()
+            .key("composer-bar")
+            .w_full()
+            .min_h(sc(44.0))
+            .gap(sc(6.0))
+            .center_y()
+            .radius(sc(8.0))
+            .fill(p.composer);
+        if s.location.channel.is_some() && s.can_attach() {
+            bar = bar.child(
+                el().key("attach")
+                    .role("button")
+                    .label(tr("Attach files and more"))
+                    .help(tr("Attach files and more (Ctrl+O uploads)"))
+                    .size(sc(32.0), sc(32.0))
+                    .ml(6.0)
+                    .center()
+                    .radius(sc(4.0))
+                    .hover(p.hover)
+                    .child(rune::icon(&icons::PLUS, sc(20.0)).color(p.muted))
+                    .on_press(|s: &mut State, tx: &mut Tx| {
+                        let at = tx.press_point().map_or(rune::PointerPress { x: 320.0, y: 560.0 }, |p| p.window());
+                        s.open_menu(at, s.attach_menu())
+                    }),
+            );
+        }
+        bar = bar.child(composer);
+        if s.location.channel.is_some() {
+            bar = bar.child(composer_tools(s, p));
+        }
+        if can_send {
+            bar = bar.child(
+                el().key("send")
+                    .role("button")
+                    .label(tr("Send"))
+                    .h(sc(32.0))
+                    .px(sc(14.0))
+                    .mr(6.0)
+                    .center()
+                    .radius(sc(4.0))
+                    .fill(p.blurple)
+                    .hover(p.blurple_hover)
+                    .child(text(tr("Send")).font(style(14.0, 600.0)).color(Color::WHITE))
+                    .on_press(|s: &mut State, tx: &mut Tx| s.send_draft(tx)),
+            );
+        }
+        bar
+    }
+}
+
+/// The channel's header, its content and the message box.
+fn chat_view(s: &State, p: &Pal, layout: ResponsiveLayout, pane: Pane) -> El {
+    let Pane { friends, panel, alone, room, budget } = pane;
+    let cur = s.current_channel();
+    let title = cur.map(|c| c.title());
+    let is_dm = cur.is_some_and(|c| c.is_dm());
+    let is_forum = cur.is_some_and(Channel::is_forum);
     let read_only = s.is_read_only_channel();
     let thread_parent = cur
         .filter(|c| c.is_thread())
@@ -423,130 +601,10 @@ fn chat_view(s: &State, p: &Pal, layout: ResponsiveLayout, pane: Pane) -> El {
         .gap(sc(8.0))
         .children(admin::moderation::selection_bar(s, p))
         .children(pane_alerts(s, p));
-    let can_send = s.can_send() && !read_only;
-    let placeholder = match (&title, is_dm) {
-        _ if s.slow_left() > 0 => tf!("Slowmode: wait {slow_left}", slow_left = servers::access::span(s.slow_left())),
-        // The channel's name would wrap.
-        (Some(_), _) if narrow => tr("Message").into(),
-        (Some(t), true) => tf!("Message @{t}", t = t),
-        (Some(t), false) => tf!("Message #{t}", t = t),
-        _ => tr("Select a channel to chat").into(),
-    };
-    let bar = if is_forum {
-        // Posts are written in the form above their list.
-        el()
-    } else if read_only {
-        row()
-            .w_full()
-            .min_h(sc(40.0))
-            .py(sc(8.0))
-            .px(sc(12.0))
-            .center_y()
-            .radius(sc(8.0))
-            .fill(p.composer)
-            .child(
-                text(if let Some(reason) = s.closed_reason() {
-                    reason
-                } else if is_thread {
-                    if cur
-                        .and_then(|channel| channel.thread_metadata.as_ref())
-                        .is_some_and(|metadata| metadata.archived)
-                    {
-                        tr("Archived threads are read-only.").to_owned()
-                    } else {
-                        tr("This thread is locked and read-only.").to_owned()
-                    }
-                } else {
-                    tr("This channel is read-only.").to_owned()
-                })
-                .font(style(13.0, 500.0))
-                .color(p.muted)
-                .w(0.0)
-                .grow(1.0)
-                .min_w(0.0)
-                .wrap(),
-            )
-            .children(s.rules_wanted().map(|g| {
-                let g = g.to_owned();
-                dialog::button("read-rules", tr("Read the rules"), dialog::Tone::Primary, p, move |s, _| s.open_rules(&g))
-            }))
-    } else {
-        let text_style = body_style();
-        let line = text_style.line_px();
-        let field = text_input(s.composing.draft(), text_style)
-            .key("composer")
-            .label(tr("Message"))
-            .placeholder(placeholder, p.muted)
-            .color(p.text)
-            .w_full()
-            .padding(sc(12.0))
-            .spellcheck(crate::config::get().spellcheck)
-            .spellcheck_skip(composing::spelling::skipped(&s.composing.draft().text))
-            .on_edit(|s: &mut State| s.composing.draft_mut())
-            .on_input_change(|s: &mut State, tx: &mut Tx| {
-                s.sync_commands(tx);
-                s.composer_edited();
-            })
-            .on_input_selection(|s: &mut State, tx: &mut Tx| s.sync_commands(tx))
-            .on_input_paste(|s: &mut State, content, _| s.paste_attachments(content))
-            .on_submit(|s: &mut State, tx: &mut Tx| s.send_draft(tx));
-        // Grows with each wrapped or hard line, then scrolls with the caret kept in view. The
-        // viewport's bounds include the field's padding.
-        let composer = auto_grow(field, 1, COMPOSER_MAX_LINES)
-            .grow(1.0)
-            .shrink()
-            .min_w(0.0)
-            .min_h(sc(44.0))
-            .max_h(COMPOSER_MAX_LINES as f32 * line + sc(24.0));
-        let mut bar = row()
-            .key("composer-bar")
-            .w_full()
-            .min_h(sc(44.0))
-            .gap(sc(6.0))
-            .center_y()
-            .radius(sc(8.0))
-            .fill(p.composer);
-        if s.location.channel.is_some() && s.can_attach() {
-            bar = bar.child(
-                el().key("attach")
-                    .role("button")
-                    .label(tr("Attach files and more"))
-                    .help(tr("Attach files and more (Ctrl+O uploads)"))
-                    .size(sc(32.0), sc(32.0))
-                    .ml(6.0)
-                    .center()
-                    .radius(sc(4.0))
-                    .hover(p.hover)
-                    .child(rune::icon(&icons::PLUS, sc(20.0)).color(p.muted))
-                    .on_press(|s: &mut State, tx: &mut Tx| {
-                        let at = tx.press_point().map_or(rune::PointerPress { x: 320.0, y: 560.0 }, |p| p.window());
-                        s.open_menu(at, s.attach_menu())
-                    }),
-            );
-        }
-        bar = bar.child(composer);
-        if s.location.channel.is_some() {
-            bar = bar.child(composer_tools(s, p));
-        }
-        if can_send {
-            bar = bar.child(
-                el().key("send")
-                    .role("button")
-                    .label(tr("Send"))
-                    .h(sc(32.0))
-                    .px(sc(14.0))
-                    .mr(6.0)
-                    .center()
-                    .radius(sc(4.0))
-                    .fill(p.blurple)
-                    .hover(p.blurple_hover)
-                    .child(text(tr("Send")).font(style(14.0, 600.0)).color(Color::WHITE))
-                    .on_press(|s: &mut State, tx: &mut Tx| s.send_draft(tx)),
-            );
-        }
-        bar
-    };
+    let bar = composer_bar(s, p, budget);
+    let mut extras = budget.extras;
     if let Some(t) = s.reply_target().filter(|_| friends.is_none()) {
+        extras = (extras - sc(40.0)).max(sc(EXTRAS_MIN));
         footer = footer.child(
             row()
                 .w_full()
@@ -579,34 +637,71 @@ fn chat_view(s: &State, p: &Pal, layout: ResponsiveLayout, pane: Pane) -> El {
                 ),
         );
     }
-    if !is_forum
-        && !read_only
-        && let Some(files) = composer_attachments(s, p)
-    {
-        footer = footer.child(files);
-    }
-    if s.composing.emoji_picker.as_ref().is_some_and(|picker| picker.message.is_none()) {
+    let files = (!is_forum && !read_only).then(|| composer_attachments(s, p)).flatten();
+    let picker = if s.composing.emoji_picker.as_ref().is_some_and(|e| e.message.is_none()) {
+        Some(composing::emoji::picker_view(s, p))
+    } else {
+        content::sticker_picker_view(s, p).or_else(|| composing::gifs::picker_view(s, p))
+    };
+    // A picker owns the search surface until dismissed. Don't compete with draft hints.
+    let files_h = if files.is_some() {
+        let row = sc(50.0);
+        (s.composing.attachments().len() as f32 * row).min((extras * 0.4).max(row))
+    } else {
+        0.0
+    };
+    let rest = if files.is_some() { (extras - files_h - sc(8.0)).max(sc(EXTRAS_MIN)) } else { extras };
+    let above = picker.map(|panel| {
+        let tabs = row()
+            .role("tablist")
+            .focus_group()
+            .focus_group_axis(rune::FocusGroupAxis::Horizontal)
+            .w_full().gap(sc(4.0)).padding(sc(6.0)).fill(p.panel)
+            .children([
+                ("picker-gifs", tr("GIFs"), s.composing.gifs.is_some()),
+                ("picker-stickers", tr("Stickers"), s.sticker_picker_open()),
+                ("picker-emoji", tr("Emoji"), s.composing.emoji_picker.is_some()),
+            ].into_iter().map(|(key, label, active)| {
+                el().key(key).role("tab").label(label).focusable(true).focus_selected(active)
+                    .h(sc(28.0)).px(sc(8.0)).center().radius(sc(4.0))
+                    .fill(if active { p.selected } else { Color::TRANSPARENT }).hover(p.hover)
+                    .child(text(label).font(style(13.0, 600.0)).color(if active { p.text } else { p.muted }))
+                    .on_press(move |s: &mut State, tx: &mut Tx| {
+                        if active { return; }
+                        match key {
+                            "picker-gifs" => s.toggle_gif_picker_from(PickerOrigin::Gifs, tx),
+                            "picker-stickers" => s.toggle_sticker_picker_from(PickerOrigin::Stickers, tx),
+                            _ => s.show_emoji_picker_from(None, PickerOrigin::Emoji, tx),
+                        }
+                    })
+            }));
+        row().w_full().justify_end().child(
+            col().key("composer-picker").w_full().max_w(sc(440.0)).max_h(rest)
+                .radius(sc(8.0)).fill(p.panel).scroll(ScrollSpec::default())
+                .child(tabs).child(panel),
+        )
+    }).or_else(|| composing::hints_view(s, p, rest))
+        .or_else(|| slash::popup_view(s, p, rest));
+    if let Some(files) = files {
+        let files_h = if above.is_none() { extras } else { files_h };
         footer = footer.child(
-            composing::emoji::picker_view(s, p),
+            el().key("upload-files").w_full().max_h(files_h).scroll(ScrollSpec::default()).child(files),
         );
     }
-    if let Some(picker) = content::sticker_picker_view(s, p) {
-        footer = footer.child(picker);
-    }
-    if let Some(picker) = composing::gifs::picker_view(s, p) {
-        footer = footer.child(picker);
-    }
-    if let Some(hints) = composing::hints_view(s, p) {
-        footer = footer.child(hints);
-    }
-    if let Some(popup) = slash::popup_view(s, p) {
-        footer = footer.child(popup);
-    }
-    let bar = media::recording_view(s, p).unwrap_or(bar);
+    footer = footer.children(above);
+    let drag = drag_note(s, p);
     if friends.is_none() {
-        footer = footer.child(bar);
+        let bar = media::recording_view(s, p).unwrap_or(bar);
+        footer = footer.child(match &drag {
+            Some((_, color)) if !is_forum => bar.border(2.0, *color),
+            _ => bar,
+        });
     }
-    if !is_forum && !read_only && friends.is_none() {
+    // Feedback for files dragged over the window sits in the box and the line under it, not
+    // over the messages.
+    if let Some((note, _)) = drag {
+        footer = footer.child(note);
+    } else if !is_forum && !read_only && friends.is_none() {
         footer = footer.child(
             el().h(sc(20.0)).px(sc(4.0)).center_y().child(
                 text(s.command_status().unwrap_or_else(|| s.typing_line()))
@@ -618,19 +713,29 @@ fn chat_view(s: &State, p: &Pal, layout: ResponsiveLayout, pane: Pane) -> El {
     main.child(footer)
 }
 
-fn main_view(s: &State, dark: bool, layout: ResponsiveLayout) -> El {
+/// What dropping the files dragged over the window does, and its colour.
+fn drag_note(s: &State, p: &Pal) -> Option<(El, Color)> {
+    let (line, color) = match s.composing.file_drag? {
+        composing::FileDrag::Accepted { files: 0 } => (tr("Drop to attach files").to_owned(), p.link),
+        composing::FileDrag::Accepted { files: 1 } => (tr("Drop to attach 1 file").to_owned(), p.link),
+        composing::FileDrag::Accepted { files } => (tf!("Drop to attach {files} files", files = files), p.link),
+        composing::FileDrag::Rejected => (tr("You can't attach files here.").to_owned(), p.danger),
+    };
+    let note = el().key("drop-feedback").role("status").h(sc(20.0)).px(sc(4.0)).center_y().child(
+        text(line).font(style(12.0, 600.0)).color(color).max_lines(1),
+    );
+    Some((note, color))
+}
+
+/// `height` is the window's.
+fn main_view(s: &State, dark: bool, layout: ResponsiveLayout, height: f32) -> El {
     let p = pal(crate::config::get().theme, dark);
     let width = s.admin.width.get();
     let navigation = (layout.rail_width + layout.sidebar_width) / crate::config::get().scale;
     let friends = (s.location.guild.as_deref() == Some(FRIENDS)).then(|| people::friends_page::friends_layout(width, navigation));
     let calling = s.call_shown();
     let place = s.panel_place();
-    // A narrow window gives a pane with its own way back all its room.
-    let goes_back = calling
-        || friends.is_some()
-        || matches!(place, Some(PanelPlace::Cover | PanelPlace::Behind))
-        || s.current_channel().is_some_and(|c| c.is_forum() || c.is_thread() && c.parent_id.as_deref().is_some_and(|id| s.channel(id).is_some()));
-    let alone = goes_back && s.is_single_pane();
+    let alone = s.navigation_hidden();
     let left = (!alone).then(|| {
         col()
             .key("nav-column")
@@ -664,10 +769,11 @@ fn main_view(s: &State, dark: bool, layout: ResponsiveLayout) -> El {
             .h_full()
             .children(video::dock_view(s, &p))
             .child(panel_view(s, panel, &p).h(0.0).grow(1.0).min_h(0.0))
-            .child(col().w_full().px(sc(16.0)).gap(sc(8.0)).children(pane_alerts(s, &p))),
+            .child(col().w_full().px(sc(16.0)).gap(sc(8.0)).children(pane_alerts(s, &p)).children(drag_note(s, &p).map(|(note, _)| note))),
         _ => {
             let beside = aside.as_ref().map_or(0.0, |a| a.1) + if alone { 0.0 } else { navigation };
-            chat_view(s, &p, layout, Pane { friends, panel: place, alone, room: width - beside })
+            let budget = footer_budget(height - sc(TOP_BAR) - video::dock_height(s), body_style().line_px());
+            chat_view(s, &p, layout, Pane { friends, panel: place, alone, room: width - beside, budget })
         }
     };
     let mut body = row()
@@ -687,11 +793,20 @@ fn main_view(s: &State, dark: bool, layout: ResponsiveLayout) -> El {
         .w_full()
         .h_full()
         .fill(p.rail)
-        // Files dragged in from a file manager, or pasted while no text field has focus.
+        // Files dragged in from a file manager, or pasted while no text field has focus. A drag
+        // where nothing can be attached is stopped here, to say so.
         .on_drop_files(|s: &mut State, files, _| {
-            if s.can_attach() {
-                s.add_attachment_paths(files.to_vec());
-            }
+            s.composing.file_drag = None;
+            s.add_attachment_paths(files.to_vec());
+        })
+        .accepts_drag(|s: &State, _| s.can_attach())
+        .on_drop_hover(|s: &mut State, over, tx: &mut Tx| {
+            let files = tx.drag_paths().map_or(0, <[_]>::len);
+            s.composing.file_drag = over.then_some(composing::FileDrag::Accepted { files });
+        })
+        .on_drop_rejected(|s: &mut State, _, _| s.composing.file_drag = None)
+        .on_drop_rejected_hover(|s: &mut State, over, _| {
+            s.composing.file_drag = over.then_some(composing::FileDrag::Rejected);
         })
         .on_paste_content(|s: &mut State, content, _| {
             s.paste_attachments(content);
@@ -699,6 +814,9 @@ fn main_view(s: &State, dark: bool, layout: ResponsiveLayout) -> El {
         .child(top_bar(s, &p))
         .child(body)
 }
+
+/// How tall the window's own title bar is, before scale.
+const TOP_BAR: f32 = 32.0;
 
 /// The window's own title bar: visit history and where you are.
 fn top_bar(s: &State, p: &Pal) -> El {
@@ -729,7 +847,7 @@ fn top_bar(s: &State, p: &Pal) -> El {
     row()
         .key("top-bar")
         .w_full()
-        .h(sc(32.0))
+        .h(sc(TOP_BAR))
         .px(sc(8.0))
         .gap(sc(2.0))
         .center_y()
@@ -768,7 +886,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     let layout = s.desktop_layout(width, &cfg);
     let base = match s.location.screen {
         Screen::Login => login_view(s, dark),
-        Screen::Main => main_view(s, dark, layout),
+        Screen::Main => main_view(s, dark, layout, height),
     };
     let p = pal(cfg.theme, dark);
     let mut overlays = Vec::new();
@@ -795,6 +913,25 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         base
     } else {
         el().w_full().h_full().child(base).children(overlays)
+    };
+    // Hover can still point at the previous button during a panel transition. Use the
+    // actual press and the visible viewport, not the scrolled content behind the draft.
+    let picker = s.picker_targets().map(|(key, toggles)| {
+        let toggles: Vec<_> = toggles.iter().filter_map(|t| cx.window_layout(t)).collect();
+        (key, toggles)
+    });
+    let root = if let Some((key, toggles)) = picker {
+        let panel = cx.window_layout(key);
+        root.on_any_press(move |s: &mut State, _, pt, _| {
+            let inside = |&[x, y, w, h]: &[f32; 4]| {
+                (x..x + w).contains(&pt.window_x) && (y..y + h).contains(&pt.window_y)
+            };
+            if !panel.as_ref().is_some_and(inside) && !toggles.iter().any(inside) {
+                s.hide_picker();
+            }
+        })
+    } else {
+        root
     };
     root.on_window_focus(|s: &mut State, on, _| s.window_focus(on))
 }

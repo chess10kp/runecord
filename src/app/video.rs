@@ -613,11 +613,16 @@ pub(super) fn call_view(s: &State, p: &Pal) -> El {
         .children((!s.fills_screen()).then(|| call_body(s, p)))
 }
 
+/// How much of the chat's height a private call takes.
+pub(super) fn dock_height(s: &State) -> f32 {
+    if s.call_docked() && s.voice_call.is_connected() { sc((s.video.height.get() * 0.42).clamp(230.0, 420.0)) } else { 0.0 }
+}
+
 /// A private call above its conversation.
 pub(super) fn dock_view(s: &State, p: &Pal) -> Option<El> {
-    (s.call_docked() && s.voice_call.is_connected()).then(|| {
-        let height = (s.video.height.get() * 0.42).clamp(230.0, 420.0);
-        col().key("call-dock").w_full().h(sc(height)).fill(p.rail).children((!s.fills_screen()).then(|| call_body(s, p))).child(divider(p.edge))
+    let height = dock_height(s);
+    (height > 0.0).then(|| {
+        col().key("call-dock").w_full().h(height).fill(p.rail).children((!s.fills_screen()).then(|| call_body(s, p))).child(divider(p.edge))
     })
 }
 

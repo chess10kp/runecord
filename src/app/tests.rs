@@ -533,7 +533,7 @@ fn a_narrow_window_keeps_everything_inside() {
 }
 
 /// Runs enough frames for queued input and follow-up layout to apply.
-fn settle(rt: &mut rune::Runtime<State>) {
+pub(super) fn settle(rt: &mut rune::Runtime<State>) {
     for _ in 0..3 {
         rt.settle_all();
         rt.frame(1.0 / 60.0);
@@ -3920,4 +3920,355 @@ fn server_folders_group_the_rail_and_open_on_press() {
         rt.find_all_by_role("button", "Rust Lang").is_empty(),
         "closed again"
     );
+}
+
+#[test]
+fn dialog_fits_a_narrow_window_and_returns_focus_after_dismissal() {
+    let mut s = State::default();
+    scene_main(&mut s);
+    let mut rt = rune::Runtime::new(s, view, (400.0, 380.0), rune::Env::new(true, 1.0));
+    settle(&mut rt);
+    for backdrop in [false, true] {
+        rt.update(|_, tx| tx.focus("settings", true));
+        settle(&mut rt);
+        rt.update(|s, tx| {
+            let field = dialog::Field::text("name", "Name", "general");
+            s.open_dialog(dialog::Dialog::new("Edit channel", "Save", vec![field], |s, _, _| s.close_dialog()), tx);
+        });
+        settle(&mut rt);
+        let [x, y, w, h] = rect_of(&rt, "dialog-card");
+        assert!(x > 0.0 && y > 0.0 && x + w < 400.0 && y + h < 380.0, "{x} {y} {w} {h}");
+        assert!(rt.elements().iter().any(|e| e.focused && e.key.as_deref() == Some("dialog-0")));
+        if backdrop {
+            rt.pointer_down(3.0, 3.0);
+            rt.pointer_up(3.0, 3.0);
+        } else {
+            rt.update(|s, tx| assert!(s.on_key(&KeyEvent { key: Key::Escape, mods: Default::default() }, tx)));
+        }
+        settle(&mut rt);
+        assert!(rt.state.overlays.dialog.is_none());
+        assert!(rt.elements().iter().any(|e| e.focused && e.key.as_deref() == Some("settings")));
+    }
+}
+
+#[test]
+fn picker_switches_without_stacking_and_outside_press_reaches_the_draft() {
+    let mut s = State::default();
+    scene_main(&mut s);
+    let mut rt = rune::Runtime::new(s, view, (1040.0, 700.0), rune::Env::new(true, 1.0));
+    settle(&mut rt);
+    for (trigger, search) in [
+        ("composer-gif", "gif-search-input"),
+        ("composer-sticker", "sticker-search"),
+        ("composer-emoji", "emoji-picker-search"),
+    ] {
+        rt.click(trigger);
+        settle(&mut rt);
+        let panels = usize::from(rt.state.composing.gifs.is_some())
+            + usize::from(rt.state.sticker_picker_open())
+            + usize::from(rt.state.composing.emoji_picker.is_some());
+        assert_eq!(panels, 1, "{trigger}");
+        assert!(rt.elements().iter().any(|e| e.focused && e.key.as_deref() == Some(search)), "{search}");
+    }
+    let [x, y, w, h] = rect_of(&rt, "composer");
+    rt.pointer_move(x + w / 2.0, y + h / 2.0);
+    settle(&mut rt);
+    rt.pointer_down(x + w / 2.0, y + h / 2.0);
+    rt.pointer_up(x + w / 2.0, y + h / 2.0);
+    settle(&mut rt);
+    assert!(rt.state.composing.emoji_picker.is_none());
+    assert!(rt.state.composing.draft().focused);
+}
+
+#[test]
+fn narrow_window_gif_picker_keeps_search_and_all_tabs_visible() {
+    let mut s = State::default();
+    composing::gifs::scene_gif_picker(&mut s);
+    let mut rt = rune::Runtime::new(s, view, (360.0, 700.0), rune::Env::new(true, 1.0));
+    settle(&mut rt);
+    let [left, top, width, height] = rect_of(&rt, "composer-picker");
+    assert!(left >= 0.0 && left + width <= 360.0 && top >= 0.0 && top + height <= 700.0);
+    for key in ["picker-gifs", "picker-stickers", "picker-emoji", "gif-search-input"] {
+        let [x, y, w, h] = rect_of(&rt, key);
+        assert!(w >= 44.0 && x >= left && x + w <= left + width && y >= top && y + h <= top + height, "{key}");
+    }
+    rt.update(|s, tx| assert!(s.on_key(&KeyEvent { key: Key::Escape, mods: Default::default() }, tx)));
+    settle(&mut rt);
+    assert!(!rt.state.composer_picker_open());
+    assert!(rect_of(&rt, "rail")[2] > 0.0, "navigation returns on dismissal");
+}
+
+#[test]
+fn picker_tooltip_waits_for_hover_and_dismisses_on_leave() {
+    let mut s = State::default();
+    scene_main(&mut s);
+    let mut rt = rune::Runtime::new(s, view, (1040.0, 700.0), rune::Env::new(true, 1.0));
+    settle(&mut rt);
+    let [x, y, w, h] = rect_of(&rt, "composer-gif");
+    rt.pointer_move(x + w / 2.0, y + h / 2.0);
+    rt.frame(0.01);
+    assert!(rt.help_tooltip().is_none());
+    for _ in 0..90 {
+        rt.frame(1.0 / 60.0);
+    }
+    assert_eq!(rt.help_tooltip().map(|(text, _)| text), Some("GIFs"));
+    rt.pointer_move(1.0, 1.0);
+    settle(&mut rt);
+    assert!(rt.help_tooltip().is_none());
+}
+
+#[test]
+fn enter_in_sticker_search_focuses_a_choice_without_sending() {
+    let mut s = State::default();
+    content::scene_stickers(&mut s);
+    let mut rt = rune::Runtime::new(s, view, (1040.0, 700.0), rune::Env::new(true, 1.0));
+    settle(&mut rt);
+    rt.update(|_, tx| tx.focus("sticker-search", true));
+    settle(&mut rt);
+    rt.key(KeyEvent { key: Key::Enter, mods: Default::default() });
+    settle(&mut rt);
+    assert!(rt.state.sticker_picker_open());
+    assert!(rt.elements().iter().any(|e| e.focused && e.key.as_deref() == Some("sticker-Wave")));
+}
+
+#[test]
+fn menu_flyouts_flip_at_the_window_edges_and_preserve_keyboard_focus() {
+    use menu::MenuItem;
+    let mut s = State::default();
+    scene_main(&mut s);
+    let mut rt = rune::Runtime::new(s, view, (900.0, 600.0), rune::Env::new(true, 1.0));
+    settle(&mut rt);
+    rt.update(|_, tx| tx.focus("composer", false));
+    settle(&mut rt);
+    for (x, y) in [(1.0, 1.0), (899.0, 599.0)] {
+        rt.update(|s, _| {
+            let sub = MenuItem::sub("More", vec![MenuItem::new("Copy", |s, _| s.toast("Copied"))]);
+            s.open_menu(rune::PointerPress { x, y }, vec![sub]);
+        });
+        settle(&mut rt);
+        rt.click("menu-0");
+        settle(&mut rt);
+        let parent = rect_of(&rt, "menu-list");
+        let child = rect_of(&rt, "menu-list-1");
+        for [left, top, w, h] in [parent, child] {
+            assert!(left >= 0.0 && top >= 0.0 && left + w <= 900.5 && top + h <= 600.5);
+        }
+        assert!(child[0] >= parent[0] + parent[2] || child[0] + child[2] <= parent[0], "{parent:?} {child:?}");
+        rt.click("menu-1-0");
+        settle(&mut rt);
+        assert!(rt.state.overlays.menu.is_none());
+        assert!(rt.state.composing.draft().focused);
+    }
+}
+
+#[test]
+fn picker_escape_returns_to_the_button_shortcut_or_reaction_opener() {
+    let mut s = State::default();
+    scene_main(&mut s);
+    let mut rt = rune::Runtime::new(s, view, (1040.0, 700.0), rune::Env::new(true, 1.0));
+    settle(&mut rt);
+    for opener in ["composer-gif", "composer-sticker", "composer-emoji", "composer", "reaction-picker-15"] {
+        match opener {
+            "composer" => rt.update(|s, tx| s.toggle_gif_picker(tx)),
+            "reaction-picker-15" => rt.update(|s, tx| s.toggle_emoji_picker("15", tx)),
+            _ => rt.click(opener),
+        }
+        settle(&mut rt);
+        rt.update(|s, tx| assert!(s.on_key(&KeyEvent { key: Key::Escape, mods: Default::default() }, tx)));
+        settle(&mut rt);
+        let focused = rt.elements().into_iter().find(|e| e.focused).and_then(|e| e.key);
+        assert_eq!(focused.as_deref(), Some(opener));
+    }
+}
+
+#[test]
+fn picker_tab_switches_keep_the_control_that_first_opened_it() {
+    let mut s = State::default();
+    scene_main(&mut s);
+    let mut rt = rune::Runtime::new(s, view, (1040.0, 700.0), rune::Env::new(true, 1.0));
+    settle(&mut rt);
+    let escape = |rt: &mut rune::Runtime<State>| {
+        rt.update(|s, tx| assert!(s.on_key(&KeyEvent { key: Key::Escape, mods: Default::default() }, tx)));
+        settle(rt);
+        rt.elements().into_iter().find(|e| e.focused).and_then(|e| e.key)
+    };
+    // Opened by its button, then moved through tabs, shortcuts and the other buttons.
+    rt.click("composer-emoji");
+    settle(&mut rt);
+    for step in ["picker-gifs", "picker-stickers", "shortcut-emoji", "composer-gif", "shortcut-sticker"] {
+        match step {
+            "shortcut-emoji" => rt.update(|s, tx| s.show_emoji_picker(None, tx)),
+            "shortcut-sticker" => rt.update(|s, tx| s.toggle_sticker_picker(tx)),
+            _ => rt.click(step),
+        }
+        settle(&mut rt);
+        assert!(rt.state.composer_picker_open(), "{step}");
+    }
+    assert!(rt.state.sticker_picker_open());
+    assert_eq!(escape(&mut rt).as_deref(), Some("composer-emoji"));
+    // Opened from the keyboard, it still goes back to the message box after a tab switch.
+    rt.update(|s, tx| s.toggle_gif_picker(tx));
+    settle(&mut rt);
+    rt.click("picker-stickers");
+    settle(&mut rt);
+    rt.click("picker-emoji");
+    settle(&mut rt);
+    assert_eq!(escape(&mut rt).as_deref(), Some("composer"));
+}
+
+#[test]
+fn the_footer_budget_shrinks_the_draft_before_the_timeline() {
+    let line = body_style().line_px();
+    let cap = COMPOSER_MAX_LINES as f32 * line + sc(24.0);
+    let tall = shell::footer_budget(900.0, line);
+    assert_eq!(tall.lines, COMPOSER_MAX_LINES);
+    assert!((tall.composer - cap).abs() < 0.5, "{tall:?}");
+    let short = shell::footer_budget(420.0, line);
+    assert!(short.lines >= 1 && short.lines < COMPOSER_MAX_LINES, "{short:?}");
+    assert!((short.composer - (short.lines as f32 * line + sc(24.0)).max(sc(44.0))).abs() < 0.5);
+    assert!(short.extras < tall.extras);
+    // Past the point where nothing fits, one line and two suggestions still show.
+    let tiny = shell::footer_budget(100.0, line);
+    assert_eq!(tiny.lines, 1);
+    assert!(tiny.composer >= sc(44.0) && tiny.extras >= sc(80.0) - 0.01, "{tiny:?}");
+}
+
+#[test]
+fn a_short_window_keeps_the_timeline_the_box_and_the_chosen_suggestion_in_view() {
+    const SIZE: (f32, f32) = (1040.0, 520.0);
+    let mut s = State::default();
+    scenes::scene_composer_stack(&mut s);
+    let mut rt = rune::Runtime::new(s, view, SIZE, rune::Env::new(true, 1.0));
+    settle(&mut rt);
+
+    let bar = rect_of(&rt, "composer-bar");
+    assert!(bar[1] + bar[3] <= SIZE.1 + 0.5, "the box leaves the window: {bar:?}");
+    // What opens above the box starts below the least of the timeline.
+    let top = ["reply-cancel", "upload-files", "hints"]
+        .iter()
+        .map(|key| rect_of(&rt, key)[1])
+        .fold(f32::MAX, f32::min);
+    assert!(top >= sc(48.0 + 1.0 + 96.0) - sc(4.0) - 0.5, "the footer covers the timeline from {top}");
+    let hints = rect_of(&rt, "hints");
+    assert!(hints[1] + hints[3] <= bar[1] + 0.5, "{hints:?} over {bar:?}");
+
+    // Walking the suggestions scrolls the chosen one into the list.
+    let count = rt.elements().iter().filter(|e| e.key.as_deref().is_some_and(|k| k.starts_with("hint-"))).count();
+    assert!(count > 1);
+    for _ in 1..count {
+        rt.update(|s, tx| {
+            assert!(s.on_key(&KeyEvent { key: Key::Down, mods: Default::default() }, tx));
+        });
+        settle(&mut rt);
+    }
+    let hints = rect_of(&rt, "hints");
+    let last = rect_of(&rt, &format!("hint-{}", count - 1));
+    assert!(
+        last[1] >= hints[1] - 0.5 && last[1] + last[3] <= hints[1] + hints[3] + 0.5,
+        "hint-{} at {last:?} outside {hints:?}",
+        count - 1
+    );
+    let bar = rect_of(&rt, "composer-bar");
+    assert!(bar[1] + bar[3] <= SIZE.1 + 0.5);
+}
+
+#[test]
+fn dragged_files_say_whether_they_can_be_attached_under_the_box() {
+    let mut s = State::default();
+    scene_main(&mut s);
+    let mut rt = rune::Runtime::new(s, view, (1040.0, 700.0), rune::Env::new(true, 1.0));
+    settle(&mut rt);
+    let before = rect_of(&rt, "composer-bar");
+    let paths: Vec<std::path::PathBuf> = vec!["/scene/a.png".into(), "/scene/b.txt".into()];
+
+    rt.drag_files(paths.clone(), Some((600.0, 300.0)));
+    settle(&mut rt);
+    assert_eq!(rt.state.composing.file_drag, Some(composing::FileDrag::Accepted { files: 2 }));
+    // The feedback takes the status line's place: the box and the timeline above it stay put.
+    let (bar, note) = (rect_of(&rt, "composer-bar"), rect_of(&rt, "drop-feedback"));
+    assert!((bar[1] - before[1]).abs() < 0.5 && (bar[3] - before[3]).abs() < 0.5, "{bar:?} moved from {before:?}");
+    assert!(note[1] >= bar[1] + bar[3] - 0.5, "{note:?} over {bar:?}");
+    rt.drag_files_leave();
+    settle(&mut rt);
+    assert_eq!(rt.state.composing.file_drag, None);
+    assert!(rt.elements().iter().all(|e| e.key.as_deref() != Some("drop-feedback")));
+
+    // A panel beside the chat leaves the box usable; one in its place doesn't.
+    for (width, drag) in [(1040.0, composing::FileDrag::Accepted { files: 2 }), (800.0, composing::FileDrag::Rejected)] {
+        let mut rt = window(scene_main, width, 700.0);
+        rt.update(|s, _| s.show_panel(ChannelPanel::Pins));
+        settle(&mut rt);
+        rt.drag_files(paths.clone(), Some((600.0, 300.0)));
+        settle(&mut rt);
+        assert_eq!(rt.state.composing.file_drag, Some(drag), "{width}");
+        let note = rect_of(&rt, "drop-feedback");
+        assert!(note[3] > 0.0 && note[1] + note[3] <= 700.5);
+        if drag == composing::FileDrag::Rejected {
+            rt.drop_files(paths.clone(), Some((600.0, 300.0)));
+            settle(&mut rt);
+            assert!(rt.state.composing.attachments().is_empty());
+        }
+    }
+
+    // While files upload nothing more can be attached: the drag is refused, and so is the drop.
+    let files = rt.state.composing.attachments().len();
+    rt.state.composing.attach(|id| PendingAttachment {
+        id,
+        source: FileSource::Path("/scene/c.bin".into()),
+        name: "c.bin".into(),
+        size: Some(1),
+        content_type: "application/octet-stream".into(),
+        loading: false,
+        error: None,
+        preview: None,
+    });
+    rt.state.composing.sending("1".into(), true);
+    assert!(!rt.state.can_attach());
+    rt.drag_files(paths.clone(), Some((600.0, 300.0)));
+    settle(&mut rt);
+    assert_eq!(rt.state.composing.file_drag, Some(composing::FileDrag::Rejected));
+    assert!(rect_of(&rt, "drop-feedback")[3] > 0.0);
+    rt.drop_files(paths, Some((600.0, 300.0)));
+    settle(&mut rt);
+    assert_eq!(rt.state.composing.file_drag, None);
+    assert_eq!(rt.state.composing.attachments().len(), files + 1);
+}
+
+/// Every way the window can look, and whether the open channel's messages show in it.
+#[test]
+fn alerts_show_once_on_every_screen_and_only_a_visible_chat_is_in_view() {
+    fn titled(s: &mut State) {
+        scene_main(s);
+        s.open_page("Page", |_, _| el());
+    }
+    fn pins(s: &mut State) {
+        scene_main(s);
+        s.show_panel(ChannelPanel::Pins);
+    }
+    let screens: [(&str, fn(&mut State), f32, bool); 10] = [
+        ("chat", scene_main, 1040.0, true),
+        ("panel beside the chat", pins, 1280.0, true),
+        ("panel in its place", pins, 800.0, false),
+        ("friends", scene_friends, 1040.0, false),
+        ("call", video::scene_call, 1280.0, false),
+        ("full screen call", video::scene_full, 1280.0, false),
+        ("private call above the chat", video::scene_dm_call, 1280.0, true),
+        ("settings", scene_settings, 1040.0, false),
+        ("titled page", titled, 1040.0, false),
+        ("age question", servers::access::scene_age_gate, 1040.0, false),
+    ];
+    let mut alerts = State::default();
+    scene_notifications(&mut alerts);
+    for (name, scene, width, seen) in screens {
+        let (mut rt, _rx) = call_window(scene, (width, 800.0));
+        rt.state.notify.current = alerts.notify.current.clone();
+        rt.state.overlays.notice = Some("Something failed".into());
+        settle(&mut rt);
+        for key in ["notice", "incoming-notification"] {
+            let found: Vec<_> = rt.elements().into_iter().filter(|e| !e.exiting && e.key.as_deref() == Some(key)).map(|e| e.rect).collect();
+            assert!(matches!(found[..], [[_, y, w, h]] if w > 0.0 && h > 0.0 && y >= 0.0 && y + h <= 800.5), "{key} on {name}: {found:?}");
+        }
+        let in_view = rt.state.location.channel.clone().is_some_and(|c| rt.state.in_view(&c));
+        assert_eq!(in_view, seen, "{name}");
+    }
 }
