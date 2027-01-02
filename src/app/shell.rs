@@ -314,6 +314,7 @@ fn main_view(s: &State, dark: bool, layout: ResponsiveLayout) -> El {
             .label(tr("Message"))
             .placeholder(placeholder, p.muted)
             .color(p.text)
+            .pill_colors(p.blurple.alpha(0.3), Some(p.text))
             .w_full()
             .padding(sc(12.0))
             .spellcheck(crate::config::get().spellcheck)

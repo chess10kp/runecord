@@ -126,16 +126,22 @@ fn toggle_marker(edit: &mut TextEdit, marker: &str) -> bool {
     } else {
         before.ends_with(marker) && after.starts_with(marker)
     };
-    if wrapped {
-        let inner = edit.selected().to_owned();
-        edit.set_selection(a - n, b + n);
-        edit.insert(&inner);
-        edit.set_selection(a - n, b - n);
-    } else {
-        let marked = format!("{marker}{}{marker}", edit.selected());
-        edit.insert(&marked);
-        edit.set_selection(a + n, b + n);
-    }
+    // Only the markers change, so a mention in the selection stays one.
+    edit.undo_group(|edit| {
+        if wrapped {
+            edit.set_selection(b, b + n);
+            edit.insert("");
+            edit.set_selection(a - n, a);
+            edit.insert("");
+            edit.set_selection(a - n, b - n);
+        } else {
+            edit.set_selection(b, b);
+            edit.insert(marker);
+            edit.set_selection(a, a);
+            edit.insert(marker);
+            edit.set_selection(a + n, b + n);
+        }
+    });
     true
 }
 

@@ -1095,7 +1095,8 @@ impl State {
                 None
             }
             Some((Command::Builtin(builtin), start)) => {
-                let content = builtin.apply(&self.composing.draft().text[start..]);
+                // Nothing before `start` can be a mention, so it is the same place in both.
+                let content = builtin.apply(&composing::written(self.composing.draft())[start..]);
                 if content.is_none() {
                     self.overlays.notice = Some(format!("/{} needs some text", builtin.name()));
                 }
@@ -1110,7 +1111,7 @@ impl State {
                 self.overlays.notice = Some(tr("Commands are still loading; send again in a moment.").into());
                 None
             }
-            None => Some(self.composing.draft().text.trim().to_owned()),
+            None => Some(composing::written(self.composing.draft()).trim().to_owned()),
         }
     }
 

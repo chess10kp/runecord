@@ -353,6 +353,33 @@ struct Hint {
     image: Option<String>,
 }
 
+impl Hint {
+    /// What a mention reads as in the box, which keeps `insert` behind it; None for other text.
+    fn chip(&self) -> Option<String> {
+        let sign = if self.insert.starts_with("<@") {
+            '@'
+        } else if self.insert.starts_with("<#") {
+            '#'
+        } else {
+            return None;
+        };
+        Some(format!("{sign}{}", self.label.strip_prefix(sign).unwrap_or(&self.label)))
+    }
+}
+
+/// What a box says to Discord: its text, with each mention as the token behind it.
+pub(super) fn written(edit: &TextEdit) -> String {
+    let mut out = String::with_capacity(edit.text.len());
+    let mut at = 0;
+    for (range, token) in edit.pills() {
+        out.push_str(&edit.text[at..range.start]);
+        out.push_str(token);
+        at = range.end;
+    }
+    out.push_str(&edit.text[at..]);
+    out
+}
+
 /// Whether `at` is inside inline code or a code block.
 fn in_code(text: &str, at: usize) -> bool {
     let before = &text[..at];
@@ -449,10 +476,11 @@ impl State {
 
     // Autocomplete
 
-    /// The `@`, `#` or `:` word before the caret, if suggestions could complete it.
+    /// The `@`, `#` or `:` word before the caret, if suggestions could complete it. The box need
+    /// not have the focus: pressing a suggestion takes it away before the press counts.
     fn trigger(&self) -> Option<(char, Range<usize>)> {
         let text = &self.composing.open.text.text;
-        if !self.composing.open.text.focused || text.starts_with('/') {
+        if text.starts_with('/') {
             return None;
         }
         let caret = text.floor_char_boundary(self.composing.open.text.focus.min(text.len()));
@@ -462,7 +490,8 @@ impl State {
         let sign = text[start..caret].chars().next().filter(|c| matches!(c, '@' | '#' | ':'))?;
         let typed = &text[start + 1..caret];
         let enough = sign != ':' || !typed.contains(':');
-        (enough && !in_code(text, start)).then_some((sign, start..caret))
+        let picked = self.composing.open.text.pills().any(|(r, _)| r.contains(&start));
+        (enough && !picked && !in_code(text, start)).then_some((sign, start..caret))
     }
 
     fn hints(&self) -> Vec<Hint> {
@@ -618,8 +647,17 @@ impl State {
         let Some((sign, range)) = self.trigger() else {
             return;
         };
-        self.composing.open.text.set_selection(range.start, range.end);
-        self.composing.open.text.insert(&format!("{} ", hint.insert));
+        let edit = &mut self.composing.open.text;
+        edit.undo_group(|edit| {
+            match hint.chip() {
+                Some(name) => edit.replace_with_pill(range, hint.insert.clone(), &name),
+                None => {
+                    edit.set_selection(range.start, range.end);
+                    edit.insert(&hint.insert);
+                }
+            }
+            edit.insert(" ");
+        });
         self.composing.seen.clear();
         if sign == ':' {
             self.note_emoji_used(&hint.insert);
@@ -630,7 +668,9 @@ impl State {
     /// Keys while suggestions show. Returns true when the key is theirs.
     pub(super) fn hint_key(&mut self, ev: &KeyEvent, tx: &mut Tx) -> bool {
         let wanted = matches!(ev.key, Key::Up | Key::Down | Key::Tab | Key::Enter | Key::Escape);
-        if !wanted || ev.mods.cmd || ev.mods.alt || ev.mods.shift || self.people.profile().is_some() {
+        // Escape closes suggestions left open by a press elsewhere; other keys are another control's.
+        let ours = self.composing.open.text.focused || ev.key == Key::Escape;
+        if !wanted || !ours || ev.mods.cmd || ev.mods.alt || ev.mods.shift || self.people.profile().is_some() {
             return false;
         }
         let hints = self.hints();
@@ -921,14 +961,83 @@ mod tests {
     }
 
     #[test]
-    fn suggestions_insert_tokens_and_stay_out_of_code() {
+    fn mentions_show_names_and_send_ids() {
+        let (mut s, mut rx) = testing::state();
+        let mut tx = Tx::default();
+        let enter = KeyEvent { key: Key::Enter, mods: Default::default() };
+        let mut two_words = demo_user("77", "Zoe Ng");
+        two_words.username = "zoe".into();
+        s.timeline.messages.edit("20", |l| l[0].author = two_words).expect("scene channel");
+        typed(&mut s, "hey @zo");
+        assert!(s.hint_key(&enter, &mut tx));
+        assert_eq!(s.composing.open.text.text, "hey @Zoe Ng ");
+        s.composing.open.text.insert("see #ran");
+        assert!(s.hint_key(&enter, &mut tx));
+        assert_eq!(s.composing.open.text.text, "hey @Zoe Ng see #random ");
+
+        s.set_channel(Some("22".into()));
+        s.set_channel(Some("20".into()));
+        s.send_draft(&mut tx);
+        assert_eq!(sent(&mut rx)[0].1, "hey <@77> see <#22>", "a kept draft still knows who it names");
+    }
+
+    #[test]
+    fn a_mention_is_one_piece_to_the_editor() {
+        let (mut s, mut rx) = testing::state();
+        let mut tx = Tx::default();
+        let enter = KeyEvent { key: Key::Enter, mods: Default::default() };
+        typed(&mut s, "@bo");
+        assert!(s.hint_key(&enter, &mut tx));
+        s.composing.open.text.undo();
+        assert_eq!(s.composing.open.text.text, "@bo");
+        s.composing.open.text.redo();
+        let end = "@Bob".len();
+        s.composing.open.text.set_selection(end, end);
+        assert!(s.hints().is_empty() && !s.hint_key(&enter, &mut tx), "Enter beside a mention sends");
+        s.composing.open.text.set_selection(0, end);
+        for content in ["**<@9>**", "<@9>"] {
+            let bold = KeyEvent { key: Key::Command('b'), mods: rune::Mods { cmd: true, ..Default::default() } };
+            assert!(s.on_key(&bold, &mut tx));
+            assert_eq!(written(&s.composing.open.text).trim(), content);
+        }
+        s.send_draft(&mut tx);
+        assert_eq!(sent(&mut rx)[0].1, "<@9>");
+        typed(&mut s, "@Bob");
+        s.composing.dismissed = true;
+        s.send_draft(&mut tx);
+        assert_eq!(sent(&mut rx)[0].1, "@Bob", "a name that was only typed stays text");
+    }
+
+    #[test]
+    fn a_clicked_suggestion_becomes_a_mention() {
+        let mut s = State::default();
+        scene_autocomplete(&mut s);
+        let mut rt = rune::Runtime::new(s, view, (1040.0, 700.0), rune::Env::new(true, 1.0));
+        let settle = |rt: &mut rune::Runtime<State>| {
+            for _ in 0..3 {
+                rt.settle_all();
+                rt.frame(1.0 / 60.0);
+            }
+        };
+        rt.update(|s, tx| {
+            s.composing.open.text.set_selection(5, 5);
+            tx.focus("composer", false);
+        });
+        settle(&mut rt);
+        let token = rt.state.hints()[0].insert.clone();
+        rt.click("hint-0");
+        settle(&mut rt);
+        assert_eq!(written(&rt.state.composing.open.text), format!("Ask {token} "));
+        assert!(rt.state.composing.open.text.text.starts_with("Ask @"));
+    }
+
+    #[test]
+    fn suggestions_offer_tokens_and_stay_out_of_code() {
         let (mut s, _rx) = testing::state();
         let mut tx = Tx::default();
         let labels = |s: &State| s.hints().iter().map(|h| h.insert.clone()).collect::<Vec<_>>();
         typed(&mut s, "hey @bo");
         assert_eq!(labels(&s)[0], "<@9>");
-        assert!(s.hint_key(&KeyEvent { key: Key::Enter, mods: Default::default() }, &mut tx));
-        assert_eq!(s.composing.open.text.text, "hey <@9> ");
         typed(&mut s, "see #ran");
         assert_eq!(labels(&s), ["<#22>"]);
         typed(&mut s, "x :smil");
