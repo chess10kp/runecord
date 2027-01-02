@@ -168,6 +168,9 @@ pub(super) fn summary(m: &Message) -> Option<String> {
         let text = covered_words(&s.message.content, &|_, _| None);
         return Some(tf!("Forwarded: {is_empty}", is_empty = if text.is_empty() { tr("a message") } else { &text }));
     }
+    if let Some(words) = people::party::summary(m).filter(|_| m.content.is_empty()) {
+        return Some(words);
+    }
     m.sticker_items.first().map(|s| tf!("Sticker: {name}", name = s.name))
 }
 
@@ -275,6 +278,7 @@ impl State {
     /// Images a message's stickers and forwards need.
     pub(super) fn content_urls(m: &Message, urls: &mut Vec<String>) {
         urls.extend(m.sticker_items.iter().map(Sticker::url));
+        urls.extend(m.application.as_deref().filter(|_| m.activity.is_some()).and_then(|a| a.icon_url()));
         for s in &m.message_snapshots {
             let s = &s.message;
             urls.extend(s.sticker_items.iter().map(Sticker::url));
@@ -945,10 +949,11 @@ fn poll_view(s: &State, m: &Message, poll: &Poll, p: &Pal) -> El {
     card.child(foot)
 }
 
-/// Forwards, the poll and stickers, under a message's text.
+/// Forwards, a game invitation, the poll and stickers, under a message's text.
 pub(super) fn parts(s: &State, m: &Message, p: &Pal) -> Vec<El> {
     let mut parts = Vec::new();
     parts.extend(m.message_snapshots.iter().map(|f| forward_view(s, m, &f.message, p)));
+    parts.extend(people::party::card(s, m, p));
     parts.extend(m.poll.as_deref().map(|poll| poll_view(s, m, poll, p)));
     parts.extend(m.sticker_items.iter().map(|sticker| sticker_view(s, sticker, Some(&m.id), 160.0, p)));
     parts

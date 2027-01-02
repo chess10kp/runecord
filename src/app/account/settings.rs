@@ -424,17 +424,9 @@ pub(in crate::app) fn login_page(s: &State, p: &Pal) -> El {
 }
 
 pub(in crate::app) fn privacy_page(s: &State, p: &Pal) -> El {
-    let cfg = crate::config::get();
-    let activity = flag_row(
-        "rich-presence",
-        tr("Activity from local apps"),
-        tr("Shows on your account what games and players on this computer report."),
-        cfg.rich_presence,
-        p,
-        |c| c.rich_presence = !c.rich_presence,
-    );
+    let activity = people::activity::settings_rows(p);
     let v = match fetched(&s.account.data.privacy, SettingsPage::Privacy, p) {
-        Err(note) => return setting_list([note.pb(sc(12.0)), activity], p),
+        Err(note) => return setting_list(std::iter::once(note.pb(sc(12.0))).chain(activity), p),
         Ok(v) => v,
     };
     let flag = |key: &'static str, label: &str, on: bool, change: Value| {
@@ -459,9 +451,8 @@ pub(in crate::app) fn privacy_page(s: &State, p: &Pal) -> El {
         flag("privacy-all", tr("Everyone can send you friend requests"), from("all"), friends("all")),
         flag("privacy-friends", tr("Friends of friends can send you friend requests"), from("all") || from("mutual_friends"), friends("mutual_friends")),
         flag("privacy-guilds", tr("Server members can send you friend requests"), from("all") || from("mutual_guilds"), friends("mutual_guilds")),
-        activity,
     ];
-    setting_list(rows, p)
+    setting_list(rows.into_iter().chain(activity), p)
 }
 
 pub(in crate::app) fn devices_page(s: &State, p: &Pal) -> El {

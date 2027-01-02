@@ -379,7 +379,7 @@ impl State {
             Event::Download { id, progress } => self.apply_download(id, progress),
             Event::Text { url, result } => self.apply_text(&url, result),
             Event::MfaNeeded { id, request, mfa } => self.confirm_identity(id, request, &mfa, tx),
-            Event::Called { id, result } => self.finish_call(id, result, tx),
+            Event::Called { id, result } => self.finish_call(id, result.map(|v| v.0), tx),
             Event::Dispatch { kind, data } => {
                 self.apply_dispatch(&kind, &data, tx);
             }

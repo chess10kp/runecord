@@ -38,6 +38,8 @@ pub(in crate::app) struct Presence {
     pub lines: Vec<String>,
     /// Whether the first line is a custom status.
     pub custom: bool,
+    /// The games others can join or watch them in.
+    pub games: Vec<party::Playing>,
 }
 
 impl Presence {
@@ -58,9 +60,10 @@ struct Custom {
 #[derive(Default)]
 pub(in crate::app) struct Own {
     /// As chosen; empty until the account's settings arrive.
-    status: String,
+    pub(super) status: String,
     custom: Option<Custom>,
     idle_since: Option<i64>,
+    pub(super) private: bool,
 }
 
 fn activity_line(a: &Value) -> Option<String> {
@@ -96,6 +99,7 @@ fn parse(v: &Value) -> Presence {
     let custom = acts.first().is_some_and(|a| a["type"] == 4 && activity_line(a).is_some());
     Presence {
         status: v["status"].as_str().unwrap_or("offline").to_owned(),
+        games: acts.iter().filter_map(|a| party::playing(a)).collect(),
         lines: acts.into_iter().filter_map(activity_line).collect(),
         custom,
     }
@@ -167,6 +171,13 @@ impl State {
         });
         self.people.own.status = status.unwrap_or_else(|| "online".into());
         self.people.own.custom = custom.filter(|c| !c.text.is_empty() || !c.emoji.is_empty());
+        // On unless turned off; an empty wrapper holds "off".
+        self.people.own.private = set.wrapped(3).is_some_and(|m| m.varint(1) != Some(1));
+    }
+
+    /// The account is set not to show what it's doing.
+    pub(super) fn hides_activity(&self) -> bool {
+        self.people.own.private
     }
 
     /// Our status as others see it now.
@@ -373,7 +384,7 @@ pub(in crate::app) fn scene_presences(s: &mut State) {
         }
     }
     for (r, line) in s.people.friends.iter().zip(["Playing Minecraft", "Listening to Rain"]) {
-        let p = Presence { status: "idle".into(), lines: vec![line.into()], custom: false };
+        let p = Presence { status: "idle".into(), lines: vec![line.into()], ..Default::default() };
         s.people.presences.insert(r.friend_id().to_owned(), p);
     }
 }

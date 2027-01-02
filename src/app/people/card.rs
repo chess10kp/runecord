@@ -159,7 +159,9 @@ fn details(s: &State, user: &User, popout: bool, p: &Pal) -> El {
     } else if let Some(error) = s.people.profile_error() {
         out = out.child(small(tf!("Profile details unavailable: {error}", error = error)).color(p.danger));
     }
-    if let Some(presence) = s.presence(&user.id).filter(|presence| !presence.lines.is_empty()) {
+    let join = party::profile_actions(s, user, p);
+    let lines = s.presence(&user.id).map_or(&[][..], |presence| &presence.lines);
+    if !lines.is_empty() || !join.is_empty() {
         out = out.child(
             col()
                 .w_full()
@@ -167,7 +169,8 @@ fn details(s: &State, user: &User, popout: bool, p: &Pal) -> El {
                 .gap(sc(4.0))
                 .radius(sc(8.0))
                 .fill(p.panel)
-                .children(presence.lines.iter().map(|l| text(l.clone()).font(style(13.0, 500.0)).color(p.body).w_full().wrap())),
+                .children(lines.iter().map(|l| text(l.clone()).font(style(13.0, 500.0)).color(p.body).w_full().wrap()))
+                .children(join),
         );
     }
     if !popout && let Some(day) = profile::created(&user.id) {
@@ -295,7 +298,7 @@ pub(in crate::app) fn scene_profile_full(s: &mut State) {
     let id = user.id.clone();
     let request = s.people.open_profile(user.clone());
     s.people.profile_loaded(&id, request, user);
-    let busy = status::Presence { status: "dnd".into(), lines: vec!["Playing Minecraft".into()], custom: false };
+    let busy = status::Presence { status: "dnd".into(), lines: vec!["Playing Minecraft".into()], ..Default::default() };
     s.people.presences.insert(id, busy);
 }
 

@@ -2061,3 +2061,47 @@ Drop to attach files	Suelta para adjuntar archivos
 Drop to attach 1 file	Suelta para adjuntar 1 archivo
 Drop to attach {files} files	Suelta para adjuntar {files} archivos
 You can't attach files here.	No puedes adjuntar archivos aquí.
+Find running games	Buscar juegos en ejecución
+Looks for running games that don't report themselves, and shows the last one started. Nothing else that runs here is sent.	Busca juegos en ejecución que no informan por sí mismos y muestra el último que se inició. No se envía nada más de lo que se ejecuta aquí.
+No game found. Start one to choose whether it's shown.	No se encontró ningún juego. Inicia uno para elegir si se muestra.
+Show {name} on your account	Mostrar {name} en tu cuenta
+A game	Un juego
+Asks to join: {game}	Pide unirse: {game}
+Invitation to watch: {game}	Invitación para mirar: {game}
+Invitation to play: {game}	Invitación para jugar: {game}
+Invite to {game}	Invitar a {game}
+You're no longer in a party others can join	Ya no estás en un grupo al que otros puedan unirse
+Sending the invitation	Enviar la invitación
+Could not send the invitation: {e}	No se pudo enviar la invitación: {e}
+{game} takes it from here	{game} se encarga a partir de aquí
+{game} stopped running before you could join.	{game} se cerró antes de que pudieras unirte.
+This invitation no longer works.	Esta invitación ya no funciona.
+Could not join {game}: {e}	No se pudo entrar en {game}: {e}
+Discord gave no conversation	Discord no dio ninguna conversación
+Could not ask {name}: {e}	No se pudo preguntar a {name}: {e}
+Asked {name} to let you in	Le has pedido a {name} que te deje entrar
+{game} is running here, but it isn't taking invitations.	{game} se está ejecutando aquí, pero no acepta invitaciones.
+{game} isn't running here. Start it to join.	{game} no se está ejecutando aquí. Inícialo para unirte.
+To join from here, turn on activity from local apps in the settings.	Para unirte desde aquí, activa la actividad de las aplicaciones locales en los ajustes.
+Join {game}	Unirse a {game}
+Ask to join {game}	Pedir unirse a {game}
+This invitation has expired.	Esta invitación ha caducado.
+This invitation has ended.	Esta invitación ha terminado.
+Can't tell whether {name} is still playing.	No se puede saber si {name} sigue jugando.
+The party is full.	El grupo está completo.
+Joining…	Uniéndose…
+Spectate	Mirar
+You declined.	Has rechazado la solicitud.
+You sent an invitation.	Has enviado una invitación.
+You were invited.	Te han invitado.
+This request has expired.	Esta solicitud ha caducado.
+Waiting for an invitation.	Esperando una invitación.
+You aren't in a party of {game} that others can join.	No estás en un grupo de {game} al que otros puedan unirse.
+Accept {name}'s request to join	Aceptar la solicitud de {name} para unirse
+Decline {name}'s request to join	Rechazar la solicitud de {name} para unirse
+Your party is full.	Tu grupo está completo.
+You asked to join	Has pedido unirte
+{name} asks to join your game	{name} pide unirse a tu partida
+Invitation to watch	Invitación para mirar
+Invitation to play	Invitación para jugar
+{now} of {most} in the party	{now} de {most} en el grupo

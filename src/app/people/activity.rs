@@ -1,7 +1,10 @@
 //! What local apps are doing, shown on the account next to its custom status.
 
 use super::*;
-use crate::presence;
+use crate::games::{self, Game};
+use crate::presence::{self, Reported};
+use crate::app::settings::screen::{para, switch};
+use party::flag;
 
 /// Discord takes five status changes in 20 seconds; the rest is left for ours.
 const EVERY: f64 = 6.0;
@@ -25,10 +28,13 @@ pub struct Activities {
     sharing: Option<bool>,
     /// The account the apps are told of.
     told: String,
-    seen: Option<(u64, bool)>,
+    /// Names of games not to show, as in the configuration.
+    hidden: Vec<String>,
+    /// The revision, and whether we're in the background, private and looking for games.
+    seen: Option<(u64, bool, bool, bool)>,
     /// Something they need has loaded.
-    stale: bool,
-    sent: Vec<Value>,
+    pub(super) stale: bool,
+    pub(super) sent: Vec<Value>,
     sent_at: f64,
 }
 
@@ -43,6 +49,11 @@ fn web(url: &str) -> bool {
 }
 
 impl State {
+    /// The name of an app that connected here, if Discord told it.
+    pub(super) fn local_app_name(&self, app: &str) -> Option<&str> {
+        self.people.activities.apps.get(app).map(|a| a.name.as_str()).filter(|n| !n.is_empty())
+    }
+
     /// The activities the gateway is told of.
     pub(super) fn shared_activities(&self) -> &[Value] {
         &self.people.activities.sent
@@ -50,12 +61,21 @@ impl State {
 
     /// Follows the local apps, and says when the status has to be announced again.
     pub(super) fn activities_tick(&mut self, now: f64, tx: &mut Tx) -> bool {
-        let share = crate::config::get().rich_presence;
+        let cfg = crate::config::get();
+        let share = cfg.rich_presence;
         if !self.is_behind() && self.people.activities.sharing != Some(share) {
             self.people.activities.sharing = Some(share);
             presence::share(share);
         }
-        let state = (presence::revision(), self.is_behind());
+        let detect = self.looks_for_games(&cfg);
+        if !self.is_behind() {
+            games::watch(detect);
+        }
+        if self.people.activities.hidden != cfg.hidden_games {
+            self.people.activities.hidden.clone_from(&cfg.hidden_games);
+            self.people.activities.stale = true;
+        }
+        let state = (presence::revision(), self.is_behind(), self.hides_activity(), detect);
         if state.1 {
             self.people.activities.told.clear();
         } else if let Some(me) = self.session.me.as_ref().filter(|me| self.people.activities.told != me.id) {
@@ -73,7 +93,7 @@ impl State {
         shared.seen = Some(state);
         shared.stale = false;
         // Only the account in front plays.
-        let wanted = if state.1 { Vec::new() } else { self.describe(presence::current()) };
+        let wanted = if state.1 { Vec::new() } else { self.wanted_activities(presence::current()) };
         let shared = &mut self.people.activities;
         if shared.sent == wanted {
             return false;
@@ -83,12 +103,36 @@ impl State {
         true
     }
 
-    /// Activities as the gateway takes them. Those of apps still being looked up are left out.
-    fn describe(&mut self, current: Vec<(String, Value)>) -> Vec<Value> {
-        current.iter().filter_map(|(app, activity)| self.describe_one(app, activity)).collect()
+    /// Nobody sees what an invisible account plays, and one that hides its activity says so in
+    /// its settings, which have to be known first.
+    fn looks_for_games(&self, cfg: &Config) -> bool {
+        cfg.detect_games
+            && self.session.me.is_some()
+            && self.synced(settings_proto::Kind::General).is_some()
+            && !self.hides_activity()
+            && self.own_status() != "invisible"
     }
 
-    fn describe_one(&mut self, app: &str, a: &Value) -> Option<Value> {
+    /// What the account shows: what apps report, and a game found running that reports nothing.
+    fn wanted_activities(&mut self, reported: Vec<Reported>) -> Vec<Value> {
+        if self.hides_activity() {
+            return Vec::new();
+        }
+        let mut list = self.describe(&reported);
+        // An app being looked up may turn out to be the game; its answer brings us back here.
+        if self.looks_for_games(&crate::config::get()) && self.people.activities.apps.values().all(|a| a.waiting == 0) {
+            list.extend(game_to_show(games::current(), &list, &self.people.activities.hidden));
+        }
+        list
+    }
+
+    /// Activities as the gateway takes them. Those of apps still being looked up are left out.
+    fn describe(&mut self, current: &[Reported]) -> Vec<Value> {
+        current.iter().filter(|r| r.activity.is_object()).filter_map(|r| self.describe_one(r)).collect()
+    }
+
+    fn describe_one(&mut self, told: &Reported) -> Option<Value> {
+        let (app, a) = (told.app.as_str(), &told.activity);
         if !self.people.activities.apps.contains_key(app) {
             self.look_up(app);
         }
@@ -136,8 +180,27 @@ impl State {
                 }
             }
         }
+        let party = words(&a["party"], "id", 128);
         if let Some(size) = a["party"]["size"].as_array().filter(|s| s.len() == 2 && s.iter().all(Value::is_u64)) {
-            out["party"] = json!({"id": words(&a["party"], "id", 128).unwrap_or_else(|| app.into()), "size": size});
+            out["party"] = json!({"id": party.clone().unwrap_or_else(|| app.into()), "size": size});
+        } else if let Some(id) = &party {
+            out["party"] = json!({"id": id});
+        }
+        // The flags say what others may do; Discord keeps the secrets and hands them to who may.
+        let mut flags = if a["instance"] == true { flag::INSTANCE } else { 0 };
+        if let Some(secret) = told.secrets.join.as_ref().filter(|_| party.is_some()) {
+            out["secrets"]["join"] = secret.expose().into();
+            flags |= flag::JOIN;
+            if a["party"]["privacy"] == 1 {
+                flags |= self.open_to();
+            }
+        }
+        if let Some(secret) = &told.secrets.spectate {
+            out["secrets"]["spectate"] = secret.expose().into();
+            flags |= flag::SPECTATE;
+        }
+        if flags != 0 {
+            out["flags"] = flags.into();
         }
         let buttons: Vec<(Value, &str)> = a["buttons"].as_array().into_iter().flatten()
             .filter_map(|b| Some((words(b, "label", 32)?, b["url"].as_str().filter(|u| web(u))?))).take(2).collect();
@@ -206,6 +269,59 @@ impl State {
     }
 }
 
+/// The game to show: the last started that isn't hidden, unless it tells what it's doing itself.
+fn game_to_show(running: Vec<Game>, told: &[Value], hidden: &[String]) -> Option<Value> {
+    let game = running.into_iter().rev().find(|g| !hidden.contains(&g.name))?;
+    let tells = |a: &Value| a["application_id"] == game.id.as_str() || a["name"].as_str().is_some_and(|n| n.eq_ignore_ascii_case(&game.name));
+    (!told.iter().any(tells))
+        .then(|| json!({"name": game.name, "type": 0, "application_id": game.id, "timestamps": {"start": game.since}}))
+}
+
+/// The privacy settings about what runs here: whether apps and games show, and which games don't.
+pub(in crate::app) fn settings_rows(p: &Pal) -> Vec<El> {
+    let cfg = crate::config::get();
+    let mut rows = vec![
+        flag_row(
+            "rich-presence",
+            tr("Activity from local apps"),
+            tr("Shows on your account what games and players on this computer report."),
+            cfg.rich_presence,
+            p,
+            |c| c.rich_presence = !c.rich_presence,
+        ),
+        flag_row(
+            "detect-games",
+            tr("Find running games"),
+            tr("Looks for running games that don't report themselves, and shows the last one started. Nothing else that runs here is sent."),
+            cfg.detect_games,
+            p,
+            |c| c.detect_games = !c.detect_games,
+        ),
+    ];
+    if !cfg.detect_games {
+        return rows;
+    }
+    let running = games::current();
+    let mut names: Vec<&str> = running.iter().map(|g| g.name.as_str()).chain(cfg.hidden_games.iter().map(String::as_str)).collect();
+    names.sort_unstable();
+    names.dedup();
+    if names.is_empty() {
+        rows.push(para(tr("No game found. Start one to choose whether it's shown."), p).py(sc(12.0)));
+    }
+    rows.extend(names.into_iter().map(|name| {
+        let game = name.to_owned();
+        let shown = !cfg.hidden_games.iter().any(|h| h == name);
+        let control = switch(format!("game-{name}"), &tf!("Show {name} on your account", name = name), shown, move |s, _| {
+            tweak(s, |c| match c.hidden_games.iter().position(|h| *h == game) {
+                Some(at) => _ = c.hidden_games.remove(at),
+                None => c.hidden_games.push(game.clone()),
+            })
+        });
+        setting_row(name, "", p, control)
+    }));
+    rows
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::super::rest::testing;
@@ -219,19 +335,97 @@ mod tests {
             "assets": {"large_image": "Rust", "large_text": "Rust", "small_image": "https://x.example/a.png"},
             "party": {"id": "p", "size": [1, 4]}, "secrets": {"join": "s"},
             "buttons": [{"label": "Look", "url": "https://x.example"}, {"label": "Bad", "url": "file:///etc/passwd"}]});
-        let current = || vec![("77".to_owned(), activity.clone())];
-        assert!(s.describe(current()).is_empty(), "its name isn't known yet");
+        let current = [presence::testing::reported("77", activity, &[])];
+        assert!(s.describe(&current).is_empty(), "its name isn't known yet");
         let calls: Vec<_> = std::iter::from_fn(|| testing::next_call(&mut rx)).collect();
         let paths: Vec<&str> = calls.iter().map(|c| c.1.path.as_str()).collect();
         assert_eq!(paths, ["/applications/77/rpc", "/oauth2/applications/77/assets", "/applications/77/external-assets"]);
         s.answer_call(calls[0].0, Ok(json!({"id": "77", "name": "Zed"})), &mut tx);
         s.answer_call(calls[1].0, Ok(json!([{"id": "5", "type": 1, "name": "rust"}])), &mut tx);
         s.answer_call(calls[2].0, Ok(json!([{"url": "https://x.example/a.png", "external_asset_path": "external/abc/a.png"}])), &mut tx);
-        assert_eq!(s.describe(current()), [json!({"name": "Zed", "type": 0, "application_id": "77", "details": "Editing main.rs",
+        assert_eq!(s.describe(&current), [json!({"name": "Zed", "type": 0, "application_id": "77", "details": "Editing main.rs",
             "timestamps": {"start": 1_700_000_000_000_u64},
             "assets": {"large_image": "5", "large_text": "Rust", "small_image": "mp:external/abc/a.png"},
-            "party": {"id": "p", "size": [1, 4]},
+            "party": {"id": "p", "size": [1, 4]}, "secrets": {"join": "s"}, "flags": 2,
             "buttons": ["Look"], "metadata": {"button_urls": ["https://x.example"]}})]);
         assert!(testing::next_call(&mut rx).is_none(), "nothing is asked for twice");
+    }
+
+    #[test]
+    fn an_activity_says_what_others_may_do_only_with_what_it_takes() {
+        let (mut s, _rx) = testing::state();
+        s.people.activities.apps.insert("77".into(), App { name: "Rift".into(), ..Default::default() });
+        let mut flags = |activity: Value| {
+            let shown = s.describe(&[presence::testing::reported("77", activity, &[])]).remove(0);
+            (shown["flags"].as_u64().unwrap_or(0), shown["party"]["id"].clone(), shown["secrets"].clone())
+        };
+        assert_eq!(flags(json!({"party": {"id": "p"}, "instance": true})), (flag::INSTANCE, json!("p"), Value::Null));
+        assert_eq!(flags(json!({"party": {"size": [1, 2]}, "secrets": {"join": "s"}})), (0, json!("77"), Value::Null), "no party to join");
+        assert_eq!(flags(json!({"secrets": {"spectate": "w"}})), (flag::SPECTATE, Value::Null, json!({"spectate": "w"})));
+        let open = json!({"party": {"id": "p", "privacy": 1}, "secrets": {"join": "s"}});
+        assert_eq!(flags(open.clone()).0, flag::JOIN, "who may walk in isn't known yet");
+        // Friends may by default; people in the same voice channel were ruled out.
+        let (mut all, mut privacy) = (crate::proto::Msg::default(), crate::proto::Msg::default());
+        privacy.set(2, crate::proto::Wire::Bytes(Vec::new()));
+        all.set_msg(8, &privacy);
+        settings_proto::set_for_test(&mut s, settings_proto::Kind::General, all);
+        let shown = s.describe(&[presence::testing::reported("77", open, &[])]).remove(0);
+        assert_eq!(shown["flags"], flag::JOIN | flag::FRIENDS);
+    }
+
+    #[test]
+    fn a_found_game_shows_unless_hidden_or_reported_by_itself() {
+        let game = |id: &str, name: &str, since| Game { id: id.into(), name: name.into(), since };
+        let running = || vec![game("1", "Overwatch", 1000), game("2", "Factorio", 2000)];
+        let shown = |told: &[Value], hidden: &[&str]| {
+            let hidden: Vec<String> = hidden.iter().map(|h| (*h).to_owned()).collect();
+            game_to_show(running(), told, &hidden).map(|a| a["name"].as_str().unwrap().to_owned())
+        };
+        assert_eq!(game_to_show(running(), &[], &[]), Some(json!({"name": "Factorio", "type": 0, "application_id": "2", "timestamps": {"start": 2000}})));
+        assert_eq!(shown(&[], &["Factorio"]).as_deref(), Some("Overwatch"));
+        assert_eq!(shown(&[], &["Factorio", "Overwatch"]), None);
+        assert_eq!(shown(&[json!({"name": "FACTORIO", "application_id": "99"})], &[]), None, "the game tells more itself");
+        assert_eq!(shown(&[json!({"name": "Zed", "application_id": "77"})], &[]).as_deref(), Some("Factorio"), "an editor isn't the game");
+        assert_eq!(shown(&[json!({"name": "Factorio", "application_id": "2"})], &[]), None, "nor is an older one added next to it");
+    }
+
+    #[test]
+    fn an_account_that_hides_its_activity_shares_none() {
+        let (mut s, mut rx) = testing::state();
+        s.session.online = true;
+        s.people.activities.apps.insert("77".into(), App { name: "Zed".into(), ..Default::default() });
+        let report = [presence::testing::reported("77", json!({"details": "x"}), &[])];
+        assert_eq!(s.wanted_activities(report.to_vec()).len(), 1);
+        for (value, private) in [(vec![], true), (vec![8, 1], false)] {
+            let mut status = crate::proto::Msg::default();
+            status.set(3, crate::proto::Wire::Bytes(value));
+            let mut all = crate::proto::Msg::default();
+            all.set_msg(11, &status);
+            use base64::Engine;
+            let all = base64::engine::general_purpose::STANDARD.encode(all.encode());
+            let data = json!({"user_settings_proto": all});
+            s.synced_dispatch("READY", &data);
+            s.presence_dispatch("READY", &data);
+            assert_eq!(s.wanted_activities(report.to_vec()).is_empty(), private);
+        }
+        while rx.try_recv().is_ok() {}
+    }
+
+    #[test]
+    fn games_are_only_looked_for_when_they_may_be_shown() {
+        let cfg = Config { detect_games: true, ..Default::default() };
+        let (mut s, _rx) = testing::state();
+        assert!(!s.looks_for_games(&cfg), "the account's settings aren't known yet");
+        s.synced_dispatch("READY", &json!({"user_settings_proto": ""}));
+        assert!(s.looks_for_games(&cfg));
+        assert!(!s.looks_for_games(&Config::default()), "off unless turned on");
+        s.people.own.status = "invisible".into();
+        assert!(!s.looks_for_games(&cfg));
+        s.people.own.status = "online".into();
+        s.people.own.private = true;
+        assert!(!s.looks_for_games(&cfg));
+        s.people.own.private = false;
+        s.session.me = None;
+        assert!(!s.looks_for_games(&cfg), "logged out");
     }
 }

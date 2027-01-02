@@ -10,6 +10,7 @@ pub(super) mod friends;
 pub(super) mod friends_page;
 pub(super) mod groups;
 pub(super) mod identity;
+pub(super) mod party;
 pub(super) mod profile;
 pub mod status;
 
@@ -24,6 +25,7 @@ pub struct People {
     presences: HashMap<String, status::Presence>,
     own: status::Own,
     activities: activity::Activities,
+    party: party::Party,
     /// By server, then user.
     members: HashMap<String, HashMap<String, identity::Member>>,
     /// Relationships that are neither friends nor requests to us, by user.
@@ -72,14 +74,21 @@ impl State {
         let presence = self.presence_dispatch(kind, data);
         let relations = self.relations_dispatch(kind, data);
         let groups = self.groups_dispatch(kind, data);
+        self.party_dispatch(kind, data);
         identity || presence || relations || groups
     }
 
     pub(super) fn people_tick(&mut self, tx: &mut Tx) -> bool {
-        if self.assets.players.has_waker() && self.activities_tick(self.now, tx) {
-            self.announce();
+        let mut changed = false;
+        if self.assets.players.has_waker() {
+            changed |= self.party_tick(tx);
+            if self.activities_tick(self.now, tx) {
+                self.announce();
+                // Cards of people asking to join depend on what we share.
+                changed = true;
+            }
         }
-        self.status_tick(tx)
+        changed | self.status_tick(tx)
     }
 
     pub(super) fn people_message_items(&self, _m: &Message, _items: &mut Vec<MenuItem>) {}
@@ -89,6 +98,7 @@ impl State {
             items.extend(self.own_profile_items());
             return;
         }
+        self.party_user_items(user, items);
         self.relation_items(user, items);
         self.group_user_items(user, items);
     }

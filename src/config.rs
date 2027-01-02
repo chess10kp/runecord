@@ -176,6 +176,10 @@ pub struct Config {
     pub spellcheck_language: String,
     /// Show what local games and players report on the account.
     pub rich_presence: bool,
+    /// Look for running games that report nothing.
+    pub detect_games: bool,
+    /// Names of games never shown on the account.
+    pub hidden_games: Vec<String>,
     /// Hide personal details and what notifications say.
     pub streamer_mode: bool,
     /// Do so while sharing a screen.
@@ -240,6 +244,8 @@ impl Default for Config {
             spellcheck: true,
             spellcheck_language: String::new(),
             rich_presence: true,
+            detect_games: false,
+            hidden_games: Vec::new(),
             streamer_mode: false,
             streamer_auto: true,
             close_to_tray: false,
@@ -320,6 +326,8 @@ animate_stickers = true
 spellcheck = true
 spellcheck_language = ""  # like "en_US"; empty follows the system
 rich_presence = true    # show what games and players on this computer report
+detect_games = false    # also look for running games that report nothing
+hidden_games = []       # names of games never to show
 streamer_mode = false   # hide email, invite links and what notifications say
 streamer_auto = true    # ...while sharing a screen
 upload_file_limit_mb = 0    # 0: as much as your account and the server allow

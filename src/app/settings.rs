@@ -98,6 +98,7 @@ static GROUPS: [(&str, &[(SettingsPage, &str, &[&str])]); 2] = [
             "Friends of friends can send you friend requests",
             "Server members can send you friend requests",
             "Activity from local apps",
+            "Find running games",
         ]),
         (SettingsPage::Devices, "Devices", &["Log out everywhere"]),
         (SettingsPage::Connections, "Connections", &["Connect a service"]),

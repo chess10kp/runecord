@@ -283,6 +283,57 @@ mod tests {
     }
 
     #[test]
+    fn a_games_answer_stays_with_the_account_that_was_asked() {
+        use crate::presence::{self, testing::Client};
+        const GAME: &str = "400000000000000077";
+        fn tick(s: &mut State) {
+            s.party_tick(&mut Tx::default());
+            for other in &mut s.account.others {
+                other.party_tick(&mut Tx::default());
+            }
+        }
+        fn ask(s: &mut State, game: &mut Client, id: &str) {
+            let m = json!({"id": id, "channel_id": "70", "author": {"id": "8", "username": "cleo"},
+                "activity": {"type": 5, "party_id": "ours"}, "application": {"id": GAME, "name": "Deep Rift"}});
+            s.people_dispatch("MESSAGE_CREATE", &m, &mut Tx::default());
+            assert_eq!(game.hear()["evt"], presence::JOIN_REQUEST);
+        }
+        fn accept(game: &mut Client) -> Value {
+            game.command("SEND_ACTIVITY_JOIN_INVITE", json!({"user_id": "8"}))["data"]["code"].clone()
+        }
+        let socket = presence::testing::open();
+        let mut game = socket.connect(GAME);
+        game.command("SET_ACTIVITY", json!({"activity": {"party": {"id": "ours"}, "secrets": {"join": "s"}}}));
+        game.subscribe("SUBSCRIBE", presence::JOIN_REQUEST);
+
+        let mut tx = Tx::default();
+        let (mut s, mut first, made) = two_accounts();
+        s.apply(Event::LoggedIn { user: demo_user("500", "Second"), token: "t".into() }, &mut tx);
+        let ann = s.account.others[0].session.me.as_ref().unwrap().id.clone();
+        people::party::scene_our_game(&mut s, [1, 4]);
+        people::party::scene_our_game(&mut s.account.others[0], [1, 4]);
+        tick(&mut s);
+        ask(&mut s, &mut game, "900");
+        assert!(s.switch_to(&ann, &mut tx));
+        tick(&mut s);
+        assert_eq!(accept(&mut game), 4012, "the other account was asked");
+
+        // Answered just before the switch: the account that comes back was once asked by the
+        // same person, and still doesn't act on it.
+        ask(&mut s, &mut game, "901");
+        assert_eq!(accept(&mut game), Value::Null);
+        assert!(s.switch_to("500", &mut tx));
+        tick(&mut s);
+        let posts = |rx: &mut UnboundedReceiver<Cmd>| std::iter::from_fn(|| testing::next_call(rx)).filter(|(_, r)| r.path == "/channels/70/messages").count();
+        assert_eq!((posts(&mut first), posts(&mut made.borrow_mut()[0])), (0, 0));
+
+        ask(&mut s, &mut game, "902");
+        s.logout();
+        tick(&mut s);
+        assert_eq!(accept(&mut game), 4012, "whoever was asked logged out");
+    }
+
+    #[test]
     fn events_left_from_an_ended_session_stay_out_of_the_next_account() {
         let mut tx = Tx::default();
         let (mut s, _first, _made) = two_accounts();

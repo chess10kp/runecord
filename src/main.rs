@@ -5,6 +5,7 @@ mod client;
 mod config;
 mod emoji;
 mod folders;
+mod games;
 mod gateway;
 mod gif;
 mod guild;
