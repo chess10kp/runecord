@@ -556,16 +556,15 @@ fn settings_fit_a_narrow_window() {
     const WIDTH: f32 = 360.0;
     let wanted = |name: &str| {
         // The themes scene changes the configuration other tests read.
-        (name.starts_with("settings") && name != "settings-themes")
-            || name.starts_with("server-settings")
-            || name.starts_with("server-role")
-            || name.starts_with("server-permissions")
-            || name.starts_with("server-apps")
-            || ["account", "voice-settings", "server-engagement", "server-safety", "server-access", "server-soundboard", "server-emoji-locked"].contains(&name)
+        (name.starts_with("settings") && name != "settings-themes") || name.starts_with("server-") || ["account", "voice-settings", "onboarding", "automod", "audit-log"].contains(&name)
     };
     for (name, scene) in SCENES.iter().filter(|s| wanted(s.0)) {
         let mut s = State { assets: AssetsState { cache: Some(ImageCache::new(Arc::new(|| {}))), ..Default::default() }, ..State::default() };
         scene(&mut s);
+        // Some of the server scenes are of the main window or a dialog.
+        if s.overlays.pages.last().is_none_or(|page| page.kind == dialog::PageKind::Titled) {
+            continue;
+        }
         let mut rt = rune::Runtime::new(s, view, (WIDTH, 700.0), rune::Env::new(true, 1.0));
         settle(&mut rt);
         let page: Vec<_> = rt.elements().into_iter().filter(|e| (e.path.contains("settings-body-") || e.path.contains("settings-nav") || e.path.contains("unsaved-bar")) && e.rect[2] > 0.0).collect();

@@ -101,7 +101,7 @@ use crate::model::{
 use crate::slash::{IndexSource, parse_index};
 use crate::i18n::{self, tf, tr};
 use crate::worker::{self, Cmd, Event, FileRequest, FileSource, Handle, UploadFile, VoiceStatus};
-pub use rest::Request;
+pub use rest::{Failure, Request};
 pub use shortcuts::palette::{Switcher, Target};
 use rune::TextStyle;
 use rune::{

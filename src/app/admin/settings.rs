@@ -117,6 +117,14 @@ pub struct Draft {
     saving: bool,
 }
 
+/// What a draft held when it was sent.
+struct Sent {
+    texts: Vec<String>,
+    set: serde_json::Map<String, Value>,
+    /// The only thing changed, when that is a text: what Discord won't have is about it.
+    only: Option<(&'static str, String)>,
+}
+
 /// What is wrong with a field. Changing its text takes the complaint back.
 struct Fault {
     key: &'static str,
@@ -189,10 +197,38 @@ impl Draft {
         self.faulty().filter(|f| f.key == key).map(|f| f.why.as_str())
     }
 
-    /// The only thing changed, when that is a text: what Discord refuses is about it.
-    fn only_text(&self) -> Option<&'static str> {
-        let mut changed = self.texts.iter().filter(|(k, e)| e.text != str_of(&self.base, k)).map(|t| t.0);
-        changed.next().filter(|_| self.set.is_empty() && changed.next().is_none())
+    fn send(&mut self) -> Sent {
+        self.saving = true;
+        let mut changed = self.texts.iter().filter(|(k, e)| e.text != str_of(&self.base, k));
+        let only = changed.next().filter(|_| self.set.is_empty() && changed.next().is_none()).map(|(k, e)| (*k, e.text.clone()));
+        Sent { texts: self.texts.iter().map(|t| t.1.text.clone()).collect(), set: self.set.clone(), only }
+    }
+
+    /// Starts from what was sent and what Discord made of it, keeping what changed since.
+    fn saved(&mut self, sent: Sent, answer: &Value) {
+        let mut later = serde_json::Map::new();
+        for key in sent.set.keys().chain(self.set.keys()) {
+            let now = self.value(key);
+            if now != sent.set.get(key).unwrap_or(&self.base[key]) {
+                later.insert(key.clone(), now.clone());
+            }
+        }
+        for (key, value) in sent.set {
+            self.base[key] = value;
+        }
+        for ((key, _), text) in self.texts.iter().zip(&sent.texts) {
+            self.base[*key] = text.as_str().into();
+        }
+        for (key, value) in answer.as_object().into_iter().flatten() {
+            self.base[key] = value.clone();
+        }
+        for ((key, edit), text) in self.texts.iter_mut().zip(&sent.texts) {
+            // Discord trims, among others.
+            if edit.text == *text && edit.text != str_of(&self.base, key) {
+                *edit = TextEdit::new(str_of(&self.base, key));
+            }
+        }
+        self.set = later;
     }
 
     /// The first changed field Discord would refuse, and why.
@@ -392,38 +428,44 @@ impl State {
             }
             _ => return,
         };
-        self.admin.draft.saving = true;
+        let sent = self.admin.draft.send();
         let tab = self.admin.tab;
         let method = if tab == Tab::Onboarding { "PUT" } else { "PATCH" };
-        self.call(Request::new(method, path.clone()).body(Value::Object(changes)), move |s, result, tx| {
+        self.call_typed(Request::new(method, path.clone()).body(Value::Object(changes)), move |s, result, tx| {
             if s.admin.tab != tab || !s.admin.draft.saving {
                 return;
             }
             s.admin.draft.saving = false;
             match result {
                 Ok(answer) => {
-                    s.admin.draft = Draft::default();
-                    s.assets.images.remove(NEW_ICON);
-                    if tab == Tab::Roles {
-                        s.take_role(&answer);
-                    } else if tab != Tab::Vanity {
-                        s.admin.lists.insert(path, Ok(answer));
-                    } else {
-                        s.load_list(path);
+                    s.admin.draft.saved(sent, &answer);
+                    if !s.admin.draft.set.contains_key("icon") {
+                        s.assets.images.remove(NEW_ICON);
                     }
-                    if matches!(tab, Tab::Access | Tab::Welcome) {
-                        // Whether the page is on is one of the server's features.
-                        s.load_list(format!("/guilds/{}", s.admin.guild));
+                    match tab {
+                        // The old lists would bring the old values back until the new ones are here.
+                        Tab::Vanity => s.load_list(path),
+                        Tab::Access | Tab::Welcome => {
+                            s.admin.lists.insert(path, Ok(answer));
+                            // Whether the page is on is one of the server's features.
+                            s.load_list(format!("/guilds/{}", s.admin.guild));
+                        }
+                        Tab::Roles => {
+                            s.take_role(&answer);
+                            s.settle_draft();
+                        }
+                        _ => {
+                            s.admin.lists.insert(path, Ok(answer));
+                            s.settle_draft();
+                        }
                     }
-                    s.settle_draft();
                 }
-                // Discord's own complaints come as they are; the rest say what failed first.
-                Err(e) => match s.admin.draft.only_text().filter(|_| !["HTTP ", "network error", "token rejected"].iter().any(|p| e.starts_with(p))) {
-                    Some(key) => {
-                        s.admin.draft.blame(key, e);
+                Err(e) => match sent.only.filter(|(key, text)| e.invalid && s.admin.draft.typed(key) == text) {
+                    Some((key, _)) => {
+                        s.admin.draft.blame(key, e.why);
                         s.show_fault(tx);
                     }
-                    None => s.admin.draft.error = Some(e),
+                    None => s.admin.draft.error = Some(e.why),
                 },
             }
         });
@@ -729,6 +771,7 @@ fn view(s: &State, guild: &str, p: &Pal) -> El {
     }
     let seen = s.sees_tab();
     let body = match a.tab {
+        _ if !seen && a.draft.dirty() => lock_note(tr("Your roles no longer let you see this page. What you changed on it was not saved."), p),
         _ if !seen => lock_note(tr("Your roles no longer let you see this page."), p),
         Tab::Profile => pages::profile(s, guild, p),
         Tab::Tag => pages::tag(s, guild, p),
@@ -772,6 +815,7 @@ fn bar(s: &State) -> El {
     let narrow = screen::narrow(s);
     let words = match &d.error {
         Some(e) => e.clone(),
+        None if s.admin.tab == Tab::Template => tr("Generate the template to keep what you wrote, or reset it to leave.").to_owned(),
         None if d.faulty().is_some() => tr("Fix the marked field to save your changes.").to_owned(),
         None => tr("Careful — you have unsaved changes!").to_owned(),
     };
@@ -785,7 +829,7 @@ fn bar(s: &State) -> El {
             s.show_fault(tx);
         })
     });
-    let tools = row().gap(sc(8.0)).center_y().child(link("draft-reset", tr("Reset"), Color::WHITE, |s, _| s.reset_draft())).children(save);
+    let tools = row().gap(sc(8.0)).center_y().child(locked(link("draft-reset", tr("Reset"), Color::WHITE, |s, _| s.reset_draft()), d.saving)).children(save);
     let bar = if narrow {
         // Beside the buttons the words would be squeezed into a column.
         col().pt(sc(12.0)).pb(sc(10.0)).child(words.w_full()).child(tools.w_full().justify_end())
@@ -1115,6 +1159,7 @@ pub(in crate::app) fn scene_refused(s: &mut State) {
 /// Our roles stopped allowing the page while it was open.
 pub(in crate::app) fn scene_lost(s: &mut State) {
     scene_restricted(s, Tab::Engagement, perm::MANAGE_ROLES);
+    s.admin.draft.put("afk_timeout", 60.into());
 }
 
 /// Another's server, where our only role is under one with a long name and over "Artist".
@@ -1357,6 +1402,7 @@ mod tests {
         settle(&mut rt);
         assert!(calls::next_call(&mut rx).is_none());
         let (field, fault) = (find(&rt, "draft-name").unwrap(), find(&rt, "fault-name").unwrap());
+        assert_eq!(fault.text.as_deref(), Some("A server name has 2 to 100 characters."));
         assert!(fault.rect[1] >= field.rect[1] + field.rect[3] && fault.rect[1] < field.rect[1] + field.rect[3] + 30.0);
         rt.update(|s, _| s.draft_edit("name").text = "Ru".into());
         settle(&mut rt);
@@ -1364,12 +1410,79 @@ mod tests {
         rt.click("draft-save");
         let (id, _) = calls::next_call(&mut rx).unwrap();
         // What Discord says about the only change belongs there too, but not a failing network.
-        rt.update(|s, tx| s.answer_call(id, Err("This name is taken.".into()), tx));
-        assert_eq!(rt.state.admin.draft.fault("name"), Some("This name is taken."));
+        rt.update(|s, tx| s.finish_call(id, Err(Failure { why: "This name is taken.".into(), invalid: true }), tx));
+        settle(&mut rt);
+        assert_eq!(find(&rt, "fault-name").unwrap().text.as_deref(), Some("This name is taken."));
         rt.update(|s, _| s.save_draft());
         let (id, _) = calls::next_call(&mut rx).unwrap();
-        rt.update(|s, tx| s.answer_call(id, Err("network error: timed out".into()), tx));
+        rt.update(|s, tx| s.finish_call(id, Err(Failure { why: "Discord wants a captcha".into(), invalid: false }), tx));
+        assert!(rt.state.admin.draft.fault("name").is_none());
+        assert_eq!(rt.state.admin.draft.error.as_deref(), Some("Discord wants a captcha"));
+        // Nor is a field at fault for a value it no longer has.
+        rt.update(|s, _| s.save_draft());
+        let (id, _) = calls::next_call(&mut rx).unwrap();
+        rt.update(|s, tx| {
+            s.draft_edit("name").text = "Rune".into();
+            s.finish_call(id, Err(Failure { why: "This name is taken.".into(), invalid: true }), tx);
+        });
         assert!(rt.state.admin.draft.fault("name").is_none() && rt.state.admin.draft.error.is_some());
+    }
+
+    #[test]
+    fn what_changes_while_saving_is_kept_for_the_next_save() {
+        let (mut s, mut rx) = opened(Tab::Profile);
+        let mut tx = Tx::default();
+        s.admin.draft.type_in("name", "New name ");
+        s.admin.draft.put("visibility", 1.into());
+        s.save_draft();
+        let (id, _) = calls::next_call(&mut rx).unwrap();
+        s.admin.draft.type_in("description", "Later");
+        s.admin.draft.put("visibility", 2.into());
+        s.answer_call(id, Ok(json!({"name": "New name", "description": "Graphics people.", "visibility": 1})), &mut tx);
+        assert_eq!((s.admin.draft.typed("name"), s.admin.draft.typed("description")), ("New name", "Later"));
+        s.leave_page();
+        assert_eq!(s.overlays.pages.len(), 1, "the rest is still unsaved");
+        s.save_draft();
+        let (id, r) = calls::next_call(&mut rx).unwrap();
+        assert_eq!(r.body.unwrap(), json!({"description": "Later", "visibility": 2}), "putting a switch back is a change too");
+        s.answer_call(id, Ok(json!({"name": "New name", "description": "Later", "visibility": 2})), &mut tx);
+        assert!(!s.admin.draft.dirty());
+    }
+
+    #[test]
+    fn a_saved_link_does_not_jump_back_while_it_is_fetched_again() {
+        let (mut s, mut rx) = opened(Tab::Vanity);
+        let mut tx = Tx::default();
+        s.admin.lists.insert("/guilds/100/vanity-url".into(), Ok(json!({"code": "old", "uses": 3})));
+        s.settle_draft();
+        s.admin.draft.type_in("code", "new");
+        s.save_draft();
+        let (id, _) = calls::next_call(&mut rx).unwrap();
+        s.answer_call(id, Ok(json!({"code": "new"})), &mut tx);
+        assert!(!s.admin.draft.dirty() && s.admin.draft.typed("code") == "new");
+        s.admin.draft.type_in("code", "newer");
+        let (id, r) = calls::next_call(&mut rx).unwrap();
+        assert_eq!(r.method, "GET");
+        s.answer_call(id, Ok(json!({"code": "new", "uses": 0})), &mut tx);
+        assert!(s.admin.draft.dirty() && s.admin.draft.typed("code") == "newer");
+    }
+
+    #[test]
+    fn the_template_bar_says_how_to_get_out() {
+        let (mut s, _rx) = calls::state();
+        scene_template(&mut s);
+        s.admin.draft.type_in("name", "Starter");
+        let mut rt = runtime(s, (360.0, 700.0));
+        rt.click("page-close");
+        settle(&mut rt);
+        assert_eq!(rt.state.overlays.pages.len(), 1);
+        let words = find(&rt, "unsaved-words").unwrap();
+        assert!(words.text.as_deref().is_some_and(|t| t.contains("Generate the template")));
+        assert!(find(&rt, "template-make").is_some() && find(&rt, "draft-save").is_none());
+        rt.click("draft-reset");
+        settle(&mut rt);
+        rt.click("page-close");
+        assert!(rt.state.overlays.pages.is_empty());
     }
 
     #[test]
@@ -1399,6 +1512,11 @@ mod tests {
         s.admin.draft.type_in("name", "Rune Club!");
         s.open_notification("22", Some("100"), &mut tx);
         assert!(s.admin.draft.dirty() && s.overlays.pages.len() == 1 && s.location.channel.as_deref() != Some("22"));
+        assert!(s.now < s.admin.nag_until, "the bar says why nothing opened");
+        s.admin.nag_until = 0.0;
+        // A link whose channel had to be fetched ends the same way.
+        s.go_to(Some("100"), "22", None, &mut tx);
+        assert!(s.overlays.pages.len() == 1 && s.now < s.admin.nag_until);
         s.reset_draft();
         s.open_notification("22", Some("100"), &mut tx);
         assert!(s.overlays.pages.is_empty() && s.location.channel.as_deref() == Some("22"));
@@ -1446,16 +1564,27 @@ mod tests {
         let off = |key: &str| find(&rt, key).unwrap_or_else(|| panic!("no {key}")).disabled;
         assert!(!off("emoji-add") && !off("rename-31") && !off("delete-31"));
         assert!(off("rename-30") && off("delete-30"));
+        // Our own take the permission to add, which managing them all makes up for.
+        let may = |powers: u64| {
+            let (mut s, _rx) = calls::state();
+            scene_restricted(&mut s, Tab::Emoji, powers);
+            let mine = json!({"user": {"id": s.session.me.as_ref().unwrap().id}});
+            let e = pages::Expressions::of(&s, "100");
+            (e.change(&s, &mine), e.change(&s, &json!({"user": {"id": "9"}})))
+        };
+        assert_eq!(may(0), (false, false));
+        assert_eq!(may(CREATE_EXPRESSIONS), (true, false));
+        assert_eq!(may(perm::MANAGE_GUILD_EXPRESSIONS), (true, true));
     }
 
     #[test]
     fn losing_a_permission_closes_its_page_to_us() {
         let (mut s, _rx) = calls::state();
         scene_lost(&mut s);
-        s.admin.draft.put("afk_timeout", 60.into());
         let mut rt = runtime(s, (1040.0, 700.0));
         assert!(find(&rt, "server-tab-Engagement").is_none() && find(&rt, "server-tab-Roles").is_some());
         assert!(find(&rt, "notify-0").is_none() && find(&rt, "unsaved-bar").is_none());
+        assert!(rt.elements().iter().any(|e| e.text.as_deref().is_some_and(|t| t.contains("was not saved"))), "the lost changes are mentioned");
         rt.state.leave_page();
         assert!(rt.state.overlays.pages.is_empty(), "what can't be saved doesn't keep us");
         let onboarding = perm::MANAGE_GUILD | perm::MANAGE_ROLES;
