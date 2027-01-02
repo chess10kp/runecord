@@ -165,7 +165,7 @@ pub(super) fn summary(m: &Message) -> Option<String> {
         return Some(tf!("Poll: {unwrap_or}", unwrap_or = poll.question.text.as_deref().unwrap_or("")));
     }
     if let Some(s) = m.message_snapshots.first() {
-        let text = s.message.content.split_whitespace().collect::<Vec<_>>().join(" ");
+        let text = covered_words(&s.message.content, &|_, _| None);
         return Some(tf!("Forwarded: {is_empty}", is_empty = if text.is_empty() { tr("a message") } else { &text }));
     }
     m.sticker_items.first().map(|s| tf!("Sticker: {name}", name = s.name))

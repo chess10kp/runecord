@@ -21,7 +21,6 @@
 1 minute	1 minuto
 1 new message	1 mensaje nuevo
 1 person	1 persona
-1 result · page {page} of {pages}	1 resultado · página {page} de {pages}
 1 week	1 semana
 10 minutes	10 minutos
 10 people	10 personas
@@ -55,7 +54,6 @@ Accept friend request	Aceptar solicitud de amistad
 Accept the rules	Aceptar las reglas
 Accept this server's rules to talk here.	Acepta las reglas de este servidor para hablar aquí.
 Accept {name}'s friend request	Aceptar la solicitud de amistad de {name}
-Active posts	Publicaciones activas
 Add	Añadir
 Add a description	Añadir una descripción
 Add a friend	Añadir un amigo
@@ -178,7 +176,6 @@ Checking size…	Comprobando tamaño…
 Choose 1 to {room} people.	Elige de 1 a {room} personas.
 Choose a banner	Elige un banner
 Choose a group icon	Elige un icono para el grupo
-Choose a post to read its conversation.	Elige una publicación para leer su conversación.
 Choose a server and channel, or open a direct message.	Elige un servidor y un canal, o abre un mensaje directo.
 Choose a server icon	Elige un icono para el servidor
 Choose a sticker (320 × 320, up to 512 KB)	Elige un sticker (320 × 320, hasta 512 KB)
@@ -288,7 +285,6 @@ Couldn't load commands: {e}	No se pudieron cargar los comandos: {e}
 Couldn't load roles: {e}	No se pudieron cargar los roles: {e}
 Couldn't play this here. Open in browser	No se puede reproducir aquí. Ábrelo en el navegador
 Create	Crear
-Create a forum post	Crear una publicación
 Create a poll	Crear una encuesta
 Create a server	Crear un servidor
 Create an invite	Crear una invitación
@@ -759,7 +755,6 @@ Recent mentions	Menciones recientes
 Record a voice message	Grabar un mensaje de voz
 Recording failed: {e}	Falló la grabación: {e}
 Recording{unwrap_or_default} {seconds}	Grabando{unwrap_or_default} {seconds}
-Refresh	Actualizar
 Refresh posts	Actualizar publicaciones
 Reload	Recargar
 Remove	Quitar
@@ -823,9 +818,6 @@ Search GIFs; arrows or Tab, then Enter sends	Buscar GIF; flechas o Tab, luego In
 Search channels and people	Buscar canales y personas
 Search emoji	Buscar emojis
 Search messages	Buscar mensajes
-Search messages across this server. Search runs only when you submit the query.	Busca mensajes en este servidor. La búsqueda empieza al enviar la consulta.
-Search messages in this channel. Search runs only when you submit the query.	Busca mensajes en este canal. La búsqueda empieza al enviar la consulta.
-Search messages in this conversation. Search runs only when you submit the query.	Busca mensajes en esta conversación. La búsqueda empieza al enviar la consulta.
 Search stickers	Buscar stickers
 Search the server	Buscar en el servidor
 Search this channel	Buscar en este canal
@@ -898,8 +890,6 @@ Slowmode	Modo lento
 Slowmode: wait {slow_left}	Modo lento: espera {slow_left}
 Slurs	Insultos discriminatorios
 Somewhere else	En otro sitio
-Sort: newest	Orden: más nuevas
-Sort: recent activity	Orden: actividad reciente
 Speak	Hablar
 Stage	Escenario
 Start / stop screen sharing	Empezar / dejar de compartir pantalla
@@ -927,7 +917,6 @@ Switch account	Cambiar de cuenta
 Switch between your server and DMs	Alternar entre tu servidor y los MD
 System	Sistema
 Tags (up to 5)	Etiquetas (hasta 5)
-Tags: {tags}	Etiquetas: {tags}
 Text	Texto
 Text me a code	Envíame un código por SMS
 Text message code	Código por mensaje de texto
@@ -1032,8 +1021,6 @@ View reactions	Ver reacciones
 View the audit log	Ver el registro de auditoría
 View {display}'s profile	Ver el perfil de {display}
 View {name}'s profile	Ver el perfil de {name}
-View: gallery	Vista: galería
-View: list	Vista: lista
 Voice	Voz
 Voice and screen share	Voz y pantalla compartida
 Voice connected	Voz conectada
@@ -1079,9 +1066,6 @@ Your account will only need its password.	Tu cuenta solo necesitará su contrase
 Your profile in {name}	Tu perfil en {name}
 Your session ended. Log in again.	Tu sesión terminó. Inicia sesión de nuevo.
 Zoom in / out / reset	Acercar / alejar / restablecer
-a date	una fecha
-a day, month or year	un día, mes o año
-a link, file, image…	un enlace, archivo, imagen…
 a message	un mensaje
 added permissions to	añadió permisos a
 added the AutoMod rule	añadió la regla de AutoMod
@@ -1131,7 +1115,6 @@ disconnected members from voice	desconectó a miembros de la voz
 ended the stage {content}.	terminó el escenario {content}.
 has: takes one of {join}.	has: admite uno de {join}.
 hopped into the server.	saltó al servidor.
-in a channel	en un canal
 in {n} day	dentro de {n} día
 in {n} days	dentro de {n} días
 in {n} hour	dentro de {n} hora
@@ -1157,20 +1140,16 @@ just showed up.	acaba de aparecer.
 left the group.	salió del grupo.
 less than a minute left	queda menos de un minuto
 made a change	hizo un cambio
-mentions someone	menciona a alguien
-messages that aren't pinned	mensajes que no están fijados
 moved members to another voice channel	movió a miembros a otro canal de voz
 now	ahora
 pinned a message of	fijó un mensaje de
 pinned a message to this channel.	fijó un mensaje en este canal.
-pinned messages	mensajes fijados
 pinned: takes true or false.	pinned: admite true o false.
 pruned members	purgó miembros
 removed permissions from	quitó permisos de
 removed {name} from the group.	quitó a {name} del grupo.
 reported a false alarm.	informó de una falsa alarma.
 reported a raid.	informó de una incursión.
-sent by someone	enviado por alguien
 started a call that lasted a minute.	empezó una llamada que duró un minuto.
 started a call that lasted less than a minute.	empezó una llamada que duró menos de un minuto.
 started a call that lasted {minutes60} h {minutes602} min.	empezó una llamada que duró {minutes60} h {minutes602} min.
@@ -1236,7 +1215,6 @@ your phone	tu teléfono
 {seconds3600} h left	Quedan {seconds3600} h
 {seconds60} min left	Quedan {seconds60} min
 {seconds86_400} d left	Quedan {seconds86_400} d
-{total} results · page {page} of {pages}	{total} resultados · página {page} de {pages}
 {what} failed: {e}	Falló {what}: {e}
 {who} reacted with {label}	{who} reaccionó con {label}
 “{long}” is longer than 55 characters.	«{long}» tiene más de 55 caracteres.
@@ -2013,3 +1991,54 @@ Accessibility	Accesibilidad
 Notifications	Notificaciones
 Keybinds	Atajos
 Advanced	Avanzado
+Message from someone you blocked or ignored	Mensaje de alguien a quien bloqueaste o ignoraste
+%b %-d, %Y %H:%M	%-d %b %Y, %H:%M
+1 result	1 resultado
+Back to channels	Volver a los canales
+Back to pinned messages	Volver a los mensajes fijados
+Back to search results	Volver a los resultados
+Channels and conversations with unread messages show here.	Aquí aparecen los canales y conversaciones con mensajes sin leer.
+Clear filters	Quitar filtros
+Filters	Filtros
+From a specific user	De un usuario concreto
+Inbox	Bandeja de entrada
+Inbox, with unread mentions	Bandeja de entrada, con menciones sin leer
+Includes a specific type of data	Incluye un tipo de contenido concreto
+Jump	Ir
+Loading mentions…	Cargando menciones…
+Mark all as read	Marcar todo como leído
+Mentions	Menciones
+Mentions a specific user	Menciona a un usuario concreto
+Messages that aren't pinned	Mensajes que no están fijados
+Messages that mention you, your roles or everyone show here.	Aquí aparecen los mensajes que te mencionan a ti, a tus roles o a todos.
+No posts match these tags.	Ninguna publicación tiene estas etiquetas.
+No recent mentions	No hay menciones recientes
+No results	Sin resultados
+Page {page} of {pages}	Página {page} de {pages}
+Pinned	Fijado
+Press Enter to search.	Pulsa Intro para buscar.
+Sent after a date	Enviado después de una fecha
+Sent before a date	Enviado antes de una fecha
+Sent in a specific channel	Enviado en un canal concreto
+Sent on a day, month or year	Enviado en un día, mes o año
+Sort and view	Orden y vista
+Sort by date posted	Ordenar por fecha de publicación
+Sort by recent activity	Ordenar por actividad reciente
+Sort: {order}	Orden: {order}
+The original message was deleted.	El mensaje original se eliminó.
+Try other words or fewer filters.	Prueba con otras palabras o menos filtros.
+Unread	Sin leer
+Unread mentions in {name}	Menciones sin leer en {name}
+View as gallery	Ver como galería
+View as list	Ver como lista
+You're all caught up	Estás al día
+after: yesterday	after: yesterday
+before: 2026-12-25	before: 2026-12-25
+during: 2026-12	during: 2026-12
+from: user	from: usuario
+has: link, embed or file	has: link, embed o file
+in: channel	in: canal
+mentions: user	mentions: usuario
+pinned: false	pinned: false
+pinned: true	pinned: true
+{total} results	{total} resultados

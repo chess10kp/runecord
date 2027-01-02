@@ -150,6 +150,23 @@ pub(super) fn link_button(key: &str, label: &str, p: &Pal, on: impl Fn(&mut Stat
         .on_press(on)
 }
 
+/// An icon over why nothing is listed, what will be here, and what to do about it.
+pub(super) fn empty_state(icon: &'static rune::Icon, title: &str, hint: Option<&str>, action: Option<El>, p: &Pal) -> El {
+    let line = |words: &str, size, weight, color| {
+        text(words.to_owned()).font(style(size, weight)).color(color).w_full().align(rune::Align::Center).wrap()
+    };
+    col()
+        .w_full()
+        .items_center()
+        .gap(sc(8.0))
+        .px(sc(24.0))
+        .py(sc(48.0))
+        .child(rune::icon(icon, sc(40.0)).color(p.muted))
+        .child(line(title, 16.0, 600.0, p.text))
+        .children(hint.map(|hint| line(hint, 13.0, 400.0, p.muted)))
+        .children(action)
+}
+
 pub(super) fn control_radius() -> f32 {
     sc(crate::config::get().radius)
 }

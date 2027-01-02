@@ -566,6 +566,7 @@ pub(super) fn page_view(s: &State, page: &Page, p: &Pal, width: f32) -> El {
         let side = el().w(spare).h_full().fill(p.side);
         return whole.child(row().w_full().h_full().child(side).child((page.view)(s, p).w(0.0).grow(1.0).min_w(0.0)));
     }
+    let alerts = alerts_view(s, p);
     whole
         .child(
             row()
@@ -582,6 +583,8 @@ pub(super) fn page_view(s: &State, page: &Page, p: &Pal, width: f32) -> El {
                 .child(button("page-close", tr("Close"), Tone::Plain, p, |s, _| s.close_page())),
         )
         .child(divider(p.edge))
+        // The page covers the place these show otherwise.
+        .children((!alerts.is_empty()).then(|| col().w_full().px(sc(20.0)).pt(sc(12.0)).gap(sc(8.0)).children(alerts)))
         .child(
             col()
                 .key("page-body")

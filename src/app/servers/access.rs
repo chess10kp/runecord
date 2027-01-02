@@ -107,7 +107,11 @@ impl State {
 
     /// The age-restricted channel that must be confirmed first.
     pub(in crate::app) fn age_gate(&self) -> Option<&Channel> {
-        let c = self.current_channel()?;
+        self.unconfirmed(self.current_channel()?)
+    }
+
+    /// The age-restricted channel a channel or thread is in, until it is confirmed.
+    pub(in crate::app) fn unconfirmed<'a>(&'a self, c: &'a Channel) -> Option<&'a Channel> {
         let parent = c.is_thread().then(|| c.parent_id.as_deref().and_then(|p| self.channel(p))).flatten();
         let c = parent.unwrap_or(c);
         (c.nsfw && !self.local.adult.contains(&c.id)).then_some(c)

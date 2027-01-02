@@ -12,6 +12,7 @@ mod guild;
 mod guilds;
 mod icons;
 mod images;
+mod inbox;
 mod media;
 mod mfa;
 mod menu;
@@ -68,14 +69,15 @@ use people::card::profile_view;
 use people::members::{status_color, members_view};
 use pins::panel::pins_panel;
 use playback::{embed_media, playback_failed, video_player};
-use search::panel::{channel_label, result_snippet, search_panel};
+use search::card::{covered_words, message_card, message_picture, message_words, plain_text, shorten, wanted_picture};
+use search::panel::{channel_label, search_panel};
 use settings::*;
 use shortcuts::matching::{starts_with_lower, contains_lower, match_rank};
 use threads::posts::{archived_threads_panel, thread_author, forum_view};
 use timeline::{pin_action_available, ephemeral_footer, messages_view};
 use ui::*;
 use scenes::*;
-use shell::{notice_view, responsive_layout};
+use shell::{alerts_view, responsive_layout};
 
 #[cfg(test)]
 use images::loading::gif_frame_count;

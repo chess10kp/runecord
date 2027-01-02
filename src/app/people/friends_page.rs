@@ -7,7 +7,7 @@ use crate::app::dialog::{Tone, button};
 /// The list's width, before scale, that fits the tabs in the header.
 const ROOMY: f32 = 540.0;
 /// Windows narrower than this, before scale, give the page the navigation's room too.
-const ALONE: f32 = 544.0;
+pub(in crate::app) const ALONE: f32 = 544.0;
 /// From one row of the list to the next, before scale.
 const PITCH: f32 = 60.0;
 

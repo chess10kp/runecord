@@ -1,10 +1,143 @@
 use super::*;
+use people::friends_page::{ALONE, FriendsLayout};
+
+/// What the chat keeps when a panel opens beside it, before scale.
+const CHAT_MIN: f32 = 380.0;
+/// The narrowest and widest a panel beside the chat gets, before scale.
+const PANEL_MIN: f32 = 320.0;
+const PANEL_MAX: f32 = 420.0;
+
+/// Where the open panel goes.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum PanelPlace {
+    /// Beside the chat in place of the members, this wide before scale.
+    Beside(f32),
+    /// Over the chat, as both don't fit.
+    Cover,
+    /// Out of sight, while the chat shows a message opened from it.
+    Behind,
+}
+
+/// The width of a panel beside the chat, if the `room` next to the navigation is enough for both.
+fn panel_width(room: f32) -> Option<f32> {
+    let spare = room - CHAT_MIN;
+    (spare >= PANEL_MIN).then_some(spare.min(PANEL_MAX))
+}
 
 impl State {
+    pub fn show_panel(&mut self, panel: ChannelPanel) {
+        self.location.panel = Some(panel);
+        self.location.panel_behind = false;
+        self.location.panel_jump = None;
+    }
+
     pub fn close_panel(&mut self) {
         self.location.panel = None;
+        self.location.panel_behind = false;
+        self.location.panel_jump = None;
         self.search.cancel();
     }
+
+    pub(super) fn panel_place(&self) -> Option<PanelPlace> {
+        self.location.panel?;
+        let cfg = crate::config::get();
+        let width = self.admin.width.get();
+        let layout = self.desktop_layout(width * cfg.scale, &cfg);
+        let room = width - (layout.rail_width + layout.sidebar_width) / cfg.scale;
+        Some(match panel_width(room) {
+            Some(width) => PanelPlace::Beside(width),
+            None if self.location.panel_behind => PanelPlace::Behind,
+            None => PanelPlace::Cover,
+        })
+    }
+
+    /// A panel hides the chat and its message box.
+    pub(super) fn chat_covered(&self) -> bool {
+        self.panel_place() == Some(PanelPlace::Cover)
+    }
+
+    /// Nothing of the open channel shows: a panel, a call, a page or a question is in its place.
+    pub(super) fn chat_hidden(&self) -> bool {
+        self.chat_covered()
+            || self.call_shown()
+            || !self.overlays.pages.is_empty()
+            || self.age_gate().is_some()
+    }
+
+    /// Opens a panel, returns to it from a message opened there, or closes it.
+    pub(super) fn toggle_panel(&mut self, panel: ChannelPanel, open: fn(&mut State, &mut Tx), tx: &mut Tx) {
+        if self.location.panel != Some(panel) {
+            open(self, tx);
+        } else if self.panel_place() == Some(PanelPlace::Behind) {
+            self.return_to_panel(tx);
+        } else {
+            self.close_panel();
+            tx.focus("composer", false);
+        }
+    }
+
+    /// Opens a message listed in the panel. The panel stays for the next one, behind the chat
+    /// where both don't fit.
+    pub(super) fn jump_from_panel(&mut self, channel: &str, message: &str, tx: &mut Tx) {
+        self.location.panel_behind = true;
+        self.location.panel_jump = Some(message.to_owned());
+        self.show_message(channel, message, tx);
+    }
+
+    /// Shows the panel again at the message last opened from it.
+    fn return_to_panel(&mut self, tx: &mut Tx) {
+        self.location.panel_behind = false;
+        let list = if self.location.panel == Some(ChannelPanel::Pins) { "pinned" } else { "search-result" };
+        if let Some(message) = &self.location.panel_jump {
+            let key = format!("{list}-{message}");
+            tx.scroll_into_view(key.clone());
+            tx.focus_when_shown(key, true);
+        }
+    }
+
+    /// Shows or hides the members; a panel in their place makes room for them.
+    pub(super) fn toggle_members(&mut self) {
+        let in_place = !matches!(self.panel_place(), None | Some(PanelPlace::Behind));
+        if in_place {
+            self.close_panel();
+        }
+        if !(in_place && crate::config::get().show_members) {
+            tweak(self, |c| c.show_members = !c.show_members);
+        }
+    }
+}
+
+/// A panel's title and close button; its content goes under them.
+pub(super) fn panel_frame(title: &str, close: &str, close_label: &str, p: &Pal) -> El {
+    col()
+        .w_full()
+        .h_full()
+        .child(
+            row()
+                .w_full()
+                .h(sc(48.0))
+                .pl(sc(16.0))
+                .pr(sc(8.0))
+                .gap(sc(8.0))
+                .center_y()
+                .child(text(title.to_owned()).font(style(16.0, 700.0)).color(p.text).w(0.0).grow(1.0).min_w(0.0).max_lines(1))
+                .child(icons::icon_button(close, close_label, &icons::CLOSE, false, p, |s, tx| {
+                    s.close_panel();
+                    tx.focus("composer", false);
+                })),
+        )
+        .child(divider(p.edge))
+}
+
+fn panel_view(s: &State, panel: ChannelPanel, p: &Pal) -> El {
+    match panel {
+        ChannelPanel::Search => search_panel(s, p),
+        ChannelPanel::Pins => pins_panel(s, p),
+        ChannelPanel::ArchivedThreads => archived_threads_panel(s, p),
+    }
+    .key("side-panel")
+    .fill(p.side)
+    .radius(sc(8.0))
 }
 
 /// First line of the channel topic, shortened.
@@ -58,10 +191,20 @@ pub(super) fn responsive_layout(width: f32, cfg: &Config) -> ResponsiveLayout {
     }
 }
 
-/// What went wrong last, until it is clicked away.
-pub(super) fn notice_view(s: &State, p: &Pal) -> Option<El> {
-    let n = s.overlays.notice.as_ref()?;
-    Some(
+/// What the main pane shares the window with.
+struct Pane {
+    friends: Option<FriendsLayout>,
+    panel: Option<PanelPlace>,
+    /// The navigation is hidden, as the pane has its own way back.
+    alone: bool,
+    /// The pane's width, before scale.
+    room: f32,
+}
+
+/// The latest alert, and what went wrong last until it is clicked away. Whatever covers the rest
+/// of the window shows these.
+pub(super) fn alerts_view(s: &State, p: &Pal) -> Vec<El> {
+    let notice = s.overlays.notice.as_ref().map(|n| {
         el().key("notice")
             .role("button")
             .label(tr("Dismiss"))
@@ -72,12 +215,19 @@ pub(super) fn notice_view(s: &State, p: &Pal) -> Option<El> {
             .fill(p.danger.alpha(0.14))
             .hover(p.danger.alpha(0.22))
             .child(text(tf!("{n}  (click to dismiss)", n = n)).font(style(14.0, 500.0)).color(p.danger).w_full().wrap())
-            .on_press(|s: &mut State| s.overlays.notice = None),
-    )
+            .on_press(|s: &mut State| s.overlays.notice = None)
+    });
+    notification_banner(s, p).into_iter().chain(notice).collect()
 }
 
-fn main_view(s: &State, dark: bool, layout: ResponsiveLayout) -> El {
-    let p = pal(crate::config::get().theme, dark);
+/// The alerts in the main pane, unless a page covers it and shows them itself.
+fn pane_alerts(s: &State, p: &Pal) -> Vec<El> {
+    if s.overlays.pages.is_empty() { alerts_view(s, p) } else { Vec::new() }
+}
+
+/// The channel's header, its content and the message box.
+fn chat_view(s: &State, p: &Pal, layout: ResponsiveLayout, pane: Pane) -> El {
+    let Pane { friends, panel, alone, room } = pane;
     let cur = s.current_channel();
     let title = cur.map(|c| c.title());
     let is_dm = cur.is_some_and(|c| c.is_dm());
@@ -89,21 +239,30 @@ fn main_view(s: &State, dark: bool, layout: ResponsiveLayout) -> El {
         .and_then(|c| c.parent_id.as_deref())
         .and_then(|id| s.channel(id));
     let narrow = s.is_narrow();
-    let scale = crate::config::get().scale;
-    let friends = (s.location.guild.as_deref() == Some(FRIENDS))
-        .then(|| people::friends_page::friends_layout(s.admin.width.get(), (layout.rail_width + layout.sidebar_width) / scale));
     let mut head = row()
         .w_full()
         .h(sc(48.0))
         .px(sc(16.0))
         .gap(sc(if narrow { 4.0 } else { 8.0 }))
         .center_y();
-    if let Some(parent) = thread_parent {
+    let behind = s.location.panel.filter(|_| panel == Some(PanelPlace::Behind));
+    if let Some(panel) = behind {
+        let label = if panel == ChannelPanel::Pins { tr("Back to pinned messages") } else { tr("Back to search results") };
+        head = head.child(icons::icon_button("panel-back", label, &icons::BACK, false, p, |s, tx| s.return_to_panel(tx)));
+    } else if alone && is_forum {
+        head = head.child(icons::icon_button("back-to-channels", tr("Back to channels"), &icons::BACK, false, p, |s, _| {
+            if let Some(guild) = s.location.guild.clone() {
+                s.open_guild(&guild);
+            }
+        }));
+    }
+    if let Some(parent) = thread_parent.filter(|_| behind.is_none()) {
         let parent_id = parent.id.clone();
         head = head.child(
             el().key("thread-back")
                 .role("button")
                 .label(tf!("Back to {title}", title = parent.title()))
+                .focusable(true)
                 .h(sc(30.0))
                 .px(sc(8.0))
                 .center()
@@ -129,7 +288,7 @@ fn main_view(s: &State, dark: bool, layout: ResponsiveLayout) -> El {
         head = head.child(if layout.navigation {
             rune::icon(&icons::PEOPLE, sc(22.0)).color(p.muted)
         } else {
-            icons::icon_button("back-to-dms", tr("Direct Messages"), &icons::BACK, false, &p, |s, tx| s.visit_guild(DMS, tx))
+            icons::icon_button("back-to-dms", tr("Direct Messages"), &icons::BACK, false, p, |s, tx| s.visit_guild(DMS, tx))
         });
     }
     head = head
@@ -141,7 +300,7 @@ fn main_view(s: &State, dark: bool, layout: ResponsiveLayout) -> El {
                 .shrink()
                 .min_w(0.0),
         )
-        .children(friends.filter(|f| f.tabs_in_header).map(|_| people::friends_page::tabs_view(s, &p)))
+        .children(friends.filter(|f| f.tabs_in_header).map(|_| people::friends_page::tabs_view(s, p)))
         // The topic only where the name leaves room.
         .child(
             text(if narrow { String::new() } else { topic_line(cur) })
@@ -182,26 +341,31 @@ fn main_view(s: &State, dark: bool, layout: ResponsiveLayout) -> El {
         }
     }
     if layout.members_available && friends.is_none() {
-        let on = crate::config::get().show_members;
-        head = head.child(icons::icon_button("members-toggle", tr("Toggle members"), &icons::PEOPLE, on, &p, |s, _| {
-            tweak(s, |c| c.show_members = !c.show_members)
-        }));
+        let in_place = matches!(panel, Some(PanelPlace::Beside(_)));
+        let on = crate::config::get().show_members && !in_place;
+        head = head.child(icons::icon_button("members-toggle", tr("Toggle members"), &icons::PEOPLE, on, p, |s, _| s.toggle_members()));
     }
     if s.current_search_target().is_some() {
         let on = s.location.panel == Some(ChannelPanel::Search);
-        head = head.child(icons::icon_button("search-open", tr("Search messages"), &icons::SEARCH, on, &p, |s, tx| s.open_search(tx)));
+        head = head.child(icons::icon_button("search-open", tr("Search messages"), &icons::SEARCH, on, p, |s, tx| {
+            s.toggle_panel(ChannelPanel::Search, State::open_search, tx)
+        }));
     }
     if s.location.channel.is_some() {
         let on = s.location.panel == Some(ChannelPanel::Pins);
-        head = head.child(icons::icon_button("pins-open", tr("Pinned messages"), &icons::PIN, on, &p, |s, tx| s.open_pins(tx)));
+        head = head.child(icons::icon_button("pins-open", tr("Pinned messages"), &icons::PIN, on, p, |s, tx| {
+            s.toggle_panel(ChannelPanel::Pins, State::open_pins, tx)
+        }));
     }
     if cur.is_some_and(|channel| matches!(channel.kind, 0 | 5 | 15 | 16)) {
         let on = s.location.panel == Some(ChannelPanel::ArchivedThreads);
-        head = head.child(icons::icon_button("archived-open", tr("Browse archived threads"), &icons::THREADS, on, &p, |s, tx| s.open_archived_threads(tx)));
+        head = head.child(icons::icon_button("archived-open", tr("Browse archived threads"), &icons::THREADS, on, p, |s, tx| {
+            s.toggle_panel(ChannelPanel::ArchivedThreads, State::open_archived_threads, tx)
+        }));
     }
     if let Some(c) = cur {
         let id = c.id.clone();
-        head = head.child(icons::icon_button("channel-more", tr("More"), &icons::MORE, false, &p, move |s, tx| {
+        head = head.child(icons::icon_button("channel-more", tr("More"), &icons::MORE, false, p, move |s, tx| {
             let at = tx.press_point().map_or(rune::PointerPress { x: 700.0, y: 40.0 }, |p| p.window());
             s.open_menu(at, s.channel_menu(&id))
         }));
@@ -225,12 +389,9 @@ fn main_view(s: &State, dark: bool, layout: ResponsiveLayout) -> El {
         .min_w(0.0)
         .child(head)
         .child(divider(p.edge));
-    main = match s.location.panel {
-        Some(ChannelPanel::Search) => main.child(search_panel(s, &p)),
-        Some(ChannelPanel::Pins) => main.child(pins_panel(s, &p)),
-        Some(ChannelPanel::ArchivedThreads) => main.child(archived_threads_panel(s, &p)),
-        None if title.is_none() => main.child(match friends {
-            Some(layout) => people::friends_page::page_view(s, &p, layout),
+    main = if title.is_none() {
+        main.child(match friends {
+            Some(layout) => people::friends_page::page_view(s, p, layout),
             None => col()
                 .w_full()
                 .grow(1.0)
@@ -239,7 +400,10 @@ fn main_view(s: &State, dark: bool, layout: ResponsiveLayout) -> El {
                 .child(
                     text(tr("Pick a conversation"))
                         .font(style(24.0, 700.0))
-                        .color(p.text),
+                        .color(p.text)
+                        .align(rune::Align::Center)
+                        .max_w_full()
+                        .wrap(),
                 )
                 .child(
                     text(tr("Choose a server and channel, or open a direct message."))
@@ -249,16 +413,20 @@ fn main_view(s: &State, dark: bool, layout: ResponsiveLayout) -> El {
                         .max_w_full()
                         .wrap(),
                 ),
-        }),
-        None if s.age_gate().is_some() => main.children(s.age_gate().map(|c| servers::access::age_view(c, &p))),
-        None if is_forum => main.child(forum_view(s, &p)),
-        None => main.child(messages_view(s, &p)),
+        })
+    } else if let Some(c) = s.age_gate() {
+        main.child(servers::access::age_view(c, p))
+    } else if is_forum {
+        main.child(forum_view(s, p, room))
+    } else {
+        main.child(messages_view(s, p))
     };
-    let mut footer = col().w_full().px(sc(16.0)).gap(sc(8.0)).children(admin::moderation::selection_bar(s, &p));
-    // The settings show these themselves, as they cover this.
-    if s.overlays.pages.last().is_none_or(|page| page.kind == dialog::PageKind::Titled) {
-        footer = footer.children(notification_banner(s, &p)).children(notice_view(s, &p));
-    }
+    let mut footer = col()
+        .w_full()
+        .px(sc(16.0))
+        .gap(sc(8.0))
+        .children(admin::moderation::selection_bar(s, p))
+        .children(pane_alerts(s, p));
     let can_send = s.can_send() && !read_only;
     let placeholder = match (&title, is_dm) {
         _ if s.slow_left() > 0 => tf!("Slowmode: wait {slow_left}", slow_left = servers::access::span(s.slow_left())),
@@ -269,21 +437,8 @@ fn main_view(s: &State, dark: bool, layout: ResponsiveLayout) -> El {
         _ => tr("Select a channel to chat").into(),
     };
     let bar = if is_forum {
-        row()
-            .w_full()
-            .min_h(sc(40.0))
-            .py(sc(8.0))
-            .px(sc(12.0))
-            .center_y()
-            .radius(sc(8.0))
-            .fill(p.composer)
-            .child(
-                text(tr("Choose a post to read its conversation."))
-                    .font(style(13.0, 500.0))
-                    .color(p.muted)
-                    .w_full()
-                    .wrap(),
-            )
+        // Posts are written in the form above their list.
+        el()
     } else if read_only {
         row()
             .w_full()
@@ -317,7 +472,7 @@ fn main_view(s: &State, dark: bool, layout: ResponsiveLayout) -> El {
             )
             .children(s.rules_wanted().map(|g| {
                 let g = g.to_owned();
-                dialog::button("read-rules", tr("Read the rules"), dialog::Tone::Primary, &p, move |s, _| s.open_rules(&g))
+                dialog::button("read-rules", tr("Read the rules"), dialog::Tone::Primary, p, move |s, _| s.open_rules(&g))
             }))
     } else {
         let text_style = body_style();
@@ -375,7 +530,7 @@ fn main_view(s: &State, dark: bool, layout: ResponsiveLayout) -> El {
         }
         bar = bar.child(composer);
         if s.location.channel.is_some() {
-            bar = bar.child(composer_tools(s, &p));
+            bar = bar.child(composer_tools(s, p));
         }
         if can_send {
             bar = bar.child(
@@ -411,7 +566,7 @@ fn main_view(s: &State, dark: bool, layout: ResponsiveLayout) -> El {
                         .color(p.muted)
                         .grow(1.0),
                 )
-                .child(composing::ping_toggle(s, &p))
+                .child(composing::ping_toggle(s, p))
                 .child(
                     el().key("reply-cancel")
                         .role("button")
@@ -430,28 +585,28 @@ fn main_view(s: &State, dark: bool, layout: ResponsiveLayout) -> El {
     }
     if !is_forum
         && !read_only
-        && let Some(files) = composer_attachments(s, &p)
+        && let Some(files) = composer_attachments(s, p)
     {
         footer = footer.child(files);
     }
     if s.composing.emoji_picker.as_ref().is_some_and(|picker| picker.message.is_none()) {
         footer = footer.child(
-            composing::emoji::picker_view(s, &p),
+            composing::emoji::picker_view(s, p),
         );
     }
-    if let Some(picker) = content::sticker_picker_view(s, &p) {
+    if let Some(picker) = content::sticker_picker_view(s, p) {
         footer = footer.child(picker);
     }
-    if let Some(picker) = composing::gifs::picker_view(s, &p) {
+    if let Some(picker) = composing::gifs::picker_view(s, p) {
         footer = footer.child(picker);
     }
-    if let Some(hints) = composing::hints_view(s, &p) {
+    if let Some(hints) = composing::hints_view(s, p) {
         footer = footer.child(hints);
     }
-    if let Some(popup) = slash::popup_view(s, &p) {
+    if let Some(popup) = slash::popup_view(s, p) {
         footer = footer.child(popup);
     }
-    let bar = media::recording_view(s, &p).unwrap_or(bar);
+    let bar = media::recording_view(s, p).unwrap_or(bar);
     if friends.is_none() {
         footer = footer.child(bar);
     }
@@ -464,39 +619,70 @@ fn main_view(s: &State, dark: bool, layout: ResponsiveLayout) -> El {
             ),
         );
     }
-    if s.location.panel.is_none() {
-        main = main.child(footer);
-    }
+    main.child(footer)
+}
 
-    // A narrow window gives the friends page all its room; its back button returns here.
-    let beside = s.call_shown() || friends.is_none_or(|f| f.navigation);
-    let left = col()
-        .key("nav-column")
-        .w(layout.rail_width + layout.sidebar_width)
-        .h_full()
-        .child(
-            row()
-                .w_full()
-                .grow(1.0)
-                .shrink()
-                .min_h(0.0)
-                .child(rail_view(s, &p, layout.rail_width))
-                .child(sidebar_view(s, &p, layout.sidebar_width)),
-        )
-        .child(el().w_full().px(sc(8.0)).pt(sc(4.0)).pb(sc(8.0)).child(navigation::sidebar::account_panel(s, &p)));
+fn main_view(s: &State, dark: bool, layout: ResponsiveLayout) -> El {
+    let p = pal(crate::config::get().theme, dark);
+    let width = s.admin.width.get();
+    let navigation = (layout.rail_width + layout.sidebar_width) / crate::config::get().scale;
+    let friends = (s.location.guild.as_deref() == Some(FRIENDS)).then(|| people::friends_page::friends_layout(width, navigation));
+    let calling = s.call_shown();
+    let place = s.panel_place();
+    // A narrow window gives a pane with its own way back all its room.
+    let goes_back = friends.is_some()
+        || matches!(place, Some(PanelPlace::Cover | PanelPlace::Behind))
+        || s.current_channel().is_some_and(|c| c.is_forum() || c.is_thread() && c.parent_id.as_deref().is_some_and(|id| s.channel(id).is_some()));
+    let alone = !calling && goes_back && width < ALONE;
+    let left = (!alone).then(|| {
+        col()
+            .key("nav-column")
+            .w(layout.rail_width + layout.sidebar_width)
+            .h_full()
+            .child(
+                row()
+                    .w_full()
+                    .grow(1.0)
+                    .shrink()
+                    .min_h(0.0)
+                    .child(rail_view(s, &p, layout.rail_width))
+                    .child(sidebar_view(s, &p, layout.sidebar_width)),
+            )
+            .child(el().w_full().px(sc(8.0)).pt(sc(4.0)).pb(sc(8.0)).child(navigation::sidebar::account_panel(s, &p)))
+    });
+    // An open panel takes the members' place.
+    let panel = s.location.panel.filter(|_| !calling);
+    let aside = match (panel, place) {
+        (Some(panel), Some(PanelPlace::Beside(width))) => Some((panel_view(s, panel, &p).w(sc(width)), width)),
+        (Some(_), Some(PanelPlace::Cover)) => None,
+        _ if layout.members_visible => members_view(s, &p, sc(resize::MEMBERS_WIDTH)).map(|view| (view, resize::MEMBERS_WIDTH)),
+        _ => None,
+    };
+    let main = match panel {
+        _ if calling => video::call_view(s, &p),
+        Some(panel) if place == Some(PanelPlace::Cover) => col()
+            .w(0.0)
+            .grow(1.0)
+            .min_w(0.0)
+            .h_full()
+            .child(panel_view(s, panel, &p).h(0.0).grow(1.0).min_h(0.0))
+            .child(col().w_full().px(sc(16.0)).gap(sc(8.0)).children(pane_alerts(s, &p))),
+        _ => {
+            let beside = aside.as_ref().map_or(0.0, |a| a.1) + if alone { 0.0 } else { navigation };
+            chat_view(s, &p, layout, Pane { friends, panel: place, alone, room: width - beside })
+        }
+    };
     let mut body = row()
         .key("app-body")
         .w_full()
         .grow(1.0)
         .shrink()
         .min_h(0.0)
-        .children(beside.then_some(left))
-        .children(beside.then(|| s.sidebar_divider(&p, layout)))
-        .child(if s.call_shown() { video::call_view(s, &p) } else { main });
-    if layout.members_visible
-        && let Some(members) = members_view(s, &p, sc(resize::MEMBERS_WIDTH))
-    {
-        body = body.child(divider_v(p.edge)).child(members);
+        .children(left)
+        .children((!alone).then(|| s.sidebar_divider(&p, layout)))
+        .child(main);
+    if let Some((aside, _)) = aside {
+        body = body.child(divider_v(p.edge)).child(aside);
     }
     col()
         .key("app-root")
@@ -562,7 +748,8 @@ fn top_bar(s: &State, p: &Pal) -> El {
                 .align(rune::Align::Center),
         )
         // Balances the arrows so the title sits centred.
-        .child(el().w(sc(48.0)))
+        .child(el().w(sc(24.0)))
+        .child(inbox::button(s, p))
 }
 
 pub fn view(s: &State, cx: &mut Cx<State>) -> El {
@@ -583,6 +770,9 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     let mut overlays = Vec::new();
     if s.location.screen == Screen::Main && s.people.profile().is_some() {
         overlays.push(profile_view(s, dark, [width, height]));
+    }
+    if s.location.screen == Screen::Main && s.palette.inbox.is_some() {
+        overlays.push(inbox::view(s, &p, [width, height]));
     }
     overlays.extend(s.overlays.pages.last().map(|page| dialog::page_view(s, page, &p, width)));
     overlays.extend(media::viewer_view(s, &p, [width, height]));

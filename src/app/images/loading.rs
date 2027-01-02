@@ -50,7 +50,6 @@ impl State {
             urls.extend(user.banner_url());
         }
         urls.extend(self.picker_sticker_urls());
-        urls.extend(self.forum_images());
         self.request_invites();
         self.assets.images.trim(&urls);
         for url in urls {

@@ -80,21 +80,11 @@ impl State {
     }
 }
 
-pub(in crate::app) fn notification_preview(m: &Message) -> String {
-    if let Some(summary) = content::summary(m) {
-        return summary;
-    }
-    let clean = m.content.split_whitespace().collect::<Vec<_>>().join(" ");
-    if clean.is_empty() {
-        if m.attachments.is_empty() {
-            tr("New message").into()
-        } else {
-            tr("Sent an attachment").into()
-        }
-    } else if clean.chars().count() > 100 {
-        format!("{}…", clean.chars().take(99).collect::<String>())
-    } else {
-        clean
+pub(in crate::app) fn notification_preview(s: &State, m: &Message) -> String {
+    match message_words(s, m) {
+        Some(words) => shorten(words, 100),
+        None if m.attachments.is_empty() => tr("New message").into(),
+        None => tr("Sent an attachment").into(),
     }
 }
 

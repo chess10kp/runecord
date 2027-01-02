@@ -267,7 +267,10 @@ impl State {
                     self.timeline.history_loaded.insert(channel.clone());
                     self.request_ack(&channel);
                     tx.scroll_into_view(format!("msg-{message}"));
-                    tx.focus("composer", false);
+                    // The next result beside the chat stays a key away.
+                    if !matches!(self.panel_place(), Some(shell::PanelPlace::Beside(_))) {
+                        tx.focus("composer", false);
+                    }
                 }
             }
             Event::AroundFailed {
@@ -402,7 +405,8 @@ impl State {
     /// Per-frame work: events, typing expiry, and announcing our own typing.
     pub fn tick(&mut self, now: f64, tx: &mut Tx) -> bool {
         self.now = now;
-        let mut changed = self.drain(tx);
+        let mut changed = self.follow_cover();
+        changed |= self.drain(tx);
         self.ack_tick(tx);
         self.refresh_stream_previews(now, tx);
         let (typing_changed, next) = self.typing.expire(now, self.location.channel.as_deref());

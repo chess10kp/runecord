@@ -30,7 +30,7 @@ impl State {
 pub(in crate::app) fn frame(s: &State, parts: Parts, p: &Pal) -> El {
     let Parts { title: name, section, search, list, body, bar } = parts;
     // The page covers the place these show otherwise.
-    let alerts: Vec<El> = notification_banner(s, p).into_iter().chain(notice_view(s, p)).collect();
+    let alerts = alerts_view(s, p);
     let alerts = (!alerts.is_empty()).then(|| col().w_full().gap(sc(8.0)).pt(sc(12.0)).children(alerts));
     let cross = el()
         .key("page-close")

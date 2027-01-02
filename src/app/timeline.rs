@@ -91,9 +91,21 @@ impl State {
         self.cmd(Cmd::LoadOlder { channel, before });
     }
 
-    /// Opens the result's channel and fetches nearby history before revealing the target row.
+    /// The open panel is about another conversation than `channel`, or hides it.
+    pub(super) fn leaves_panel(&self, channel: &str) -> bool {
+        self.location.channel.as_deref() != Some(channel) || self.chat_covered()
+    }
+
+    /// Opens a message's channel with the messages around it.
     pub fn jump_to_message(&mut self, channel: &str, message: &str, guild: Option<&str>) {
-        self.close_panel();
+        if self.leaves_panel(channel) {
+            self.close_panel();
+        }
+        self.load_around(channel, message, guild);
+    }
+
+    /// Opens the result's channel and fetches nearby history before revealing the target row.
+    pub(super) fn load_around(&mut self, channel: &str, message: &str, guild: Option<&str>) {
         if self
             .notify.current
             .as_ref()
@@ -230,7 +242,7 @@ impl State {
             .unwrap_or_else(|| channel_id.clone());
         let is_mention = self.mentions_me(&m);
         let is_dm = self.is_dm_message(&m);
-        let preview = notification_preview(&m);
+        let preview = notification_preview(self, &m);
         let here = self.location.channel.as_deref() == Some(m.channel_id.as_str());
         let is_new = !self.timeline.messages.holds(&channel_id, &message_id);
         let marked_unread = is_new && !self.is_hidden(&m.author.id) && self.mark_unread(&m);
@@ -249,7 +261,7 @@ impl State {
         if is_dm && !ephemeral {
             self.note_dm_message(&channel_id, &message_id);
         }
-        if inserted
+        if (inserted || away)
             && marked_unread
             && self.may_alert(&channel_id, is_mention, is_dm)
             && self.notify.mode.includes(is_dm, is_mention)
@@ -339,18 +351,10 @@ fn reply_preview(s: &State, m: &Message, p: &Pal) -> Option<El> {
         return None;
     }
     let r = m.referenced_message.as_deref()?;
-    let snippet: String = r
-        .content
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ")
-        .chars()
-        .take(90)
-        .collect();
-    let snippet = match content::summary(r) {
-        Some(summary) => summary,
-        None if snippet.is_empty() && !r.attachments.is_empty() => tr("Click to see attachment").into(),
-        None => snippet,
+    let snippet = match message_words(s, r) {
+        Some(words) => shorten(words, 90),
+        None if !r.attachments.is_empty() => tr("Click to see attachment").into(),
+        None => String::new(),
     };
     let (channel, id) = (m.channel_id.clone(), r.id.clone());
     Some(

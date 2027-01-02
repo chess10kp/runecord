@@ -252,16 +252,23 @@ impl State {
         self.close_profile();
     }
 
-    /// Shows one message: scrolls to it when it's loaded, else loads the messages around it.
+    /// Shows one message of a conversation; a panel in front of it closes.
     pub(super) fn go_to_message(&mut self, channel: &str, message: &str, tx: &mut Tx) {
+        if self.leaves_panel(channel) {
+            self.close_panel();
+        }
+        self.show_message(channel, message, tx);
+    }
+
+    /// Scrolls to a message when it's loaded, else loads the messages around it.
+    pub(super) fn show_message(&mut self, channel: &str, message: &str, tx: &mut Tx) {
         let loaded = self.location.channel.as_deref() == Some(channel)
             && self.current_messages().iter().any(|m| m.id == message);
         if loaded {
-            self.close_panel();
             tx.scroll_center(format!("msg-{message}"));
         } else {
             let guild = self.location.guild.clone();
-            self.jump_to_message(channel, message, guild.as_deref());
+            self.load_around(channel, message, guild.as_deref());
         }
         self.reading.flash = Some((message.to_owned(), self.now + 2.0));
         tx.wake_after(std::time::Duration::from_secs(2));
@@ -413,7 +420,7 @@ impl State {
             && !self.reading.loading_newer
             && self.reading.newer_error.is_none()
             && !self.current_messages().is_empty();
-        if self.location.panel.is_none() && (wants_older || wants_newer) {
+        if (wants_older || wants_newer) && !self.chat_covered() {
             let wait = self.reading.settled_at - self.now;
             if wait > 0.0 {
                 tx.wake_after(std::time::Duration::from_secs_f64(wait + 0.01));
@@ -439,6 +446,10 @@ impl State {
     }
 
     fn has_relative_times(&mut self) -> bool {
+        // Posts show when they were last active.
+        if self.current_channel().is_some_and(Channel::is_forum) {
+            return true;
+        }
         let Some(channel) = self.location.channel.as_deref() else { return false };
         let revision = self.timeline.messages.revision(channel);
         if let Some((cached, present)) = self.reading.relative_times
