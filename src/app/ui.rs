@@ -34,6 +34,10 @@ pub struct Pal {
     pub(super) danger: Color,
     pub(super) link: Color,
     pub(super) avatars: [Color; 6],
+    /// The accent, where it is the colour of words.
+    pub(super) accent_text: Color,
+    /// What controls are outlined with in high contrast.
+    pub(super) outline: Option<Color>,
 }
 
 pub(super) fn c(h: &str) -> Color {
@@ -105,11 +109,42 @@ pub(super) fn field_label(label: &str, p: &Pal) -> El {
 }
 
 pub(super) fn boxed(e: El, p: &Pal) -> El {
-    e.w_full()
-        .h(sc(42.0))
-        .padding(sc(12.0))
-        .radius(control_radius())
-        .fill(p.input)
+    outlined(e.w_full().h(sc(42.0)).padding(sc(12.0)).radius(control_radius()).fill(p.input), p)
+}
+
+/// Draws the edge of a control in high contrast, where its fill alone doesn't tell it apart.
+pub(super) fn outlined(e: El, p: &Pal) -> El {
+    match p.outline {
+        Some(color) => e.outline(1.0, -1.0, color),
+        None => e,
+    }
+}
+
+/// The focus ring for what fills its own edge with the ring's colour or a picture: outside it.
+pub(super) fn ring_outside(e: El, p: &Pal) -> El {
+    e.focus_ring(sc(2.0), sc(2.0), p.text)
+}
+
+/// The focus ring inside an element, for items of menus and lists, which get none by default.
+pub(super) fn ring_inside(e: El, p: &Pal) -> El {
+    e.focus_ring(sc(2.0), -sc(2.0), p.text)
+}
+
+/// Puts a control within reach of the keyboard, while a press leaves typing in the message box.
+pub(super) fn keyed(e: El) -> El {
+    e.focusable(true).keyboard_focus_only()
+}
+
+/// Makes the focusable things in `list` one stop for Tab, with the arrow keys going through them.
+pub(super) fn arrow_list(list: El) -> El {
+    list.focus_group().focus_group_axis(rune::FocusGroupAxis::Vertical).focus_group_wrap(false)
+}
+
+/// Takes the controls inside `e` out of the Tab order, `e` itself stays.
+pub(super) fn skip_inside(mut e: El) -> El {
+    let inner = std::mem::take(&mut e.children);
+    e.children = inner.into_iter().map(|child| skip_inside(if child.cold.focus.enabled { child.tab_index(-1) } else { child })).collect();
+    e
 }
 
 pub(super) fn labelled(label: &str, p: &Pal, e: El) -> El {
@@ -132,11 +167,14 @@ pub(super) fn primary_button(
     } else {
         p.blurple
     };
-    el().key(key.to_owned())
+    outlined(el(), p)
+        .key(key.to_owned())
         .role("button")
+        .label(label.to_owned())
+        .focusable(true)
         .disabled(disabled)
         .w_full()
-        .h(sc(44.0))
+        .min_h(sc(44.0))
         .center()
         .radius(control_radius())
         .fill(fill)
@@ -144,7 +182,8 @@ pub(super) fn primary_button(
         .child(
             text(label.to_owned())
                 .font(style(16.0, 500.0))
-                .color(Color::WHITE),
+                .color(Color::WHITE)
+                .wrap(),
         )
         .on_press(on)
 }
@@ -152,13 +191,18 @@ pub(super) fn primary_button(
 pub(super) fn link_button(key: &str, label: &str, p: &Pal, on: impl Fn(&mut State) + 'static) -> El {
     el().key(key.to_owned())
         .role("button")
-        .h(sc(28.0))
+        .label(label.to_owned())
+        .focusable(true)
+        .max_w_full()
+        .px(sc(6.0))
+        .min_h(sc(28.0))
         .center()
         .radius(control_radius())
         .child(
             text(label.to_owned())
                 .font(style(14.0, 500.0))
-                .color(p.link),
+                .color(p.link)
+                .wrap(),
         )
         .on_press(on)
 }
@@ -182,4 +226,26 @@ pub(super) fn empty_state(icon: &'static rune::Icon, title: &str, hint: Option<&
 
 pub(super) fn control_radius() -> f32 {
     sc(crate::config::get().radius)
+}
+
+thread_local! {
+    /// Whether things move less than they could, as of the last time the window was drawn.
+    static STILL: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Takes in what the system asks for; the configuration may say otherwise.
+pub(super) fn note_motion(system: bool) -> bool {
+    let still = crate::config::get().reduce_motion.or_system(system);
+    STILL.set(still);
+    still
+}
+
+/// Whether motion is reduced.
+pub(super) fn still() -> bool {
+    STILL.get()
+}
+
+/// How long something that moves for `seconds` takes: no time while motion is reduced.
+pub(super) fn motion(seconds: f32) -> f32 {
+    if still() { 0.0 } else { seconds }
 }

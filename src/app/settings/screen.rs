@@ -48,7 +48,7 @@ pub(in crate::app) fn frame(s: &State, parts: Parts, p: &Pal) -> El {
         let open = s.settings.list_open;
         let top = if open { title(name, p) } else { link("settings-pages", tr("‹ All settings"), p.link, |s, _| s.show_settings_list()).px(0.0) };
         let (key, shown) = if open {
-            ("settings-nav".to_owned(), col().w_full().px(sc(16.0)).pb(sc(40.0)).gap(sc(2.0)).children(list))
+            ("settings-nav".to_owned(), arrow_list(col()).no_focus_follows().w_full().px(sc(16.0)).pb(sc(40.0)).gap(sc(2.0)).children(list))
         } else {
             (format!("settings-body-{section}"), col().w_full().px(sc(16.0)).pb(sc(140.0)).child(body))
         };
@@ -59,7 +59,7 @@ pub(in crate::app) fn frame(s: &State, parts: Parts, p: &Pal) -> El {
             .child(row().w_full().px(sc(16.0)).py(sc(12.0)).center_y().child(top).child(el().grow(1.0)).child(cross))
             .children(search.filter(|_| open).map(|e| col().w_full().px(sc(16.0)).pb(sc(12.0)).child(e)))
             .children(alerts.map(|e| e.px(sc(16.0)).pt(0.0).pb(sc(12.0))))
-            .child(col().key(key).w_full().h(0.0).grow(1.0).min_h(0.0).scroll(ScrollSpec::default()).child(shown))
+            .child(col().key(key).role(if open { "navigation" } else { "main" }).label(name).w_full().h(0.0).grow(1.0).min_h(0.0).scroll(ScrollSpec::default()).child(shown))
             .children(bar.filter(|_| !open));
     }
     let top = if search.is_some() { 12.0 } else { 60.0 };
@@ -71,12 +71,14 @@ pub(in crate::app) fn frame(s: &State, parts: Parts, p: &Pal) -> El {
         .child(
             col()
                 .key("settings-nav")
+                .role("navigation")
+                .label(name)
                 .w_full()
                 .h(0.0)
                 .grow(1.0)
                 .min_h(0.0)
                 .scroll(ScrollSpec::default())
-                .child(col().w_full().pt(sc(top)).pb(sc(40.0)).pl(sc(20.0)).pr(sc(6.0)).gap(sc(2.0)).children(list)),
+                .child(arrow_list(col()).no_focus_follows().w_full().pt(sc(top)).pb(sc(40.0)).pl(sc(20.0)).pr(sc(6.0)).gap(sc(2.0)).children(list)),
         );
     let close = col()
         .items_center()
@@ -96,6 +98,8 @@ pub(in crate::app) fn frame(s: &State, parts: Parts, p: &Pal) -> El {
             col().w(sc(740.0)).shrink().min_w(0.0).h_full().children(alerts.map(|e| e.px(sc(40.0)))).child(
                 col()
                     .key(format!("settings-body-{section}"))
+                    .role("main")
+                    .label(name)
                     .w_full()
                     .h(0.0)
                     .grow(1.0)
@@ -149,7 +153,7 @@ pub(in crate::app) fn item(key: impl Into<String>, label: &str, on: bool, color:
 }
 
 pub(in crate::app) fn section(key: impl Into<String>, label: &str, on: bool, p: &Pal, open: impl Fn(&mut State) + 'static) -> El {
-    item(key, label, on, if on { p.text } else { p.muted }, p).role("tab").a11y_selected(on).on_press(open)
+    item(key, label, on, if on { p.text } else { p.muted }, p).role("tab").a11y_selected(on).focus_selected(on).on_press(open)
 }
 
 // What the sections are made of
@@ -198,11 +202,12 @@ pub(in crate::app) fn switch(key: impl Into<String>, label: &str, on: bool, pres
         .radius(sc(9.0))
         .fill(Color::WHITE)
         .child(text(if on { "✓" } else { "✕" }).font(style(10.0, 800.0)).color(if on { c("#23a55a") } else { c("#80848e") }));
-    let track = row()
+    // Its greys and green don't always stand out from a surface in high contrast.
+    let track = outlined(row(), p)
         .key(key.into())
         .role("switch")
         .label(label.to_owned())
-        .a11y_selected(on)
+        .checked(on)
         .focusable(true)
         .size(sc(40.0), sc(24.0))
         .px(sc(3.0))

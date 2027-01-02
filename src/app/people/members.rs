@@ -33,7 +33,7 @@ pub(in crate::app) fn members_view(s: &State, p: &Pal, width: f32) -> Option<El>
                 .unwrap_or(items.len());
             let (keys, rows, colors) = (guild.to_owned(), guild.to_owned(), p.clone());
             // Only rows near the viewport are built; big servers list thousands online.
-            col()
+            arrow_list(col())
                 .key("member-rows")
                 .w_full()
                 .padding(sc(8.0))
@@ -56,6 +56,8 @@ pub(in crate::app) fn members_view(s: &State, p: &Pal, width: f32) -> Option<El>
     };
     Some(
         col()
+            .role("complementary")
+            .label(tr("Members"))
             .w(width)
             .h_full()
             .fill(p.side)
@@ -107,9 +109,10 @@ fn member_row(s: &State, guild: &str, item: &MemberItem, p: &Pal) -> El {
         }
         MemberItem::Member { user, .. } => {
             let profile = user.clone();
-            row()
+            keyed(row())
                 .role("button")
                 .label(tf!("View {display}'s profile", display = user.display()))
+                .description(s.doing(&user.id).unwrap_or_else(|| people::status::label(s.status_of(&user.id))))
                 .w_full()
                 .h(sc(42.0))
                 .px(sc(8.0))
@@ -122,7 +125,7 @@ fn member_row(s: &State, guild: &str, item: &MemberItem, p: &Pal) -> El {
                 .child(people::status::name_and_doing(
                     user.display(),
                     s.doing(&user.id),
-                    s.role_color(guild, &user.id).unwrap_or(p.muted),
+                    s.role_color(guild, &user.id).map_or(p.muted, |c| p.legible(c)),
                     p,
                 ))
                 .children(people::flair::tag(s, user, p))

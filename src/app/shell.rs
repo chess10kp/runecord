@@ -38,6 +38,20 @@ impl State {
         self.search.cancel();
     }
 
+    /// Notes what has the keyboard, for [`Self::leave_panel`] to give it back.
+    pub(super) fn enter_panel(&mut self, tx: &Tx) {
+        if self.location.panel.is_none() {
+            self.location.panel_return = tx.focused().map(str::to_owned);
+        }
+    }
+
+    /// Closes the panel, back where the keyboard was when it opened.
+    pub(super) fn leave_panel(&mut self, tx: &mut Tx) {
+        self.close_panel();
+        let back = self.location.panel_return.take();
+        tx.focus(back.unwrap_or_else(|| "composer".to_owned()), tx.by_keys());
+    }
+
     pub(super) fn panel_place(&self) -> Option<PanelPlace> {
         self.location.panel?;
         let cfg = crate::config::get();
@@ -72,8 +86,7 @@ impl State {
         } else if self.panel_place() == Some(PanelPlace::Behind) {
             self.return_to_panel(tx);
         } else {
-            self.close_panel();
-            tx.focus("composer", false);
+            self.leave_panel(tx);
         }
     }
 
@@ -122,10 +135,7 @@ pub(super) fn panel_frame(title: &str, close: &str, close_label: &str, p: &Pal) 
                 .gap(sc(8.0))
                 .center_y()
                 .child(text(title.to_owned()).font(style(16.0, 700.0)).color(p.text).w(0.0).grow(1.0).min_w(0.0).max_lines(1))
-                .child(icons::icon_button(close, close_label, &icons::CLOSE, false, p, |s, tx| {
-                    s.close_panel();
-                    tx.focus("composer", false);
-                })),
+                .child(icons::icon_button(close, close_label, &icons::CLOSE, false, p, |s, tx| s.leave_panel(tx))),
         )
         .child(divider(p.edge))
 }
@@ -137,6 +147,12 @@ fn panel_view(s: &State, panel: ChannelPanel, p: &Pal) -> El {
         ChannelPanel::ArchivedThreads => archived_threads_panel(s, p),
     }
     .key("side-panel")
+    .role("complementary")
+    .label(match panel {
+        ChannelPanel::Search => tr("Search messages"),
+        ChannelPanel::Pins => tr("Pinned messages"),
+        ChannelPanel::ArchivedThreads => tr("Archived threads"),
+    })
     .fill(p.side)
     .radius(sc(8.0))
 }
@@ -229,13 +245,13 @@ pub(super) fn alerts_view(s: &State, p: &Pal) -> Vec<El> {
     let notice = s.overlays.notice.as_ref().map(|n| {
         el().key("notice")
             .role("button")
-            .label(tr("Dismiss"))
+            .label(tf!("{n}  (click to dismiss)", n = n))
             .focusable(true)
             .w_full()
             .padding(sc(12.0))
             .radius(sc(4.0))
-            .fill(p.danger.alpha(0.14))
-            .hover(p.danger.alpha(0.22))
+            .fill(p.wash(p.danger, 0.14))
+            .hover(p.wash(p.danger, 0.22))
             .child(text(tf!("{n}  (click to dismiss)", n = n)).font(style(14.0, 500.0)).color(p.danger).w_full().wrap())
             .on_press(|s: &mut State| s.overlays.notice = None)
     });
@@ -339,6 +355,7 @@ fn composer_bar(s: &State, p: &Pal, budget: FooterBudget) -> El {
         let field = text_input(s.composing.draft(), text_style)
             .key("composer")
             .label(tr("Message"))
+            .active_descendant(s.active_hint().or_else(|| s.active_command()).unwrap_or_default())
             .placeholder(placeholder, p.muted)
             .color(p.text)
             .pill_colors(p.blurple.alpha(0.3), Some(p.text))
@@ -376,16 +393,16 @@ fn composer_bar(s: &State, p: &Pal, budget: FooterBudget) -> El {
                     .role("button")
                     .label(tr("Attach files and more"))
                     .help(tr("Attach files and more (Ctrl+O uploads)"))
+                    .has_popup(rune::HasPopup::Menu)
+                    .focusable(true)
+                    .keyboard_focus_only()
                     .size(sc(32.0), sc(32.0))
                     .ml(6.0)
                     .center()
                     .radius(sc(4.0))
                     .hover(p.hover)
                     .child(rune::icon(&icons::PLUS, sc(20.0)).color(p.muted))
-                    .on_press(|s: &mut State, tx: &mut Tx| {
-                        let at = tx.press_point().map_or(rune::PointerPress { x: 320.0, y: 560.0 }, |p| p.window());
-                        s.open_menu(at, s.attach_menu())
-                    }),
+                    .on_press(|s: &mut State, tx: &mut Tx| s.open_menu_from("attach", s.attach_menu(), tx)),
             );
         }
         bar = bar.child(composer);
@@ -397,6 +414,8 @@ fn composer_bar(s: &State, p: &Pal, budget: FooterBudget) -> El {
                 el().key("send")
                     .role("button")
                     .label(tr("Send"))
+                    .focusable(true)
+                    .keyboard_focus_only()
                     .h(sc(32.0))
                     .px(sc(14.0))
                     .mr(6.0)
@@ -540,8 +559,7 @@ fn chat_view(s: &State, p: &Pal, layout: ResponsiveLayout, pane: Pane) -> El {
     if let Some(c) = cur {
         let id = c.id.clone();
         head = head.child(icons::icon_button("channel-more", tr("More"), &icons::MORE, false, p, move |s, tx| {
-            let at = tx.press_point().map_or(rune::PointerPress { x: 700.0, y: 40.0 }, |p| p.window());
-            s.open_menu(at, s.channel_menu(&id))
+            s.open_menu_from("channel-more", s.channel_menu(&id), tx)
         }));
     }
     if !s.session.online {
@@ -555,6 +573,8 @@ fn chat_view(s: &State, p: &Pal, layout: ResponsiveLayout, pane: Pane) -> El {
     }
 
     let mut main = col()
+        .role("main")
+        .label(title.clone().unwrap_or_else(|| tr("Friends").to_owned()))
         .grow(1.0)
         .shrink()
         .h_full()
@@ -626,6 +646,8 @@ fn chat_view(s: &State, p: &Pal, layout: ResponsiveLayout, pane: Pane) -> El {
                     el().key("reply-cancel")
                         .role("button")
                         .label(tr("Cancel reply"))
+                        .focusable(true)
+                        .keyboard_focus_only()
                         .h(sc(24.0))
                         .px(sc(6.0))
                         .center()
@@ -663,7 +685,7 @@ fn chat_view(s: &State, p: &Pal, layout: ResponsiveLayout, pane: Pane) -> El {
                 ("picker-stickers", tr("Stickers"), s.sticker_picker_open()),
                 ("picker-emoji", tr("Emoji"), s.composing.emoji_picker.is_some()),
             ].into_iter().map(|(key, label, active)| {
-                el().key(key).role("tab").label(label).focusable(true).focus_selected(active)
+                el().key(key).role("tab").label(label).focusable(true).focus_selected(active).a11y_selected(active)
                     .h(sc(28.0)).px(sc(8.0)).center().radius(sc(4.0))
                     .fill(if active { p.selected } else { Color::TRANSPARENT }).hover(p.hover)
                     .child(text(label).font(style(13.0, 600.0)).color(if active { p.text } else { p.muted }))
@@ -875,7 +897,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     let [width, height] = cx
         .layout_size("app-root")
         .unwrap_or([1040.0, 700.0]);
-    s.content.hold_still(cx.system_reduced_motion());
+    access::prepare(s, cx, dark);
     s.admin.width.set(width / cfg.scale);
     s.settings.dark.set(dark);
     s.note_window_height(height / cfg.scale);

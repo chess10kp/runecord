@@ -31,6 +31,12 @@ impl State {
         row().key("sidebar-resize").role("separator").label(tr("Resize channel list"))
             .w(sc(7.0)).ml(-sc(6.0)).h_full().pl(sc(6.0))
             .cursor(rune::Cursor::ResizeColumn).hover(p.hover)
+            .keyboard_focus_only()
+            .range_value(f64::from(layout.sidebar_width / scale), f64::from(Config::SIDEBAR_MIN), f64::from(limit))
+            .on_step(move |s: &mut State, steps, _: &mut Tx| {
+                let width = (layout.sidebar_width / scale + steps as f32 * 10.0).round().clamp(Config::SIDEBAR_MIN, limit);
+                tweak(s, |cfg| cfg.sidebar_width = width);
+            })
             .child(divider_v(if self.sidebar_preview.is_some() { p.blurple } else { p.edge }))
             .on_drag(move |s: &mut State, drag, _| {
                 let width = ((drag.data + drag.dx) / scale).round().clamp(Config::SIDEBAR_MIN, limit);

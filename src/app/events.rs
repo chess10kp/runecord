@@ -408,6 +408,7 @@ impl State {
         let mut changed = self.follow_cover();
         changed |= self.drain(tx);
         changed |= self.menu_tick(now, tx);
+        self.announce_tick(tx);
         self.ack_tick(tx);
         self.refresh_stream_previews(now, tx);
         let (typing_changed, next) = self.typing.expire(now, self.location.channel.as_deref());

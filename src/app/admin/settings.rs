@@ -992,10 +992,12 @@ pub(super) fn find_box(s: &State, hint: &str, p: &Pal) -> El {
 
 /// A closed list that opens as a menu.
 pub(super) fn select(key: impl Into<String>, label: &str, shown: &str, options: Vec<(String, String)>, p: &Pal, pick: impl Fn(&mut State, &str) + 'static) -> El {
-    let pick = Rc::new(pick);
-    row()
-        .key(key.into())
+    let (pick, key): (_, String) = (Rc::new(pick), key.into());
+    let at = key.clone();
+    outlined(row(), p)
+        .key(key)
         .role("combobox")
+        .has_popup(rune::HasPopup::Menu)
         .label(format!("{label}: {shown}"))
         .focusable(true)
         .w_full()
@@ -1007,12 +1009,11 @@ pub(super) fn select(key: impl Into<String>, label: &str, shown: &str, options: 
         .child(text(shown.to_owned()).font(style(16.0, 400.0)).color(p.text).grow(1.0).shrink())
         .child(text("⌄").font(style(16.0, 700.0)).color(p.muted))
         .on_press(move |s: &mut State, tx: &mut Tx| {
-            let at = tx.press_point().map_or(rune::PointerPress { x: 600.0, y: 300.0 }, |p| p.window());
             let items = options.iter().map(|(value, label)| {
                 let (pick, value) = (pick.clone(), value.clone());
                 MenuItem::new(label.clone(), move |s, _| pick(s, &value))
             });
-            s.open_menu(at, items.collect())
+            s.open_menu_from(at.clone(), items.collect(), tx)
         })
 }
 
@@ -1036,7 +1037,8 @@ pub(super) fn answer(key: impl Into<String>, name: &str, hint: &str, mark: Optio
         .key(key.into())
         .role("radio")
         .label(name.to_owned())
-        .a11y_selected(on)
+        .description(hint.to_owned())
+        .checked(on)
         .focusable(true)
         .w_full()
         .radius(sc(4.0))

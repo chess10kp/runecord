@@ -6,6 +6,7 @@ impl State {
         let Some(channel) = self.location.channel.clone() else {
             return;
         };
+        self.enter_panel(tx);
         self.show_panel(ChannelPanel::Pins);
         self.load_pins(channel);
         tx.focus_when_shown("pins-close", false);
@@ -55,7 +56,7 @@ impl State {
 
 pub(in crate::app) fn pins_panel(s: &State, p: &Pal) -> El {
     let note = |words: &str, color| text(words.to_owned()).font(style(14.0, 500.0)).color(color).w_full().wrap();
-    let mut body = col()
+    let mut body = arrow_list(col())
         .key("pins")
         .w_full()
         .grow(1.0)
@@ -78,14 +79,15 @@ pub(in crate::app) fn pins_panel(s: &State, p: &Pal) -> El {
         });
         let card = MessageCard {
             key: format!("pinned-{}", m.id),
-            label: tf!("Pinned message from {display}", display = m.author.display()),
+            label: tf!("Pinned message from {display}, {time}: {text}", display = m.author.display(), time = m.clock(), text = plain_text(s, m)),
             message: m,
             terms: &[],
             marked: s.location.panel_jump.as_deref() == Some(m.id.as_str()),
             action: Some(unpin.size(sc(24.0), sc(24.0))),
         };
         let (channel, id) = (m.channel_id.clone(), m.id.clone());
-        message_card(s, card, p).on_press(move |s: &mut State, tx: &mut Tx| s.jump_from_panel(&channel, &id, tx))
+        let card = message_card(s, card, p).on_press(move |s: &mut State, tx: &mut Tx| s.jump_from_panel(&channel, &id, tx));
+        access::list_row(s, card, &m.id)
     }));
     shell::panel_frame(tr("Pinned messages"), "pins-close", tr("Close pins"), p).child(body)
 }

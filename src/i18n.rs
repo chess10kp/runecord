@@ -19,8 +19,21 @@ pub static LANGUAGES: [Language; 2] = [
     Language { code: "es", name: "Español", dates: chrono::Locale::es_ES, source: include_str!("../lang/es.tsv") },
 ];
 
-/// The language in use, in [`LANGUAGES`].
+#[cfg(not(test))]
 static CURRENT: AtomicUsize = AtomicUsize::new(0);
+#[cfg(test)]
+thread_local! {
+    /// Tests run side by side, so each has a language of its own.
+    static CURRENT: AtomicUsize = const { AtomicUsize::new(0) };
+}
+
+/// The language in use, in [`LANGUAGES`].
+fn current() -> usize {
+    #[cfg(not(test))]
+    return CURRENT.load(Ordering::Relaxed);
+    #[cfg(test)]
+    CURRENT.with(|c| c.load(Ordering::Relaxed))
+}
 
 fn catalog(language: usize) -> &'static HashMap<String, &'static str> {
     static CATALOGS: [OnceLock<HashMap<String, &'static str>>; LANGUAGES.len()] = [const { OnceLock::new() }; LANGUAGES.len()];
@@ -45,12 +58,16 @@ fn system(var: impl Fn(&str) -> Option<String>) -> usize {
 /// Uses the language with this code, or the system's when it is empty.
 pub fn choose(code: &str) {
     let chosen = LANGUAGES.iter().position(|l| l.code == code);
-    CURRENT.store(chosen.unwrap_or_else(|| system(|k| std::env::var(k).ok())), Ordering::Relaxed);
+    let chosen = chosen.unwrap_or_else(|| system(|k| std::env::var(k).ok()));
+    #[cfg(not(test))]
+    CURRENT.store(chosen, Ordering::Relaxed);
+    #[cfg(test)]
+    CURRENT.with(|c| c.store(chosen, Ordering::Relaxed));
 }
 
 /// `en` in the current language.
 pub fn tr(en: &'static str) -> &'static str {
-    match CURRENT.load(Ordering::Relaxed) {
+    match current() {
         0 => en,
         language => catalog(language).get(en).copied().unwrap_or(en),
     }
@@ -90,7 +107,7 @@ pub fn date<Tz: chrono::TimeZone>(at: &chrono::DateTime<Tz>, format: &'static st
 where
     Tz::Offset: std::fmt::Display,
 {
-    let dates = LANGUAGES[CURRENT.load(Ordering::Relaxed)].dates;
+    let dates = LANGUAGES[current()].dates;
     at.format_localized(tr(format), dates).to_string()
 }
 

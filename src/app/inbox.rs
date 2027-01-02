@@ -140,7 +140,7 @@ fn mentions_view(s: &State, p: &Pal) -> El {
             empty_state(&icons::INBOX, tr("No recent mentions"), Some(hint), None, p).grow(1.0).center()
         };
     }
-    let mut list = col()
+    let mut list = arrow_list(col())
         .key("inbox-mentions")
         .w_full()
         .grow(1.0)
@@ -207,7 +207,7 @@ fn place_row(s: &State, channel: &str, place: &str, p: &Pal) -> El {
         .gap(sc(8.0))
         .center_y()
         .child(text(place.to_owned()).font(style(14.0, 600.0)).color(p.text).w(0.0).grow(1.0).min_w(0.0).max_lines(1))
-        .children(s.unread.is_pending(channel).then(|| read_button(channel, p)))
+        .children(s.unread.is_pending(channel).then(|| read_button(channel, p).label(tf!("Mark {name} as read", name = place))))
 }
 
 fn read_button(channel: &str, p: &Pal) -> El {
@@ -224,7 +224,7 @@ fn unread_view(places: Vec<(&str, &Channel)>, p: &Pal) -> El {
     let places: Rc<[(String, String)]> = places.into_iter().map(|(guild, c)| (guild.to_owned(), c.id.clone())).collect();
     let (keys, colors) = (places.clone(), p.clone());
     col().key("inbox-unread").w_full().grow(1.0).shrink().min_h(0.0).padding(sc(8.0)).scroll(ScrollSpec::default()).child(
-        col().w_full().growth(rune::GrowthSpec::default()).virtual_rows(
+        arrow_list(col()).w_full().growth(rune::GrowthSpec::default()).virtual_rows(
             places.len(),
             sc(PITCH),
             move |_: &State, i| format!("inbox-place-{}", keys[i].1).into(),
@@ -252,7 +252,7 @@ fn unread_row(s: &State, guild: &str, ch: &Channel, p: &Pal) -> El {
     let open = row()
         .key(format!("inbox-unread-{}", ch.id))
         .role("button")
-        .label(tf!("Open {name}", name = name))
+        .label(access::state_label(&tf!("Open {name}", name = name), false, s.unread.mention_count(&ch.id), false))
         .focusable(true)
         .w(0.0)
         .grow(1.0)
@@ -274,13 +274,22 @@ fn unread_row(s: &State, guild: &str, ch: &Channel, p: &Pal) -> El {
                         .w_full()
                         .gap(sc(6.0))
                         .center_y()
-                        .child(text(name).font(style(14.0, 600.0)).color(p.text).shrink().min_w(0.0).max_lines(1))
+                        .child(text(name.clone()).font(style(14.0, 600.0)).color(p.text).shrink().min_w(0.0).max_lines(1))
                         .children(notify::badge_view(s.unread.mention_count(&ch.id))),
                 )
                 .children((!under.is_empty()).then(|| text(under.join(" · ")).font(style(12.0, 400.0)).color(p.muted).w_full().max_lines(1))),
         )
         .on_press(move |s: &mut State, tx: &mut Tx| s.pick(target.clone(), tx));
-    row().w_full().h(sc(PITCH - 2.0)).gap(sc(4.0)).center_y().child(open).child(read_button(&ch.id, p))
+    let (here, key) = (s.access.in_row(&ch.id), ch.id.clone());
+    let read = read_button(&ch.id, p).label(tf!("Mark {name} as read", name = name));
+    row()
+        .w_full()
+        .h(sc(PITCH - 2.0))
+        .gap(sc(4.0))
+        .center_y()
+        .child(open)
+        .child(read.focus_group_item(false).tab_index(if here { 0 } else { -1 }))
+        .on_focus_within_change(move |s: &mut State, on, tx: &mut Tx| s.access.note_row(&key, on, tx))
 }
 
 /// Mentions in two servers and one whose message isn't known, with a name too long for its line.

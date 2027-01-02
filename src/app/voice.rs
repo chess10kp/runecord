@@ -275,9 +275,9 @@ pub(super) fn page(s: &State, p: &Pal) -> El {
         device_row("mic", tr("Microphone"), &cfg.input_device, s.voice.devices.as_ref().map(|d| &d.0), p, |c, id| c.input_device = id),
         device_row("speaker", tr("Speaker"), &cfg.output_device, s.voice.devices.as_ref().map(|d| &d.1), p, |c, id| c.output_device = id),
         video::camera_settings(s, p),
-        setting_row(tr("Microphone volume"), tr("How loud you are for others."), p, stepper("mic-volume", percent(cfg.input_volume), p,
+        setting_row(tr("Microphone volume"), tr("How loud you are for others."), p, stepper("mic-volume", tr("Microphone volume"), percent(cfg.input_volume), p,
             |s| tweak(s, |c| step(&mut c.input_volume, -0.1)), |s| tweak(s, |c| step(&mut c.input_volume, 0.1)))),
-        setting_row(tr("Speaker volume"), tr("Calls and sounds."), p, stepper("speaker-volume", percent(cfg.output_volume), p,
+        setting_row(tr("Speaker volume"), tr("Calls and sounds."), p, stepper("speaker-volume", tr("Speaker volume"), percent(cfg.output_volume), p,
             |s| tweak(s, |c| step(&mut c.output_volume, -0.1)), |s| tweak(s, |c| step(&mut c.output_volume, 0.1)))),
         setting_row(tr("Test microphone"), tr("Only shows how loud you are; nothing is sent or recorded."), p, row().gap(sc(12.0)).center_y()
             .children(testing.then(|| meter(&cfg, p)))
@@ -288,7 +288,7 @@ pub(super) fn page(s: &State, p: &Pal) -> El {
             .child(talk("talk-always", tr("Always"), Talk::Always))),
     ];
     match cfg.talk {
-        Talk::Voice => rows.push(setting_row(tr("Sensitivity"), tr("Sound quieter than this isn't sent."), p, stepper("threshold", format!("{:.0} dB", cfg.voice_threshold_db), p,
+        Talk::Voice => rows.push(setting_row(tr("Sensitivity"), tr("Sound quieter than this isn't sent."), p, stepper("threshold", tr("Sensitivity"), format!("{:.0} dB", cfg.voice_threshold_db), p,
             |s| tweak(s, |c| c.voice_threshold_db -= 5.0), |s| tweak(s, |c| c.voice_threshold_db += 5.0)))),
         Talk::Key => rows.push(talk_key_row(s, p)),
         Talk::Always => {}

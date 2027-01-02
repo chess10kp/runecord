@@ -141,6 +141,8 @@ pub(super) struct LocationState {
     pub(super) panel_behind: bool,
     /// The message last opened from the panel, marked there.
     pub(super) panel_jump: Option<String>,
+    /// The control that had the keyboard when the panel opened.
+    pub(super) panel_return: Option<String>,
     pub(super) dms: Vec<Channel>,
 }
 
@@ -203,6 +205,7 @@ pub(super) struct OverlaysState {
 
 #[derive(Default)]
 pub struct State {
+    pub(super) access: access::Access,
     pub(super) session: SessionState,
     pub(super) location: LocationState,
     pub(super) timeline: TimelineState,

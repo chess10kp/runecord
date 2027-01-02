@@ -1,4 +1,5 @@
 use super::*;
+use crate::config::Follow;
 
 pub(super) fn demo_user(id: &str, n: &str) -> User {
     User {
@@ -593,6 +594,39 @@ fn scene_amoled(s: &mut State) {
     crate::config::set(cfg);
 }
 
+/// The light theme, whose outlines and greys change the most.
+fn scene_high_contrast(s: &mut State) {
+    scene_main(s);
+    crate::config::set(Config { theme: Mode::Light, high_contrast: Follow::On, ..Config::default() });
+}
+
+fn scene_high_contrast_settings(s: &mut State) {
+    scene_settings_at(s, SettingsPage::Accessibility);
+    crate::config::set(Config { theme: Mode::Nord, high_contrast: Follow::On, ..Config::default() });
+}
+
+/// As large as it gets, in the longer language and with names too long for their lines.
+pub(super) fn scene_zoomed(s: &mut State) {
+    scene_main(s);
+    zoom();
+    let long = "Maximiliana Featherstonehaugh-Cholmondeley of the Northern Reaches";
+    s.guilds.get_mut("100").expect("scene server").name = "The Northern Reaches Weekend Board Game and Hiking Society".into();
+    let mut channel = s.channel("20").expect("scene channel").clone();
+    channel.name = Some("help-with-lifetimes-and-borrowing-for-absolute-beginners".into());
+    s.channels.upsert("100", channel);
+    s.timeline.messages.edit("20", |list| list[0].author.global_name = Some(long.into())).expect("scene channel");
+}
+
+pub(super) fn scene_zoomed_settings(s: &mut State) {
+    scene_settings_at(s, SettingsPage::Accessibility);
+    zoom();
+}
+
+fn zoom() {
+    crate::config::set(Config { scale: 3.0, language: "es".into(), ..Config::default() });
+    i18n::choose("es");
+}
+
 fn scene_settings_themes(s: &mut State) {
     scene_settings(s);
     let mut cfg = (*crate::config::get()).clone();
@@ -973,6 +1007,10 @@ fn scene_bench_dms(s: &mut State) {
 pub(super) const SCENES: &[(&str, fn(&mut State))] = &[
     ("main", scene_main),
     ("amoled", scene_amoled),
+    ("high-contrast", scene_high_contrast),
+    ("high-contrast-settings", scene_high_contrast_settings),
+    ("zoomed", scene_zoomed),
+    ("zoomed-settings", scene_zoomed_settings),
     ("settings-themes", scene_settings_themes),
     ("voice", scene_voice),
     ("voice-dm", scene_voice_dm),

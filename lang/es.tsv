@@ -677,7 +677,6 @@ Open the thread	Abrir el hilo
 Open thread	Abrir hilo
 Open video	Abrir vídeo
 Open {name}	Abrir {name}
-Open {place}	Abrir {place}
 Opens hidden in the tray when "Close to tray" is on.	Se abre oculto en la bandeja cuando «Cerrar a la bandeja» está activado.
 Or another member's username	O el nombre de usuario de otro miembro
 Out of the folder	Sacar de la carpeta
@@ -701,7 +700,6 @@ Pin / unpin	Fijar / desfijar
 Pin message	Fijar mensaje
 Pin messages	Fijar mensajes
 Pin to the top	Fijar arriba
-Pinned message from {display}	Mensaje fijado de {display}
 Pinned messages	Mensajes fijados
 Pixels, before scale.	Píxeles, antes de la escala.
 Place or link, if somewhere else	Lugar o enlace, si es en otro sitio
@@ -1175,7 +1173,6 @@ your phone	tu teléfono
 {count} hidden messages	{count} mensajes ocultos
 {count} messages	{count} mensajes
 {c} times	{c} veces
-{display} in {channel_id}	{display} en {channel_id}
 {display} is thinking…	{display} está pensando…
 {display} used	{display} usó
 {display}'s server	Servidor de {display}
@@ -2061,3 +2058,33 @@ Drop to attach files	Suelta para adjuntar archivos
 Drop to attach 1 file	Suelta para adjuntar 1 archivo
 Drop to attach {files} files	Suelta para adjuntar {files} archivos
 You can't attach files here.	No puedes adjuntar archivos aquí.
+1 mention	1 mención
+{count} mentions	{count} menciones
+unread	sin leer
+muted	silenciado
+Answer an incoming call	Responder a una llamada
+Decline an incoming call	Rechazar una llamada
+Ctrl and +, − or 0 change it anywhere.	Ctrl y +, − o 0 la cambian en cualquier parte.
+Decrease {name}: {value}	Reducir {name}: {value}
+Increase {name}: {value}	Aumentar {name}: {value}
+High contrast	Alto contraste
+Readable text and outlined controls in every theme.	Texto legible y controles con borde en todos los temas.
+Reduce motion	Reducir movimiento
+Nothing slides, and moving pictures play only under the pointer.	Nada se desliza, y las imágenes con movimiento solo se reproducen bajo el puntero.
+Its links and buttons	Sus enlaces y botones
+Join {name}	Unirse a {name}
+Show {name}	Mostrar {name}
+Mark {name} as read	Marcar {name} como leído
+Menu	Menú
+Menu of the selected item	Menú del elemento seleccionado
+Messages	Mensajes
+Most votes	Más votada
+Move through a list	Moverse por una lista
+Next / previous control	Control siguiente / anterior
+Next / previous part of the window	Parte siguiente / anterior de la ventana
+Servers	Servidores
+Pinned message from {display}, {time}: {text}	Mensaje fijado de {display}, {time}: {text}
+{author} in {channel}: {preview}	{author} en {channel}: {preview}
+{author} in {place}, {time}: {text}	{author} en {place}, {time}: {text}
+{author}, {time}: {text}	{author}, {time}: {text}
+{label}: {name}	{label}: {name}

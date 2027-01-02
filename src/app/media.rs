@@ -210,19 +210,18 @@ impl State {
         self.media.failed.clear();
     }
 
-    /// Keys while the viewer is open: all of them are its own.
-    pub(super) fn viewer_key(&mut self, ev: &KeyEvent, tx: &mut Tx) -> bool {
-        if self.media.viewer.is_none() || self.overlays.menu.is_some() {
-            return false;
-        }
+    /// Keys while the viewer is open, none of which reach the window; None while it is closed.
+    pub(super) fn viewer_key(&mut self, ev: &KeyEvent, tx: &mut Tx) -> Option<bool> {
+        self.media.viewer.as_ref()?;
         match ev.key {
             Key::Escape => self.close_viewer(),
             Key::Left => self.page_viewer(-1),
             Key::Right => self.page_viewer(1),
             Key::Command('s') => self.save_viewed(tx),
-            _ => {}
+            // Tab, Enter and Space are its buttons'.
+            _ => return Some(false),
         }
-        true
+        Some(true)
     }
 
     fn save_viewed(&mut self, tx: &mut Tx) {
@@ -448,6 +447,8 @@ pub(super) fn viewable(frame: El, message: &str, preview: String, label: &str) -
     frame
         .role("link")
         .label(label.to_owned())
+        .focusable(true)
+        .keyboard_focus_only()
         .on_press(move |s: &mut State| s.view_picture(&message, &preview))
 }
 
@@ -462,7 +463,7 @@ fn sound_view(s: &State, url: &str, name: &str, length: Option<f64>, waveform: &
     let time = player.map_or(0.0, Player::time);
     let part = length.filter(|l| *l > 0.0).map_or(0.0, |l| (time / l).clamp(0.0, 1.0)) as f32;
     let (source, seek) = (url.to_owned(), url.to_owned());
-    let play = el()
+    let play = keyed(el())
         .key(format!("play-{url}"))
         .role("button")
         .label(format!("{} {name}", if playing { tr("Pause") } else { tr("Play") }))
@@ -501,9 +502,14 @@ fn sound_view(s: &State, url: &str, name: &str, length: Option<f64>, waveform: &
                 .fill(if passed { p.blurple } else { p.muted.alpha(0.6) })
         }));
     }
-    let bar = bar
+    let (stepped, end) = (url.to_owned(), length.unwrap_or(0.0));
+    let bar = keyed(bar)
+        .key(format!("seek-{url}"))
         .role("slider")
         .label(tf!("Position in {name}", name = name))
+        .range_value(time, 0.0, end)
+        .a11y_value(clock_time(time))
+        .on_step(move |s: &mut State, steps, _: &mut Tx| s.assets.players.skip(&stepped, length, f64::from(steps) * 5.0))
         .on_press(move |s: &mut State, tx: &mut Tx| s.seek_to(&seek, tx, length));
     let shown = match (length, playing || time > 0.0) {
         (Some(l), true) => format!("{} / {}", clock_time(time), clock_time(l)),
@@ -625,7 +631,7 @@ pub(super) fn attachment_view(s: &State, m: &Message, a: &Attachment, p: &Pal) -
             None => frame,
         };
         let frame = if a.is_image() {
-            viewable(frame, &m.id, a.thumb_url(), alt.unwrap_or(a.shown_name()))
+            ring_outside(viewable(frame, &m.id, a.thumb_url(), alt.unwrap_or(a.shown_name())), p)
         } else {
             return col()
                 .gap(sc(4.0))
@@ -682,7 +688,9 @@ pub(super) fn edit_preview(s: &State, m: &Message, a: &Attachment, p: &Pal) -> E
 pub(super) fn pending_buttons(s: &State, id: u64, p: &Pal) -> El {
     let o = s.media.options.get(&id).cloned().unwrap_or_default();
     let toggle = |key: &str, label: &str, on: bool, press: Box<dyn Fn(&mut State, &mut Tx)>| {
-        el().key(format!("{key}-{id}"))
+        keyed(el())
+            .key(format!("{key}-{id}"))
+            .checked(on)
             .role("button")
             .label(label.to_owned())
             .help(label.to_owned())
@@ -690,7 +698,7 @@ pub(super) fn pending_buttons(s: &State, id: u64, p: &Pal) -> El {
             .px(sc(8.0))
             .center()
             .radius(sc(4.0))
-            .fill(if on { p.blurple.alpha(0.35) } else { Color::TRANSPARENT })
+            .fill(if on { p.wash(p.blurple, 0.35) } else { Color::TRANSPARENT })
             .hover(p.selected)
             .child(
                 text(if key == "alt" { "ALT" } else { tr("Spoiler") })
@@ -771,9 +779,11 @@ pub(super) fn viewer_view(s: &State, p: &Pal, window: [f32; 2]) -> Option<El> {
         frame
     };
     let arrow = |key: &str, label: &str, glyph: &str, step| {
-        el().key(key.to_owned())
+        outlined(el(), p)
+            .key(key.to_owned())
             .role("button")
             .label(label.to_owned())
+            .focusable(true)
             .size(sc(44.0), sc(44.0))
             .center()
             .radius(sc(22.0))

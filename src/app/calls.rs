@@ -231,7 +231,7 @@ impl State {
     // Ringing
 
     /// The call that rings for us.
-    fn incoming_call(&self) -> Option<&str> {
+    pub(super) fn incoming_call(&self) -> Option<&str> {
         let mut calls = self.calling.calls.iter();
         let (channel, _) = calls.find(|(c, ringing)| !self.voice_call.is_in(c) && ringing.iter().any(|u| u == self.my_id()))?;
         Some(channel)
@@ -311,6 +311,19 @@ impl State {
             ringing.retain(|u| *u != me);
         }
         self.sync_ring();
+    }
+
+    /// Ctrl+Enter answers a call and Escape declines it. Its card is over everything, where Tab
+    /// can't reach it from inside a dialog.
+    pub(super) fn ring_key(&mut self, ev: &KeyEvent) -> bool {
+        let accept = match ev.key {
+            Key::Enter if ev.mods.cmd => true,
+            Key::Escape => false,
+            _ => return false,
+        };
+        let Some(channel) = self.incoming_call().map(str::to_owned) else { return false };
+        self.answer_ring(&channel, accept);
+        true
     }
 
     // Moderation
@@ -614,7 +627,7 @@ fn soundboard_page(s: &State, p: &Pal) -> El {
     let percent = format!("{:.0}%", cfg.soundboard_volume * 100.0);
     let shift = |by: f32| move |s: &mut State| tweak(s, |c| c.soundboard_volume = ((c.soundboard_volume + by) * 10.0).round() / 10.0);
     let mut out = col().w_full().gap(sc(12.0)).child(setting_row(tr("Soundboard volume"), tr("For sounds anyone plays, on this computer."), p,
-        stepper("soundboard-volume", percent, p, shift(-0.1), shift(0.1))));
+        stepper("soundboard-volume", tr("Soundboard volume"), percent, p, shift(-0.1), shift(0.1))));
     let guild = s.voice_call.guild().unwrap_or_default();
     let name = s.guilds.list().iter().find(|g| g.id == guild).map(|g| g.name.clone()).unwrap_or_default();
     for (key, title) in [(guild, name.as_str()), ("", tr("Discord's sounds"))] {
@@ -631,6 +644,7 @@ fn soundboard_page(s: &State, p: &Pal) -> El {
                     .key(format!("play-{}", sound["sound_id"].as_str().map(str::to_owned).unwrap_or_else(|| sound["sound_id"].to_string())))
                     .role("button")
                     .label(tf!("Play {name}", name = name))
+                    .focusable(true)
                     .h(sc(40.0))
                     .px(sc(12.0))
                     .gap(sc(8.0))
@@ -829,8 +843,9 @@ pub(super) fn voice_channel_view(s: &State, ch: &Channel, p: &Pal) -> Vec<El> {
         row()
             .key(format!("voice-{id}"))
             .role("button")
-            .label(format!("{} ({})", ch.title(), if active { "show" } else { "join" }))
+            .label(if active { tf!("Show {name}", name = ch.title()) } else { tf!("Join {name}", name = ch.title()) })
             .focusable(true)
+            .keyboard_focus_only()
             .w_full()
             .min_h(sc(34.0))
             .px(sc(8.0))

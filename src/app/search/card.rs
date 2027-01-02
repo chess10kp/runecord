@@ -30,7 +30,7 @@ pub(in crate::app) fn message_card(s: &State, card: MessageCard<'_>, p: &Pal) ->
     } else {
         (m.author.display(), m.author.avatar_url())
     };
-    let color = s.color_here(&m.author.id).filter(|_| here).unwrap_or(p.text);
+    let color = s.color_here(&m.author.id).filter(|_| here).map_or(p.text, |c| p.legible(c));
     let words = plain_text(s, m);
     let marks = matches(&words, card.terms).into_iter().map(|r| Span::new(r.start, r.end).color(p.text).bg(c("#f0b232").alpha(0.35), 2.0));
     let marks = marks.collect();

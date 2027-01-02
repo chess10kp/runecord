@@ -197,11 +197,11 @@ fn button_view(s: &State, m: &Message, c: &Value, at: &str, p: &Pal) -> El {
     let label = words.join(" ");
     let fill = match style_id {
         1 => p.blurple,
-        3 => p.green,
-        4 => c_red(),
+        3 => super::super::c("#248046"),
+        4 => super::super::c("#da373c"),
         _ => p.hover,
     };
-    let mut b = el()
+    let mut b = outlined(el(), p)
         .key(format!("component-{at}"))
         .role("button")
         .label(label.clone())
@@ -228,10 +228,6 @@ fn button_view(s: &State, m: &Message, c: &Value, at: &str, p: &Pal) -> El {
     b.on_press(move |s: &mut State, tx: &mut Tx| s.use_component(&id, &c, None, tx))
 }
 
-fn c_red() -> Color {
-    super::super::c("#da373c")
-}
-
 fn select_view(s: &State, m: &Message, c: &Value, at: &str, p: &Pal) -> El {
     let custom = c["custom_id"].as_str().unwrap_or_default();
     let waiting = s.is_waiting(&m.id, custom);
@@ -251,10 +247,11 @@ fn select_view(s: &State, m: &Message, c: &Value, at: &str, p: &Pal) -> El {
         c["placeholder"].as_str().filter(|t| !t.is_empty()).unwrap_or(tr("Make a selection")).to_owned()
     };
     let single = c["type"] == kind::STRING_SELECT && c["max_values"].as_u64().unwrap_or(1) == 1 && c["min_values"].as_u64() != Some(0);
-    let (id, component) = (m.id.clone(), c.clone());
-    row()
-        .key(format!("component-{at}"))
-        .role("button")
+    let (id, component, key) = (m.id.clone(), c.clone(), format!("component-{at}"));
+    outlined(row(), p)
+        .key(key.clone())
+        .role("combobox")
+        .has_popup(if single { rune::HasPopup::Menu } else { rune::HasPopup::Dialog })
         .label(label.clone())
         .disabled(off)
         .focusable(true)
@@ -281,8 +278,7 @@ fn select_view(s: &State, m: &Message, c: &Value, at: &str, p: &Pal) -> El {
                 let (id, component) = (id.clone(), component.clone());
                 MenuItem::new(label, move |s, tx| s.use_component(&id, &component, Some(vec![value.clone()]), tx))
             });
-            let at = tx.press_point().map_or(rune::PointerPress { x: 400.0, y: 300.0 }, |p| p.window());
-            s.open_menu(at, items.collect())
+            s.open_menu_from(key.clone(), items.collect(), tx)
         })
 }
 
@@ -297,10 +293,12 @@ fn picture(s: &State, media: &Value, about: Option<&str>, width: f32, height: f3
         _ => (width, height.min(width)),
     };
     let open = media["url"].as_str().unwrap_or(&url).to_owned();
-    let frame = el()
+    let frame = ring_outside(el(), p)
         .key(format!("component-{at}"))
         .role("button")
         .label(about.filter(|a| !a.is_empty()).unwrap_or(tr("Picture")).to_owned())
+        .focusable(true)
+        .keyboard_focus_only()
         .size(sc(w), sc(h))
         .radius(sc(6.0))
         .fill(p.panel)

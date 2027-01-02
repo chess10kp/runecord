@@ -60,6 +60,7 @@ impl State {
         else {
             return;
         };
+        self.enter_panel(tx);
         self.show_panel(ChannelPanel::ArchivedThreads);
         self.load_archive(&channel);
         tx.focus_when_shown("archived-close", false);
@@ -138,7 +139,7 @@ impl State {
 
 pub(in crate::app) fn archived_threads_panel(s: &State, p: &Pal) -> El {
     let channel = s.location.channel.clone().unwrap_or_default();
-    let mut body = col()
+    let mut body = arrow_list(col())
         .w_full()
         .grow(1.0)
         .shrink()
@@ -285,8 +286,10 @@ pub(in crate::app) fn forum_view(s: &State, p: &Pal, room: f32) -> El {
                 .w_full()
                 .gap(sc(8.0))
                 .child(
-                    el().key("forum-post-submit")
+                    outlined(el(), p)
+                        .key("forum-post-submit")
                         .role("button")
+                        .focusable(true)
                         .label(if s.thread_tools.post_sending() {
                             tr("Creating forum post")
                         } else {
@@ -317,6 +320,7 @@ pub(in crate::app) fn forum_view(s: &State, p: &Pal, room: f32) -> El {
                     el().key("forum-post-cancel")
                         .role("button")
                         .label(tr("Cancel forum post"))
+                        .focusable(true)
                         .disabled(s.thread_tools.post_sending())
                         .h(sc(32.0))
                         .px(sc(12.0))

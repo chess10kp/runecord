@@ -150,7 +150,7 @@ pub(in crate::app) fn page_view(s: &State, p: &Pal, layout: FriendsLayout) -> El
         let (keys, colors) = (ids.clone(), p.clone());
         page.child(text(format!("{tab} — {}", ids.len())).font(style(12.0, 600.0)).color(p.muted)).child(
             col().w_full().grow(1.0).shrink().min_h(0.0).scroll(ScrollSpec::default()).child(
-                col().key("friend-rows").w_full().growth(rune::GrowthSpec::default()).virtual_rows(
+                arrow_list(col()).key("friend-rows").w_full().growth(rune::GrowthSpec::default()).virtual_rows(
                     ids.len(),
                     sc(PITCH),
                     move |_: &State, i| format!("friend-{}", keys[i]).into(),
@@ -235,13 +235,17 @@ fn person_row(s: &State, r: &Relationship, p: &Pal) -> El {
         .on_press(move |s: &mut State, tx: &mut Tx| {
             if stranger { s.show_profile_at(target.clone(), tx) } else { s.open_dm_for(&target, tx) }
         });
+    // Tab reaches the buttons from the row the keyboard is on.
+    let here = s.access.in_row(&user.id);
+    let (row_key, buttons) = (user.id.clone(), actions(s, r.kind, user, name, p));
     row()
         .w_full()
         .h(sc(PITCH - 2.0))
         .gap(sc(4.0))
         .center_y()
         .child(who)
-        .children(actions(s, r.kind, user, name, p))
+        .children(buttons.into_iter().map(|b| b.focus_group_item(false).tab_index(if here { 0 } else { -1 })))
+        .on_focus_within_change(move |s: &mut State, on, tx: &mut Tx| s.access.note_row(&row_key, on, tx))
         .on_secondary_press(move |s: &mut State, at, _: &mut Tx| s.open_menu(at, s.user_menu(&menu)))
 }
 
@@ -279,8 +283,7 @@ fn actions(s: &State, kind: u8, user: &User, name: &str, p: &Pal) -> Vec<El> {
                     s.toggle_group_dm_member(&friend)
                 }),
                 icons::icon_button(format!("friend-more-{id}"), tr("More"), &icons::MORE, false, p, move |s, tx| {
-                    let at = tx.press_point().map_or(rune::PointerPress { x: 520.0, y: 200.0 }, |p| p.window());
-                    s.open_menu(at, s.user_menu(&menu))
+                    s.open_menu_from(format!("friend-more-{}", menu.id), s.user_menu(&menu), tx)
                 }),
             ]
         }

@@ -773,8 +773,7 @@ fn bar_view(s: &State, p: &Pal) -> El {
             tx.scroll_to_y("search-results", 0.0);
         }))
         .child(icons::icon_button("search-sort", &tf!("Sort: {order}", order = search.sort.label()), &icons::SORT, false, p, |s, tx| {
-            let at = tx.press_point().map_or(rune::PointerPress { x: 700.0, y: 120.0 }, |p| p.window());
-            s.open_menu(at, s.search_sorts())
+            s.open_menu_from("search-sort", s.search_sorts(), tx)
         }))
 }
 

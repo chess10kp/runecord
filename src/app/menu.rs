@@ -163,6 +163,17 @@ impl State {
         });
     }
 
+    /// Opens the menu of the control `key`: where the pointer pressed it, or under it when a key did.
+    pub(super) fn open_menu_from(&mut self, key: impl Into<String>, items: Vec<MenuItem>, tx: &mut Tx) {
+        match tx.press_point() {
+            Some(press) => self.open_menu(press.window(), items),
+            None => tx.read_layout(key, move |s: &mut State, rect, _| {
+                let [x, y, _, h] = rect.unwrap_or_default();
+                s.open_menu(PointerPress { x, y: y + h }, items);
+            }),
+        }
+    }
+
     fn choose_menu_item(&mut self, level: usize, i: usize, tx: &mut Tx) {
         let Some(menu) = &mut self.overlays.menu else { return };
         if let Some(MenuItem::Action { run, .. }) = menu.levels.get(level).and_then(|l| l.items.get(i)) {
@@ -221,10 +232,11 @@ impl State {
     pub(super) fn menu_key(&mut self, ev: &KeyEvent, tx: &mut Tx) {
         let Some(menu) = &mut self.overlays.menu else { return };
         let level = menu.levels.len() - 1;
+        let press = ev.key == Key::Enter || matches!(&ev.key, Key::Text(t) if t == " ");
         match ev.key {
             Key::Escape if level == 0 => self.overlays.menu = None,
             Key::Escape | Key::Left => menu.close_sub(),
-            Key::Right | Key::Enter => {
+            _ if press || ev.key == Key::Right => {
                 let Some(i) = menu.levels[level].selected else { return };
                 if menu.open_sub(level, i) {
                     let child = level + 1;
@@ -233,7 +245,7 @@ impl State {
                     if let Some(first) = first {
                         tx.scroll_into_view_in(list_key(child), item_key(child, first));
                     }
-                } else if ev.key == Key::Enter {
+                } else if press {
                     self.choose_menu_item(level, i, tx);
                 }
             }
@@ -457,6 +469,13 @@ fn panel(menu: &Menu, level: usize, p: &Pal) -> El {
     let mut list = col()
         .key(list_key(level))
         .role("menu")
+        .label(match level {
+            0 => tr("Menu"),
+            _ => match &menu.levels[level - 1].items[lvl.parent] {
+                MenuItem::Sub { label, .. } => label.as_str(),
+                _ => "",
+            },
+        }.to_owned())
         .w(sc(220.0))
         .shrink()
         .min_h(0.0)
@@ -490,11 +509,19 @@ fn panel(menu: &Menu, level: usize, p: &Pal) -> El {
             }
         };
         let open = more && menu.levels.get(level + 1).is_some_and(|l| l.parent == i);
+        let mut line = match label.strip_prefix("✓ ") {
+            Some(name) => row().role("menuitemcheckbox").label(name.to_owned()).checked(true),
+            None => row().role("menuitem").label(label.clone()),
+        };
+        if more {
+            line = line.has_popup(rune::HasPopup::Menu).expanded(open);
+        }
+        // The keyboard stays on what opened the menu, so the reader is told where it really is.
+        if level + 1 == menu.levels.len() && lvl.selected == Some(i) {
+            line = line.a11y_focused();
+        }
         list = list.child(
-            row()
-                .key(item_key(level, i))
-                .role("menuitem")
-                .label(label.clone())
+            line.key(item_key(level, i))
                 .preserve_focus_on_press(true)
                 .w_full()
                 .h(sc(32.0))
@@ -510,7 +537,11 @@ fn panel(menu: &Menu, level: usize, p: &Pal) -> El {
                 .on_press(move |s: &mut State, tx: &mut Tx| s.choose_menu_item(level, i, tx)),
         );
     }
+    if level + 1 == menu.levels.len() && lvl.selected.is_none() {
+        list = list.a11y_focused();
+    }
     col()
+        .role("group")
         .radius(sc(8.0))
         .fill(p.panel)
         .border(1.0, p.edge)

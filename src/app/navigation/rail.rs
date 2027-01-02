@@ -97,10 +97,19 @@ fn folder_view(
                     .children(pair.iter().map(|g| mini_icon(s, g, p)))
             }))
     };
-    let tile = el()
+    let channels = || {
+        members
+            .iter()
+            .flat_map(|g| s.channels.get(&g.id).into_iter().flatten())
+    };
+    let here = !open && members.iter().any(|g| s.location.guild.as_deref() == Some(g.id.as_str()));
+    let unread = !open && channels().any(|c| s.has_unread(c));
+    let badge = if open { 0 } else { members.iter().map(|g| s.guild_badge(&g.id)).sum() };
+    let tile = keyed(el())
         .key(format!("folder-{id}"))
         .role("button")
-        .label(tf!("Folder {name}", name = name))
+        .label(access::state_label(&tf!("Folder {name}", name = name), unread, badge, false))
+        .focus_selected(here)
         .expanded(open)
         .size(sc(40.0), sc(40.0))
         .radius(sc(12.0))
@@ -116,21 +125,7 @@ fn folder_view(
             }
         })
         .child(glyph);
-    let channels = || {
-        members
-            .iter()
-            .flat_map(|g| s.channels.get(&g.id).into_iter().flatten())
-    };
-    let header = rail_row(
-        tile,
-        !open
-            && members
-                .iter()
-                .any(|g| s.location.guild.as_deref() == Some(g.id.as_str())),
-        !open && channels().any(|c| s.has_unread(c)),
-        if open { 0 } else { members.iter().map(|g| s.guild_badge(&g.id)).sum() },
-        p,
-    );
+    let header = rail_row(tile, here, unread, badge, p);
     if !open {
         return header;
     }
@@ -154,10 +149,12 @@ pub(in crate::app) fn rail_view(s: &State, p: &Pal, width: f32) -> El {
                unread: bool,
                badge: u64| {
         let picked = id.to_owned();
-        let tile = el()
+        let tile = keyed(el())
             .key(format!("guild-{id}"))
             .role("button")
-            .label(label.to_owned())
+            .label(access::state_label(label, unread, badge, s.is_muted(id)))
+            .a11y_selected(selected)
+            .focus_selected(selected)
             .size(sc(40.0), sc(40.0))
             .radius(sc(12.0))
             .on_press(move |s: &mut State, tx: &mut Tx| s.visit_guild(&picked, tx));
@@ -210,8 +207,10 @@ pub(in crate::app) fn rail_view(s: &State, p: &Pal, width: f32) -> El {
         )
     };
     let m = NavMetrics::current();
-    let mut rail = col()
+    let mut rail = arrow_list(col())
         .key("rail")
+        .role("navigation")
+        .label(tr("Servers"))
         .w(width)
         .h_full()
         .py(m.rail_pad)
@@ -248,17 +247,16 @@ pub(in crate::app) fn rail_view(s: &State, p: &Pal, width: f32) -> El {
             .role("button")
             .label(tr("Join or create a server"))
             .help(tr("Join or create a server"))
+            .has_popup(rune::HasPopup::Menu)
             .focusable(true)
+            .keyboard_focus_only()
             .size(sc(40.0), sc(40.0))
             .center()
             .radius(sc(12.0))
             .fill(tile_fill)
             .hover(p.hover)
             .child(rune::icon(&icons::PLUS, sc(20.0)).color(p.green))
-            .on_press(|s: &mut State, tx: &mut Tx| {
-                let at = tx.press_point().map_or(rune::PointerPress { x: 60.0, y: 300.0 }, |p| p.window());
-                s.open_menu(at, s.add_server_menu())
-            });
+            .on_press(|s: &mut State, tx: &mut Tx| s.open_menu_from("add-server", s.add_server_menu(), tx));
         rail = rail.child(rail_row(tile, false, false, 0, p));
     }
     rail

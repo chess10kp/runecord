@@ -3902,7 +3902,7 @@ fn server_folders_group_the_rail_and_open_on_press() {
 
     let mut rt = rune::Runtime::new(s, view, (1040.0, 700.0), rune::Env::new(true, 1.0));
     settle(&mut rt);
-    assert!(rt.find_by_role("button", "Rune Club").is_ok());
+    assert!(rt.find_by_role("button", "Rune Club, unread").is_ok());
     assert!(rt.find_by_role("button", "Folder Games").is_ok());
     assert!(
         rt.find_all_by_role("button", "Rust Lang").is_empty(),

@@ -767,6 +767,14 @@ impl State {
     pub(super) fn composing_guild_items(&self, _guild: &str, _items: &mut Vec<MenuItem>) {}
 }
 
+impl State {
+    /// The suggestion the arrow keys are on while the message box keeps the keyboard.
+    pub(super) fn active_hint(&self) -> Option<String> {
+        let count = self.hints().len();
+        (count > 0).then(|| format!("hint-{}", self.hint_selection(count)))
+    }
+}
+
 /// The suggestions above the message box, at most `max_h` tall.
 pub(super) fn hints_view(s: &State, p: &Pal, max_h: f32) -> Option<El> {
     let hints = s.hints();
@@ -803,6 +811,7 @@ pub(super) fn hints_view(s: &State, p: &Pal, max_h: f32) -> Option<El> {
                 .key(format!("hint-{i}"))
                 .role("option")
                 .label(h.label.clone())
+                .a11y_selected(i == at)
                 .w_full()
                 .h(sc(32.0))
                 .px(sc(8.0))
@@ -825,8 +834,10 @@ pub(super) fn hints_view(s: &State, p: &Pal, max_h: f32) -> Option<El> {
 /// Turns the ping of the reply on or off.
 pub(super) fn ping_toggle(s: &State, p: &Pal) -> El {
     let on = !s.composing.open.quiet_reply;
-    el().key("reply-ping")
+    keyed(el())
+        .key("reply-ping")
         .role("switch")
+        .checked(on)
         .label(tr("Notify the author of the message"))
         .h(sc(24.0))
         .px(sc(8.0))

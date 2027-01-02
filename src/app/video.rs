@@ -289,6 +289,7 @@ fn tile_action(key: String, label: &str, glyph: &'static rune::Icon, press: impl
         .label(label.to_owned())
         .help(label.to_owned())
         .focusable(true)
+        .focus_ring(sc(2.0), -sc(2.0), Color::WHITE)
         .size(sc(24.0), sc(24.0))
         .center()
         .radius(sc(12.0))
@@ -317,6 +318,7 @@ fn tile_view(s: &State, tile: &Tile, [width, height]: [f32; 2], p: &Pal) -> El {
         .role("button")
         .label(format!("{shown}{words}"))
         .focusable(true)
+        .focus_ring(sc(2.0), -sc(2.0), if picture.is_some() { Color::WHITE } else { p.text })
         .size(sc(width), sc(height))
         .radius(sc(8.0))
         .fill(if picture.is_some() { Color::BLACK } else { p.panel })
@@ -371,9 +373,9 @@ fn tile_view(s: &State, tile: &Tile, [width, height]: [f32; 2], p: &Pal) -> El {
     }
     if width >= 180.0 {
         let menu = person.clone();
-        bar = bar.child(tile_action(format!("tile-more-{}", tile.key), tr("More"), &icons::MORE, move |s, tx| {
-            let at = tx.press_point().map_or(rune::PointerPress { x: 520.0, y: 200.0 }, |p| p.window());
-            s.open_menu(at, s.user_menu(&menu))
+        let key = format!("tile-more-{}", tile.key);
+        bar = bar.child(tile_action(key.clone(), tr("More"), &icons::MORE, move |s, tx| {
+            s.open_menu_from(key.clone(), s.user_menu(&menu), tx)
         }));
     }
     if tile.screen {
@@ -472,7 +474,7 @@ fn listener_view(s: &State, user: &str, p: &Pal) -> El {
     let person = s.voice_user(user);
     let name = voice_display_name(s, user);
     let hand = s.raised_hand(user);
-    let menu = person.clone();
+    let (menu, key) = (person.clone(), format!("audience-{user}"));
     let face = el().child(avatar(s, person.display(), user, 44.0, person.avatar_url(), p)).children(hand.then(|| {
         el().pin(None, None, Some(sc(-6.0)), Some(sc(-4.0)))
             .size(sc(22.0), sc(22.0))
@@ -493,10 +495,7 @@ fn listener_view(s: &State, user: &str, p: &Pal) -> El {
         .hover(p.hover)
         .child(face)
         .child(text(name).font(style(12.0, 500.0)).color(p.body).w_full().px(sc(4.0)).align(rune::Align::Center).max_lines(1))
-        .on_press(move |s: &mut State, tx: &mut Tx| {
-            let at = tx.press_point().map_or(rune::PointerPress { x: 520.0, y: 200.0 }, |p| p.window());
-            s.open_menu(at, s.user_menu(&menu))
-        })
+        .on_press(move |s: &mut State, tx: &mut Tx| s.open_menu_from(key.clone(), s.user_menu(&menu), tx))
         .on_secondary_press(move |s: &mut State, at, _: &mut Tx| s.open_menu(at, s.user_menu(&person)))
 }
 
@@ -631,18 +630,15 @@ pub(super) fn full_view(s: &State, p: &Pal) -> Option<El> {
     if !s.fills_screen() {
         return None;
     }
-    let mut over = col().key("full-picture").role("dialog").label(tr("Full screen")).pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0));
-    // These open over it without being modal themselves.
-    if s.people.profile().is_none() && s.palette.switcher.is_none() && !s.palette.shortcuts_open {
-        over = over.modal_trap();
-    }
+    let over = col().key("full-picture").role("dialog").label(tr("Full screen")).modal_trap().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0));
     let alerts = call_alerts(alerts_view(s, p));
     let Some(tile) = s.large_tile() else {
         return Some(over.fill(p.rail).children(alerts).child(call_body(s, p)));
     };
     let size = [s.admin.width.get(), s.video.height.get()];
     // Faint until pointed at or reached by key, so the picture stays clear.
-    let bar = row().hover_group().w_full().justify_center().child(controls(s, p).group_opacity(0.45, 1.0));
+    // It is on black in every theme.
+    let bar = row().hover_group().w_full().justify_center().child(controls(s, &pal(Mode::Dark, true)).group_opacity(0.45, 1.0));
     Some(
         over.fill(Color::BLACK)
             .child(tile_view(s, &tile, size, p))
@@ -662,7 +658,7 @@ pub(super) fn camera_settings(s: &State, p: &Pal) -> El {
         let (id, name) = (camera.id().to_owned(), camera.name().to_owned());
         let picked = id == cfg.camera_device;
         list = list.child(
-            el().key(format!("camera-{id}")).role("radio").label(name.clone()).checked(picked).w_full().min_h(sc(32.0)).px(sc(10.0)).center_y().radius(sc(4.0))
+            el().key(format!("camera-{id}")).role("radio").label(name.clone()).checked(picked).focusable(true).w_full().min_h(sc(32.0)).px(sc(10.0)).center_y().radius(sc(4.0))
                 .fill(if picked { p.selected } else { Color::TRANSPARENT }).hover(p.hover)
                 .child(text(name).font(style(14.0, 500.0)).color(if picked { p.text } else { p.body }).w_full().max_lines(1))
                 .on_press(move |s: &mut State| {

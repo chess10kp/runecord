@@ -543,7 +543,8 @@ pub(super) fn unread_bar(s: &State, p: &Pal) -> Option<El> {
             .center_y()
             .fill(p.blurple)
             .child(
-                el().key("unread-jump")
+                keyed(el())
+                    .key("unread-jump")
                     .role("button")
                     .label(tf!("{label}: go to the first", label = label))
                     .grow(1.0)
@@ -551,7 +552,8 @@ pub(super) fn unread_bar(s: &State, p: &Pal) -> Option<El> {
                     .on_press(|s: &mut State, tx: &mut Tx| s.jump_to_oldest_unread(tx)),
             )
             .child(
-                el().key("unread-read")
+                keyed(el())
+                    .key("unread-read")
                     .role("button")
                     .label(tr("Mark as read"))
                     .child(text(tr("Mark as read")).font(style(13.0, 600.0)).color(Color::WHITE))
@@ -735,7 +737,8 @@ pub(super) fn prose_led(
 
 /// Covers something spoilered until it's pressed.
 pub(super) fn cover(key: u64, p: &Pal) -> El {
-    el().key(format!("cover-{key}"))
+    keyed(el())
+        .key(format!("cover-{key}"))
         .role("button")
         .label(tr("Show spoiler"))
         .px(sc(14.0))

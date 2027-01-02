@@ -110,23 +110,25 @@ pub(in crate::app) fn notification_banner(s: &State, p: &Pal) -> Option<El> {
     let guild_id = n.guild_id.clone();
     let to = n.account.as_ref().map_or(String::new(), |a| format!(" ({})", a.1));
     let account = n.account.as_ref().map(|a| a.0.clone());
+    let what = tf!("{kind} · {author} in {place}{to}", kind = kind, author = n.author, place = place, to = to);
     Some(
-        el().key("incoming-notification")
+        keyed(outlined(el(), p))
+            .key("incoming-notification")
             .role("button")
-            .label(tf!("Open {place}", place = place))
+            .label(format!("{what}: {}", n.preview))
             .w_full()
             .padding(sc(10.0))
             .radius(sc(6.0))
-            .fill(p.blurple.alpha(0.14))
-            .hover(p.blurple.alpha(0.24))
+            .fill(p.wash(p.blurple, 0.14))
+            .hover(p.wash(p.blurple, 0.24))
             .child(
                 col()
                     .w_full()
                     .gap(sc(2.0))
                     .child(
-                        text(tf!("{kind} · {author} in {place}{to}", kind = kind, author = n.author, place = place, to = to))
+                        text(what)
                             .font(style(13.0, 700.0))
-                            .color(if n.is_mention { p.blurple } else { p.text }),
+                            .color(if n.is_mention { p.accent_text } else { p.text }),
                     )
                     .child(
                         text(n.preview.clone())

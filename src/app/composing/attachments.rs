@@ -293,7 +293,8 @@ pub(in crate::app) fn composer_attachments(s: &State, p: &Pal) -> Option<El> {
             .child(detail);
         if !s.composing.is_uploading() {
             row = row.children(options).child(
-                el().key(format!("remove-upload-{}", file.id))
+                keyed(el())
+                    .key(format!("remove-upload-{}", file.id))
                     .role("button")
                     .label(tf!("Remove {name}", name = file.name))
                     .h(sc(28.0))

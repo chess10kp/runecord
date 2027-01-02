@@ -359,8 +359,7 @@ fn dot(color: u32, size: f32, p: &Pal) -> El {
 fn menu_button(guild: &str, id: &str, p: &Pal) -> El {
     let (g, id) = (guild.to_owned(), id.to_owned());
     round(format!("role-more-{id}"), tr("More"), &icons::MORE, p.muted, p, move |s, tx| {
-        let at = tx.press_point().map_or(rune::PointerPress { x: 600.0, y: 300.0 }, |p| p.window());
-        s.open_menu(at, s.role_items(&g, &id))
+        s.open_menu_from(format!("role-more-{id}"), s.role_items(&g, &id), tx)
     })
 }
 
@@ -549,7 +548,7 @@ fn display(s: &State, p: &Pal) -> El {
         el().key(key)
             .role("radio")
             .label(name)
-            .a11y_selected(on)
+            .checked(on)
             .focusable(true)
             .size(sc(w), sc(h))
             .center()
