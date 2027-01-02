@@ -13,7 +13,7 @@ use crate::gateway::{self, GatewayEvent, GwCmd};
 use crate::gif::{self, Gif};
 use crate::model::{
     Attachment, Channel, Embed, Emoji, Guild, GuildRole, MemberItem, Message, ReadState,
-    Relationship, User,
+    Relationship, Sealed, User,
 };
 use crate::slash::{self, IndexSource, InteractionUpdate, SlashCommand};
 use std::collections::HashMap;
@@ -572,7 +572,7 @@ pub enum Event {
     },
     Called {
         id: u64,
-        result: Result<serde_json::Value, String>,
+        result: Result<Sealed, String>,
     },
     /// Every gateway dispatch as Discord sent it, after its typed event if it has one.
     Dispatch {
@@ -752,7 +752,7 @@ pub fn start(wake: Waker, api_base: String, gateway_url: String) -> Handle {
                         }
                         Cmd::Gateway(payload) => {
                             if let Some(g) = &gw {
-                                let _ = g.send(GwCmd::Raw(payload));
+                                let _ = g.send(GwCmd::Raw(Sealed(payload)));
                             }
                         }
                         Cmd::WatchStream { stream_key } => if let Some(g) = &gw { let _ = g.send(GwCmd::StreamWatch { stream_key }); },
@@ -1606,7 +1606,7 @@ async fn handle(api: Api, cmd: Cmd, out: Out) {
             if let Err(ApiError::MfaNeeded(mfa)) = result {
                 return out.send(Event::MfaNeeded { id, request, mfa });
             }
-            let result = result.map_err(|e| e.to_string());
+            let result = result.map(Sealed).map_err(|e| e.to_string());
             out.send(Event::Called { id, result });
         }
         Cmd::FetchImage { url } => {

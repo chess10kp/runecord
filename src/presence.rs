@@ -1,6 +1,9 @@
 //! Discord's local socket, where games and players on this computer say what they're doing.
 //!
 //! A frame is an opcode and a length, both little-endian `u32`, then JSON.
+//!
+//! Games also give the secrets that let others join them, and are told when someone joins or asks
+//! to. A [`Secret`] only leaves through the fields Discord and the game take it in.
 
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
@@ -9,6 +12,7 @@ use std::os::unix::fs::FileTypeExt;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::mpsc::{SyncSender, sync_channel};
 use std::sync::{LazyLock, Mutex, MutexGuard, OnceLock, PoisonError};
 
 const HANDSHAKE: u32 = 0;
@@ -19,13 +23,91 @@ const PONG: u32 = 4;
 /// More than any activity needs; a frame that claims to be larger ends the connection.
 const MAX_FRAME: u32 = 64 * 1024;
 const MAX_APPS: usize = 16;
+/// Frames waiting for an app that reads slowly.
+const QUEUE: usize = 32;
+/// People whose requests to join one app wait at once.
+const MAX_ASKING: usize = 64;
+
+/// The app's player joins someone.
+pub const JOIN: &str = "ACTIVITY_JOIN";
+/// The app's player watches someone.
+pub const SPECTATE: &str = "ACTIVITY_SPECTATE";
+/// Someone asks to join the app's player.
+pub const JOIN_REQUEST: &str = "ACTIVITY_JOIN_REQUEST";
+const EVENTS: [&str; 3] = [JOIN, SPECTATE, JOIN_REQUEST];
+
+/// What lets someone into a game. It never prints.
+#[derive(Clone, PartialEq)]
+pub struct Secret(String);
+
+impl Secret {
+    /// Discord takes at most 128 characters, and a shortened secret would open nothing.
+    pub fn new(v: &Value) -> Option<Self> {
+        v.as_str().filter(|s| !s.is_empty() && s.chars().count() <= 128).map(|s| Self(s.to_owned()))
+    }
+
+    /// For the field of a request that carries it, and nothing else.
+    pub fn expose(&self) -> &str {
+        &self.0
+    }
+}
+
+impl std::fmt::Debug for Secret {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Secret")
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Secrets {
+    pub join: Option<Secret>,
+    pub spectate: Option<Secret>,
+}
+
+impl Secrets {
+    /// Moves an activity's secrets out of it.
+    fn take(activity: &mut Value) -> Self {
+        let all = activity.as_object_mut().and_then(|a| a.remove("secrets")).unwrap_or_default();
+        Self { join: Secret::new(&all["join"]), spectate: Secret::new(&all["spectate"]) }
+    }
+}
+
+/// An app connected here, and what it told us.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Reported {
+    pub app: String,
+    /// As it sent it, without the secrets; `null` without one.
+    pub activity: Value,
+    pub secrets: Secrets,
+    /// What it wants to hear of.
+    pub events: Vec<&'static str>,
+}
+
+/// What an app answers to someone who asked to join its player.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Answer {
+    pub app: String,
+    pub user: String,
+    pub accept: bool,
+}
+
+struct App {
+    /// To close the connection when sharing ends.
+    stream: UnixStream,
+    /// Frames for the thread that writes to it.
+    out: SyncSender<(u32, Value)>,
+    /// Without an app id until it said who it is.
+    told: Reported,
+    /// People who asked to join and have no answer yet.
+    asking: Vec<String>,
+}
 
 #[derive(Default)]
 struct Board {
-    /// By connection: the app's id and its activity.
-    activities: BTreeMap<u64, (String, Value)>,
-    /// Open connections, to close them when sharing ends.
-    streams: BTreeMap<u64, UnixStream>,
+    /// By connection.
+    apps: BTreeMap<u64, App>,
+    /// Answers the account hasn't acted on yet.
+    answers: Vec<Answer>,
     /// Where we listen, while we do.
     socket: Option<PathBuf>,
     /// Who apps are told is logged in.
@@ -47,19 +129,55 @@ pub fn changed() {
     }
 }
 
-/// Called whenever an activity starts, changes or ends.
+/// Called whenever an app comes, goes or says something new.
 pub fn on_change(wake: rune::Waker) {
     let _ = WAKE.set(wake);
 }
 
-/// Goes up with every change of [`current`].
+/// Goes up with every change of [`current`] and every new answer.
 pub fn revision() -> u64 {
     REVISION.load(Ordering::Relaxed)
 }
 
-/// What the apps are doing: each one's id and activity, as it sent it.
-pub fn current() -> Vec<(String, Value)> {
-    board().activities.values().cloned().collect()
+/// The apps connected now, the latest last.
+pub fn current() -> Vec<Reported> {
+    board().apps.values().filter(|a| !a.told.app.is_empty()).map(|a| a.told.clone()).collect()
+}
+
+/// The answers given since the last call.
+pub fn answers() -> Vec<Answer> {
+    std::mem::take(&mut board().answers)
+}
+
+/// Lets `app`'s player join or watch someone. False when no such app is listening.
+pub fn let_in(app: &str, event: &'static str, secret: &Secret) -> bool {
+    tell(&board(), app, event, &json!({"secret": secret.expose()}))
+}
+
+/// Tells `app` that `user` asks to join, and takes its answer from then on.
+pub fn ask(app: &str, user: &str, request: &Value) {
+    let mut b = board();
+    for a in b.apps.values_mut().filter(|a| a.told.app == app) {
+        if a.asking.len() < MAX_ASKING && !a.asking.iter().any(|u| u == user) {
+            a.asking.push(user.to_owned());
+        }
+    }
+    tell(&b, app, JOIN_REQUEST, request);
+}
+
+/// `user`'s request to join `app` is over.
+pub fn settle(app: &str, user: &str) {
+    for a in board().apps.values_mut().filter(|a| a.told.app == app) {
+        a.asking.retain(|u| u != user);
+    }
+}
+
+/// Sends an event to every connection of `app` that asked for it. One that has stopped reading
+/// misses it rather than holding us up.
+fn tell(b: &Board, app: &str, event: &'static str, data: &Value) -> bool {
+    let listening = b.apps.values().filter(|a| a.told.app == app && a.told.events.contains(&event));
+    let frame = || json!({"cmd": "DISPATCH", "evt": event, "nonce": null, "data": data});
+    listening.filter(|a| a.out.try_send((FRAME, frame())).is_ok()).count() > 0
 }
 
 pub fn set_user(user: Value) {
@@ -74,10 +192,10 @@ pub fn share(on: bool) {
     }
     if !on {
         let path = b.socket.take();
-        for stream in std::mem::take(&mut b.streams).into_values() {
-            let _ = stream.shutdown(std::net::Shutdown::Both);
+        for app in std::mem::take(&mut b.apps).into_values() {
+            let _ = app.stream.shutdown(std::net::Shutdown::Both);
         }
-        b.activities.clear();
+        b.answers.clear();
         drop(b);
         if let Some(path) = path {
             // Wakes the listener, which sees that it's over.
@@ -114,19 +232,29 @@ fn accept(listener: &UnixListener, path: &Path) {
             return;
         }
         let Ok(stream) = stream else { return };
-        let Ok(copy) = stream.try_clone() else { continue };
-        if b.streams.len() >= MAX_APPS {
+        let (Ok(copy), Ok(mut to)) = (stream.try_clone(), stream.try_clone()) else { continue };
+        if b.apps.len() >= MAX_APPS {
+            continue;
+        }
+        let (out, frames) = sync_channel(QUEUE);
+        // Replies and events come from two threads, and a frame must not land inside another.
+        let writer = std::thread::Builder::new().name("presence out".into()).spawn(move || {
+            for (op, body) in frames {
+                if write_frame(&mut to, op, &body).is_none() {
+                    return;
+                }
+            }
+        });
+        if writer.is_err() {
             continue;
         }
         let id = NEXT.fetch_add(1, Ordering::Relaxed);
-        b.streams.insert(id, copy);
+        b.apps.insert(id, App { stream: copy, out: out.clone(), told: Reported::default(), asking: Vec::new() });
         drop(b);
         let _ = std::thread::Builder::new().name("presence app".into()).spawn(move || {
-            serve(stream, id);
-            let mut b = board();
-            b.streams.remove(&id);
-            if b.activities.remove(&id).is_some() {
-                drop(b);
+            serve(stream, &out, id);
+            let gone = board().apps.remove(&id);
+            if gone.is_some_and(|a| !a.told.app.is_empty()) {
                 changed();
             }
         });
@@ -155,54 +283,163 @@ fn write_frame(to: &mut impl Write, op: u32, body: &Value) -> Option<()> {
 }
 
 /// Talks to one app until it leaves.
-fn serve(mut stream: UnixStream, id: u64) -> Option<()> {
+fn serve(mut stream: UnixStream, out: &SyncSender<(u32, Value)>, id: u64) -> Option<()> {
+    let send = |op: u32, body: Value| out.send((op, body)).ok();
     let (HANDSHAKE, hello) = read_frame(&mut stream)? else { return None };
     let app = hello["client_id"].as_str().filter(|a| a.len() >= 15 && a.bytes().all(|b| b.is_ascii_digit()));
     let Some(app) = app.map(str::to_owned) else {
-        return write_frame(&mut stream, CLOSE, &json!({"code": 4000, "message": "Invalid Client ID"}));
+        return send(CLOSE, json!({"code": 4000, "message": "Invalid Client ID"}));
     };
     let user = board().user.clone();
-    write_frame(&mut stream, FRAME, &json!({"cmd": "DISPATCH", "evt": "READY", "nonce": null, "data": {
+    send(FRAME, json!({"cmd": "DISPATCH", "evt": "READY", "nonce": null, "data": {
         "v": 1,
         "config": {"cdn_host": "cdn.discordapp.com", "api_endpoint": "//discord.com/api", "environment": "production"},
         "user": user,
     }}))?;
+    board().apps.get_mut(&id)?.told.app = app;
+    changed();
     loop {
         let (op, body) = read_frame(&mut stream)?;
         match op {
-            PING => write_frame(&mut stream, PONG, &body)?,
-            FRAME => {
-                let reply = answer(&body, &app, id);
-                write_frame(&mut stream, FRAME, &reply)?;
-            }
+            PING => send(PONG, body)?,
+            FRAME => send(FRAME, answer(&body, id))?,
             _ => return None,
         }
     }
 }
 
-fn answer(body: &Value, app: &str, id: u64) -> Value {
+fn answer(body: &Value, id: u64) -> Value {
     let cmd = &body["cmd"];
     let reply = |evt: Value, data: Value| json!({"cmd": cmd, "evt": evt, "data": data, "nonce": body["nonce"]});
-    match cmd.as_str() {
+    let refuse = |code: u32, why: &str| reply("ERROR".into(), json!({"code": code, "message": why}));
+    let mut b = board();
+    let Some(app) = b.apps.get_mut(&id) else {
+        // Sharing has just ended.
+        return refuse(1001, "Service unavailable");
+    };
+    let (new, data) = match cmd.as_str() {
         Some("SET_ACTIVITY") => {
-            let activity = body["args"]["activity"].clone();
-            let mut b = board();
-            // Sharing may just have ended.
-            if b.streams.contains_key(&id) {
-                let before = if activity.is_object() {
-                    b.activities.insert(id, (app.to_owned(), activity.clone()))
-                } else {
-                    b.activities.remove(&id)
-                };
-                drop(b);
-                if before.map(|b| b.1).unwrap_or_default() != activity {
-                    changed();
-                }
+            let mut activity = body["args"]["activity"].clone();
+            let secrets = Secrets::take(&mut activity);
+            if !activity.is_object() {
+                activity = Value::Null;
             }
-            reply(Value::Null, activity)
+            let new = app.told.activity != activity || app.told.secrets != secrets;
+            app.told.activity.clone_from(&activity);
+            app.told.secrets = secrets;
+            (new, activity)
         }
-        Some("SUBSCRIBE" | "UNSUBSCRIBE") => reply(Value::Null, json!({"evt": body["evt"]})),
-        _ => reply("ERROR".into(), json!({"code": 4002, "message": "Unknown command"})),
+        Some(how @ ("SUBSCRIBE" | "UNSUBSCRIBE")) => {
+            let event = EVENTS.into_iter().find(|e| body["evt"] == *e);
+            let events = &mut app.told.events;
+            let before = events.len();
+            events.retain(|e| Some(*e) != event);
+            if how == "SUBSCRIBE" {
+                events.extend(event);
+            }
+            (events.len() != before, json!({"evt": body["evt"]}))
+        }
+        // A refusal goes by two names.
+        Some(how @ ("SEND_ACTIVITY_JOIN_INVITE" | "CLOSE_ACTIVITY_REQUEST" | "CLOSE_ACTIVITY_JOIN_REQUEST")) => {
+            let accept = how == "SEND_ACTIVITY_JOIN_INVITE";
+            if accept && app.told.secrets.join.is_none() {
+                return refuse(5006, "No activity others can join");
+            }
+            // An app only answers people who asked; it can't write to anyone it likes.
+            let user = body["args"]["user_id"].as_str();
+            let Some(at) = app.asking.iter().position(|u| Some(u.as_str()) == user) else {
+                return refuse(4012, "No such request to join");
+            };
+            let answer = Answer { app: app.told.app.clone(), user: app.asking.remove(at), accept };
+            b.answers.push(answer);
+            (true, Value::Null)
+        }
+        _ => return refuse(4002, "Unknown command"),
+    };
+    drop(b);
+    if new {
+        changed();
+    }
+    reply(Value::Null, data)
+}
+
+/// The socket for tests. It is one for the whole program, so tests that use it take turns.
+#[cfg(test)]
+pub mod testing {
+    use super::*;
+
+    static TURN: Mutex<()> = Mutex::new(());
+
+    pub fn turn() -> MutexGuard<'static, ()> {
+        TURN.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    pub fn reported(app: &str, mut activity: Value, events: &[&'static str]) -> Reported {
+        let secrets = Secrets::take(&mut activity);
+        Reported { app: app.into(), activity, secrets, events: events.to_vec() }
+    }
+
+    pub struct Socket {
+        path: PathBuf,
+        server: Option<std::thread::JoinHandle<()>>,
+        _turn: MutexGuard<'static, ()>,
+    }
+
+    /// Listens in a directory of its own until dropped.
+    pub fn open() -> Socket {
+        let turn = turn();
+        let dir = std::env::temp_dir().join(format!("runecord-ipc-app-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (listener, path) = listen(&dir).unwrap();
+        board().socket = Some(path.clone());
+        let at = path.clone();
+        let server = std::thread::spawn(move || accept(&listener, &at));
+        Socket { path, server: Some(server), _turn: turn }
+    }
+
+    impl Socket {
+        pub fn connect(&self, app: &str) -> Client {
+            let stream = UnixStream::connect(&self.path).unwrap();
+            stream.set_read_timeout(Some(std::time::Duration::from_secs(10))).unwrap();
+            let mut client = Client(stream);
+            write_frame(&mut client.0, HANDSHAKE, &json!({"v": 1, "client_id": app})).unwrap();
+            assert_eq!(client.hear()["evt"], "READY");
+            // Once this is answered the app is listed.
+            write_frame(&mut client.0, PING, &Value::Null).unwrap();
+            assert_eq!(read_frame(&mut client.0).unwrap().0, PONG);
+            client
+        }
+    }
+
+    impl Drop for Socket {
+        fn drop(&mut self) {
+            share(false);
+            let _ = self.server.take().map(std::thread::JoinHandle::join);
+            let _ = self.path.parent().map(std::fs::remove_dir_all);
+        }
+    }
+
+    /// A game on the other end.
+    pub struct Client(UnixStream);
+
+    impl Client {
+        /// The next frame for the app.
+        pub fn hear(&mut self) -> Value {
+            let (op, body) = read_frame(&mut self.0).expect("a frame");
+            assert_eq!(op, FRAME);
+            body
+        }
+
+        /// Sends a command and returns its reply.
+        pub fn command(&mut self, cmd: &str, args: Value) -> Value {
+            write_frame(&mut self.0, FRAME, &json!({"cmd": cmd, "nonce": "n", "args": args})).unwrap();
+            self.hear()
+        }
+
+        pub fn subscribe(&mut self, how: &str, event: &str) -> Value {
+            write_frame(&mut self.0, FRAME, &json!({"cmd": how, "nonce": "n", "evt": event})).unwrap();
+            self.hear()
+        }
     }
 }
 
@@ -217,6 +454,7 @@ mod tests {
 
     #[test]
     fn an_app_sets_and_clears_its_activity_next_to_another_client() {
+        let _turn = testing::turn();
         let dir = std::env::temp_dir().join(format!("runecord-ipc-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         // Another client answers on the first address; the second was left by one that crashed.
@@ -248,10 +486,10 @@ mod tests {
         let set = |activity: Value| json!({"cmd": "SET_ACTIVITY", "nonce": "x", "args": {"pid": 1, "activity": activity}});
         let before = revision();
         talk(&mut app, FRAME, set(json!({"details": "Editing"})));
-        assert_eq!(current(), [("383226320970055681".to_owned(), json!({"details": "Editing"}))]);
+        assert_eq!(current(), [testing::reported("383226320970055681", json!({"details": "Editing"}), &[])]);
         assert!(revision() > before);
         talk(&mut app, FRAME, set(Value::Null));
-        assert!(current().is_empty());
+        assert_eq!(current()[0].activity, Value::Null);
 
         // Turning sharing off ends the connections and the socket.
         talk(&mut app, FRAME, set(json!({"details": "Again"})));
@@ -260,5 +498,58 @@ mod tests {
         assert!(current().is_empty() && !path.exists());
         assert!(read_frame(&mut app).is_none());
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    const GAME: &str = "383226320970055681";
+
+    #[test]
+    fn a_game_hears_what_it_subscribed_to_and_its_secret_stays_out_of_sight() {
+        let socket = testing::open();
+        let (mut game, mut other) = (socket.connect(GAME), socket.connect("400000000000000001"));
+        let activity = json!({"party": {"id": "p1", "size": [1, 4]}, "secrets": {"join": "let-me-in", "spectate": "x".repeat(129)}, "instance": true});
+        let reply = game.command("SET_ACTIVITY", json!({"pid": 1, "activity": activity}));
+        assert!(reply["data"]["secrets"].is_null() && reply["data"]["party"]["id"] == "p1");
+        let told = current().remove(0);
+        assert_eq!(told.activity["instance"], true);
+        assert!(told.secrets.spectate.is_none(), "one Discord would refuse is as good as none");
+        assert!(!format!("{told:?}").contains("let-me-in"), "{told:?}");
+
+        let secret = told.secrets.join.unwrap();
+        assert_eq!(secret.expose(), "let-me-in");
+        assert!(!let_in(GAME, JOIN, &secret), "it isn't listening yet");
+        assert_eq!(game.subscribe("SUBSCRIBE", JOIN)["data"]["evt"], JOIN);
+        game.subscribe("SUBSCRIBE", JOIN);
+        other.subscribe("SUBSCRIBE", JOIN);
+        assert_eq!(current()[0].events, [JOIN], "asking twice is asking once");
+        assert!(!let_in(GAME, SPECTATE, &secret));
+        assert!(let_in(GAME, JOIN, &secret));
+        assert_eq!(game.hear(), json!({"cmd": "DISPATCH", "evt": JOIN, "nonce": null, "data": {"secret": "let-me-in"}}));
+        // The next thing the other app hears is its own reply.
+        assert_eq!(other.subscribe("UNSUBSCRIBE", JOIN)["cmd"], "UNSUBSCRIBE");
+        game.subscribe("UNSUBSCRIBE", JOIN);
+        assert!(!let_in(GAME, JOIN, &secret));
+    }
+
+    #[test]
+    fn a_game_answers_only_people_who_asked_it() {
+        let socket = testing::open();
+        let mut game = socket.connect(GAME);
+        let code = |reply: Value| (reply["evt"].clone(), reply["data"]["code"].clone());
+        let (error, fine) = (|n: u32| (json!("ERROR"), json!(n)), (Value::Null, Value::Null));
+        assert_eq!(code(game.command("SEND_ACTIVITY_JOIN_INVITE", json!({"user_id": "9"}))), error(5006));
+        game.command("SET_ACTIVITY", json!({"activity": {"party": {"id": "p"}, "secrets": {"join": "s"}}}));
+        assert_eq!(code(game.command("SEND_ACTIVITY_JOIN_INVITE", json!({"user_id": "9"}))), error(4012));
+        game.subscribe("SUBSCRIBE", JOIN_REQUEST);
+        for user in ["7", "8", "9"] {
+            ask(GAME, user, &json!({"user": {"id": user}}));
+            assert_eq!(game.hear()["data"]["user"]["id"], user);
+        }
+        settle(GAME, "7");
+        assert_eq!(code(game.command("CLOSE_ACTIVITY_REQUEST", json!({"user_id": "7"}))), error(4012), "answered elsewhere");
+        assert_eq!(code(game.command("SEND_ACTIVITY_JOIN_INVITE", json!({"user_id": "9", "pid": 1}))), fine.clone());
+        assert_eq!(code(game.command("CLOSE_ACTIVITY_JOIN_REQUEST", json!({"user_id": "8"}))), fine);
+        let answer = |user: &str, accept| Answer { app: GAME.into(), user: user.into(), accept };
+        assert_eq!(answers(), [answer("9", true), answer("8", false)]);
+        assert!(answers().is_empty(), "each is acted on once");
     }
 }

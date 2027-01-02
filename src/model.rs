@@ -699,6 +699,11 @@ pub struct Message {
     pub poll: Option<Box<Poll>>,
     #[serde(default, deserialize_with = "lenient")]
     pub call: Option<Box<CallInfo>>,
+    /// The game this message invites to, or asks to join.
+    #[serde(default, deserialize_with = "lenient")]
+    pub activity: Option<Box<MessageActivity>>,
+    #[serde(default, deserialize_with = "lenient")]
+    pub application: Option<Box<MessageApplication>>,
     /// `local_day`, worked out once; message lists ask for it on every build.
     #[serde(skip)]
     pub day: DayCache,
@@ -896,6 +901,45 @@ pub struct CallInfo {
     pub participants: Vec<String>,
     #[serde(default)]
     pub ended_timestamp: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+pub struct MessageActivity {
+    /// One of Discord's activity action types.
+    #[serde(default, rename = "type")]
+    pub kind: u64,
+    #[serde(default)]
+    pub party_id: Option<String>,
+    #[serde(default)]
+    pub name_override: Option<String>,
+}
+
+/// The app a message's activity belongs to.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+pub struct MessageApplication {
+    #[serde(default)]
+    pub id: String,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub icon: Option<String>,
+}
+
+impl MessageApplication {
+    pub fn icon_url(&self) -> Option<String> {
+        let hash = self.icon.as_deref().filter(|h| !h.is_empty())?;
+        Some(format!("https://cdn.discordapp.com/app-icons/{}/{hash}.png?size=128", self.id))
+    }
+}
+
+/// JSON that can hold what lets people into games, so it never prints.
+#[derive(Clone, PartialEq)]
+pub struct Sealed(pub serde_json::Value);
+
+impl std::fmt::Debug for Sealed {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Sealed")
+    }
 }
 
 /// Discord's guild-search response. Search results are grouped into pages by channel.

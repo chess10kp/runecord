@@ -31,6 +31,8 @@ pub(in crate::app) struct Presence {
     pub status: String,
     /// What they're doing, one line each; the custom status first.
     pub lines: Vec<String>,
+    /// The games others can join or watch them in.
+    pub games: Vec<party::Playing>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -82,6 +84,7 @@ fn parse(v: &Value) -> Presence {
     acts.sort_by_key(|a| a["type"] != 4);
     Presence {
         status: v["status"].as_str().unwrap_or("offline").to_owned(),
+        games: acts.iter().filter_map(|a| party::playing(a)).collect(),
         lines: acts.into_iter().filter_map(activity_line).collect(),
     }
 }
@@ -361,12 +364,12 @@ impl State {
 pub(in crate::app) fn scene_presences(s: &mut State) {
     for item in s.guilds.all_members() {
         if let MemberItem::Member { user, status } = item {
-            let p = Presence { status: status.clone(), lines: Vec::new() };
+            let p = Presence { status: status.clone(), ..Default::default() };
             s.people.presences.insert(user.id.clone(), p);
         }
     }
     for (r, line) in s.people.friends.iter().zip(["Playing Minecraft", "Listening to Rain"]) {
-        let p = Presence { status: "idle".into(), lines: vec![line.into()] };
+        let p = Presence { status: "idle".into(), lines: vec![line.into()], ..Default::default() };
         s.people.presences.insert(r.friend_id().to_owned(), p);
     }
 }

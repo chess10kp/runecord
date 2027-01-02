@@ -2,7 +2,8 @@
 
 use super::*;
 use crate::games::{self, Game};
-use crate::presence;
+use crate::presence::{self, Reported};
+use party::flag;
 
 /// Discord takes five status changes in 20 seconds; the rest is left for ours.
 const EVERY: f64 = 6.0;
@@ -32,8 +33,8 @@ pub struct Activities {
     hidden: Vec<String>,
     seen: Option<(u64, bool, bool)>,
     /// Something they need has loaded.
-    stale: bool,
-    sent: Vec<Value>,
+    pub(super) stale: bool,
+    pub(super) sent: Vec<Value>,
     sent_at: f64,
 }
 
@@ -48,6 +49,11 @@ fn web(url: &str) -> bool {
 }
 
 impl State {
+    /// The name of an app that connected here, if Discord told it.
+    pub(super) fn local_app_name(&self, app: &str) -> Option<&str> {
+        self.people.activities.apps.get(app).map(|a| a.name.as_str()).filter(|n| !n.is_empty())
+    }
+
     /// The activities the gateway is told of.
     pub(super) fn shared_activities(&self) -> &[Value] {
         &self.people.activities.sent
@@ -100,11 +106,11 @@ impl State {
     }
 
     /// What the account shows: what apps report, and a game found running that reports nothing.
-    fn wanted_activities(&mut self, reported: Vec<(String, Value)>) -> Vec<Value> {
+    fn wanted_activities(&mut self, reported: Vec<Reported>) -> Vec<Value> {
         if self.hides_activity() {
             return Vec::new();
         }
-        let mut list = self.describe(reported);
+        let mut list = self.describe(&reported);
         // An app being looked up may turn out to be the game; its answer brings us back here.
         if self.people.activities.apps.values().all(|a| a.waiting == 0) {
             list.extend(found(games::current(), &list, &self.people.activities.hidden));
@@ -113,11 +119,12 @@ impl State {
     }
 
     /// Activities as the gateway takes them. Those of apps still being looked up are left out.
-    fn describe(&mut self, current: Vec<(String, Value)>) -> Vec<Value> {
-        current.iter().filter_map(|(app, activity)| self.describe_one(app, activity)).collect()
+    fn describe(&mut self, current: &[Reported]) -> Vec<Value> {
+        current.iter().filter(|r| r.activity.is_object()).filter_map(|r| self.describe_one(r)).collect()
     }
 
-    fn describe_one(&mut self, app: &str, a: &Value) -> Option<Value> {
+    fn describe_one(&mut self, told: &Reported) -> Option<Value> {
+        let (app, a) = (told.app.as_str(), &told.activity);
         if !self.people.activities.apps.contains_key(app) {
             self.look_up(app);
         }
@@ -165,8 +172,27 @@ impl State {
                 }
             }
         }
+        let party = words(&a["party"], "id", 128);
         if let Some(size) = a["party"]["size"].as_array().filter(|s| s.len() == 2 && s.iter().all(Value::is_u64)) {
-            out["party"] = json!({"id": words(&a["party"], "id", 128).unwrap_or_else(|| app.into()), "size": size});
+            out["party"] = json!({"id": party.clone().unwrap_or_else(|| app.into()), "size": size});
+        } else if let Some(id) = &party {
+            out["party"] = json!({"id": id});
+        }
+        // The flags say what others may do; Discord keeps the secrets and hands them to who may.
+        let mut flags = if a["instance"] == true { flag::INSTANCE } else { 0 };
+        if let Some(secret) = told.secrets.join.as_ref().filter(|_| party.is_some()) {
+            out["secrets"]["join"] = secret.expose().into();
+            flags |= flag::JOIN;
+            if a["party"]["privacy"] == 1 {
+                flags |= self.open_to();
+            }
+        }
+        if let Some(secret) = &told.secrets.spectate {
+            out["secrets"]["spectate"] = secret.expose().into();
+            flags |= flag::SPECTATE;
+        }
+        if flags != 0 {
+            out["flags"] = flags.into();
         }
         let buttons: Vec<(Value, &str)> = a["buttons"].as_array().into_iter().flatten()
             .filter_map(|b| Some((words(b, "label", 32)?, b["url"].as_str().filter(|u| web(u))?))).take(2).collect();
@@ -295,20 +321,42 @@ mod tests {
             "assets": {"large_image": "Rust", "large_text": "Rust", "small_image": "https://x.example/a.png"},
             "party": {"id": "p", "size": [1, 4]}, "secrets": {"join": "s"},
             "buttons": [{"label": "Look", "url": "https://x.example"}, {"label": "Bad", "url": "file:///etc/passwd"}]});
-        let current = || vec![("77".to_owned(), activity.clone())];
-        assert!(s.describe(current()).is_empty(), "its name isn't known yet");
+        let current = [presence::testing::reported("77", activity, &[])];
+        assert!(s.describe(&current).is_empty(), "its name isn't known yet");
         let calls: Vec<_> = std::iter::from_fn(|| testing::next_call(&mut rx)).collect();
         let paths: Vec<&str> = calls.iter().map(|c| c.1.path.as_str()).collect();
         assert_eq!(paths, ["/applications/77/rpc", "/oauth2/applications/77/assets", "/applications/77/external-assets"]);
         s.answer_call(calls[0].0, Ok(json!({"id": "77", "name": "Zed"})), &mut tx);
         s.answer_call(calls[1].0, Ok(json!([{"id": "5", "type": 1, "name": "rust"}])), &mut tx);
         s.answer_call(calls[2].0, Ok(json!([{"url": "https://x.example/a.png", "external_asset_path": "external/abc/a.png"}])), &mut tx);
-        assert_eq!(s.describe(current()), [json!({"name": "Zed", "type": 0, "application_id": "77", "details": "Editing main.rs",
+        assert_eq!(s.describe(&current), [json!({"name": "Zed", "type": 0, "application_id": "77", "details": "Editing main.rs",
             "timestamps": {"start": 1_700_000_000_000_u64},
             "assets": {"large_image": "5", "large_text": "Rust", "small_image": "mp:external/abc/a.png"},
-            "party": {"id": "p", "size": [1, 4]},
+            "party": {"id": "p", "size": [1, 4]}, "secrets": {"join": "s"}, "flags": 2,
             "buttons": ["Look"], "metadata": {"button_urls": ["https://x.example"]}})]);
         assert!(testing::next_call(&mut rx).is_none(), "nothing is asked for twice");
+    }
+
+    #[test]
+    fn an_activity_says_what_others_may_do_only_with_what_it_takes() {
+        let (mut s, _rx) = testing::state();
+        s.people.activities.apps.insert("77".into(), App { name: "Rift".into(), ..Default::default() });
+        let mut flags = |activity: Value| {
+            let shown = s.describe(&[presence::testing::reported("77", activity, &[])]).remove(0);
+            (shown["flags"].as_u64().unwrap_or(0), shown["party"]["id"].clone(), shown["secrets"].clone())
+        };
+        assert_eq!(flags(json!({"party": {"id": "p"}, "instance": true})), (flag::INSTANCE, json!("p"), Value::Null));
+        assert_eq!(flags(json!({"party": {"size": [1, 2]}, "secrets": {"join": "s"}})), (0, json!("77"), Value::Null), "no party to join");
+        assert_eq!(flags(json!({"secrets": {"spectate": "w"}})), (flag::SPECTATE, Value::Null, json!({"spectate": "w"})));
+        let open = json!({"party": {"id": "p", "privacy": 1}, "secrets": {"join": "s"}});
+        assert_eq!(flags(open.clone()).0, flag::JOIN, "who may walk in isn't known yet");
+        // Friends may by default; people in the same voice channel were ruled out.
+        let (mut all, mut privacy) = (crate::proto::Msg::default(), crate::proto::Msg::default());
+        privacy.set(2, crate::proto::Wire::Bytes(Vec::new()));
+        all.set_msg(8, &privacy);
+        settings_proto::set_for_test(&mut s, settings_proto::Kind::General, all);
+        let shown = s.describe(&[presence::testing::reported("77", open, &[])]).remove(0);
+        assert_eq!(shown["flags"], flag::JOIN | flag::FRIENDS);
     }
 
     #[test]
@@ -331,7 +379,7 @@ mod tests {
         let (mut s, mut rx) = testing::state();
         s.session.online = true;
         s.people.activities.apps.insert("77".into(), App { name: "Zed".into(), ..Default::default() });
-        let report = [("77".to_owned(), json!({"details": "x"}))];
+        let report = [presence::testing::reported("77", json!({"details": "x"}), &[])];
         assert_eq!(s.wanted_activities(report.to_vec()).len(), 1);
         for (value, private) in [(vec![], true), (vec![8, 1], false)] {
             let mut status = crate::proto::Msg::default();

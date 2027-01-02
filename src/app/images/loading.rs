@@ -52,6 +52,7 @@ impl State {
         urls.extend(self.picker_sticker_urls());
         urls.extend(self.forum_images());
         self.request_invites();
+        self.follow_hosts();
         self.assets.images.trim(&urls);
         for url in urls {
             self.want_image(url);

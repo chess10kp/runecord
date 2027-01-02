@@ -98,6 +98,7 @@ impl State {
         if self.can_record() {
             items.push(MenuItem::new(tr("Record a voice message"), |s, tx| s.start_recording(tx)));
         }
+        items.extend(self.game_invite_items());
         items
     }
 

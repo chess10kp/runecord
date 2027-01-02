@@ -259,6 +259,7 @@ pub(in crate::app) fn details_view(s: &State, user: &User, p: &Pal) -> Vec<El> {
     if let Some(presence) = s.presence(&user.id) {
         out.extend(presence.lines.iter().map(|l| text(l.clone()).font(style(14.0, 500.0)).color(p.body).w_full().wrap()));
     }
+    out.extend(party::profile_actions(s, user, p));
     let Some(d) = user.profile.as_deref() else { return out };
     if !d.badges.is_empty() {
         out.push(head(tr("Badges")));
