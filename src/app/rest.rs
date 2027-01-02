@@ -61,7 +61,7 @@ pub struct Request {
 /// Bodies hold passwords and some paths hold gift codes, so neither shows.
 impl std::fmt::Debug for Request {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{} {}", self.method, crate::gift::without_code_of(&self.path, &self.path))
+        write!(f, "{} {}", self.method, crate::gift::path_without_code(&self.path))
     }
 }
 

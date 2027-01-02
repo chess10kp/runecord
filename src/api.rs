@@ -85,10 +85,9 @@ impl ApiError {
 
     /// The error of a request to `path`, without the gift code the path holds.
     fn without_gift(self, path: &str) -> Self {
-        let hide = |text: String| crate::gift::without_code_of(path, &text).into_owned();
         match self {
-            Self::Http(status, body) => Self::Http(status, hide(body)),
-            Self::Net(e) => Self::Net(hide(e)),
+            Self::Http(status, body) => Self::Http(status, crate::gift::answer_without_code_of(path, body)),
+            Self::Net(e) => Self::Net(crate::gift::without_code_of(path, &e).into_owned()),
             other => other,
         }
     }
@@ -236,8 +235,8 @@ impl Api {
                 .await
                 .map_err(unreachable)?;
             if let Some(path) = path {
-                let hide = |text: &str| crate::gift::without_code_of(&path, text).into_owned();
-                eprintln!("{} refused HTTP {status} {}: {}", chrono::Local::now().format("%H:%M:%S"), hide(&path), hide(&readable(&body)));
+                let why = readable(&body);
+                eprintln!("{} refused HTTP {status} {}: {}", chrono::Local::now().format("%H:%M:%S"), crate::gift::path_without_code(&path), crate::gift::without_code_of(&path, &why));
             }
             match status {
                 200..=299 => return Ok(body),

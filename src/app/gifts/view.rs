@@ -8,7 +8,7 @@ use crate::app::settings::screen::{card, para, strong};
 pub(in crate::app) fn cards(s: &State, m: &Message, p: &Pal) -> Vec<El> {
     codes_in(m)
         .enumerate()
-        .filter_map(|(n, code)| Some((n, code, s.gifts.known.get(code)?)))
+        .map(|(n, code)| (n, code, s.gifts.known.get(code).and_then(Option::as_ref)))
         .map(|(n, code, state)| {
             let card = card(p).key(format!("gift-{}-{n}", m.id)).max_w(sc(420.0)).padding(sc(12.0)).gap(sc(8.0));
             let code = code.to_owned();
@@ -63,7 +63,7 @@ fn spare_line(n: usize, v: &Spare, p: &Pal) -> El {
     let name = v.name.as_deref().unwrap_or(tr("Gift"));
     let name = if v.count > 1 { format!("{} × {name}", v.count) } else { name.to_owned() };
     let length = v.length.as_ref().map(|l| tf!("Lasts {length}", length = l));
-    let expires = v.expires.map(|t| tf!("Give it by {day}", day = day(t)));
+    let expires = v.expires.map(|t| tf!("Valid until {day}", day = day(t)));
     line(format!("gift-spare-{n}"), &name, length.into_iter().chain(expires).collect(), p, None)
 }
 

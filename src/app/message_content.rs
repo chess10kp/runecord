@@ -271,8 +271,8 @@ pub(super) fn message_body(s: &State, m: &Message, p: &Pal) -> El {
     };
     body = body.children(reading::prose(s, &m.id, content, &m.mentions, p));
     body = body.children(content::parts(s, m, p));
-    // A gift has its own card.
-    for e in embeds.iter().filter(|e| !e.is_empty() && e.kind.as_deref() != Some("gift")) {
+    let carded = gifts::embedded(m);
+    for e in embeds.iter().enumerate().filter(|(i, e)| !e.is_empty() && !carded.contains(i)).map(|(_, e)| e) {
         let covered = e.url.as_deref().and_then(|url| s.spoilered_link(&m.id, content, url));
         body = body.child(match covered {
             Some(key) => reading::cover(key, p),

@@ -2,6 +2,7 @@
 //! of everything that is logged or announced.
 
 use std::borrow::Cow;
+use serde_json::Value;
 
 /// What gift links start with, before the code.
 const HOSTS: [&str; 3] = ["discord.gift/", "discord.com/gifts/", "discordapp.com/gifts/"];
@@ -63,12 +64,63 @@ pub fn without_codes(text: String) -> String {
     out
 }
 
+/// Codes at least this long aren't words, so they are left out even where they touch other text.
+const UNMISTAKABLE: usize = 8;
+
+/// The code in the address of a request.
+fn code_of(path: &str) -> Option<&str> {
+    path.split_once("/gift-codes/").and_then(|(_, rest)| rest.split(['/', '?', '#']).next()).filter(|c| !c.is_empty())
+}
+
+/// `path` without the gift code it holds.
+pub fn path_without_code(path: &str) -> Cow<'_, str> {
+    match (path.split_once("/gift-codes/"), code_of(path)) {
+        (Some((before, rest)), Some(code)) => format!("{before}/gift-codes/…{}", &rest[code.len()..]).into(),
+        _ => path.into(),
+    }
+}
+
+/// `text` without `code`. Anything can be typed as a code, so a short one counts only as a word.
+fn without(code: &str, text: &str) -> String {
+    let (mut out, mut from) = (String::new(), 0);
+    for (at, _) in text.match_indices(code) {
+        let end = at + code.len();
+        let joined = text[..at].chars().next_back().is_some_and(is_code_char) || text[end..].chars().next().is_some_and(is_code_char);
+        if code.len() >= UNMISTAKABLE || !joined {
+            out.push_str(&text[from..at]);
+            out.push('…');
+            from = end;
+        }
+    }
+    out.push_str(&text[from..]);
+    out
+}
+
 /// `text` about a request to `path`, without the gift code the path holds.
 pub fn without_code_of<'a>(path: &str, text: &'a str) -> Cow<'a, str> {
-    let code = path.split_once("/gift-codes/").and_then(|(_, rest)| rest.split(['/', '?', '#']).next());
-    match code.filter(|c| !c.is_empty()) {
-        Some(code) => text.replace(code, "…").into(),
+    match code_of(path) {
+        Some(code) => without(code, text).into(),
         None => text.into(),
+    }
+}
+
+/// The same for an answer. Its field names stay, or its error number could no longer be read.
+pub fn answer_without_code_of(path: &str, body: String) -> String {
+    fn strip(code: &str, v: &mut Value) {
+        match v {
+            Value::String(s) => *s = without(code, s),
+            Value::Array(all) => all.iter_mut().for_each(|v| strip(code, v)),
+            Value::Object(all) => all.values_mut().for_each(|v| strip(code, v)),
+            _ => {}
+        }
+    }
+    let Some(code) = code_of(path) else { return body };
+    match serde_json::from_str::<Value>(&body) {
+        Ok(mut v) => {
+            strip(code, &mut v);
+            v.to_string()
+        }
+        Err(_) => without(code, &body),
     }
 }
 
@@ -92,8 +144,14 @@ mod tests {
         assert_eq!(without_codes("code:https://discord.gift/A-1 discord.com/gifts/B2, discord.gift/".into()), "code:https://discord.gift/… discord.com/gifts/…, discord.gift/");
         assert_eq!(without_codes("no gift here".into()), "no gift here");
         let path = "/entitlements/gift-codes/SECRET1/redeem?a=b";
-        assert_eq!(without_code_of(path, path), "/entitlements/gift-codes/…/redeem?a=b");
+        assert_eq!(path_without_code(path), "/entitlements/gift-codes/…/redeem?a=b");
+        assert_eq!(path_without_code("/entitlements/gift-codes/e"), "/entitlements/gift-codes/…");
         assert_eq!(without_code_of(path, "no SECRET1"), "no …");
         assert_eq!(without_code_of("/users/@me/entitlements/gift-codes", "x"), "x");
+        // A word typed as a code leaves the rest readable; a real code goes wherever it is.
+        assert_eq!(without_code_of("/gift-codes/a", "a bad gateway"), "… bad gateway");
+        assert_eq!(without_code_of("/gift-codes/AbCdEfGh12", "%2FAbCdEfGh12x"), "%2F…x");
+        let refusal = r#"{"message":"no code here","code":10038}"#;
+        assert_eq!(answer_without_code_of("/gift-codes/code", refusal.into()), r#"{"message":"no … here","code":10038}"#);
     }
 }

@@ -16,6 +16,8 @@ use serde_json::{Value, json};
 const MOST_PER_MESSAGE: usize = 3;
 /// How many links of our own are looked up for what they give.
 const MOST_OWN: usize = 10;
+/// How many are looked up at the same time.
+const MOST_AT_ONCE: usize = 3;
 
 const INVENTORY_PAGE: &str = "https://discord.com/settings/inventory";
 
@@ -32,7 +34,7 @@ pub struct Gifts {
     spare: Option<Result<Vec<Spare>, String>>,
     /// The links we made.
     made: Option<Result<Vec<Gift>, String>>,
-    /// Discord's page was opened for this gift, or for our gifts.
+    /// Discord's page was opened for this gift, or for our gifts, and we aren't back yet.
     away: Option<Option<String>>,
 }
 
@@ -226,12 +228,27 @@ fn read_made(v: &Value) -> Result<Vec<Gift>, String> {
     Ok(v.as_array().ok_or_else(odd)?.iter().filter_map(Gift::read).collect())
 }
 
-/// Codes of the gifts a message shows. Bought for someone, one comes in the message's embed.
+/// The gift an embed shows. One bought for someone comes in the message's first embed.
+fn gift_of<'a>(m: &Message, i: usize, e: &'a Embed) -> Option<&'a str> {
+    let shows = e.kind.as_deref() == Some("gift") || (m.kind == 41 && i == 0);
+    e.url.as_deref().filter(|_| shows).and_then(gift::parse)
+}
+
+/// Codes of the gifts a message shows cards for.
 fn codes_in(m: &Message) -> impl Iterator<Item = &str> {
-    let embedded = m.embeds.first().filter(|_| m.kind == 41).and_then(|e| e.url.as_deref()).and_then(gift::parse);
     let mut codes = gift::codes(&m.content);
-    codes.extend(embedded.filter(|c| !codes.contains(c)));
+    for code in m.embeds.iter().enumerate().filter_map(|(i, e)| gift_of(m, i, e)) {
+        if !codes.contains(&code) {
+            codes.push(code);
+        }
+    }
     codes.into_iter().take(MOST_PER_MESSAGE)
+}
+
+/// Which of a message's embeds a card stands in for.
+pub(super) fn embedded(m: &Message) -> Vec<usize> {
+    let shown = |code: &str| codes_in(m).any(|c| c == code);
+    m.embeds.iter().enumerate().filter(|(i, e)| gift_of(m, *i, e).is_some_and(shown)).map(|(i, _)| i).collect()
 }
 
 /// Puts a refusal in the user's words.
@@ -266,11 +283,28 @@ fn refused(e: Failure) -> Refused {
 }
 
 impl State {
-    /// Looks up the gifts in the messages on screen, once each.
+    /// The gifts on screen: those in chat, and links of ours the list gives no name for.
+    fn wanted_gifts(&self) -> Vec<String> {
+        let open = self.settings_page() == Some(SettingsPage::Gifts);
+        let made = self.gifts.made.iter().filter(|_| open).flatten().flatten().filter(|g| g.name.is_none());
+        self.visible_history().flat_map(codes_in).map(str::to_owned).chain(made.take(MOST_OWN).map(|g| g.code.clone())).collect()
+    }
+
+    /// Looks up the gifts on screen, once each and a few at a time.
     pub(super) fn request_gifts(&mut self) {
-        let new: Vec<String> = self.visible_history().flat_map(codes_in).filter(|c| !self.gifts.known.contains_key(*c)).map(str::to_owned).collect();
-        for code in new {
-            self.look_up_gift(code);
+        let wanted = self.wanted_gifts();
+        let known = &mut self.gifts.known;
+        // One that failed for the moment is tried again when it is next on screen.
+        known.retain(|code, gift| !matches!(gift, Some(Err(e)) if e.again) || wanted.contains(code));
+        let mut under_way = known.values().filter(|g| g.is_none()).count();
+        for code in wanted {
+            if under_way >= MOST_AT_ONCE {
+                break;
+            }
+            if !self.gifts.known.contains_key(&code) {
+                self.look_up_gift(code);
+                under_way += 1;
+            }
         }
     }
 
@@ -282,6 +316,7 @@ impl State {
                 Err(e) => Err(refused(e)),
             };
             s.gifts.known.insert(code, Some(gift));
+            s.request_gifts();
         });
     }
 
@@ -368,9 +403,9 @@ impl State {
 
     /// The window has the focus again, maybe after a visit to one of Discord's pages.
     pub(super) fn back_from_gift_page(&mut self) {
-        let Some(away) = &self.gifts.away else { return };
-        // It may take more than one visit to finish there, so each return counts.
-        if let Some(code) = away.clone() {
+        // Once for each visit; what happens later comes as an event.
+        let Some(away) = self.gifts.away.take() else { return };
+        if let Some(code) = away {
             self.look_up_gift(code);
         }
         self.reload_open_gifts();
@@ -387,8 +422,9 @@ impl State {
         match kind {
             "GIFT_CODE_UPDATE" => {
                 let known = data["code"].as_str().and_then(|c| self.gifts.known.get_mut(c));
-                let (Some(Some(Ok(gift))), Some(uses)) = (known, data["uses"].as_u64()) else { return false };
-                gift.uses = uses;
+                let Some(Some(Ok(gift))) = known else { return false };
+                gift.uses = data["uses"].as_u64().unwrap_or(gift.uses);
+                gift.redeemed = data["redeemed"].as_bool().unwrap_or(gift.redeemed);
                 true
             }
             "GIFT_CODE_CREATE" | "ENTITLEMENT_CREATE" | "ENTITLEMENT_UPDATE" | "ENTITLEMENT_DELETE" => {
@@ -405,14 +441,9 @@ impl State {
         self.gifts.made.take_if(|r| r.is_err());
         self.call(Request::get("/users/@me/entitlements/gifts"), |s, result, _| s.gifts.spare = Some(result.and_then(|v| read_spare(&v))));
         self.call(Request::get("/users/@me/entitlements/gift-codes"), |s, result, _| {
-            let made = result.and_then(|v| read_made(&v));
+            s.gifts.made = Some(result.and_then(|v| read_made(&v)));
             // The list says what each gives by number only.
-            let nameless = made.iter().flatten().filter(|g| g.name.is_none() && !s.gifts.known.contains_key(&g.code));
-            let nameless: Vec<String> = nameless.take(MOST_OWN).map(|g| g.code.clone()).collect();
-            s.gifts.made = Some(made);
-            for code in nameless {
-                s.look_up_gift(code);
-            }
+            s.request_gifts();
         });
     }
 }
@@ -558,6 +589,61 @@ mod tests {
     }
 
     #[test]
+    fn a_gift_embed_is_left_out_only_where_a_card_stands_in_for_it() {
+        let gift = |code: &str| json!({"type": "gift", "title": "A gift", "url": format!("https://discord.gift/{code}")});
+        let message = |kind: u8, embeds: Value| Message { kind, embeds: serde_json::from_value(embeds).unwrap(), ..Default::default() };
+        let m = message(0, json!([{"type": "rich", "title": "Hi", "url": "https://discord.gift/OTHER"}, gift("A1"), {"type": "gift", "title": "No link"}]));
+        assert_eq!((codes_in(&m).collect::<Vec<_>>(), embedded(&m)), (vec!["A1"], vec![1]));
+        let m = message(0, json!([gift("A1"), gift("A2"), gift("A3"), gift("A4")]));
+        assert_eq!((codes_in(&m).count(), embedded(&m)), (3, vec![0, 1, 2]), "one without a card stays");
+        let m = message(41, json!([{"type": "rich", "title": "For you", "url": "https://discord.gift/A1"}]));
+        assert_eq!((codes_in(&m).collect::<Vec<_>>(), embedded(&m)), (vec!["A1"], vec![0]));
+    }
+
+    #[test]
+    fn gifts_are_looked_up_a_few_at_a_time_and_a_passing_failure_is_forgotten() {
+        let (mut s, mut rx) = testing::state();
+        let mut tx = Tx::default();
+        let ids = s.timeline.messages.edit("20", |l| {
+            l.truncate(2);
+            l[0].content = "discord.gift/A1 discord.gift/A2 discord.gift/A3".into();
+            l[1].content = "discord.gift/A1 discord.gift/A4".into();
+            l.iter().map(|m| m.id.clone()).collect::<HashSet<_>>()
+        });
+        s.timeline.visible_messages = ids.unwrap();
+        s.request_gifts();
+        let first: Vec<_> = std::iter::from_fn(|| testing::next_call(&mut rx)).collect();
+        assert_eq!(first.len(), MOST_AT_ONCE);
+        refuse(&mut s, first[0].0, None, "HTTP 503: busy", &mut tx);
+        let (next, r) = asked(&mut rx);
+        assert!(first.iter().all(|c| c.1.path != r.path), "the one still waiting follows");
+        refuse(&mut s, next, Some(10038), "HTTP 404: Unknown Gift Code", &mut tx);
+        for (id, _) in &first[1..] {
+            s.answer_call(*id, Ok(demo_gift(json!({}))), &mut tx);
+        }
+        s.request_gifts();
+        assert!(testing::next_call(&mut rx).is_none(), "nothing is asked again while it stays on screen");
+        let ids = std::mem::take(&mut s.timeline.visible_messages);
+        s.request_gifts();
+        s.timeline.visible_messages = ids;
+        s.request_gifts();
+        assert_eq!(asked(&mut rx).1.path, first[0].1.path);
+        assert!(testing::next_call(&mut rx).is_none(), "a definite refusal is kept");
+    }
+
+    #[test]
+    fn an_update_says_whether_we_claimed_it_when_discord_tells() {
+        let mut s = State::default();
+        let mut tx = Tx::default();
+        s.gifts.known.insert("SECRET1".into(), Gift::read(&demo_gift(json!({"code": "SECRET1", "max_uses": 5}))).map(Ok));
+        let now = |s: &State| s.gifts.known["SECRET1"].as_ref().and_then(|g| g.as_ref().ok()).map(|g| (g.uses, g.redeemed));
+        s.apply_dispatch("GIFT_CODE_UPDATE", &json!({"code": "SECRET1", "uses": 1}), &mut tx);
+        assert_eq!(now(&s), Some((1, false)));
+        s.apply_dispatch("GIFT_CODE_UPDATE", &json!({"code": "SECRET1", "uses": 2, "redeemed": true}), &mut tx);
+        assert_eq!(now(&s), Some((2, true)));
+    }
+
+    #[test]
     fn a_gift_that_needs_a_payment_method_opens_discord_and_is_checked_on_return() {
         let (mut s, mut rx) = testing::state();
         let mut tx = Tx::default();
@@ -571,6 +657,11 @@ mod tests {
         }
         rt.update(|s, _| s.window_focus(true));
         assert_eq!(asked(&mut rx).1.path, path("SECRET1"));
+        rt.update(|s, _| s.window_focus(false));
+        rt.update(|s, _| s.window_focus(true));
+        while let Some((_, r)) = testing::next_call(&mut rx) {
+            assert!(!r.path.contains("gift-codes"), "one visit is checked once");
+        }
     }
 
     #[test]
