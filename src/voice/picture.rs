@@ -4,7 +4,7 @@ use std::{
     collections::HashMap,
     sync::{
         Arc, LazyLock, Mutex, OnceLock,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
         mpsc::{SyncSender, sync_channel},
     },
 };
@@ -17,8 +17,8 @@ use super::{transport::log, video};
 /// Frames that may wait to be decoded. More would only add delay.
 const WAITING: usize = 3;
 
-/// What can be shown now: `stream:<key>`, `camera:<user>` or `preview`.
-static SHOWN: LazyLock<Mutex<HashMap<String, NativeSurface>>> = LazyLock::new(Default::default);
+/// What can be shown now: `stream:<key>`, `camera:<user>` or `preview`, and which [`Canvas`] it is.
+static SHOWN: LazyLock<Mutex<HashMap<String, (u64, NativeSurface)>>> = LazyLock::new(Default::default);
 static WAKE: OnceLock<rune::Waker> = OnceLock::new();
 
 /// Called whenever a picture appears, changes or goes away.
@@ -27,17 +27,7 @@ pub fn on_picture(wake: rune::Waker) {
 }
 
 pub fn picture(key: &str) -> Option<NativeSurface> {
-    SHOWN.lock().ok()?.get(key).cloned()
-}
-
-fn show(key: &str, surface: Option<NativeSurface>) {
-    if let Ok(mut shown) = SHOWN.lock() {
-        match surface {
-            Some(surface) => _ = shown.insert(key.to_owned(), surface),
-            None => _ = shown.remove(key),
-        }
-    }
-    wake();
+    SHOWN.lock().ok()?.get(key).map(|(_, surface)| surface.clone())
 }
 
 fn wake() {
@@ -62,6 +52,46 @@ fn nv12(picture: &impl YUVSource) -> ByteFrame {
     ByteFrame::new(width as u32, height as u32, Format::Nv12Video, Default::default(), [y, uv])
 }
 
+/// Pictures shown under a key until dropped.
+pub(super) struct Canvas {
+    key: String,
+    id: u64,
+    surface: NativeSurface,
+    count: u64,
+}
+
+impl Canvas {
+    pub(super) fn new(key: String) -> Self {
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        Self { key, id: NEXT.fetch_add(1, Ordering::Relaxed), surface: NativeSurface::new(), count: 0 }
+    }
+
+    pub(super) fn show(&mut self, picture: &impl YUVSource) {
+        self.count += 1;
+        if let Err(error) = self.surface.push_bytes(nv12(picture), self.count) {
+            log(format_args!("could not show a picture: {error}"));
+        }
+        if self.count == 1
+            && let Ok(mut shown) = SHOWN.lock()
+        {
+            shown.insert(self.key.clone(), (self.id, self.surface.clone()));
+        }
+        wake();
+    }
+}
+
+impl Drop for Canvas {
+    fn drop(&mut self) {
+        // A newer one may have taken the key already.
+        if let Ok(mut shown) = SHOWN.lock()
+            && shown.get(&self.key).is_some_and(|(id, _)| *id == self.id)
+        {
+            shown.remove(&self.key);
+        }
+        wake();
+    }
+}
+
 /// Decodes on its own thread and shows the result under a key until dropped.
 pub(crate) struct Screen {
     frames: SyncSender<Vec<u8>>,
@@ -72,33 +102,19 @@ impl Screen {
     pub(crate) fn new(key: String) -> Self {
         let (frames, waiting) = sync_channel::<Vec<u8>>(WAITING);
         let broken = Arc::new(AtomicBool::new(false));
-        let (name, failed) = (key, Arc::clone(&broken));
+        let failed = Arc::clone(&broken);
         std::thread::spawn(move || {
             let mut decoder = match Decoder::new() {
                 Ok(decoder) => decoder,
                 Err(error) => return log(format_args!("no H.264 decoder: {error}")),
             };
-            let surface = NativeSurface::new();
-            let mut count = 0;
+            let mut canvas = Canvas::new(key);
             for frame in waiting {
                 match decoder.decode(&frame) {
-                    Ok(Some(picture)) => {
-                        count += 1;
-                        if let Err(error) = surface.push_bytes(nv12(&picture), count) {
-                            log(format_args!("could not show a picture: {error}"));
-                        }
-                        if count == 1 {
-                            show(&name, Some(surface.clone()));
-                        } else {
-                            wake();
-                        }
-                    }
+                    Ok(Some(picture)) => canvas.show(&picture),
                     Ok(None) => {}
                     Err(_) => failed.store(true, Ordering::Relaxed),
                 }
-            }
-            if count > 0 {
-                show(&name, None);
             }
         });
         Self { frames, broken }

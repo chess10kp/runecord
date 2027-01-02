@@ -3,7 +3,7 @@
 
 #[path = "voice.rs"]
 mod voice;
-pub use voice::{CameraTest, MicrophoneTest, Quality, VoiceStatus, dsp, list_devices, may_share, picture, recorder, settings as voice_settings, sounds};
+pub use voice::{CameraTest, MicrophoneTest, Quality, VoiceStatus, dsp, effects, list_devices, may_share, picture, recorder, settings as voice_settings, sounds};
 
 use crate::app::Request;
 use crate::api::{Api, ApiError, LoginStep, UploadLimits};

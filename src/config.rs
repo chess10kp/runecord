@@ -106,6 +106,35 @@ pub enum Talk {
     Key,
 }
 
+/// What is behind the person in the camera's picture.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "kebab-case")]
+pub enum Background {
+    /// The room as it is.
+    #[default]
+    None,
+    LightBlur,
+    StrongBlur,
+    Studio,
+    Sunset,
+    Hills,
+    /// The user's own picture, `camera_image`.
+    Image,
+}
+
+/// A colour change of the whole camera picture.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum Tint {
+    #[default]
+    None,
+    Grey,
+    Sepia,
+    Warm,
+    Cool,
+    Bright,
+}
+
 /// Which sounds to play.
 #[derive(Serialize, Deserialize, Clone, Debug)]
 #[serde(default, deny_unknown_fields)]
@@ -174,6 +203,10 @@ pub struct Config {
     pub output_device: String,
     /// Path of the camera.
     pub camera_device: String,
+    pub camera_background: Background,
+    /// Name of the user's background picture, in the program's data directory.
+    pub camera_image: String,
+    pub camera_tint: Tint,
     /// Screen sharing; limited further by Nitro and boosts.
     pub share_height: u32,
     pub share_fps: u32,
@@ -230,6 +263,9 @@ impl Default for Config {
             input_device: String::new(),
             output_device: String::new(),
             camera_device: "/dev/video0".into(),
+            camera_background: Background::default(),
+            camera_image: String::new(),
+            camera_tint: Tint::default(),
             share_height: 720,
             share_fps: 30,
             share_sound: false,
@@ -307,6 +343,9 @@ upload_total_limit_mb = 0   # all files of one message; 0: Discord's limit
 input_device = ""
 output_device = ""
 camera_device = "/dev/video0"
+camera_background = "none" # "light-blur", "strong-blur", "studio", "sunset", "hills" or "image"
+camera_image = ""          # your own background; choose it in the settings
+camera_tint = "none"       # "grey", "sepia", "warm", "cool" or "bright"
 share_height = 720
 share_fps = 30
 share_sound = false

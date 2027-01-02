@@ -1978,3 +1978,26 @@ config.toml: ignored settings this version doesn't know or can't read: {names}	c
 Not saved until you fix the file. {e}	No se guarda hasta que arregles el archivo. {e}
 ‹ All settings	‹ Todos los ajustes
 All skin tones	Todos los tonos de piel
+Camera and effects	Cámara y efectos
+Effects	Efectos
+Could not keep the picture: {why}	No se pudo guardar la imagen: {why}
+Choose a background picture	Elige una imagen de fondo
+Choose a PNG, JPEG or WebP picture of at most 20 MB and 50 megapixels.	Elige una imagen PNG, JPEG o WebP de 20 MB y 50 megapíxeles como máximo.
+Light blur	Desenfoque leve
+Strong blur	Desenfoque fuerte
+Studio	Estudio
+Sunset	Atardecer
+Hills	Colinas
+Your picture	Tu imagen
+Black and white	Blanco y negro
+Sepia	Sepia
+Warm	Cálido
+Cool	Frío
+Brighter	Más brillo
+Apply	Aplicar
+Discard	Descartar
+Turn on camera	Activar cámara
+Apply and turn on camera	Aplicar y activar cámara
+Background	Fondo
+Colours	Colores
+Effects are made on this computer. Others see a change only once you apply it.	Los efectos se crean en este ordenador. Los demás solo ven un cambio cuando lo aplicas.
