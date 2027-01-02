@@ -136,9 +136,9 @@ fn folder_view(
     }
     col()
         .w_full()
-        .py(sc(m.folder_pad))
-        .gap(sc(m.rail_gap))
-        .radius(sc(12.0))
+        .py(m.folder_pad)
+        .gap(m.rail_gap)
+        .radius(sc(16.0))
         .fill(color.alpha(0.12))
         .child(header)
         .children(members.iter().map(|g| server(g)))
@@ -214,8 +214,8 @@ pub(in crate::app) fn rail_view(s: &State, p: &Pal, width: f32) -> El {
         .key("rail")
         .w(width)
         .h_full()
-        .py(sc(m.rail_pad))
-        .gap(sc(m.rail_gap))
+        .py(m.rail_pad)
+        .gap(m.rail_gap)
         .fill(p.rail)
         .scroll(ScrollSpec::default());
     rail = rail.child(btn(

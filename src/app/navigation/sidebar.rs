@@ -1,22 +1,34 @@
 use super::NavMetrics;
 use crate::app::*;
 
-#[allow(clippy::too_many_arguments)]
-fn nav_item(
+/// What a sidebar row shows and which state it is in.
+struct NavRow {
     key: String,
     label: String,
-    glyph: Option<&str>,
+    glyph: Option<&'static str>,
     selected: bool,
     unread: bool,
-    // Mentions to count.
+    /// Mentions to count.
     badge: u64,
     muted: bool,
+}
+
+impl NavRow {
+    /// A plain row: not selected, unread or muted.
+    fn plain(key: &str, label: String, glyph: Option<&'static str>) -> Self {
+        Self { key: key.to_owned(), label, glyph, selected: false, unread: false, badge: 0, muted: false }
+    }
+}
+
+fn nav_item(
+    item: NavRow,
     p: &Pal,
     // Scaled row height, from the navigation density.
     height: f32,
     lead: Option<El>,
     on: impl Fn(&mut State, &mut Tx) + 'static,
 ) -> El {
+    let NavRow { key, label, glyph, selected, unread, badge, muted } = item;
     let hover = if selected { p.selected } else { p.hover };
     let mut r = el()
         .key(key)
@@ -101,15 +113,15 @@ pub(in crate::app) fn sidebar_view(s: &State, p: &Pal, width: f32) -> El {
         ),
     };
     let m = NavMetrics::current();
-    let row_h = sc(m.row);
-    let mut list = col().w_full().gap(sc(m.gap)).padding(sc(8.0));
+    let row_h = m.row;
+    let mut list = col().w_full().gap(m.gap).padding(sc(8.0));
     if friends_page {
-        list = list.child(nav_item("back-to-dms".into(), tr("Direct Messages").into(), Some("‹"), false, false, 0, false, p, row_h, None, |s, tx| {
+        list = list.child(nav_item(NavRow::plain("back-to-dms", tr("Direct Messages").into(), Some("‹")), p, row_h, None, |s, tx| {
             s.visit_guild(DMS, tx)
         }));
     } else if matches!(s.location.guild.as_deref(), Some(DMS) | None) {
         let people = rune::icon(&icons::PEOPLE, sc(20.0)).color(p.muted);
-        list = list.child(nav_item("open-friends".into(), tr("Friends").into(), None, false, false, 0, false, p, row_h, Some(el().child(people)), |s, tx| {
+        list = list.child(nav_item(NavRow::plain("open-friends", tr("Friends").into(), None), p, row_h, Some(el().child(people)), |s, tx| {
             s.visit_guild(FRIENDS, tx)
         }));
     }
@@ -352,7 +364,7 @@ pub(in crate::app) fn sidebar_view(s: &State, p: &Pal, width: f32) -> El {
         if count > 0 {
             let g = g.to_owned();
             let label = if count == 1 { tr("1 event").to_owned() } else { tf!("{count} events", count = count) };
-            list = list.child(nav_item("server-events".into(), label, Some("◷"), false, false, 0, false, p, row_h, None, move |s, _| {
+            list = list.child(nav_item(NavRow::plain("server-events", label, Some("◷")), p, row_h, None, move |s, _| {
                 s.open_events(&g)
             }));
         }
@@ -370,11 +382,11 @@ pub(in crate::app) fn sidebar_view(s: &State, p: &Pal, width: f32) -> El {
             col()
                 .key("dm-rows")
                 .w_full()
-                .gap(sc(m.gap))
+                .gap(m.gap)
                 .growth(rune::GrowthSpec::default())
                 .virtual_rows(
                     ids.len(),
-                    sc(m.pitch()),
+                    m.pitch(),
                     move |_: &State, i| format!("chan-{}", keys[i]).into(),
                     move |s: &State, i| {
                         s.location.dms.iter().find(|c| c.id == ids[i]).map_or_else(el, |c| channel_line(s, c, &colors, row_h))
@@ -397,7 +409,7 @@ pub(in crate::app) fn sidebar_view(s: &State, p: &Pal, width: f32) -> El {
                     .role("button")
                     .label(ch.title())
                     .w_full()
-                    .h(sc(m.category))
+                    .h(m.category)
                     .px(sc(6.0))
                     .gap(sc(4.0))
                     .center_y()
@@ -434,13 +446,15 @@ pub(in crate::app) fn sidebar_view(s: &State, p: &Pal, width: f32) -> El {
         for t in s.sidebar_threads(&ch.id) {
             let (id, menu) = (t.id.clone(), t.id.clone());
             let item = nav_item(
-                format!("chan-{}", t.id),
-                t.title(),
-                Some("↳"),
-                s.location.channel.as_deref() == Some(t.id.as_str()),
-                s.channel_unread(&t.id) && !s.is_muted(&t.id),
-                s.badge(&t.id),
-                s.is_muted(&t.id),
+                NavRow {
+                    key: format!("chan-{}", t.id),
+                    label: t.title(),
+                    glyph: Some("↳"),
+                    selected: s.location.channel.as_deref() == Some(t.id.as_str()),
+                    unread: s.channel_unread(&t.id) && !s.is_muted(&t.id),
+                    badge: s.badge(&t.id),
+                    muted: s.is_muted(&t.id),
+                },
                 p,
                 row_h,
                 None,
@@ -636,13 +650,15 @@ fn channel_line(s: &State, ch: &Channel, p: &Pal, height: f32) -> El {
     };
     let id = ch.id.clone();
     let line = nav_item(
-        format!("chan-{}", ch.id),
-        ch.title(),
-        glyph,
-        s.location.channel.as_deref() == Some(ch.id.as_str()),
-        s.has_unread(ch),
-        s.channel_badge(ch),
-        s.is_muted_channel(ch),
+        NavRow {
+            key: format!("chan-{}", ch.id),
+            label: ch.title(),
+            glyph,
+            selected: s.location.channel.as_deref() == Some(ch.id.as_str()),
+            unread: s.has_unread(ch),
+            badge: s.channel_badge(ch),
+            muted: s.is_muted_channel(ch),
+        },
         p,
         height,
         lead,
