@@ -2,10 +2,27 @@
 //! and gateway events and commands passed through as JSON.
 
 use super::*;
+use crate::api::ApiError;
 use serde_json::Value;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-type Answer = Box<dyn FnOnce(&mut State, Result<Value, String>, &mut Tx)>;
+type Answer = Box<dyn FnOnce(&mut State, Result<Value, Failure>, &mut Tx)>;
+
+/// A request that came to nothing.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Failure {
+    pub why: String,
+    /// Discord read what was sent and won't have it, so asking again needs other values.
+    pub invalid: bool,
+}
+
+impl From<ApiError> for Failure {
+    fn from(e: ApiError) -> Self {
+        // Wanting a captcha has the same status, but is not about what was sent.
+        let invalid = matches!(&e, ApiError::Http(400, body) if serde_json::from_str::<Value>(body).is_ok_and(|v| v.get("captcha_key").is_none()));
+        Self { why: e.to_string(), invalid }
+    }
+}
 
 /// Requests waiting for their answer. Logging out drops them.
 #[derive(Default)]
@@ -88,9 +105,14 @@ impl State {
     /// body is empty).
     pub fn call(
         &mut self,
-        mut request: Request,
+        request: Request,
         then: impl FnOnce(&mut State, Result<Value, String>, &mut Tx) + 'static,
     ) {
+        self.call_typed(request, move |s, result, tx| then(s, result.map_err(|f| f.why), tx));
+    }
+
+    /// [`State::call`] for callers that treat refused values apart from other failures.
+    pub(super) fn call_typed(&mut self, mut request: Request, then: impl FnOnce(&mut State, Result<Value, Failure>, &mut Tx) + 'static) {
         request.mfa = self.mfa_token();
         static NEXT: AtomicU64 = AtomicU64::new(1);
         let id = NEXT.fetch_add(1, Ordering::Relaxed);
@@ -109,6 +131,10 @@ impl State {
     }
 
     pub(super) fn answer_call(&mut self, id: u64, result: Result<Value, String>, tx: &mut Tx) {
+        self.finish_call(id, result.map_err(|why| Failure { why, invalid: false }), tx);
+    }
+
+    pub(super) fn finish_call(&mut self, id: u64, result: Result<Value, Failure>, tx: &mut Tx) {
         if let Some((_, then)) = self.calls.0.remove(&id) {
             then(self, result, tx);
             self.settle_session();
@@ -217,6 +243,17 @@ pub(super) mod testing {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn only_refused_values_count_as_invalid() {
+        let of = |e: ApiError| Failure::from(e).invalid;
+        let taken = r#"{"code": 50020, "message": "That link is taken"}"#;
+        assert_eq!(Failure::from(ApiError::Http(400, taken.into())), Failure { why: "That link is taken".into(), invalid: true });
+        assert!(!of(ApiError::Http(400, r#"{"captcha_key": ["captcha-required"]}"#.into())));
+        assert!(!of(ApiError::Http(403, taken.into())) && !of(ApiError::Http(429, taken.into())));
+        assert!(!of(ApiError::Captcha) && !of(ApiError::MfaNeeded(Value::Null)) && !of(ApiError::UploadLimit("big".into())));
+        assert!(!of(ApiError::Net("timed out".into())) && !of(ApiError::Unauthorized));
+    }
 
     #[test]
     fn answers_reach_their_own_call_once_and_logout_drops_them() {

@@ -393,26 +393,27 @@ pub(super) fn boosts(s: &State, guild: &str, p: &Pal) -> El {
 // Emoji, stickers and sounds
 
 /// What we may do with the server's emoji, stickers and sounds.
-struct Expressions {
+pub(super) struct Expressions {
     add: bool,
     change_all: bool,
 }
 
 impl Expressions {
-    fn of(s: &State, guild: &str) -> Self {
+    pub(super) fn of(s: &State, guild: &str) -> Self {
         let powers = s.powers(guild);
         Self { add: powers & CREATE_EXPRESSIONS != 0, change_all: powers & perm::MANAGE_GUILD_EXPRESSIONS != 0 }
     }
 
-    fn change(&self, s: &State, e: &Value) -> bool {
-        self.change_all || e["user"]["id"].as_str().is_some_and(|id| s.is_me(id))
+    pub(super) fn change(&self, s: &State, e: &Value) -> bool {
+        self.change_all || self.add && e["user"]["id"].as_str().is_some_and(|id| s.is_me(id))
     }
 
     fn note(&self, p: &Pal) -> Option<El> {
         match (self.add, self.change_all) {
-            (_, false) => Some(lock_note(tr("You can change only what you added yourself."), p)),
+            (true, false) => Some(lock_note(tr("You can change only what you added yourself."), p)),
             (false, true) => Some(lock_note(tr("You can change what is here, but your roles don't let you add more."), p)),
-            (true, true) => None,
+            // With neither, the page itself is closed and says so.
+            (true, true) | (false, false) => None,
         }
     }
 }
@@ -1048,7 +1049,10 @@ pub(super) fn automod(s: &State, guild: &str, p: &Pal) -> El {
             el().px(sc(6.0)).py(sc(2.0)).radius(sc(4.0)).fill(p.panel).child(text(words).font(style(12.0, 500.0)).color(p.muted))
         }))
     };
+    // Beside the words, the buttons would leave them no room in a narrow window.
+    let under = room(s) < 480.0;
     let line = |key: String, glyph: &str, name: &str, hint: &str, kinds: Vec<u64>, end: Vec<El>| {
+        let (below, beside) = if under { (Some(row().gap(sc(8.0)).center_y().children(end)), Vec::new()) } else { (None, end) };
         card(p).key(key).child(
             row()
                 .w_full()
@@ -1064,9 +1068,10 @@ pub(super) fn automod(s: &State, guild: &str, p: &Pal) -> El {
                         .gap(sc(6.0))
                         .child(strong(name, p).w_full().wrap())
                         .children((!hint.is_empty()).then(|| para(hint, p)))
-                        .child(chips(kinds)),
+                        .child(chips(kinds))
+                        .children(below),
                 )
-                .children(end),
+                .children(beside),
         )
     };
     let glyph = |kind: u64| match kind {
@@ -1309,10 +1314,11 @@ pub(super) fn template(s: &State, guild: &str, p: &Pal) -> El {
     let column = |name: &str, mark: &str, color: Color, list: [&str; 3]| {
         if beside { col().w(0.0).grow(1.0).min_w(0.0) } else { col().w_full() }.gap(sc(12.0)).child(text(name.to_uppercase()).font(style(12.0, 700.0)).color(p.text)).children(list.into_iter().map(|l| {
             row()
+                .w_full()
                 .gap(sc(12.0))
                 .center_y()
                 .child(el().size(sc(18.0), sc(18.0)).center().radius(sc(9.0)).fill(color).child(text(mark.to_owned()).font(style(10.0, 800.0)).color(Color::WHITE)))
-                .child(text(l.to_owned()).font(style(14.0, 500.0)).color(p.body))
+                .child(text(l.to_owned()).font(style(14.0, 500.0)).color(p.body).w(0.0).grow(1.0).min_w(0.0).wrap())
         }))
     };
     let out = sheet()
