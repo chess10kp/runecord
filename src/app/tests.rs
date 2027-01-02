@@ -4567,8 +4567,11 @@ fn every_control_of_every_scene_answers_the_pointer_and_the_press() {
             .filter(|e| !e.label.as_deref().is_some_and(|l| MEDIA.contains(&l)) && !surface(e))
             .collect();
         for e in &controls {
-            let chosen = e.item_selected || [p.selected, p.blurple, p.link].contains(&e.fill);
             let what = e.key.as_deref().unwrap_or(&e.path);
+            // The open server shows by its pill, and a picture filling the window has nothing beside it.
+            let open = rt.state.location.guild.as_deref().is_some_and(|g| what.strip_prefix("guild-") == Some(g));
+            let whole = e.rect[2] >= 1279.0 && e.rect[3] >= 799.0;
+            let chosen = open || whole || e.item_selected || [p.selected, p.blurple, p.link].contains(&e.fill);
             let family = e.key.as_deref().and_then(|k| k.rsplit_once('-')).map_or(what, |(family, _)| family);
             // The colours of its words and icons tell a red button from the plain one beside it.
             let words = all.iter().filter(|c| inside(&e.path, &c.path)).filter_map(|c| c.text_color.map(Color::hex)).collect::<std::collections::BTreeSet<_>>();
