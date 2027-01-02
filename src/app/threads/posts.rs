@@ -268,8 +268,8 @@ pub(in crate::app) fn forum_view(s: &State, p: &Pal, room: f32) -> El {
             .padding(sc(12.0))
             .radius(sc(6.0))
             .fill(p.panel)
-            .child(auto_grow(title_input, 2, 4))
-            .child(auto_grow(body_input, 3, 8))
+            .child(auto_grow(title_input, 2, 4).key("forum-post-title-scroll"))
+            .child(auto_grow(body_input, 3, 8).key("forum-post-body-scroll"))
             .children(threads::forum::post_extras(s, forum, p));
         if let Some(error) = s.thread_tools.post_error() {
             form = form.child(
