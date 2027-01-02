@@ -148,11 +148,15 @@ impl CaptureSession {
         Ok((Self::reading(child, None, PathBuf::new())?, input.into()))
     }
 
-    /// What a screen share does, with another picture than the screen.
+    /// What a screen share does, with another picture than the screen. With several threads x264
+    /// spends its bits by which of them is ahead, so no two runs are alike; with one they are.
     #[cfg(test)]
     pub(super) fn share_of(source: &[&str], quality: Quality) -> Self {
         let source: Vec<String> = source.iter().map(|w| (*w).to_owned()).collect();
-        Self::reading(launch(&pipeline(&source, quality, None)).unwrap(), None, PathBuf::new()).unwrap()
+        let mut words = pipeline(&source, quality, None);
+        let encoder = words.iter().position(|w| w == "x264enc").unwrap();
+        words.insert(encoder + 1, "threads=1".into());
+        Self::reading(launch(&words).unwrap(), None, PathBuf::new()).unwrap()
     }
 
     fn reading(mut child: Child, portal: Option<Session<Screencast>>, preview_file: PathBuf) -> Result<Self, String> {

@@ -399,28 +399,33 @@ mod tests {
         Feed::of(source.map(str::to_owned).into(), Arc::default())
     }
 
-    /// Slowed down, so that it runs beside the camera for a while.
-    async fn whole_share() -> Vec<Vec<u8>> {
-        let source = ["videotestsrc", "num-buffers=90", "pattern=ball", "!", "video/x-raw,framerate=30/1", "!", "identity", "sleep-time=20000"];
-        let mut share = CaptureSession::share_of(&source, CAMERA);
-        let mut units = Vec::new();
-        while let Ok(unit) = share.next_access_unit().await {
-            units.push(unit);
-        }
-        units
+    /// Goes on until dropped. Each picture follows from its number alone, however late it is, so
+    /// one left out or repeated shows.
+    fn test_share() -> CaptureSession {
+        let source = ["videotestsrc", "pattern=ball", "!", "video/x-raw,framerate=30/1", "!", "identity", "sleep-time=20000"];
+        CaptureSession::share_of(&source, CAMERA)
     }
 
     #[tokio::test(flavor = "multi_thread")]
     async fn effects_change_mid_call_and_leave_a_running_screen_share_alone() {
         need_gstreamer();
-        let alone = whole_share().await;
-        assert!(alone.len() > 20);
+        let mut share = test_share();
+        let mut shared = vec![share.next_access_unit().await.unwrap()];
+        let (changed, mut all_changed) = tokio::sync::oneshot::channel::<()>();
+        let sharing = tokio::spawn(async move {
+            while all_changed.try_recv().is_err() {
+                shared.push(share.next_access_unit().await.unwrap());
+            }
+            for _ in 0..30 {
+                shared.push(share.next_access_unit().await.unwrap());
+            }
+            shared
+        });
 
         let look = Arc::new(Mutex::new(Look::default()));
         let shown = Arc::clone(&look);
         let mut outgoing = Outgoing::of(test_camera, move || lock(&shown).clone()).unwrap();
         let pid = |outgoing: &Outgoing| lock(&outgoing.watching.feed.0.running).child.as_ref().map(Child::id);
-        let share = tokio::spawn(whole_share());
         let mut decoder = Decoder::new().unwrap();
         let mut camera = None;
         // What the others see: the test picture is red, and grey once the look says so.
@@ -439,7 +444,13 @@ mod tests {
             assert_eq!(*camera.get_or_insert(pid(&outgoing)), pid(&outgoing), "the camera isn't opened again");
         }
         assert!(camera.flatten().is_some());
-        assert!(share.await.unwrap() == alone, "the share is the same to the last byte");
+        drop(outgoing);
+        changed.send(()).unwrap();
+        // It ran from before the first change until after the last. One with no camera beside it:
+        let mut alone = test_share();
+        for (number, unit) in sharing.await.unwrap().iter().enumerate() {
+            assert!(alone.next_access_unit().await.unwrap() == *unit, "picture {number} of the share is another");
+        }
     }
 
     #[tokio::test]
