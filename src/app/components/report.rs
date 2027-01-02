@@ -138,7 +138,7 @@ fn page(s: &State, p: &Pal) -> El {
                 .center_y()
                 .radius(sc(6.0))
                 .fill(p.side)
-                .hover(p.hover)
+                .reacts(p.hover)
                 .child(text(label.to_owned()).font(style(15.0, 500.0)).color(p.text).grow(1.0).wrap())
                 .child(text("›").font(style(18.0, 500.0)).color(p.muted))
                 .on_press(move |s: &mut State| s.report_go(target)),

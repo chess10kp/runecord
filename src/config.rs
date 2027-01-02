@@ -16,6 +16,10 @@ pub enum Mode {
     Amoled,
     Dark,
     Light,
+    /// A softer, lighter dark grey.
+    Ash,
+    /// Near-black surfaces, darker than dark.
+    Onyx,
     CatppuccinMocha,
     CatppuccinLatte,
     Dracula,
@@ -49,6 +53,37 @@ impl NotificationMode {
         match self {
             Self::All => true,
             Self::Priority => is_dm || is_mention,
+            Self::Off => false,
+        }
+    }
+}
+
+/// Spacing of the server rail, channel list and DM list. Independent of `compact` (messages)
+/// and `scale` (zoom).
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum NavDensity {
+    Compact,
+    #[default]
+    Default,
+    Spacious,
+}
+
+/// A setting that the system has one of too.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum Follow {
+    #[default]
+    System,
+    On,
+    Off,
+}
+
+impl Follow {
+    pub fn or_system(self, system: bool) -> bool {
+        match self {
+            Self::System => system,
+            Self::On => true,
             Self::Off => false,
         }
     }
@@ -94,6 +129,27 @@ pub struct Colors {
     pub link: Option<String>,
 }
 
+/// A corner of the screen.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "kebab-case")]
+pub enum Corner {
+    #[default]
+    TopLeft,
+    TopRight,
+    BottomLeft,
+    BottomRight,
+}
+
+impl Corner {
+    pub fn bottom(self) -> bool {
+        matches!(self, Self::BottomLeft | Self::BottomRight)
+    }
+
+    pub fn right(self) -> bool {
+        matches!(self, Self::TopRight | Self::BottomRight)
+    }
+}
+
 /// When the microphone is sent.
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Default)]
 #[serde(rename_all = "lowercase")]
@@ -104,6 +160,35 @@ pub enum Talk {
     Voice,
     /// While the push-to-talk key is held.
     Key,
+}
+
+/// What is behind the person in the camera's picture.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "kebab-case")]
+pub enum Background {
+    /// The room as it is.
+    #[default]
+    None,
+    LightBlur,
+    StrongBlur,
+    Studio,
+    Sunset,
+    Hills,
+    /// The user's own picture, `camera_image`.
+    Image,
+}
+
+/// A colour change of the whole camera picture.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum Tint {
+    #[default]
+    None,
+    Grey,
+    Sepia,
+    Warm,
+    Cool,
+    Bright,
 }
 
 /// Which sounds to play.
@@ -147,18 +232,35 @@ pub struct Config {
     pub message_spacing: f32,
     /// Hide avatars and tighten messages.
     pub compact: bool,
+    /// Spacing of the navigation lists (rail, channels, DMs).
+    pub nav_density: NavDensity,
     /// Show the online members panel on the right.
     pub show_members: bool,
     /// Show avatar decorations, nameplates and server tags.
     pub decorations: bool,
     /// Play animated stickers.
     pub animate_stickers: bool,
+    /// Readable text and outlined controls in every theme.
+    pub high_contrast: Follow,
+    /// Nothing slides, and pictures play only under the pointer.
+    pub reduce_motion: Follow,
     /// Mark misspelled words in the message box.
     pub spellcheck: bool,
     /// Its language, like "en_US"; empty follows the system.
     pub spellcheck_language: String,
     /// Show what local games and players report on the account.
     pub rich_presence: bool,
+    /// Look for running games that report nothing.
+    pub detect_games: bool,
+    /// Names of games never shown on the account.
+    pub hidden_games: Vec<String>,
+    /// Draw who is in the call and new messages above running games.
+    pub overlay: bool,
+    pub overlay_corner: Corner,
+    pub overlay_voice: bool,
+    pub overlay_messages: bool,
+    /// Names of games the overlay stays off.
+    pub overlay_hidden_games: Vec<String>,
     /// Hide personal details and what notifications say.
     pub streamer_mode: bool,
     /// Do so while sharing a screen.
@@ -174,6 +276,10 @@ pub struct Config {
     pub output_device: String,
     /// Path of the camera.
     pub camera_device: String,
+    pub camera_background: Background,
+    /// Name of the user's background picture, in the program's data directory.
+    pub camera_image: String,
+    pub camera_tint: Tint,
     /// Screen sharing; limited further by Nitro and boosts.
     pub share_height: u32,
     pub share_fps: u32,
@@ -213,15 +319,25 @@ impl Default for Config {
             avatar_size: 40.0,
             rail_width: 72.0,
             sidebar_width: 240.0,
-            radius: 4.0,
+            radius: 8.0,
             message_spacing: 16.0,
             compact: false,
+            nav_density: NavDensity::Default,
             show_members: true,
             decorations: true,
             animate_stickers: true,
+            high_contrast: Follow::System,
+            reduce_motion: Follow::System,
             spellcheck: true,
             spellcheck_language: String::new(),
             rich_presence: true,
+            detect_games: false,
+            hidden_games: Vec::new(),
+            overlay: false,
+            overlay_corner: Corner::default(),
+            overlay_voice: true,
+            overlay_messages: true,
+            overlay_hidden_games: Vec::new(),
             streamer_mode: false,
             streamer_auto: true,
             close_to_tray: false,
@@ -230,6 +346,9 @@ impl Default for Config {
             input_device: String::new(),
             output_device: String::new(),
             camera_device: "/dev/video0".into(),
+            camera_background: Background::default(),
+            camera_image: String::new(),
+            camera_tint: Tint::default(),
             share_height: 720,
             share_fps: 30,
             share_sound: false,
@@ -252,12 +371,15 @@ impl Default for Config {
 }
 
 impl Config {
+    pub(crate) const SIDEBAR_MIN: f32 = 120.0;
+    pub(crate) const SIDEBAR_MAX: f32 = 480.0;
+
     fn clamped(mut self) -> Self {
         self.scale = self.scale.clamp(0.5, 3.0);
         self.font_size = self.font_size.clamp(8.0, 40.0);
         self.avatar_size = self.avatar_size.clamp(16.0, 96.0);
         self.rail_width = self.rail_width.clamp(40.0, 160.0);
-        self.sidebar_width = self.sidebar_width.clamp(120.0, 480.0);
+        self.sidebar_width = self.sidebar_width.clamp(Self::SIDEBAR_MIN, Self::SIDEBAR_MAX);
         self.radius = self.radius.clamp(0.0, 24.0);
         self.message_spacing = self.message_spacing.clamp(0.0, 48.0);
         // Older versions wrote these into everyone's file; nobody chose them.
@@ -274,7 +396,7 @@ impl Config {
 
 pub const DEFAULT_FILE: &str = r##"# runecord configuration. Saved changes apply immediately, no restart needed.
 
-# "auto" follows the system, or force "dark", "amoled" or "light".
+# "auto" follows the system, or force "light", "ash", "dark", "onyx" or "amoled".
 # Or a colour scheme: "catppuccin-mocha", "catppuccin-latte", "dracula", "nord", "gruvbox-dark",
 # "gruvbox-light", "tokyo-night", "solarized-dark", "solarized-light", "one-dark", "rose-pine"
 # or "everforest".
@@ -289,15 +411,25 @@ font_size = 16          # message text, before scale
 avatar_size = 40
 rail_width = 72         # server icon column
 sidebar_width = 240     # channel list
-radius = 4              # corners of inputs, buttons, rows
+radius = 8              # corners of inputs, buttons, rows
 message_spacing = 16    # gap between groups of messages
 compact = false         # true: no avatars, tighter messages
+nav_density = "default" # "compact", "default" or "spacious": rail, channel and DM lists
 show_members = true     # online members panel on the right
 decorations = true      # avatar decorations, nameplates and server tags
 animate_stickers = true
+high_contrast = "system" # "on", "off" or "system": readable text and outlined controls
+reduce_motion = "system" # "on", "off" or "system": nothing slides or plays by itself
 spellcheck = true
 spellcheck_language = ""  # like "en_US"; empty follows the system
 rich_presence = true    # show what games and players on this computer report
+detect_games = false    # also look for running games that report nothing
+hidden_games = []       # names of games never to show
+overlay = false         # draw your call and new messages above running games
+overlay_corner = "top-left" # or "top-right", "bottom-left", "bottom-right"
+overlay_voice = true    # who is in your call
+overlay_messages = true # messages that alert you
+overlay_hidden_games = [] # names of games the overlay stays off
 streamer_mode = false   # hide email, invite links and what notifications say
 streamer_auto = true    # ...while sharing a screen
 upload_file_limit_mb = 0    # 0: as much as your account and the server allow
@@ -307,6 +439,9 @@ upload_total_limit_mb = 0   # all files of one message; 0: Discord's limit
 input_device = ""
 output_device = ""
 camera_device = "/dev/video0"
+camera_background = "none" # "light-blur", "strong-blur", "studio", "sunset", "hills" or "image"
+camera_image = ""          # your own background; choose it in the settings
+camera_tint = "none"       # "grey", "sepia", "warm", "cool" or "bright"
 share_height = 720
 share_fps = 30
 share_sound = false
@@ -432,9 +567,19 @@ fn written(old: &Config, next: &Config) -> Result<String, String> {
     toml::to_string_pretty(&out).map_err(|e| e.to_string())
 }
 
+#[cfg(not(test))]
 fn cell() -> &'static RwLock<Arc<Config>> {
     static C: OnceLock<RwLock<Arc<Config>>> = OnceLock::new();
     C.get_or_init(|| RwLock::new(Arc::new(Config::default())))
+}
+
+/// Tests run side by side, so each has a configuration of its own.
+#[cfg(test)]
+fn cell() -> &'static RwLock<Arc<Config>> {
+    thread_local! {
+        static C: OnceLock<&'static RwLock<Arc<Config>>> = const { OnceLock::new() };
+    }
+    C.with(|c| *c.get_or_init(|| Box::leak(Box::new(RwLock::new(Arc::new(Config::default()))))))
 }
 
 pub fn get() -> Arc<Config> {
@@ -575,5 +720,40 @@ mod tests {
         assert!(NotificationMode::Priority.includes(false, true));
         assert!(!NotificationMode::Priority.includes(false, false));
         assert!(!NotificationMode::Off.includes(true, true));
+    }
+
+    #[test]
+    fn nav_density_is_independent_of_compact_messages() {
+        for density in [NavDensity::Compact, NavDensity::Default, NavDensity::Spacious] {
+            for compact in [false, true] {
+                let c = Config { nav_density: density, compact, ..Config::default() };
+                let back = parse(&written(&Config::default(), &c).unwrap()).unwrap();
+                assert_eq!((back.nav_density, back.compact, back.scale), (density, compact, 1.0));
+            }
+        }
+        assert_eq!(parse(DEFAULT_FILE).unwrap().nav_density, NavDensity::Default);
+        assert_eq!(parse("").unwrap().nav_density, NavDensity::Default);
+    }
+
+    #[test]
+    fn contrast_and_motion_follow_the_system_until_chosen() {
+        let c = parse(DEFAULT_FILE).unwrap();
+        assert_eq!((c.high_contrast, c.reduce_motion), (Follow::System, Follow::System));
+        let c = parse("high_contrast = \"on\"\nreduce_motion = \"off\"").unwrap();
+        for system in [false, true] {
+            assert!(c.high_contrast.or_system(system) && !c.reduce_motion.or_system(system));
+            assert_eq!(Follow::System.or_system(system), system);
+        }
+        let back = parse(&written(&Config::default(), &c).unwrap()).unwrap();
+        assert_eq!((back.high_contrast, back.reduce_motion), (Follow::On, Follow::Off));
+    }
+
+    #[test]
+    fn invalid_nav_density_is_skipped_and_named() {
+        for bad in ["nav_density = \"huge\"", "nav_density = 2", "nav_density = \"Compact\""] {
+            let c = parse(&format!("{bad}\ncompact = true")).unwrap();
+            assert_eq!((c.nav_density, c.compact), (NavDensity::Default, true));
+            assert!(warning(&c.skipped).unwrap().contains("nav_density"), "{bad}");
+        }
     }
 }

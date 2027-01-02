@@ -6,6 +6,56 @@ pub(super) mod sidebar;
 use super::*;
 use std::io;
 use std::path::Path;
+use crate::config::NavDensity;
+
+/// Vertical sizes of the rail and sidebar rows at a [`NavDensity`], before `scale`. Widths and
+/// tile sizes stay the same at every density; only row heights and the gaps between rows change.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct NavMetrics {
+    /// Channel, thread and DM rows.
+    pub row: f32,
+    pub category: f32,
+    /// Between sidebar rows.
+    pub gap: f32,
+    /// Between rail tiles and folders.
+    pub rail_gap: f32,
+    /// Above the first and below the last rail tile.
+    pub rail_pad: f32,
+    /// Above and below the servers of an open folder.
+    pub folder_pad: f32,
+}
+
+impl NavMetrics {
+    pub fn of(density: NavDensity) -> Self {
+        match density {
+            NavDensity::Compact => Self { row: 28.0, category: 22.0, gap: 1.0, rail_gap: 4.0, rail_pad: 8.0, folder_pad: 2.0 },
+            NavDensity::Default => Self { row: 34.0, category: 28.0, gap: 2.0, rail_gap: 8.0, rail_pad: 12.0, folder_pad: 4.0 },
+            NavDensity::Spacious => Self { row: 40.0, category: 32.0, gap: 4.0, rail_gap: 12.0, rail_pad: 16.0, folder_pad: 6.0 },
+        }
+    }
+
+    /// The configured density in scaled pixels, read once per view.
+    pub fn current() -> Self {
+        Self::of(crate::config::get().nav_density).scaled()
+    }
+
+    /// Every size multiplied by the configured `scale`.
+    fn scaled(self) -> Self {
+        Self {
+            row: sc(self.row),
+            category: sc(self.category),
+            gap: sc(self.gap),
+            rail_gap: sc(self.rail_gap),
+            rail_pad: sc(self.rail_pad),
+            folder_pad: sc(self.folder_pad),
+        }
+    }
+
+    /// Distance from one virtualized DM row to the next: a row and its gap.
+    pub fn pitch(self) -> f32 {
+        self.row + self.gap
+    }
+}
 
 /// Where the user has been: the remembered recent channels and this session's back/forward trail.
 #[derive(Default)]
@@ -168,5 +218,14 @@ mod tests {
         assert_eq!(n.recents(), [v("3", "d"), v("2", "b")]);
         assert_eq!(n.back(), None);
         assert_eq!(n.forward(), Some(v("3", "d")));
+    }
+
+    #[test]
+    fn density_keeps_default_sizes_and_orders_row_heights() {
+        let [c, d, sp] = [NavDensity::Compact, NavDensity::Default, NavDensity::Spacious].map(NavMetrics::of);
+        assert_eq!((d.row, d.category, d.gap, d.pitch()), (34.0, 28.0, 2.0, 36.0));
+        assert_eq!((d.rail_gap, d.rail_pad, d.folder_pad), (8.0, 12.0, 4.0));
+        assert!(c.pitch() < d.pitch() && d.pitch() < sp.pitch());
+        assert!(c.category < d.category && d.category < sp.category);
     }
 }

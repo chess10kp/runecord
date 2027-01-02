@@ -409,7 +409,7 @@ impl State {
                 popup.items.push(Suggestion {
                     label: format!("{}:", option.name),
                     detail: if option.required {
-                        format!("{} (required)", option.description)
+                        tf!("{description} (required)", description = option.description)
                     } else {
                         option.description.clone()
                     },
@@ -856,6 +856,10 @@ impl State {
         }
     }
 
+    pub(super) fn gif_previews(&self) -> impl Iterator<Item = &Image> {
+        self.slash.gifs.iter().flat_map(|g| g.previews.values())
+    }
+
     /// Posts the highlighted `/gif` result, or says why there's none to post yet. Without a
     /// search, opens the favourites.
     fn send_picked_gif(&mut self, start: usize, tx: &mut Tx) {
@@ -1095,7 +1099,8 @@ impl State {
                 None
             }
             Some((Command::Builtin(builtin), start)) => {
-                let content = builtin.apply(&self.composing.draft().text[start..]);
+                // Nothing before `start` can be a mention, so it is the same place in both.
+                let content = builtin.apply(&composing::written(self.composing.draft())[start..]);
                 if content.is_none() {
                     self.overlays.notice = Some(format!("/{} needs some text", builtin.name()));
                 }
@@ -1110,7 +1115,7 @@ impl State {
                 self.overlays.notice = Some(tr("Commands are still loading; send again in a moment.").into());
                 None
             }
-            None => Some(self.composing.draft().text.trim().to_owned()),
+            None => Some(composing::written(self.composing.draft()).trim().to_owned()),
         }
     }
 
@@ -1273,8 +1278,18 @@ impl State {
     }
 }
 
-/// The suggestion list above the message box.
-pub(super) fn popup_view(s: &State, p: &Pal) -> Option<El> {
+impl State {
+    /// The command suggestion the arrow keys are on while the message box keeps the keyboard.
+    pub(super) fn active_command(&self) -> Option<String> {
+        let popup = self.slash_popup()?;
+        let gifs = self.slash.gifs.as_ref().filter(|_| matches!(popup.command, Some(Command::Builtin(Builtin::Gif))));
+        let count = gifs.map_or(popup.items.len(), |g| g.results().len());
+        (count > 0).then(|| format!("slash-{}", self.selection(count)))
+    }
+}
+
+/// The suggestion list above the message box, at most `max_h` tall.
+pub(super) fn popup_view(s: &State, p: &Pal, max_h: f32) -> Option<El> {
     let popup = s.slash_popup()?;
     let grid = match (&popup.command, &s.slash.gifs) {
         (Some(Command::Builtin(Builtin::Gif)), Some(gifs)) if !gifs.results().is_empty() => {
@@ -1297,20 +1312,16 @@ pub(super) fn popup_view(s: &State, p: &Pal) -> Option<El> {
         list = list.child(
             row()
                 .key(format!("slash-{i}"))
-                .role("button")
-                .label(item.label.clone())
+                .role("option")
+                .label(if item.detail.is_empty() { item.label.clone() } else { format!("{}, {}", item.label, item.detail) })
+                .a11y_selected(i == selected)
                 .w_full()
                 .h(sc(32.0))
                 .px(sc(8.0))
                 .gap(sc(10.0))
                 .center_y()
                 .radius(sc(4.0))
-                .fill(if i == selected {
-                    p.selected
-                } else {
-                    Color::TRANSPARENT
-                })
-                .hover(p.hover)
+                .chosen(i == selected, p)
                 .child(text(item.label).font(style(14.0, 600.0)).color(p.text))
                 .child(
                     text(item.detail)
@@ -1343,13 +1354,16 @@ pub(super) fn popup_view(s: &State, p: &Pal) -> Option<El> {
     Some(
         col()
             .key("slash-popup")
+            .role("listbox")
+            .label(tr("Suggestions"))
             .w_full()
-            .max_h(sc(if grid.is_some() { 380.0 } else { 300.0 }))
+            .max_h(sc(if grid.is_some() { 380.0 } else { 300.0 }).min(max_h))
             .radius(sc(8.0))
             .fill(p.side)
             .border(1.0, p.hover)
             .scroll(ScrollSpec::default())
-            .child(list),
+            .child(list)
+            .slim_bar(p),
     )
 }
 
@@ -1371,8 +1385,9 @@ fn gif_grid(search: &GifSearch, selected: usize, p: &Pal) -> El {
             line = line.child(
                 cell()
                     .key(format!("slash-{i}"))
-                    .role("button")
+                    .role("option")
                     .label(tf!("GIF {i1}", i1 = i + 1))
+                    .a11y_selected(i == selected)
                     .padding(sc(3.0))
                     .radius(sc(6.0))
                     .fill(if i == selected {
@@ -1380,7 +1395,7 @@ fn gif_grid(search: &GifSearch, selected: usize, p: &Pal) -> El {
                     } else {
                         Color::TRANSPARENT
                     })
-                    .hover(if i == selected { p.link } else { p.hover })
+                    .reacts(if i == selected { p.link } else { p.hover })
                     .child(picture)
                     .on_press(move |s: &mut State, tx: &mut Tx| s.send_gif(url.clone(), tx)),
             );
@@ -1441,7 +1456,7 @@ fn signature(command: &Command, active: Option<usize>, p: &Pal) -> El {
 
 #[cfg(test)]
 mod tests {
-    use super::super::{demo_commands, demo_gif, demo_png, demo_user, scene_main, scene_slash};
+    use super::super::{demo_commands, demo_gif, demo_png, demo_user, scene_main, scene_slash, tests::settle};
     use super::*;
     use crate::slash::parse_index;
     use tokio::sync::mpsc::UnboundedReceiver;
@@ -1793,13 +1808,6 @@ mod tests {
             Cmd::DeleteMessage { .. } => false,
             _ => true,
         }));
-    }
-
-    fn settle(rt: &mut rune::Runtime<State>) {
-        for _ in 0..3 {
-            rt.settle_all();
-            rt.frame(1.0 / 60.0);
-        }
     }
 
     #[test]

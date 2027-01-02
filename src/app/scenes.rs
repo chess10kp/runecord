@@ -1,4 +1,10 @@
 use super::*;
+use crate::config::Follow;
+
+/// That many days from now, as Discord writes times.
+pub(super) fn in_days(days: i64) -> String {
+    (crate::clock::now() + chrono::Duration::days(days)).to_rfc3339()
+}
 
 pub(super) fn demo_user(id: &str, n: &str) -> User {
     User {
@@ -217,7 +223,7 @@ pub(super) fn scene_main(s: &mut State) {
     people::status::scene_presences(s);
 }
 
-fn scene_voice(s: &mut State) {
+pub(super) fn scene_voice(s: &mut State) {
     scene_main(s);
     s.voice_call.note_own_state(Some("100".into()), Some("12".into()), false, false, false, true);
     s.voice_call.set_status(VoiceStatus::Connected);
@@ -419,11 +425,68 @@ fn scene_normal(s: &mut State) {
     crate::config::set(Config::default());
 }
 
+/// A channel just opened: neither its messages nor the members are here yet.
+fn scene_chat_loading(s: &mut State) {
+    scene_main(s);
+    s.composing.take_reply();
+    s.forget_history("20");
+    s.guilds.clear_members();
+}
+
+fn scene_chat_empty(s: &mut State) {
+    scene_chat_loading(s);
+    s.timeline.history_loaded.insert("20".into());
+}
+
+fn scene_chat_error(s: &mut State) {
+    scene_chat_loading(s);
+    s.history_failed("network error: connection refused".into());
+}
+
+fn scene_profile_loading(s: &mut State) {
+    scene_main(s);
+    s.people.open_profile(demo_user("9", "Bob"));
+}
+
+fn scene_profile_error(s: &mut State) {
+    scene_main(s);
+    let request = s.people.open_profile(demo_user("9", "Bob"));
+    s.people.profile_failed("9", request, "HTTP 503".into());
+}
+
+/// A form sent off: its button waits for the answer.
+pub(super) fn scene_dialog_busy(s: &mut State) {
+    scene_dialog(s);
+    if let Some(dialog) = &mut s.overlays.dialog {
+        dialog.busy = true;
+    }
+}
+
+/// Lists longer than the window, with the pointer over the members.
+pub(super) fn scene_scroll_bars(s: &mut State) {
+    scene_bench(s);
+    rune::scene_hover("member-list");
+}
+
+fn scene_hover_channel(s: &mut State) {
+    scene_main(s);
+    rune::scene_hover("chan-22");
+}
+
 fn scene_hover_actions(s: &mut State) {
     scene_main(s);
     s.composing.take_reply();
     s.timeline.messages.update("20", "15", |message| message.attachments.clear());
     rune::scene_hover("msg-15");
+}
+
+pub(super) fn scene_composer_stack(s: &mut State) {
+    scene_upload(s);
+    s.composing.reply_to("12".into());
+    let draft = s.composing.draft_mut();
+    *draft = TextEdit::new("Review checklist:\n- Grouped messages\n- Reply previews\n- Attachments\n- Keyboard navigation\n\nCould you check these, @");
+    draft.set_caret(draft.text.len());
+    draft.focused = true;
 }
 
 fn scene_search_populated(s: &mut State) {
@@ -445,6 +508,12 @@ fn scene_search_empty(s: &mut State) {
 fn scene_search_error(s: &mut State) {
     scene_search_populated(s);
     s.search.show_error("HTTP 403: Search is unavailable for this server.".into());
+}
+
+/// "Jump" under the pointer.
+fn scene_search_hover(s: &mut State) {
+    search::scene_search_long(s);
+    rune::scene_hover("search-result-901");
 }
 
 fn scene_search_dm(s: &mut State) {
@@ -475,7 +544,7 @@ fn scene_search_dm(s: &mut State) {
     s.search.show_results(s.timeline.messages["7"].to_vec());
 }
 
-fn scene_pins_populated(s: &mut State) {
+pub(super) fn scene_pins_populated(s: &mut State) {
     scene_main(s);
     s.location.panel = Some(ChannelPanel::Pins);
     s.pins.show(vec![s.timeline.messages["20"][0].clone(), s.timeline.messages["20"][3].clone()]);
@@ -486,7 +555,7 @@ fn scene_pins_empty(s: &mut State) {
     s.pins.show(Vec::new());
 }
 
-fn scene_thread(s: &mut State) {
+pub(super) fn scene_thread(s: &mut State) {
     threads::forum::scene_forum(s);
     s.location.channel = Some("31".into());
     let starter = Message {
@@ -549,10 +618,26 @@ pub(super) fn scene_mute_all(s: &mut State) {
     s.palette.switcher.as_mut().expect("scene switcher").query.text = "mute all servers".into();
 }
 
-pub(super) fn scene_settings(s: &mut State) {
+pub(super) fn scene_settings_at(s: &mut State, page: SettingsPage) {
     scene_main(s);
-    s.location.screen = Screen::Settings;
     s.notify.mode = NotificationMode::Priority;
+    s.open_settings_page(page);
+}
+
+pub(super) fn scene_settings(s: &mut State) {
+    scene_settings_at(s, SettingsPage::Appearance);
+}
+
+pub(super) fn scene_settings_notifications(s: &mut State) {
+    scene_notifications(s);
+    s.open_settings_page(SettingsPage::Notifications);
+    s.overlays.notice = Some("Could not write the configuration: No space left on device (os error 28)".into());
+}
+
+/// The list as a narrow window opens it.
+pub(super) fn scene_settings_list(s: &mut State) {
+    account::settings::scene_account(s);
+    s.settings.list_open = true;
 }
 
 fn scene_amoled(s: &mut State) {
@@ -562,6 +647,39 @@ fn scene_amoled(s: &mut State) {
     crate::config::set(cfg);
 }
 
+/// The light theme, whose outlines and greys change the most.
+fn scene_high_contrast(s: &mut State) {
+    scene_main(s);
+    crate::config::set(Config { theme: Mode::Light, high_contrast: Follow::On, ..Config::default() });
+}
+
+fn scene_high_contrast_settings(s: &mut State) {
+    scene_settings_at(s, SettingsPage::Accessibility);
+    crate::config::set(Config { theme: Mode::Nord, high_contrast: Follow::On, ..Config::default() });
+}
+
+/// As large as it gets, in the longer language and with names too long for their lines.
+pub(super) fn scene_zoomed(s: &mut State) {
+    scene_main(s);
+    zoom();
+    let long = "Maximiliana Featherstonehaugh-Cholmondeley of the Northern Reaches";
+    s.guilds.get_mut("100").expect("scene server").name = "The Northern Reaches Weekend Board Game and Hiking Society".into();
+    let mut channel = s.channel("20").expect("scene channel").clone();
+    channel.name = Some("help-with-lifetimes-and-borrowing-for-absolute-beginners".into());
+    s.channels.upsert("100", channel);
+    s.timeline.messages.edit("20", |list| list[0].author.global_name = Some(long.into())).expect("scene channel");
+}
+
+pub(super) fn scene_zoomed_settings(s: &mut State) {
+    scene_settings_at(s, SettingsPage::Accessibility);
+    zoom();
+}
+
+fn zoom() {
+    crate::config::set(Config { scale: 3.0, language: "es".into(), ..Config::default() });
+    i18n::choose("es");
+}
+
 fn scene_settings_themes(s: &mut State) {
     scene_settings(s);
     let mut cfg = (*crate::config::get()).clone();
@@ -569,7 +687,7 @@ fn scene_settings_themes(s: &mut State) {
     crate::config::set(cfg);
 }
 
-fn scene_notifications(s: &mut State) {
+pub(super) fn scene_notifications(s: &mut State) {
     scene_main(s);
     s.location.dms = vec![Channel {
         id: "7".into(),
@@ -740,7 +858,7 @@ fn scene_friends_loading(s: &mut State) {
     s.people.expect_friends();
 }
 
-fn scene_profile(s: &mut State) {
+pub(super) fn scene_profile(s: &mut State) {
     scene_main(s);
     let mut user = demo_user("9", "Bob");
     user.username = "bob_builds".into();
@@ -939,9 +1057,24 @@ fn scene_bench_dms(s: &mut State) {
     s.location.channel = Some(open);
 }
 
+/// Decodes a scene's pictures before its first frame, which then shows them all however slow the
+/// computer is, and starts the moving ones.
+pub(super) fn wait_for_pictures(s: &State) {
+    let files = s.composing.attachments().iter().filter_map(|a| a.preview.as_ref());
+    let gifs = s.composing.gifs.iter().flat_map(|p| p.pictures()).chain(s.gif_previews());
+    for picture in s.assets.images.all().chain(files).chain(gifs).chain(s.voice_call.previews()) {
+        // One that can't be decoded is drawn as such.
+        let _ = picture.wait();
+    }
+}
+
 pub(super) const SCENES: &[(&str, fn(&mut State))] = &[
     ("main", scene_main),
     ("amoled", scene_amoled),
+    ("high-contrast", scene_high_contrast),
+    ("high-contrast-settings", scene_high_contrast_settings),
+    ("zoomed", scene_zoomed),
+    ("zoomed-settings", scene_zoomed_settings),
     ("settings-themes", scene_settings_themes),
     ("voice", scene_voice),
     ("voice-dm", scene_voice_dm),
@@ -952,6 +1085,72 @@ pub(super) const SCENES: &[(&str, fn(&mut State))] = &[
     ("login-mfa", scene_login_mfa),
     ("login-token", scene_login_token),
     ("settings", scene_settings),
+    ("settings-list", scene_settings_list),
+    ("settings-search", settings::scene_search),
+    ("settings-search-empty", settings::scene_search_empty),
+    ("settings-privacy", account::settings::scene_privacy),
+    ("settings-devices", account::settings::scene_devices),
+    ("settings-devices-loading", account::settings::scene_devices_loading),
+    ("settings-devices-error", account::settings::scene_devices_error),
+    ("settings-connections", account::settings::scene_connections),
+    ("settings-connections-empty", account::settings::scene_connections_empty),
+    ("settings-apps", account::apps::scene_apps),
+    ("settings-apps-loading", account::apps::scene_loading),
+    ("settings-apps-incomplete", account::apps::scene_incomplete),
+    ("settings-apps-empty", account::apps::scene_empty),
+    ("settings-apps-error", account::apps::scene_error),
+    ("settings-apps-deauthorize", account::apps::scene_deauthorize),
+    ("settings-apps-refused", account::apps::scene_refused),
+    ("settings-subscriptions", account::billing::scene_subscriptions),
+    ("settings-subscriptions-cancelled", account::billing::scene_cancelled),
+    ("settings-subscriptions-past-due", account::billing::scene_past_due),
+    ("settings-subscriptions-paused", account::billing::scene_paused),
+    ("settings-subscriptions-trial", account::billing::scene_trial),
+    ("settings-subscriptions-store", account::billing::scene_store),
+    ("settings-subscriptions-none", account::billing::scene_none),
+    ("settings-subscriptions-ended", account::billing::scene_ended),
+    ("settings-subscriptions-loading", account::billing::scene_subscriptions_loading),
+    ("settings-subscriptions-error", account::billing::scene_subscriptions_error),
+    ("settings-subscriptions-hidden", account::billing::scene_subscriptions_hidden),
+    ("settings-subscriptions-cancel", account::billing::scene_cancel),
+    ("settings-subscriptions-cancel-refused", account::billing::scene_cancel_refused),
+    ("settings-subscriptions-resume", account::billing::scene_resume),
+    ("settings-billing", account::billing::scene_billing),
+    ("settings-billing-empty", account::billing::scene_billing_empty),
+    ("settings-billing-loading", account::billing::scene_billing_loading),
+    ("settings-billing-error", account::billing::scene_billing_error),
+    ("settings-billing-older-error", account::billing::scene_billing_older_error),
+    ("settings-billing-hidden", account::billing::scene_billing_hidden),
+    ("settings-gifts", gifts::scene_gifts),
+    ("settings-gifts-empty", gifts::scene_gifts_empty),
+    ("settings-gifts-loading", gifts::scene_gifts_loading),
+    ("settings-gifts-error", gifts::scene_gifts_error),
+    ("gift-redeem", gifts::scene_redeem),
+    ("gift-redeem-unknown", gifts::scene_redeem_unknown),
+    ("gift-claim", gifts::scene_claim),
+    ("gift-claim-late", gifts::scene_claim_late),
+    ("gift-on-discord", gifts::scene_on_discord),
+    ("gift-claimed", gifts::scene_claimed),
+    ("gift-expired", gifts::scene_expired),
+    ("gift-cards", gifts::scene_cards),
+    ("settings-family", account::family::scene_parent),
+    ("settings-family-teen", account::family::scene_teen),
+    ("settings-family-request", account::family::scene_request),
+    ("settings-family-waiting", account::family::scene_waiting),
+    ("settings-family-unnamed", account::family::scene_unnamed),
+    ("settings-family-code", account::family::scene_code),
+    ("settings-family-adult", account::family::scene_adult),
+    ("settings-family-unknown", account::family::scene_unknown),
+    ("settings-family-loading", account::family::scene_loading),
+    ("settings-family-error", account::family::scene_error),
+    ("settings-family-revoked", account::family::scene_revoked),
+    ("settings-family-cleared", account::family::scene_cleared),
+    ("settings-accessibility", |s| scene_settings_at(s, SettingsPage::Accessibility)),
+    ("settings-notifications", scene_settings_notifications),
+    ("settings-keybinds", |s| scene_settings_at(s, SettingsPage::Keybinds)),
+    ("settings-language", |s| scene_settings_at(s, SettingsPage::Language)),
+    ("settings-streamer", |s| scene_settings_at(s, SettingsPage::Streamer)),
+    ("settings-advanced", |s| scene_settings_at(s, SettingsPage::Advanced)),
     ("notifications", scene_notifications),
     ("switcher", scene_switcher),
     ("palette", scene_palette),
@@ -965,6 +1164,9 @@ pub(super) const SCENES: &[(&str, fn(&mut State))] = &[
     ("friends-loading", scene_friends_loading),
     ("profile", scene_profile),
     ("profile-minimal", scene_profile_minimal),
+    ("profile-full", people::card::scene_profile_full),
+    ("profile-popout", people::card::scene_profile_popout),
+    ("friends-all", people::friends_page::scene_friends_all),
     ("upload", scene_upload),
     ("upload-limit", scene_upload_limit),
     ("emoji", scene_emoji),
@@ -976,16 +1178,43 @@ pub(super) const SCENES: &[(&str, fn(&mut State))] = &[
     ("bench-dms", scene_bench_dms),
     ("narrow", scene_narrow),
     ("normal", scene_normal),
+    ("chat-loading", scene_chat_loading),
+    ("chat-empty", scene_chat_empty),
+    ("chat-error", scene_chat_error),
+    ("profile-loading", scene_profile_loading),
+    ("profile-error", scene_profile_error),
+    ("dialog-busy", scene_dialog_busy),
+    ("scroll-bars", scene_scroll_bars),
+    ("hover-channel", scene_hover_channel),
+    ("gif-error", composing::gifs::scene_gif_error),
+    ("sticker-error", content::scene_sticker_error),
+    ("soundboard-error", calls::scene_soundboard_error),
     ("hover-actions", scene_hover_actions),
+    ("composer-stack", scene_composer_stack),
     ("search", scene_search_populated),
     ("search-empty", scene_search_empty),
     ("search-error", scene_search_error),
+    ("search-menu", search::scene_search_menu),
+    ("search-people", search::scene_search_people),
+    ("search-loading", search::scene_search_loading),
+    ("search-long", search::scene_search_long),
+    ("search-hover", scene_search_hover),
+    ("search-jumped", search::scene_search_jumped),
+    ("inbox-mentions", inbox::scene_mentions),
+    ("inbox-unread", inbox::scene_unread_tab),
+    ("inbox-empty", inbox::scene_empty),
+    ("inbox-read", inbox::scene_read),
+    ("inbox-loading", inbox::scene_loading),
+    ("inbox-error", inbox::scene_error),
     ("search-dm", scene_search_dm),
     ("pins", scene_pins_populated),
     ("pins-empty", scene_pins_empty),
     ("forum", threads::forum::scene_forum),
     ("thread", scene_thread),
     ("forum-empty", scene_forum_empty),
+    ("forum-long", threads::forum::scene_forum_long),
+    ("forum-filtered", threads::forum::scene_forum_filtered),
+    ("forum-loading", threads::forum::scene_forum_loading),
     ("archived-threads", threads::archive::scene_archived_threads),
     ("forum-create", scene_forum_create),
     ("server-icons", scene_server_icons),
@@ -999,7 +1228,16 @@ pub(super) const SCENES: &[(&str, fn(&mut State))] = &[
     ("account", account::settings::scene_account),
     ("server-settings", admin::settings::scene_server_settings),
     ("server-roles", admin::settings::scene_roles),
+    ("server-settings-list", admin::settings::scene_list),
+    ("server-settings-invalid", admin::settings::scene_invalid),
+    ("server-settings-refused", admin::settings::scene_refused),
+    ("server-settings-lost", admin::settings::scene_lost),
     ("server-role", admin::settings::scene_role_edit),
+    ("server-role-invalid", admin::settings::scene_role_invalid),
+    ("server-role-locked", admin::settings::scene_role_locked),
+    ("server-role-managed", admin::settings::scene_role_managed),
+    ("server-permissions-locked", admin::settings::scene_permissions_locked),
+    ("server-emoji-locked", admin::settings::scene_emoji_locked),
     ("server-permissions", admin::settings::scene_role_permissions),
     ("server-engagement", admin::settings::scene_engagement),
     ("server-safety", admin::settings::scene_safety),
@@ -1007,6 +1245,46 @@ pub(super) const SCENES: &[(&str, fn(&mut State))] = &[
     ("server-template", admin::settings::scene_template),
     ("server-soundboard", admin::settings::scene_soundboard),
     ("server-members", admin::settings::scene_members),
+    ("server-apps", admin::apps::scene_list),
+    ("server-apps-loading", admin::apps::scene_loading),
+    ("server-apps-empty", admin::apps::scene_empty),
+    ("server-apps-error", admin::apps::scene_error),
+    ("server-apps-details", admin::apps::scene_details),
+    ("server-apps-details-loading", admin::apps::scene_details_loading),
+    ("server-apps-details-error", admin::apps::scene_details_error),
+    ("server-apps-adding", admin::apps::scene_adding),
+    ("server-apps-checking", admin::apps::scene_checking),
+    ("server-apps-unfinished", admin::apps::scene_unfinished),
+    ("server-apps-installed", admin::apps::scene_installed),
+    ("server-apps-locked", admin::apps::scene_locked),
+    ("server-boosts", admin::boosts::scene_boosts),
+    ("server-boosts-none", admin::boosts::scene_none),
+    ("server-boosts-highest", admin::boosts::scene_highest),
+    ("server-boosts-held", admin::boosts::scene_held),
+    ("server-boosts-loading", admin::boosts::scene_loading),
+    ("server-boosts-error", admin::boosts::scene_error),
+    ("server-boosts-move", admin::boosts::scene_move),
+    ("server-boosts-cancel", admin::boosts::scene_cancel),
+    ("server-boosts-keep", admin::boosts::scene_keep),
+    ("server-subscriptions-subscribed", admin::subscriptions::scene_subscribed),
+    ("server-subscriptions-available", admin::subscriptions::scene_available),
+    ("server-subscriptions-cancelled", admin::subscriptions::scene_cancelled),
+    ("server-subscriptions-unpaid", admin::subscriptions::scene_unpaid),
+    ("server-subscriptions-elsewhere", admin::subscriptions::scene_elsewhere),
+    ("server-subscriptions-empty", admin::subscriptions::scene_empty),
+    ("server-subscriptions-loading", admin::subscriptions::scene_loading),
+    ("server-subscriptions-error", admin::subscriptions::scene_error),
+    ("server-subscriptions-unknown", admin::subscriptions::scene_unknown),
+    ("server-subscriptions-unsure", admin::subscriptions::scene_unsure),
+    ("server-subscriptions-no-price", admin::subscriptions::scene_no_price),
+    ("server-subscriptions-cancel", admin::subscriptions::scene_cancel),
+    ("server-monetization-on", admin::monetization::scene_on),
+    ("server-monetization-manager", admin::monetization::scene_manager),
+    ("server-monetization-off", admin::monetization::scene_off),
+    ("server-monetization-read-only", admin::monetization::scene_read_only),
+    ("server-monetization-loading", admin::monetization::scene_loading),
+    ("server-monetization-error", admin::monetization::scene_error),
+    ("server-monetization-price", admin::monetization::scene_price),
     ("automod", admin::settings::scene_automod),
     ("audit-log", admin::log::scene_audit),
     ("components", components::view::scene_components),
@@ -1027,13 +1305,40 @@ pub(super) const SCENES: &[(&str, fn(&mut State))] = &[
     ("notification-settings", notify::settings::scene_settings),
     ("voice-settings", voice::scene_voice_settings),
     ("incoming-call", calls::scene_incoming),
+    ("incoming-group-call", calls::scene_incoming_group),
     ("stage", calls::scene_stage),
     ("soundboard", calls::scene_soundboard),
     ("call-video", video::scene_call),
+    ("call-alone", video::scene_alone),
+    ("call-crowd", video::scene_crowd),
+    ("call-deafened", video::scene_deafened),
+    ("call-focus", video::scene_focus),
+    ("call-full", video::scene_full),
+    ("call-reconnecting", video::scene_reconnecting),
+    ("call-stage", video::scene_stage_call),
+    ("call-stage-invited", video::scene_stage_invited),
+    ("call-dm", video::scene_dm_call),
     ("flair", people::flair::scene_flair),
+    ("song-card", people::listen::scene_song),
+    ("listening-bar", people::listen::scene_bar),
+    ("listening-bar-waiting", people::listen::scene_bar_waiting),
+    ("play-failed", people::listen::scene_play_failed),
+    ("listen-not-shared", people::listen::scene_not_shared),
+    ("listen-not-a-friend", people::listen::scene_not_a_friend),
+    ("listen-not-linked", people::listen::scene_not_linked),
+    ("listen-relink", people::listen::scene_relink),
+    ("listen-premium", people::listen::scene_premium),
+    ("listen-no-device", people::listen::scene_no_device),
+    ("listen-busy", people::listen::scene_busy),
+    ("listen-refused", people::listen::scene_refused),
+    ("listen-unreachable", people::listen::scene_unreachable),
     ("discovery", servers::discovery::scene_discovery),
     ("onboarding", admin::settings::scene_onboarding),
     ("share-options", video::scene_share),
+    ("camera-effects", video::scene_effects),
+    ("camera-effects-blur", video::scene_effects_blur),
+    ("camera-effects-background", video::scene_effects_background),
+    ("camera-effects-refused", video::scene_effects_refused),
     ("attachments", media::scene_attachments),
     ("image-viewer", media::scene_image_viewer),
     ("autocomplete", composing::scene_autocomplete),
@@ -1050,5 +1355,41 @@ pub(super) const SCENES: &[(&str, fn(&mut State))] = &[
     ("poll", content::scene_poll),
     ("search-filters", search::scene_search_filters),
     ("reaction-users", reactions::scene_reaction_users),
+    ("overlay", game_overlay::scene_overlay),
+    ("overlay-streamer", game_overlay::scene_overlay_streamer),
+    ("overlay-settings", game_overlay::scene_overlay_settings),
+    ("overlay-unsupported", game_overlay::scene_overlay_unsupported),
     ("dialog", scene_dialog),
+    ("game-invite", people::party::scene_invite),
+    ("game-invite-not-running", people::party::scene_invite_not_running),
+    ("game-invite-full", people::party::scene_invite_full),
+    ("game-invite-ended", people::party::scene_invite_ended),
+    ("game-invite-expired", people::party::scene_invite_expired),
+    ("game-invite-unseen", people::party::scene_invite_unseen),
+    ("game-spectate", people::party::scene_spectate),
+    ("game-request", people::party::scene_request),
+    ("game-request-full", people::party::scene_request_full),
+    ("game-request-declined", people::party::scene_request_declined),
+    ("game-request-expired", people::party::scene_request_expired),
+    ("game-invite-menu", people::party::scene_invite_menu),
+    ("game-ask", people::party::scene_ask),
+    ("shop", shop::scene_shop),
+    ("shop-loading", shop::scene_loading),
+    ("shop-empty", shop::scene_empty),
+    ("shop-error", shop::scene_error),
+    ("shop-category", shop::scene_category),
+    ("shop-try-on", shop::scene_try_on),
+    ("shop-bundle", shop::scene_bundle),
+    ("shop-wearing", shop::scene_wearing),
+    ("shop-gone", shop::scene_gone),
+    ("shop-tag", shop::scene_tag),
+    ("shop-owned", shop::scene_owned),
+    ("shop-owned-empty", shop::scene_owned_empty),
+    ("quests", quests::scene_quests),
+    ("quests-claimed", quests::scene_claimed),
+    ("quests-claimed-empty", quests::scene_claimed_empty),
+    ("quests-blocked", quests::scene_blocked),
+    ("quests-empty", quests::scene_empty),
+    ("quests-loading", quests::scene_loading),
+    ("quests-error", quests::scene_error),
 ];

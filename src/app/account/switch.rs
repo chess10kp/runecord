@@ -46,10 +46,16 @@ impl State {
 
     /// Puts this state behind another, which becomes the shown one.
     fn show_instead(&mut self, mut other: State, tx: &mut Tx) {
+        self.stop_listening();
+        // Behind another, its own ticks can't wake the window.
+        self.wake_for_pause(people::listen::clock(), tx);
         if let (guild, Some(channel)) = self.voice_place() {
             self.join_voice_channel(guild, channel);
         }
         self.stop_qr();
+        // Nothing looks after a preview behind another account, and the camera would stay on.
+        self.leave_camera_page();
+        self.drop_family();
         let mut others = std::mem::take(&mut self.account.others);
         let spawn = self.account.spawn.clone();
         // With no channel open, new messages there count as unread and aren't marked read.
@@ -62,6 +68,8 @@ impl State {
         // again when it is.
         other.assets.cache = self.assets.cache.take();
         other.take_talk_key(self);
+        other.video.take_window(&mut self.video);
+        other.take_overlay(self);
         self.assets.images.forget_undelivered();
         other.account.spawn = spawn;
         other.notify.mode = self.notify.mode;
@@ -149,6 +157,13 @@ impl State {
             {
                 n.account = Some((me.id.clone(), me.display().to_owned()));
                 alert = Some(n);
+            }
+        }
+        for other in &mut self.account.others {
+            let Some(me) = &other.session.me else { continue };
+            for mut n in other.game_overlay.take_notes() {
+                n.account = Some((me.id.clone(), me.display().to_owned()));
+                self.game_overlay.note(n);
             }
         }
         // An account whose session ended is no longer logged in.
@@ -282,6 +297,74 @@ mod tests {
     }
 
     #[test]
+    fn a_games_answer_stays_with_the_account_that_was_asked() {
+        use crate::presence::{self, testing::Client};
+        const GAME: &str = "400000000000000077";
+        fn tick(s: &mut State) {
+            s.party_tick(&mut Tx::default());
+            for other in &mut s.account.others {
+                other.party_tick(&mut Tx::default());
+            }
+        }
+        fn ask(s: &mut State, game: &mut Client, id: &str) {
+            let m = json!({"id": id, "channel_id": "70", "author": {"id": "8", "username": "cleo"},
+                "activity": {"type": 5, "party_id": "ours"}, "application": {"id": GAME, "name": "Deep Rift"}});
+            s.people_dispatch("MESSAGE_CREATE", &m, &mut Tx::default());
+            assert_eq!(game.hear()["evt"], presence::JOIN_REQUEST);
+        }
+        fn accept(game: &mut Client) -> Value {
+            game.command("SEND_ACTIVITY_JOIN_INVITE", json!({"user_id": "8"}))["data"]["code"].clone()
+        }
+        let socket = presence::testing::open();
+        let mut game = socket.connect(GAME);
+        game.command("SET_ACTIVITY", json!({"activity": {"party": {"id": "ours"}, "secrets": {"join": "s"}}}));
+        game.subscribe("SUBSCRIBE", presence::JOIN_REQUEST);
+
+        let mut tx = Tx::default();
+        let (mut s, mut first, made) = two_accounts();
+        s.apply(Event::LoggedIn { user: demo_user("500", "Second"), token: "t".into() }, &mut tx);
+        let ann = s.account.others[0].session.me.as_ref().unwrap().id.clone();
+        people::party::scene_our_game(&mut s, [1, 4]);
+        people::party::scene_our_game(&mut s.account.others[0], [1, 4]);
+        tick(&mut s);
+        ask(&mut s, &mut game, "900");
+        assert!(s.switch_to(&ann, &mut tx));
+        tick(&mut s);
+        assert_eq!(accept(&mut game), 4012, "the other account was asked");
+
+        // Answered just before the switch: the account that comes back was once asked by the
+        // same person, and still doesn't act on it.
+        ask(&mut s, &mut game, "901");
+        assert_eq!(accept(&mut game), Value::Null);
+        assert!(s.switch_to("500", &mut tx));
+        tick(&mut s);
+        let posts = |rx: &mut UnboundedReceiver<Cmd>| std::iter::from_fn(|| testing::next_call(rx)).filter(|(_, r)| r.path == "/channels/70/messages").count();
+        assert_eq!((posts(&mut first), posts(&mut made.borrow_mut()[0])), (0, 0));
+
+        ask(&mut s, &mut game, "902");
+        s.logout();
+        tick(&mut s);
+        assert_eq!(accept(&mut game), 4012, "whoever was asked logged out");
+    }
+
+    #[test]
+    fn an_error_of_a_hidden_account_is_read_out_once_it_is_shown() {
+        let (mut s, _first, _made) = two_accounts();
+        s.apply(Event::LoggedIn { user: demo_user("500", "Second"), token: "t2".into() }, &mut Tx::default());
+        let ann = s.account.others[0].session.me.as_ref().unwrap().id.clone();
+        s.account.others[0].overlays.notice = Some("Send failed".into());
+        let mut rt = rune::Runtime::new(s, crate::app::view, (1040.0, 700.0), rune::Env::new(true, 1.0));
+        let said = |rt: &mut rune::Runtime<State>| rt.take_announcements().iter().any(|a| a.0 == "Send failed");
+        rt.update(|s, tx| _ = s.tick(1.0, tx));
+        assert!(!said(&mut rt));
+        rt.update(move |s, tx| {
+            s.switch_to(&ann, tx);
+            s.tick(2.0, tx);
+        });
+        assert!(said(&mut rt));
+    }
+
+    #[test]
     fn events_left_from_an_ended_session_stay_out_of_the_next_account() {
         let mut tx = Tx::default();
         let (mut s, _first, _made) = two_accounts();
@@ -338,5 +421,38 @@ mod tests {
         s.add_account(&mut tx);
         s.back_to_account(&mut tx);
         assert!(s.session.me.is_some() && !s.has_other_accounts(), "an abandoned login isn't kept");
+    }
+
+    #[test]
+    fn the_camera_preview_ends_when_its_account_or_window_goes_away() {
+        let mut tx = Tx::default();
+        let (mut s, _first, _made) = two_accounts();
+        s.apply(Event::LoggedIn { user: demo_user("500", "Second"), token: "t".into() }, &mut tx);
+        let ann = s.account.others[0].session.me.clone().unwrap().id;
+        let preview = |s: &mut State| {
+            video::scene_effects_blur(s);
+            assert!(s.previewing());
+        };
+        let off = |s: &State| !s.previewing() && s.account.others.iter().all(|o| !o.previewing());
+
+        assert!(s.switch_to(&ann, &mut tx));
+        preview(&mut s);
+        assert!(s.switch_to("500", &mut tx));
+        assert!(off(&s), "switched");
+        assert!(s.switch_to(&ann, &mut tx));
+        assert!(off(&s), "and it doesn't start again by itself");
+
+        preview(&mut s);
+        s.add_account(&mut tx);
+        assert!(off(&s), "added one");
+        assert!(s.switch_to(&ann, &mut tx));
+
+        preview(&mut s);
+        s.window_closed();
+        assert!(off(&s), "closed to the tray");
+
+        preview(&mut s);
+        s.logout();
+        assert!(off(&s) && s.session.me.as_ref().unwrap().id == "500", "logged out");
     }
 }

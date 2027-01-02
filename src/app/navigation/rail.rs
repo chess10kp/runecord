@@ -1,3 +1,4 @@
+use super::NavMetrics;
 use crate::app::*;
 
 impl State {
@@ -10,19 +11,29 @@ impl State {
 fn rail_row(tile: El, selected: bool, unread: bool, badge: u64, p: &Pal) -> El {
     let mark = el()
         .w(sc(4.0))
-        .h(if selected {
+        .h(sc(if selected {
             40.0
         } else if unread {
-            14.0
+            8.0
         } else {
             0.0
-        })
+        }))
         .radius(sc(2.0))
         .fill(p.text);
+    // Pictures cover a fill, so the pill answers the pointer for every tile.
+    let pointed = (!selected).then(|| {
+        el().pin(Some(0.0), Some(sc(if unread { -6.0 } else { -10.0 })), None, None)
+            .size(sc(4.0), sc(20.0))
+            .radius(sc(2.0))
+            .fill(p.text)
+            .group_opacity(0.0, 1.0)
+    });
+    let mark = mark.children(pointed);
     row()
+        .hover_group()
         .w_full()
         .center_y()
-        .gap(sc(8.0))
+        .gap(sc(12.0))
         .child(mark)
         .child(el().child(tile).children(notify::badge_view(badge).map(|b| {
             el().pin(None, None, Some(-sc(4.0)), Some(-sc(4.0))).child(b)
@@ -48,9 +59,9 @@ fn wanting_icon(tile: El, guild: &str) -> El {
     })
 }
 
-/// An 18 px server icon inside a closed folder.
+/// A 16 px server icon inside a closed folder.
 fn mini_icon(s: &State, g: &Guild, p: &Pal) -> El {
-    let tile = el().size(sc(18.0), sc(18.0)).radius(sc(9.0)).fill(p.chat);
+    let tile = el().size(sc(16.0), sc(16.0)).radius(sc(5.0)).fill(p.chat);
     let tile = match ready_icon(s, g) {
         Some(img) => tile.pixels_fit(img.pixels(), SurfaceFit::Fill),
         None => tile.center().child(
@@ -71,6 +82,7 @@ fn folder_view(
     folder: &GuildFolder,
     members: &[&Guild],
     server: impl Fn(&Guild) -> El,
+    m: NavMetrics,
 ) -> El {
     let open = s.guilds.open_folders().contains(&id);
     let color = folder.color.map_or(p.blurple, rgb);
@@ -95,15 +107,25 @@ fn folder_view(
                     .children(pair.iter().map(|g| mini_icon(s, g, p)))
             }))
     };
-    let tile = el()
+    let channels = || {
+        members
+            .iter()
+            .flat_map(|g| s.channels.get(&g.id).into_iter().flatten())
+    };
+    let here = !open && members.iter().any(|g| s.location.guild.as_deref() == Some(g.id.as_str()));
+    let unread = !open && channels().any(|c| s.has_unread(c));
+    let badge = if open { 0 } else { members.iter().map(|g| s.guild_badge(&g.id)).sum() };
+    let tile = keyed(el())
         .key(format!("folder-{id}"))
         .role("button")
-        .label(tf!("Folder {name}", name = name))
+        .label(access::state_label(&tf!("Folder {name}", name = name), unread, badge, false))
+        .focus_selected(here)
         .expanded(open)
-        .size(sc(48.0), sc(48.0))
-        .radius(sc(16.0))
+        .size(sc(40.0), sc(40.0))
+        .radius(sc(12.0))
         .center()
         .fill(color.alpha(0.3))
+        .reacts(color.alpha(0.3))
         .on_press(move |s: &mut State| s.toggle_folder(id))
         .on_secondary_press(move |s: &mut State, at, _: &mut Tx| s.open_menu(at, s.folder_menu(id)))
         .on_drag_payload(move |_: &State| Some(rune::DragPayload::new(servers::RailDrag::Folder(id))))
@@ -114,29 +136,15 @@ fn folder_view(
             }
         })
         .child(glyph);
-    let channels = || {
-        members
-            .iter()
-            .flat_map(|g| s.channels.get(&g.id).into_iter().flatten())
-    };
-    let header = rail_row(
-        tile,
-        !open
-            && members
-                .iter()
-                .any(|g| s.location.guild.as_deref() == Some(g.id.as_str())),
-        !open && channels().any(|c| s.has_unread(c)),
-        if open { 0 } else { members.iter().map(|g| s.guild_badge(&g.id)).sum() },
-        p,
-    );
+    let header = rail_row(tile, here, unread, badge, p);
     if !open {
         return header;
     }
     col()
         .w_full()
-        .py(sc(4.0))
-        .gap(sc(8.0))
-        .radius(sc(16.0))
+        .py(m.folder_pad)
+        .gap(m.rail_gap)
+        .radius(sc(12.0))
         .fill(color.alpha(0.12))
         .child(header)
         .children(members.iter().map(|g| server(g)))
@@ -152,13 +160,16 @@ pub(in crate::app) fn rail_view(s: &State, p: &Pal, width: f32) -> El {
                unread: bool,
                badge: u64| {
         let picked = id.to_owned();
-        let tile = el()
+        let tile = keyed(el())
             .key(format!("guild-{id}"))
             .role("button")
-            .label(label.to_owned())
-            .size(sc(48.0), sc(48.0))
-            .radius(sc(if selected { 16.0 } else { 24.0 }))
-            .on_press(move |s: &mut State, tx: &mut Tx| s.visit_guild(&picked, tx));
+            .label(access::state_label(label, unread, badge, s.is_muted(id)))
+            .a11y_selected(selected)
+            .focus_selected(selected)
+            .size(sc(40.0), sc(40.0))
+            .radius(sc(12.0))
+            .press_scale(0.95)
+            .on_press(move |s: &mut State, tx: &mut Tx| s.pick_guild(&picked, tx));
         let tile = if id == DMS {
             tile
         } else {
@@ -186,11 +197,13 @@ pub(in crate::app) fn rail_view(s: &State, p: &Pal, width: f32) -> El {
                 };
                 tile.center()
                     .fill(if selected { p.blurple } else { tile_fill })
-                    .hover(p.blurple)
+                    .reacts_deep(p.blurple)
+                    .hover_group_pointer()
                     .child(
                         text(initial)
-                            .font(style(if id == DMS { 16.0 } else { 18.0 }, 600.0))
-                            .color(if selected { Color::WHITE } else { p.text }),
+                            .font(style(if id == DMS { 14.0 } else { 16.0 }, 600.0))
+                            .color(if selected { Color::WHITE } else { p.text })
+                            .group_color(Color::WHITE),
                     )
             }
         };
@@ -207,12 +220,15 @@ pub(in crate::app) fn rail_view(s: &State, p: &Pal, width: f32) -> El {
             s.guild_badge(&g.id),
         )
     };
-    let mut rail = col()
+    let m = NavMetrics::current();
+    let mut rail = arrow_list(col())
         .key("rail")
+        .role("navigation")
+        .label(tr("Servers"))
         .w(width)
         .h_full()
-        .py(sc(12.0))
-        .gap(sc(8.0))
+        .py(m.rail_pad)
+        .gap(m.rail_gap)
         .fill(p.rail)
         .scroll(ScrollSpec::default());
     rail = rail.child(btn(
@@ -236,7 +252,7 @@ pub(in crate::app) fn rail_view(s: &State, p: &Pal, width: f32) -> El {
                 id,
                 folder,
                 members,
-            } => folder_view(s, p, id, folder, &members, server),
+            } => folder_view(s, p, id, folder, &members, server, m),
         });
     }
     if s.session.me.is_some() {
@@ -245,17 +261,16 @@ pub(in crate::app) fn rail_view(s: &State, p: &Pal, width: f32) -> El {
             .role("button")
             .label(tr("Join or create a server"))
             .help(tr("Join or create a server"))
+            .has_popup(rune::HasPopup::Menu)
             .focusable(true)
-            .size(sc(48.0), sc(48.0))
+            .keyboard_focus_only()
+            .size(sc(40.0), sc(40.0))
             .center()
-            .radius(sc(24.0))
+            .radius(sc(12.0))
             .fill(tile_fill)
-            .hover(p.hover)
-            .child(rune::icon(&icons::PLUS, sc(22.0)).color(p.green))
-            .on_press(|s: &mut State, tx: &mut Tx| {
-                let at = tx.press_point().map_or(rune::PointerPress { x: 60.0, y: 300.0 }, |p| p.window());
-                s.open_menu(at, s.add_server_menu())
-            });
+            .reacts(p.selected)
+            .child(rune::icon(&icons::PLUS, sc(20.0)).color(p.green))
+            .on_press(|s: &mut State, tx: &mut Tx| s.open_menu_from("add-server", s.add_server_menu(), tx));
         rail = rail.child(rail_row(tile, false, false, 0, p));
     }
     rail

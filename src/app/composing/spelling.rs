@@ -51,7 +51,8 @@ pub(in crate::app) fn choose() {
 /// "Spellcheck" in the settings: off, the system's language, or one that is installed.
 pub(in crate::app) fn setting(p: &Pal) -> El {
     let cfg = crate::config::get();
-    let installed = rune::spell::available_languages();
+    // A scene doesn't depend on the dictionaries of the computer it is drawn on.
+    let installed = if crate::drawing_scene() { Vec::new() } else { rune::spell::available_languages() };
     let chosen = if cfg.spellcheck { Some(cfg.spellcheck_language.as_str()) } else { None };
     let pick = |key: String, label: String, value: Option<String>| {
         segment(&key, &label, chosen == value.as_deref(), p, move |s: &mut State| {

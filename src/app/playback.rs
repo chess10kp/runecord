@@ -56,7 +56,7 @@ pub(super) fn embed_media(s: &State, message: &str, e: &Embed, p: &Pal) -> Optio
         None => return None,
     };
     let frame = media_frame(media.width, media.height, s.assets.images.pixels(&url), p);
-    Some(media::viewable(frame, message, url, tr("Open image")))
+    Some(ring_outside(media::viewable(frame, message, url, tr("Open image")), p))
 }
 
 /// The address a video or sound plays from: Discord's media proxy only, like pictures.
@@ -122,7 +122,7 @@ pub(super) fn video_player(s: &State, url: &str, frame: El, link: Option<&str>, 
         frame = frame.child(play_badge());
     }
     let url = url.to_owned();
-    frame
+    ring_outside(keyed(frame), p)
         .role("button")
         .label(if playing { tr("Pause video") } else { tr("Play video") })
         .on_press(move |s: &mut State| s.toggle_playback(&url, false))
@@ -139,7 +139,7 @@ fn gif_player(s: &State, message: &str, url: &str, frame: El, link: Option<&str>
         None => frame.child(gif_badge()),
     };
     let (message, url) = (message.to_owned(), url.to_owned());
-    frame
+    ring_outside(keyed(frame), p)
         .role("button")
         .label(if player.is_some() { tr("Stop GIF") } else { tr("Play GIF") })
         .on_press(move |s: &mut State| s.toggle_gif(&message, &url))
@@ -169,7 +169,7 @@ fn audio_player(s: &State, url: &str, link: Option<&str>, p: &Pal) -> El {
     let name = path.rsplit('/').next().unwrap_or(path);
     let label = format!("{} {name}", if playing { tr("Pause") } else { tr("Play") });
     let source = url.to_owned();
-    row()
+    keyed(row())
         .w_full()
         .max_w(sc(400.0))
         .gap(sc(10.0))
@@ -177,6 +177,7 @@ fn audio_player(s: &State, url: &str, link: Option<&str>, p: &Pal) -> El {
         .center_y()
         .radius(sc(8.0))
         .fill(p.hover)
+        .reacts(p.selected)
         .role("button")
         .label(label)
         .on_press(move |s: &mut State| s.toggle_playback(&source, true))

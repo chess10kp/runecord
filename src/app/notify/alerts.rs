@@ -2,6 +2,11 @@ use crate::app::*;
 
 impl State {
     pub fn open_notification(&mut self, id: &str, guild_id: Option<&str>, tx: &mut Tx) {
+        // The channel would open behind the page, and its changes would be lost with it.
+        if self.keeps_draft() {
+            return;
+        }
+        self.close_all_pages();
         let guild = if self.location.dms.iter().any(|c| c.id == id) {
             Some(DMS.to_owned())
         } else if let Some((guild, _)) = self.channels.locate(id) {
@@ -22,9 +27,10 @@ impl State {
         cfg.streamer_mode || (cfg.streamer_auto && self.voice_call.sharing())
     }
 
-    pub(in crate::app) fn post_system_notification(&self, notification: &IncomingNotification) {
-        if !self.notify.system_enabled {
-            return;
+    /// Title and text of a notification outside the window.
+    pub(in crate::app) fn notification_text(&self, notification: &IncomingNotification) -> (String, String) {
+        if self.hides_personal() {
+            return (tr("New message").to_owned(), tr("Hidden by streamer mode").to_owned());
         }
         let place = if notification.is_dm {
             format!("@{}", notification.channel_name)
@@ -38,14 +44,18 @@ impl State {
         } else {
             tf!("New message in {place}", place = place)
         };
-        let title = match self.account_tag() {
+        let title = match notification.account.as_ref().map(|a| a.1.as_str()).or(self.account_tag()) {
             Some(name) => format!("{title} ({name})"),
             None => title,
         };
-        let (title, body) = match self.hides_personal() {
-            true => (tr("New message").to_owned(), tr("Hidden by streamer mode").to_owned()),
-            false => (title, format!("{}: {}", notification.author, notification.preview)),
-        };
+        (title, format!("{}: {}", notification.author, notification.preview))
+    }
+
+    pub(in crate::app) fn post_system_notification(&self, notification: &IncomingNotification) {
+        if !self.notify.system_enabled {
+            return;
+        }
+        let (title, body) = self.notification_text(notification);
         let mut note =
             rune_notify::Notification::new(format!("runecord-{}", notification.message_id), title)
                 .body(body)
@@ -75,21 +85,11 @@ impl State {
     }
 }
 
-pub(in crate::app) fn notification_preview(m: &Message) -> String {
-    if let Some(summary) = content::summary(m) {
-        return summary;
-    }
-    let clean = m.content.split_whitespace().collect::<Vec<_>>().join(" ");
-    if clean.is_empty() {
-        if m.attachments.is_empty() {
-            tr("New message").into()
-        } else {
-            tr("Sent an attachment").into()
-        }
-    } else if clean.chars().count() > 100 {
-        format!("{}…", clean.chars().take(99).collect::<String>())
-    } else {
-        clean
+pub(in crate::app) fn notification_preview(s: &State, m: &Message) -> String {
+    match message_words(s, m) {
+        Some(words) => shorten(words, 100),
+        None if m.attachments.is_empty() => tr("New message").into(),
+        None => tr("Sent an attachment").into(),
     }
 }
 
@@ -115,23 +115,25 @@ pub(in crate::app) fn notification_banner(s: &State, p: &Pal) -> Option<El> {
     let guild_id = n.guild_id.clone();
     let to = n.account.as_ref().map_or(String::new(), |a| format!(" ({})", a.1));
     let account = n.account.as_ref().map(|a| a.0.clone());
+    let what = tf!("{kind} · {author} in {place}{to}", kind = kind, author = n.author, place = place, to = to);
     Some(
-        el().key("incoming-notification")
+        keyed(outlined(el(), p))
+            .key("incoming-notification")
             .role("button")
-            .label(tf!("Open {place}", place = place))
+            .label(format!("{what}: {}", n.preview))
             .w_full()
             .padding(sc(10.0))
             .radius(sc(6.0))
-            .fill(p.blurple.alpha(0.14))
-            .hover(p.blurple.alpha(0.24))
+            .fill(p.wash(p.blurple, 0.14))
+            .reacts(p.wash_hover(p.blurple, 0.24))
             .child(
                 col()
                     .w_full()
                     .gap(sc(2.0))
                     .child(
-                        text(tf!("{kind} · {author} in {place}{to}", kind = kind, author = n.author, place = place, to = to))
+                        text(what)
                             .font(style(13.0, 700.0))
-                            .color(if n.is_mention { p.blurple } else { p.text }),
+                            .color(if n.is_mention { p.accent_text } else { p.text }),
                     )
                     .child(
                         text(n.preview.clone())

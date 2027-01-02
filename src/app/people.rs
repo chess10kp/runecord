@@ -4,10 +4,14 @@ pub(super) mod contacts;
 pub(super) mod members;
 
 pub(super) mod activity;
+pub(super) mod card;
 pub(super) mod flair;
 pub(super) mod friends;
+pub(super) mod friends_page;
 pub(super) mod groups;
 pub(super) mod identity;
+pub(super) mod listen;
+pub(super) mod party;
 pub(super) mod profile;
 pub mod status;
 
@@ -22,6 +26,8 @@ pub struct People {
     presences: HashMap<String, status::Presence>,
     own: status::Own,
     activities: activity::Activities,
+    party: party::Party,
+    listening: listen::Listening,
     /// By server, then user.
     members: HashMap<String, HashMap<String, identity::Member>>,
     /// Relationships that are neither friends nor requests to us, by user.
@@ -47,9 +53,12 @@ pub struct People {
     profile_request: u64,
     profile_loading: bool,
     profile_error: Option<String>,
+    /// Where the popout was asked for; the full card shows without it.
+    profile_at: Option<rune::PointerPress>,
     /// Runs of blocked messages opened by their first message.
     shown_blocked: HashSet<String>,
     tab: friends::Tab,
+    friend_query: TextEdit,
     notes: HashMap<String, String>,
 }
 
@@ -67,14 +76,23 @@ impl State {
         let presence = self.presence_dispatch(kind, data);
         let relations = self.relations_dispatch(kind, data);
         let groups = self.groups_dispatch(kind, data);
-        identity || presence || relations || groups
+        self.party_dispatch(kind, data);
+        let listening = self.listen_dispatch(kind);
+        identity || presence || relations || groups || listening
     }
 
     pub(super) fn people_tick(&mut self, tx: &mut Tx) -> bool {
-        if self.assets.players.has_waker() && self.activities_tick(self.now, tx) {
-            self.announce();
+        // First, as it says which song our activities show.
+        let mut changed = self.listen_tick(tx);
+        if self.assets.players.has_waker() {
+            changed |= self.party_tick(tx);
+            if self.activities_tick(self.now, tx) {
+                self.announce();
+                // Cards of people asking to join depend on what we share.
+                changed = true;
+            }
         }
-        self.status_tick(tx)
+        changed | self.status_tick(tx)
     }
 
     pub(super) fn people_message_items(&self, _m: &Message, _items: &mut Vec<MenuItem>) {}
@@ -84,6 +102,7 @@ impl State {
             items.extend(self.own_profile_items());
             return;
         }
+        self.party_user_items(user, items);
         self.relation_items(user, items);
         self.group_user_items(user, items);
     }

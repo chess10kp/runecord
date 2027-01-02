@@ -81,7 +81,7 @@ impl State {
     /// and no upload in flight.
     pub fn can_attach(&self) -> bool {
         self.location.channel.is_some()
-            && self.location.panel.is_none()
+            && !self.chat_covered()
             && !self.composing.is_uploading()
             && !self.is_read_only_channel()
             && self.location.channel.as_deref().is_some_and(|c| self.can(c, perm::ATTACH_FILES))
@@ -98,6 +98,7 @@ impl State {
         if self.can_record() {
             items.push(MenuItem::new(tr("Record a voice message"), |s, tx| s.start_recording(tx)));
         }
+        items.extend(self.game_invite_items());
         items
     }
 
@@ -293,14 +294,15 @@ pub(in crate::app) fn composer_attachments(s: &State, p: &Pal) -> Option<El> {
             .child(detail);
         if !s.composing.is_uploading() {
             row = row.children(options).child(
-                el().key(format!("remove-upload-{}", file.id))
+                keyed(el())
+                    .key(format!("remove-upload-{}", file.id))
                     .role("button")
                     .label(tf!("Remove {name}", name = file.name))
                     .h(sc(28.0))
                     .px(sc(8.0))
                     .center()
                     .radius(sc(4.0))
-                    .hover(p.selected)
+                    .reacts(p.selected)
                     .child(text("✕").font(style(13.0, 600.0)).color(p.muted))
                     .on_press(move |s: &mut State| s.remove_attachment(id)),
             );

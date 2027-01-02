@@ -1,5 +1,6 @@
 //! Message search: Discord's filters, sorting, paging and the filter suggestions.
 
+pub(super) mod card;
 pub(super) mod panel;
 
 use super::*;
@@ -12,17 +13,41 @@ const PAGE: u32 = 25;
 const MAX_OFFSET: u32 = 9975;
 const DISCORD_EPOCH_MS: i64 = 1_420_070_400_000;
 const HAS: [&str; 8] = ["link", "embed", "file", "image", "video", "sound", "sticker", "poll"];
-const FILTERS: [(&str, &str); 9] = [
-    ("from:", "sent by someone"),
-    ("in:", "in a channel"),
-    ("has:", "a link, file, image…"),
-    ("mentions:", "mentions someone"),
-    ("before:", "a date"),
-    ("after:", "a date"),
-    ("during:", "a day, month or year"),
-    ("pinned:true", "pinned messages"),
-    ("pinned:false", "messages that aren't pinned"),
+
+/// A filter as the menu offers it.
+struct Filter {
+    /// What it starts with in the search box.
+    prefix: &'static str,
+    title: &'static str,
+    example: &'static str,
+    icon: &'static rune::Icon,
+}
+
+static FILTERS: [Filter; 9] = [
+    Filter { prefix: "from:", title: "From a specific user", example: "from: user", icon: &icons::PERSON },
+    Filter { prefix: "in:", title: "Sent in a specific channel", example: "in: channel", icon: &icons::HASH },
+    Filter { prefix: "mentions:", title: "Mentions a specific user", example: "mentions: user", icon: &icons::AT },
+    Filter { prefix: "has:", title: "Includes a specific type of data", example: "has: link, embed or file", icon: &icons::FILE },
+    Filter { prefix: "before:", title: "Sent before a date", example: "before: 2026-12-25", icon: &icons::CALENDAR },
+    Filter { prefix: "after:", title: "Sent after a date", example: "after: yesterday", icon: &icons::CALENDAR },
+    Filter { prefix: "during:", title: "Sent on a day, month or year", example: "during: 2026-12", icon: &icons::CALENDAR },
+    Filter { prefix: "pinned:true", title: "Pinned messages", example: "pinned: true", icon: &icons::PIN },
+    Filter { prefix: "pinned:false", title: "Messages that aren't pinned", example: "pinned: false", icon: &icons::UNPIN },
 ];
+
+/// One way to finish what is being typed.
+struct Suggestion<'a> {
+    /// Takes the place of the last token.
+    replacement: String,
+    title: String,
+    hint: &'a str,
+    lead: Lead<'a>,
+}
+
+enum Lead<'a> {
+    Icon(&'static rune::Icon),
+    Person(&'a User),
+}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Sort {
@@ -45,6 +70,8 @@ pub struct Search {
     total: u32,
     /// The filters and text of the shown results, encoded, without paging.
     params: Vec<(&'static str, String)>,
+    /// The words of the shown results to mark.
+    terms: Vec<String>,
     /// The pages up to the shown one.
     pages: Vec<Cursor>,
     /// Members looked up for a name being typed, by server and user id.
@@ -58,6 +85,8 @@ pub struct Search {
     request: u64,
     /// The panel is limited to the open channel (Ctrl+F).
     in_channel: bool,
+    /// The filter menu is open over results.
+    filters_open: bool,
 }
 
 impl Search {
@@ -90,10 +119,22 @@ impl Search {
         self.in_channel
     }
 
+    /// The words results are marked with.
+    pub(super) fn terms(&self) -> &[String] {
+        &self.terms
+    }
+
+    /// The last query failed on its way, not for what it says.
+    pub(super) fn can_retry(&self) -> bool {
+        self.error.is_some() && !self.pages.is_empty()
+    }
+
     /// A fresh panel over the whole server or conversation; any pending answer goes stale.
     pub fn open(&mut self) {
         self.cancel();
         self.in_channel = false;
+        self.filters_open = false;
+        self.pages.clear();
         self.results = None;
         self.error = None;
         self.loading = false;
@@ -122,6 +163,7 @@ impl Search {
     fn reject(&mut self, error: String) {
         self.cancel();
         self.loading = false;
+        self.pages.clear();
         self.results = None;
         self.error = Some(error);
     }
@@ -147,14 +189,19 @@ impl Search {
 
     /// Shows results as if answered (scenes).
     pub(super) fn show_results(&mut self, messages: Vec<Message>) {
+        let words: Vec<String> = tokens(&self.query.text).into_iter().map(|t| t.0).filter(|t| !t.contains(':')).collect();
+        self.terms = card::terms(&words.join(" "));
         self.loading = false;
         self.error = None;
+        self.pages = vec![Cursor::default()];
+        self.total = messages.len() as u32;
         self.results = Some(messages);
     }
 
     /// Shows a failure as if answered (scenes).
     pub(super) fn show_error(&mut self, error: String) {
         self.loading = false;
+        self.pages = vec![Cursor::default()];
         self.results = None;
         self.error = Some(error);
     }
@@ -394,6 +441,9 @@ impl State {
         };
         match params {
             Ok(params) => {
+                let content = params.iter().find(|p| p.0 == "content");
+                self.search.terms = content.map(|p| card::terms(&p.1)).unwrap_or_default();
+                self.search.filters_open = false;
                 self.search.params = params;
                 self.search.pages = vec![Cursor::default()];
                 self.search.total = 0;
@@ -488,25 +538,32 @@ impl State {
         }
     }
 
-    /// `(replacement of the last token, label, hint)` for what's being typed.
-    fn search_suggestions(&self) -> Vec<(String, String, String)> {
+    /// Ways to finish what's being typed.
+    fn search_suggestions(&self) -> Vec<Suggestion<'_>> {
         let query = &self.search.query.text;
         let token = &query[last_token(query)..];
         let Some((name, value)) = token.split_once(':') else {
             let lower = token.to_lowercase();
+            // The opened menu lists every filter, to go after the words already typed.
+            let all = self.search.filters_open;
             return FILTERS
                 .iter()
-                .filter(|(f, _)| f.starts_with(&lower) && (*f != "in:" || self.search_guild().is_some()))
-                .map(|(f, hint)| (f.to_string(), f.to_string(), tr(hint).to_owned()))
+                .filter(|f| (all || f.prefix.starts_with(&lower)) && (f.prefix != "in:" || self.search_guild().is_some()))
+                .map(|f| Suggestion {
+                    replacement: if f.prefix.starts_with(&lower) { f.prefix.to_owned() } else { format!("{token} {}", f.prefix) },
+                    title: tr(f.title).to_owned(),
+                    hint: tr(f.example),
+                    lead: Lead::Icon(f.icon),
+                })
                 .collect();
         };
         let typed = value.trim_matches(|c| "\"@#".contains(c)).to_lowercase();
         let name = name.to_lowercase();
-        let fixed = |values: &[&str]| {
+        let fixed = |values: &[&str], icon: &'static rune::Icon| {
             values
                 .iter()
                 .filter(|v| v.starts_with(&typed) && **v != typed)
-                .map(|v| (format!("{name}:{v} "), v.to_string(), String::new()))
+                .map(|v| Suggestion { replacement: format!("{name}:{v} "), title: v.to_string(), hint: "", lead: Lead::Icon(icon) })
                 .collect()
         };
         match name.as_str() {
@@ -527,9 +584,11 @@ impl State {
                     .into_iter()
                     .filter(|u| u.username.to_lowercase() != typed)
                     .take(8)
-                    .map(|u| {
-                        let value = quote(&u.username);
-                        (format!("{name}:{value} "), u.display().to_owned(), u.username.clone())
+                    .map(|u| Suggestion {
+                        replacement: format!("{name}:{} ", quote(&u.username)),
+                        title: u.display().to_owned(),
+                        hint: &u.username,
+                        lead: Lead::Person(u),
                     })
                     .collect()
             }
@@ -542,12 +601,12 @@ impl State {
                 .take(8)
                 .map(|c| {
                     let title = c.title();
-                    (format!("in:{} ", quote(&title)), format!("#{title}"), String::new())
+                    Suggestion { replacement: format!("in:{} ", quote(&title)), title, hint: "", lead: Lead::Icon(&icons::HASH) }
                 })
                 .collect(),
-            "has" => fixed(&HAS),
-            "pinned" => fixed(&["true", "false"]),
-            "before" | "after" | "during" => fixed(&["today", "yesterday"]),
+            "has" => fixed(&HAS, &icons::FILE),
+            "pinned" => fixed(&["true", "false"], &icons::PIN),
+            "before" | "after" | "during" => fixed(&["today", "yesterday"], &icons::CALENDAR),
             _ => Vec::new(),
         }
     }
@@ -559,6 +618,7 @@ impl State {
         let end = text.len();
         self.search.query = TextEdit::new(text);
         self.search.query.set_selection(end, end);
+        self.search.filters_open = false;
         tx.focus("search-input", false);
         self.look_up_search_member();
     }
@@ -571,13 +631,22 @@ impl State {
         {
             return false;
         }
-        match self.search_suggestions().into_iter().next() {
-            Some((replacement, ..)) => {
+        let first = self.search_suggestions().into_iter().next().map(|first| first.replacement);
+        match first {
+            Some(replacement) => {
                 self.take_search_suggestion(&replacement, tx);
                 true
             }
             None => false,
         }
+    }
+
+    /// The orders to choose from, the one in use checked.
+    fn search_sorts(&self) -> Vec<menu::MenuItem> {
+        [Sort::Newest, Sort::Oldest, Sort::Relevant]
+            .into_iter()
+            .map(|sort| menu::MenuItem::choice(sort.label(), sort == self.search.sort, move |s, _| s.sort_search(sort)))
+            .collect()
     }
 
     /// Asks the gateway for members matching a typed name; each prefix is asked once.
@@ -624,85 +693,172 @@ impl State {
     }
 }
 
-fn suggestions_view(s: &State, p: &Pal) -> Option<El> {
-    let choices = s.search_suggestions();
+impl Sort {
+    fn label(self) -> &'static str {
+        match self {
+            Sort::Newest => tr("Newest"),
+            Sort::Oldest => tr("Oldest"),
+            Sort::Relevant => tr("Most relevant"),
+        }
+    }
+}
+
+/// The filters, or what completes the one being typed.
+fn menu_view(s: &State, p: &Pal) -> Option<El> {
     // Results stay in view: with a finished query, only a filter being typed suggests.
     let query = &s.search.query.text;
     let typing_filter = query[last_token(query)..].contains(':');
-    if choices.is_empty() || ((s.search.results.is_some() || s.search.loading) && !typing_filter) {
+    if (s.search.results.is_some() || s.search.loading) && !typing_filter && !s.search.filters_open {
         return None;
     }
-    Some(col().w_full().px(sc(16.0)).pb(sc(8.0)).children(
-        choices.into_iter().enumerate().map(|(i, (replacement, label, hint))| {
-            row()
-                .key(format!("search-suggestion-{i}"))
-                .role("button")
-                .label(label.clone())
-                .w_full()
-                .h(sc(30.0))
-                .px(sc(10.0))
-                .gap(sc(10.0))
-                .center_y()
-                .radius(sc(4.0))
-                .hover(p.hover)
-                .child(text(label).font(style(14.0, 600.0)).color(p.text))
-                .child(text(hint).font(style(13.0, 400.0)).color(p.muted))
-                .on_press(move |s: &mut State, tx: &mut Tx| s.take_search_suggestion(&replacement, tx))
-        }),
-    ))
+    let choices = s.search_suggestions();
+    if choices.is_empty() {
+        return None;
+    }
+    let heading = (!typing_filter).then(|| text(tr("Filters")).font(style(12.0, 700.0)).color(p.muted).px(sc(8.0)).pb(sc(4.0)));
+    let rows = choices.into_iter().enumerate().map(|(i, choice)| {
+        let Suggestion { replacement, title, hint, lead } = choice;
+        let lead = match lead {
+            Lead::Icon(glyph) => el().w(sc(24.0)).center().child(rune::icon(glyph, sc(18.0)).color(p.muted)),
+            Lead::Person(u) => avatar(s, u.display(), &u.id, 24.0, s.avatar_url_here(u), p),
+        };
+        row()
+            .key(format!("search-suggestion-{i}"))
+            .role("button")
+            .label(if hint.is_empty() { title.clone() } else { format!("{title}, {hint}") })
+            .focusable(true)
+            .w_full()
+            .h(sc(if hint.is_empty() { 36.0 } else { 44.0 }))
+            .px(sc(8.0))
+            .gap(sc(10.0))
+            .center_y()
+            .radius(control_radius())
+            .reacts(p.hover)
+            .child(lead)
+            .child(
+                col()
+                    .w(0.0)
+                    .grow(1.0)
+                    .min_w(0.0)
+                    .child(text(title).font(style(14.0, 600.0)).color(p.text).w_full().max_lines(1))
+                    .children((!hint.is_empty()).then(|| text(hint.to_owned()).font(style(12.0, 400.0)).color(p.muted).w_full().max_lines(1))),
+            )
+            .on_press(move |s: &mut State, tx: &mut Tx| s.take_search_suggestion(&replacement, tx))
+    });
+    Some(col().key("search-menu").w_full().children(heading).children(rows))
 }
 
-/// The filter suggestions, and the result count, sorting and pages.
-pub(super) fn toolbar_view(s: &State, p: &Pal) -> El {
-    let mut bar = row().w_full().flex_wrap().px(sc(16.0)).pb(sc(8.0)).gap(sc(6.0)).center_y();
-    for (sort, label) in [
-        (Sort::Newest, tr("Newest")),
-        (Sort::Oldest, tr("Oldest")),
-        (Sort::Relevant, tr("Most relevant")),
-    ] {
-        bar = bar.child(segment(
-            &format!("search-sort-{label}"),
-            label,
-            s.search.sort == sort,
-            p,
-            move |s: &mut State| s.sort_search(sort),
-        ));
-    }
-    bar = bar.child(el().grow(1.0));
-    if s.search.results.is_some() && s.search.total > 0 {
-        let total = s.search.total;
-        let page = s.search.pages.len();
-        bar = bar.child(
-            text(match (total, total.div_ceil(PAGE)) {
-                (1, pages) => tf!("1 result · page {page} of {pages}", page = page, pages = pages),
-                (_, pages) => tf!("{total} results · page {page} of {pages}", total = total, page = page, pages = pages),
-            })
-            .font(style(12.0, 500.0))
-            .color(p.muted),
-        );
-        if page > 1 {
-            bar = bar.child(dialog::button("search-previous", tr("Previous"), dialog::Tone::Plain, p, |s, tx| {
-                s.turn_search_page(false, tx)
-            }));
-        }
-        if s.next_search_page().is_some() {
-            bar = bar.child(dialog::button("search-next", tr("Next"), dialog::Tone::Plain, p, |s, tx| {
-                s.turn_search_page(true, tx)
-            }));
-        }
-    }
-    col().w_full().children(suggestions_view(s, p)).child(bar)
+/// How many results there are, the filters and the order.
+fn bar_view(s: &State, p: &Pal) -> El {
+    let search = &s.search;
+    let total = search.results.as_ref().map(|list| search.total.max(list.len() as u32));
+    let count = match total {
+        None => String::new(),
+        Some(0) => tr("No results").to_owned(),
+        Some(1) => tr("1 result").to_owned(),
+        Some(total) => tf!("{total} results", total = total),
+    };
+    row()
+        .w_full()
+        .px(sc(16.0))
+        .pb(sc(8.0))
+        .gap(sc(8.0))
+        .center_y()
+        .child(text(count).key("search-count").font(style(14.0, 600.0)).color(p.text).w(0.0).grow(1.0).min_w(0.0).max_lines(1))
+        .child(icons::tool_button("search-filters", tr("Filters"), &icons::FILTER, search.filters_open, p, |s, tx| {
+            s.search.filters_open = !s.search.filters_open;
+            tx.scroll_to_y("search-results", 0.0);
+        }))
+        .child(icons::icon_button("search-sort", &tf!("Sort: {order}", order = search.sort.label()), &icons::SORT, false, p, |s, tx| {
+            s.open_menu_from("search-sort", s.search_sorts(), tx)
+        }))
+}
+
+/// The pages before and after the shown one.
+fn pages_view(s: &State, p: &Pal) -> Option<El> {
+    s.search.results.as_ref()?;
+    let page = s.search.pages.len();
+    let next = s.next_search_page().is_some();
+    (page > 1 || next).then(|| {
+        let turn = |key: &str, label: &str, forward: bool| {
+            dialog::button(key, label, dialog::Tone::Plain, p, move |s, tx| s.turn_search_page(forward, tx))
+        };
+        row()
+            .w_full()
+            .flex_wrap()
+            .justify_center()
+            .center_y()
+            .gap(sc(8.0))
+            .pt(sc(8.0))
+            .children((page > 1).then(|| turn("search-previous", tr("Previous"), false)))
+            .child(
+                text(tf!("Page {page} of {pages}", page = page, pages = s.search.total.div_ceil(PAGE)))
+                    .font(style(12.0, 500.0))
+                    .color(p.muted),
+            )
+            .children(next.then(|| turn("search-next", tr("Next"), true)))
+    })
 }
 
 /// Follows typing: looks up members for a half-typed name.
-pub(super) fn input_changed(s: &mut State) {
+fn input_changed(s: &mut State) {
     s.look_up_search_member();
 }
 
-pub(super) fn scene_search_filters(s: &mut State) {
+/// Every filter, before anything is typed.
+pub(super) fn scene_search_menu(s: &mut State) {
     scene_main(s);
-    s.location.panel = Some(ChannelPanel::Search);
+    s.show_panel(ChannelPanel::Search);
+}
+
+/// The values of a filter being typed.
+pub(super) fn scene_search_filters(s: &mut State) {
+    scene_search_menu(s);
     s.search.set_query("renderer has:");
+}
+
+pub(super) fn scene_search_people(s: &mut State) {
+    scene_search_menu(s);
+    s.search.set_query("renderer from:");
+}
+
+pub(super) fn scene_search_loading(s: &mut State) {
+    scene_search_menu(s);
+    s.search.set_query("renderer");
+    s.search.start();
+}
+
+/// Results of several channels: long names, markdown, a spoiler, a picture, and pages to turn.
+pub(super) fn scene_search_long(s: &mut State) {
+    scene_search_menu(s);
+    s.search.set_query("renderer");
+    let shot = s.timeline.messages["20"][4].clone();
+    let long = demo_user("30", "Maximiliana Featherstonehaugh-Cholmondeley of the Northern Reaches");
+    let say = |id: &str, channel: &str, author: &User, content: &str| Message {
+        id: id.into(),
+        channel_id: channel.into(),
+        author: author.clone(),
+        content: content.into(),
+        timestamp: "2026-12-20T05:57:03.000000+00:00".into(),
+        ..Default::default()
+    };
+    let bob = demo_user("9", "Bob");
+    let wordy = "The renderer draws every frame in one pass, and **the renderer** never waits for the disk. ".repeat(6);
+    s.search.show_results(vec![
+        say("901", "20", &long, "Is the Renderer meant to keep `assets/` open?"),
+        say("902", "20", &bob, &wordy),
+        Message { attachments: shot.attachments[..1].to_vec(), ..say("903", "22", &bob, "renderer, before and after") },
+        say("904", "22", &long, "The renderer does ||something surprising|| at the end."),
+        say("905", "23", &bob, "https://example.com/a/very/long/address/without/any/spaces/that/has/to/break/somewhere/renderer"),
+    ]);
+    s.search.total = 136;
+}
+
+/// A narrow window after opening a result: the chat, with the way back to the results.
+pub(super) fn scene_search_jumped(s: &mut State) {
+    scene_search_long(s);
+    s.composing.take_reply();
+    s.jump_from_panel("20", "13", &mut Tx::default());
 }
 
 #[cfg(test)]
@@ -808,7 +964,7 @@ mod tests {
         let (mut s, _rx) = testing::state();
         let mut tx = Tx::default();
         s.location.panel = Some(ChannelPanel::Search);
-        let first = |s: &State| s.search_suggestions().first().map(|c| c.0.clone());
+        let first = |s: &State| s.search_suggestions().first().map(|c| c.replacement.clone());
         s.search.set_query("hello fr");
         assert_eq!(first(&s).as_deref(), Some("from:"));
         s.take_search_suggestion("from:", &mut tx);
@@ -821,6 +977,24 @@ mod tests {
         let chunk = json!({"guild_id": s.location.guild, "members": [{"user": {"id": "55", "username": "zeddy"}}]});
         assert!(s.search_dispatch("GUILD_MEMBERS_CHUNK", &chunk));
         assert_eq!(first(&s).as_deref(), Some("from:zeddy "));
+    }
+
+    #[test]
+    fn the_filter_menu_adds_to_what_is_typed_and_closes() {
+        let (mut s, _rx) = testing::state();
+        let mut tx = Tx::default();
+        s.show_panel(ChannelPanel::Search);
+        s.search.set_query("renderer");
+        assert!(s.search_suggestions().is_empty(), "a plain word is no filter");
+        s.search.filters_open = true;
+        assert_eq!(s.search_suggestions().len(), FILTERS.len());
+        let replacement = s.search_suggestions()[0].replacement.clone();
+        s.take_search_suggestion(&replacement, &mut tx);
+        assert_eq!(s.search.query.text, "renderer from:");
+        assert!(!s.search.filters_open);
+        s.location.guild = Some(DMS.into());
+        s.search.set_query("");
+        assert!(s.search_suggestions().iter().all(|f| f.replacement != "in:"), "a conversation has one channel");
     }
 
     #[test]

@@ -6,7 +6,7 @@ use super::*;
 use crate::gif::{self, Gif};
 use crate::model::percent_encode;
 use crate::proto::{Msg, Wire};
-use rune::{IntersectionEntry, IntersectionSpec};
+use rune::{FocusGroupAxis, IntersectionEntry, IntersectionSpec};
 use std::time::Duration;
 
 /// FrecencyUserSettings.favorite_gifs
@@ -42,6 +42,12 @@ pub(in crate::app) struct Picker {
     previews: Images,
 }
 
+impl Picker {
+    pub(in crate::app) fn pictures(&self) -> impl Iterator<Item = &Image> {
+        self.previews.all()
+    }
+}
+
 /// The account's favourite GIFs, newest first.
 #[derive(Default)]
 pub(in crate::app) struct Favorites {
@@ -58,12 +64,18 @@ fn picture(url: &str) -> Option<String> {
 }
 
 impl State {
+    /// The GIF picker from the keyboard: dismissing it goes back to the message box.
     pub(in crate::app) fn toggle_gif_picker(&mut self, tx: &mut Tx) {
-        if self.close_gif_picker() {
-            tx.focus("composer", false);
+        self.toggle_gif_picker_from(PickerOrigin::Composer, tx);
+    }
+
+    /// Opens or closes the GIF picker; dismissing it returns focus to `origin`.
+    pub(in crate::app) fn toggle_gif_picker_from(&mut self, origin: PickerOrigin, tx: &mut Tx) {
+        if self.composing.gifs.is_some() {
+            self.dismiss_picker(tx);
             return;
         }
-        self.open_gif_picker(Tab::Browse, tx);
+        self.open_gif_picker(Tab::Browse, origin, tx);
     }
 
     /// What `/gif` without a search opens, in place of the command in the box.
@@ -71,12 +83,11 @@ impl State {
         self.composing.draft_mut().clear();
         self.sync_commands(tx);
         self.overlays.notice = None;
-        self.open_gif_picker(Tab::Favorites, tx);
+        self.open_gif_picker(Tab::Favorites, PickerOrigin::Composer, tx);
     }
 
-    fn open_gif_picker(&mut self, tab: Tab, tx: &mut Tx) {
-        self.close_emoji_picker(tx);
-        self.close_sticker_picker();
+    fn open_gif_picker(&mut self, tab: Tab, origin: PickerOrigin, tx: &mut Tx) {
+        self.begin_picker(origin);
         self.composing.gifs = Some(Picker {
             query: TextEdit::default(),
             tab,
@@ -141,7 +152,7 @@ impl State {
             let Some(picker) = &mut s.composing.gifs else {
                 return;
             };
-            if picker.searched != query.unwrap_or_default() {
+            if picker.results.is_none() || picker.searched != query.unwrap_or_default() {
                 return;
             }
             picker.results = Some(match result {
@@ -149,6 +160,19 @@ impl State {
                 Err(e) => Results::Failed(e),
             });
         });
+    }
+
+    /// Asks again for what didn't load: the search, or the trending ones before any.
+    fn retry_gifs(&mut self) {
+        let Some(picker) = &mut self.composing.gifs else { return };
+        let typed = picker.query.text.trim().to_owned();
+        if typed.is_empty() && picker.categories.is_empty() {
+            picker.results = None;
+            picker.categories_asked = false;
+            self.load_gif_categories();
+        } else {
+            self.search_gifs((!typed.is_empty()).then_some(typed));
+        }
     }
 
     pub(super) fn gif_picker_tick(&mut self, tx: &mut Tx) -> bool {
@@ -301,21 +325,26 @@ fn gif_cell(picker: &Picker, i: usize, g: &Gif, favorite: bool, p: &Pal) -> El {
                 .child(tile(picker, &g.preview, p))
                 .key(format!("gif-{i}"))
                 .role("button")
+                .focusable(true)
                 .label(tf!("Send GIF {i1}", i1 = i + 1))
+                .help(tf!("Send GIF {i1}", i1 = i + 1))
+                .framed(p)
                 .on_press(move |s: &mut State, tx: &mut Tx| {
-                    s.close_gif_picker();
+                    s.hide_picker();
                     s.send_special(json!({"content": send}), tr("Sending the GIF"), tx)
                 }),
         )
         .child(
             el().key(format!("gif-star-{i}"))
                 .role("button")
+                .focusable(true)
                 .label(if favorite { tr("Remove from favorites") } else { tr("Add to favorites") })
+                .help(if favorite { tr("Remove from favorites") } else { tr("Add to favorites") })
                 .pin(None, Some(sc(4.0)), Some(sc(4.0)), None)
                 .size(sc(24.0), sc(24.0))
                 .center()
                 .radius(sc(4.0))
-                .fill(Color::BLACK.alpha(0.55))
+                .over_picture(0.55)
                 .child(text(if favorite { "★" } else { "☆" }).font(style(15.0, 600.0)).color(if favorite {
                     c("#f0b232")
                 } else {
@@ -343,15 +372,35 @@ pub(in crate::app) fn picker_view(s: &State, p: &Pal) -> Option<El> {
                 &mut picker.query
             }
             None => &mut s.overlays.scratch,
+        })
+        // Enter searches at once and moves to the first result.
+        .on_submit(|s: &mut State, tx: &mut Tx| {
+            let Some(picker) = &s.composing.gifs else {
+                return;
+            };
+            let typed = picker.query.text.trim().to_owned();
+            if typed.is_empty() {
+                return;
+            }
+            if typed != picker.searched {
+                s.search_gifs(Some(typed));
+            }
+            tx.focus_when_shown("gif-0", true);
         });
     let tab = |tab: Tab, label: &'static str| {
-        segment(&format!("gif-tab-{label}"), label, picker.tab == tab, p, move |s: &mut State| {
+        let on = picker.tab == tab;
+        segment(&format!("gif-tab-{label}"), label, on, p, move |s: &mut State| {
             if let Some(picker) = &mut s.composing.gifs {
                 picker.tab = tab;
             }
         })
+        .role("tab")
+        .focusable(true)
+        .focus_selected(on)
+        .help(label)
     };
     let note = |t: String| text(t).font(style(13.0, 400.0)).color(p.muted).w_full().wrap();
+    let waiting = || ghost_tiles(tr("Loading GIFs…"), 3, COLUMNS, TILE, 6.0, p);
     let favorites = s.favorite_gifs();
     let gifs = |list: &[Gif]| {
         let all = picker.tab == Tab::Favorites;
@@ -362,20 +411,22 @@ pub(in crate::app) fn picker_view(s: &State, p: &Pal) -> Option<El> {
         grid(cells.collect())
     };
     let body = match (picker.tab, &picker.results) {
-        (Tab::Favorites, _) if s.frecency_loading() => note(tr("Loading GIFs…").into()),
+        (Tab::Favorites, _) if s.frecency_loading() => waiting(),
         (Tab::Favorites, _) if favorites.list.is_empty() => {
             note(tr("No favorites yet. Press the star on a GIF to keep it here.").into())
         }
         (Tab::Favorites, _) => gifs(&favorites.list),
-        (_, Some(Results::Loading)) => note(tr("Loading GIFs…").into()),
-        (_, Some(Results::Failed(e))) => note(tf!("GIFs are unavailable: {e}", e = e)),
+        (_, Some(Results::Loading)) => waiting(),
+        (_, Some(Results::Failed(e))) => failed("gif-retry", tf!("GIFs are unavailable: {e}", e = e), p, |s, _| s.retry_gifs()),
         (_, Some(Results::Loaded(list))) if list.is_empty() => note(tr("No GIFs found.").into()),
         (_, Some(Results::Loaded(list))) => gifs(list),
         (_, None) => {
             let named = |key: String, label: &str, tile: El, on: Box<dyn Fn(&mut State)>| {
                 el().key(key)
                     .role("button")
+                    .focusable(true)
                     .label(label.to_owned())
+                    .help(label.to_owned())
                     .w_full()
                     .h(sc(TILE))
                     .child(tile)
@@ -386,7 +437,13 @@ pub(in crate::app) fn picker_view(s: &State, p: &Pal) -> Option<El> {
                             .fill(Color::BLACK.alpha(0.45))
                             .child(text(label.to_owned()).font(style(14.0, 700.0)).color(Color::WHITE)),
                     )
-                    .on_press(move |s: &mut State| on(s))
+                    .framed(p)
+                    .on_press(move |s: &mut State, tx: &mut Tx| {
+                        on(s);
+                        // Keyboard users land on the first GIF of the category.
+                        let ring = tx.focus_visible();
+                        tx.focus_when_shown("gif-0", ring);
+                    })
             };
             let mut cells = vec![named(
                 "gif-trending".into(),
@@ -426,9 +483,30 @@ pub(in crate::app) fn picker_view(s: &State, p: &Pal) -> Option<El> {
                     .w_full()
                     .flex_wrap()
                     .gap(sc(6.0))
+                    .children((picker.tab == Tab::Browse && picker.results.is_some()).then(|| {
+                        el().key("gif-back").role("button").label(tr("Back")).help(tr("Back"))
+                            .focusable(true).size(sc(30.0), sc(34.0)).center().radius(sc(4.0)).reacts(p.hover)
+                            .child(text("←").font(style(18.0, 600.0)).color(p.text))
+                            .on_press(|s: &mut State, tx: &mut Tx| {
+                                if let Some(picker) = &mut s.composing.gifs {
+                                    picker.query.clear();
+                                    picker.results = None;
+                                    picker.searched.clear();
+                                    picker.due = None;
+                                    tx.focus("gif-search-input", false);
+                                }
+                            })
+                    }))
                     .child(input.min_w(sc(140.0)))
-                    .child(tab(Tab::Browse, tr("Browse")))
-                    .child(tab(Tab::Favorites, tr("Favorites"))),
+                    .child(
+                        row()
+                            .role("tablist")
+                            .focus_group()
+                            .focus_group_axis(FocusGroupAxis::Horizontal)
+                            .gap(sc(6.0))
+                            .child(tab(Tab::Browse, tr("Browse")))
+                            .child(tab(Tab::Favorites, tr("Favorites"))),
+                    ),
             )
             .child(
                 col()
@@ -436,9 +514,18 @@ pub(in crate::app) fn picker_view(s: &State, p: &Pal) -> Option<El> {
                     .w_full()
                     .h(sc(300.0))
                     .scroll(ScrollSpec::default())
-                    .child(body),
+                    // Arrow keys move between tiles, a row at a time up and down.
+                    .child(body.directional_focus())
+                    .slim_bar(p),
             ),
     )
+}
+
+pub(in crate::app) fn scene_gif_error(s: &mut State) {
+    scene_gif_picker(s);
+    if let Some(picker) = &mut s.composing.gifs {
+        picker.results = Some(Results::Failed("HTTP 503".into()));
+    }
 }
 
 pub(in crate::app) fn scene_gif_picker(s: &mut State) {
@@ -567,6 +654,23 @@ mod tests {
         s.close_gif_picker();
         s.toggle_gif_picker(&mut tx);
         assert!(testing::next_call(&mut rx).unwrap().1.path.starts_with("/gifs/trending?"));
+    }
+
+    #[test]
+    fn what_failed_is_asked_for_again() {
+        let (mut s, mut rx) = testing::state();
+        let mut tx = Tx::default();
+        s.toggle_gif_picker(&mut tx);
+        let trending = std::iter::from_fn(|| testing::next_call(&mut rx)).find(|c| c.1.path.starts_with("/gifs/trending?")).unwrap().0;
+        s.answer_call(trending, Err("HTTP 503".into()), &mut tx);
+        s.retry_gifs();
+        assert!(testing::next_call(&mut rx).unwrap().1.path.starts_with("/gifs/trending?"));
+        s.composing.gifs.as_mut().unwrap().query = TextEdit::new("cat");
+        s.search_gifs(Some("cat".into()));
+        let (search, _) = testing::next_call(&mut rx).unwrap();
+        s.answer_call(search, Err("HTTP 503".into()), &mut tx);
+        s.retry_gifs();
+        assert!(testing::next_call(&mut rx).unwrap().1.path.starts_with("/gifs/search?q=cat&"));
     }
 
     fn previews_asked(rx: &mut tokio::sync::mpsc::UnboundedReceiver<Cmd>) -> Vec<String> {

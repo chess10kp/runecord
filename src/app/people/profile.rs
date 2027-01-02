@@ -23,7 +23,7 @@ pub(in crate::app) fn created_at(id: &str) -> Option<String> {
     Some(i18n::date(&made(id)?, "%B %-d, %Y %H:%M"))
 }
 
-fn made(id: &str) -> Option<chrono::DateTime<chrono::Local>> {
+pub(in crate::app) fn made(id: &str) -> Option<chrono::DateTime<chrono::Local>> {
     let ms = (id.parse::<u64>().ok()? >> 22) + 1_420_070_400_000;
     Some(chrono::DateTime::from_timestamp_millis(ms as i64)?.with_timezone(&chrono::Local))
 }
@@ -35,6 +35,7 @@ impl People {
         self.profile_request = self.profile_request.wrapping_add(1);
         self.profile_loading = true;
         self.profile_error = None;
+        self.profile_at = None;
         self.profile_request
     }
 
@@ -42,6 +43,7 @@ impl People {
         self.profile_user = None;
         self.profile_loading = false;
         self.profile_error = None;
+        self.profile_at = None;
     }
 
     fn answers_profile(&self, user: &str, request: u64) -> bool {
@@ -134,7 +136,7 @@ impl State {
     }
 
     /// Opens the editor once the current profile is known, so saving can't blank a field.
-    fn edit_profile(&mut self, guild: Option<String>) {
+    pub(in crate::app) fn edit_profile(&mut self, guild: Option<String>) {
         let Some(me) = self.session.me.clone() else { return };
         let query = guild.as_ref().map(|g| format!("?guild_id={g}")).unwrap_or_default();
         self.call(Request::get(format!("/users/{}/profile{query}", me.id)), move |s, result, tx| {
@@ -154,13 +156,14 @@ impl State {
         let get = |k: &str| p[k].as_str().unwrap_or_default().to_owned();
         let color = p["accent_color"].as_u64().map(|c| format!("#{c:06x}")).unwrap_or_default();
         let old = (me.global_name.clone().unwrap_or_default(), get("pronouns"), get("bio"), color);
+        let was = [("name", old.0.clone()), ("pronouns", old.1.clone()), ("bio", old.2.clone()), ("color", old.3.clone())];
         let fields = vec![
             Field::text("name", tr("Display name"), &old.0),
             Field::text("pronouns", tr("Pronouns"), &old.1),
             Field::area("bio", tr("About me"), &old.2),
             Field::text("color", tr("Banner colour, like #5865f2"), &old.3),
         ];
-        self.open_dialog(Dialog::new(tr("Edit profile"), tr("Save"), fields, move |s, v, _| {
+        let editor = Dialog::new(tr("Edit profile"), tr("Save"), fields, move |s, v, _| {
             let color = v.text("color").trim();
             let parsed = parse_color(color);
             if !color.is_empty() && parsed.is_none() {
@@ -180,7 +183,16 @@ impl State {
                     s.toast(tr("Profile saved"));
                 }
             });
-        }), tx);
+        });
+        let shop = move |s: &mut State, v: &crate::app::dialog::Values, _: &mut Tx| {
+            // The shop takes the editor's place.
+            if was.iter().any(|(key, old)| v.text(key) != old.trim()) {
+                return s.dialog_error(tr("Save or cancel your changes first."));
+            }
+            s.close_dialog();
+            s.open_shop();
+        };
+        self.open_dialog(editor.side_way(tr("Decorations, effects and nameplates"), shop), tx);
     }
 
     fn open_server_editor(&mut self, guild: String, v: &Value, tx: &mut Tx) {
@@ -251,33 +263,6 @@ impl State {
     }
 }
 
-/// The parts of a profile that come from Discord's profile endpoint.
-pub(in crate::app) fn details_view(s: &State, user: &User, p: &Pal) -> Vec<El> {
-    let line = |t: String| text(t).font(style(13.0, 400.0)).color(p.muted).w_full().wrap();
-    let head = |t: &str| text(t.to_uppercase()).font(style(11.0, 700.0)).color(p.muted);
-    let mut out: Vec<El> = Vec::new();
-    if let Some(presence) = s.presence(&user.id) {
-        out.extend(presence.lines.iter().map(|l| text(l.clone()).font(style(14.0, 500.0)).color(p.body).w_full().wrap()));
-    }
-    let Some(d) = user.profile.as_deref() else { return out };
-    if !d.badges.is_empty() {
-        out.push(head(tr("Badges")));
-        out.push(line(d.badges.join(", ")));
-    }
-    if !d.connections.is_empty() {
-        out.push(head(tr("Connections")));
-        out.extend(d.connections.iter().map(|(kind, name)| line(format!("{kind}: {name}"))));
-    }
-    if !d.mutual_friends.is_empty() {
-        out.push(head(tr("Mutual friends")));
-        out.push(row().w_full().flex_wrap().gap(sc(4.0)).children(d.mutual_friends.iter().map(|u| {
-            let friend = u.clone();
-            crate::app::dialog::button(format!("mutual-{}", u.id), u.display(), crate::app::dialog::Tone::Plain, p, move |s, _| s.show_profile(friend.clone()))
-        })));
-    }
-    out
-}
-
 pub(in crate::app) fn note_view(s: &State, user: &User, p: &Pal) -> Option<El> {
     let note = s.note_on(&user.id)?;
     let target = user.clone();
@@ -291,7 +276,7 @@ pub(in crate::app) fn note_view(s: &State, user: &User, p: &Pal) -> Option<El> {
             .padding(sc(8.0))
             .radius(sc(4.0))
             .fill(p.panel)
-            .hover(p.hover)
+            .reacts(p.hover)
             .child(text(words).font(style(13.0, 400.0)).color(p.muted).w_full().wrap())
             .on_press(move |s: &mut State, tx: &mut Tx| s.edit_note(&target, tx)),
     )
@@ -320,6 +305,22 @@ mod tests {
         let (id, _) = testing::next_call(&mut rx).unwrap();
         s.answer_call(id, Ok(json!({"id": me.id, "username": "ann", "global_name": "New"})), &mut tx);
         assert_eq!(s.session.me.as_ref().unwrap().display(), "New");
+    }
+
+    #[test]
+    fn the_editor_leads_to_the_shop_without_losing_changes() {
+        let (mut s, mut rx) = testing::state();
+        let mut tx = Tx::default();
+        s.edit_profile(None);
+        let (id, _) = testing::next_call(&mut rx).unwrap();
+        s.answer_call(id, Ok(json!({"user_profile": {"bio": "hello "}})), &mut tx);
+        let bio = |s: &mut State, text: &str| s.overlays.dialog.as_mut().unwrap().fields[2] = Field::area("bio", "", text);
+        bio(&mut s, "new");
+        s.take_other_way(&mut tx);
+        assert!(s.overlays.pages.is_empty() && s.overlays.dialog.as_ref().unwrap().error.is_some());
+        bio(&mut s, "hello ");
+        s.take_other_way(&mut tx);
+        assert!(s.overlays.dialog.is_none() && s.overlays.pages.len() == 1);
     }
 
     #[test]

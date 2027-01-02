@@ -8,6 +8,7 @@ repository = "https://github.com/chess10kp/runecord"
 
 [dependencies]
 rune = { git = "https://github.com/anomalyco/rune", rev = "d1815c8850dca80edc37e1c0d2d3c05a43718786", features = ["native-file-dialog", "audio-decode"] }
+rune-kit-core = { git = "https://github.com/anomalyco/rune", rev = "d1815c8850dca80edc37e1c0d2d3c05a43718786", default-features = false }
 rune-notify = { git = "https://github.com/anomalyco/rune", rev = "d1815c8850dca80edc37e1c0d2d3c05a43718786" }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "net", "process"] }
 tokio-tungstenite = { version = "0.26", features = ["rustls-tls-webpki-roots"] }
@@ -22,6 +23,8 @@ opus = { version = "1.6.1", package = "opusic-c" }
 cpal = { version = "0.18.2", features = ["pulseaudio", "realtime"] }
 davey = "0.2.1"
 openh264 = "0.9.10"
+rten = "0.28"
+rten-tensor = "0.28"
 nnnoiseless = { version = "0.5.2", default-features = false }
 rustfft = "6.4"
 flate2 = "1"

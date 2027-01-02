@@ -2,36 +2,68 @@ use super::*;
 
 pub(super) fn cfg_code_size() -> f32 {
     let cfg = crate::config::get();
-    (cfg.font_size - 1.0).max(10.0) * cfg.scale
+    sc((cfg.font_size - 1.0).max(10.0))
 }
 
 pub(super) fn code_color(kind: markdown::CodeKind, p: &Pal) -> Color {
     match kind {
-        markdown::CodeKind::Keyword => p.blurple,
+        markdown::CodeKind::Keyword => p.accent_text,
         markdown::CodeKind::String => p.green,
         markdown::CodeKind::Number => p.danger,
         markdown::CodeKind::Comment => p.muted,
         markdown::CodeKind::Function => p.link,
+        markdown::CodeKind::Type if p.outline.is_some() => p.accent_text,
         markdown::CodeKind::Type => p.blurple_hover,
         markdown::CodeKind::Punctuation => p.muted,
     }
 }
 
+/// Compact mode's author, drawn as the start of a message's first line so the text wraps under
+/// it. Pressing the name opens the profile, as a mention does.
+pub(super) struct Lead {
+    pub name: String,
+    pub color: Color,
+    pub user: String,
+}
+
 /// Discord markdown as styled, link-aware text.
 pub(super) fn markdown_el(s: &State, scope: &str, src: &str, mentions: &[User], p: &Pal) -> El {
+    markdown_el_led(s, scope, src, mentions, p, None)
+}
+
+/// [`markdown_el`] starting with `lead`, when there is one.
+pub(super) fn markdown_el_led(
+    s: &State,
+    scope: &str,
+    src: &str,
+    mentions: &[User],
+    p: &Pal,
+    lead: Option<&Lead>,
+) -> El {
     let resolve = |kind: char, id: &str| s.mention_name(kind, id, mentions);
-    let (shown, runs) = markdown::parse(src, &resolve);
+    let (parsed, runs) = markdown::parse(src, &resolve);
     let mut spans = Vec::new();
     let mut strikes = Vec::new();
     let mut links = Vec::new();
+    // Markdown ranges move past the author, who is followed by a space.
+    let (shown, off) = match lead {
+        Some(l) => {
+            spans.push(Span::new(0, l.name.len()).color(l.color).weight(600.0));
+            links.push(Link::new(0..l.name.len(), format!("mention:@{}", l.user)));
+            let shown = if parsed.is_empty() { l.name.clone() } else { format!("{} {parsed}", l.name) };
+            (shown, l.name.len() + 1)
+        }
+        None => (parsed, 0),
+    };
     for r in &runs {
         let f = r.flags;
-        let mut sp = Span::new(r.start, r.end);
+        let (start, end) = (r.start + off, r.end + off);
+        let mut sp = Span::new(start, end);
         if s.spoiler_hidden(scope, src, f.spoiler) {
             // Invisible until pressed, links and mentions included.
             spans.push(sp.color(Color::TRANSPARENT).bg(p.muted.alpha(0.55), 3.0));
             let key = reading::spoiler_key(scope, src, f.spoiler);
-            links.push(Link::new(r.start..r.end, format!("spoiler:{key}")));
+            links.push(Link::new(start..end, format!("spoiler:{key}")));
             continue;
         }
         if f.spoiler != 0 || f.time {
@@ -54,8 +86,8 @@ pub(super) fn markdown_el(s: &State, scope: &str, src: &str, mentions: &[User], 
             let url = r
                 .href
                 .clone()
-                .unwrap_or_else(|| shown[r.start..r.end].to_owned());
-            links.push(Link::new(r.start..r.end, url.clone()).href(url));
+                .unwrap_or_else(|| shown[start..end].to_owned());
+            links.push(Link::new(start..end, url.clone()).href(url));
         }
         if f.mention {
             let target = r.href.as_deref().unwrap_or("");
@@ -63,14 +95,14 @@ pub(super) fn markdown_el(s: &State, scope: &str, src: &str, mentions: &[User], 
                 .strip_prefix("mention:&")
                 .and_then(|id| s.role(id))
                 .filter(|role| role.color != 0)
-                .map_or(p.link, |role| rgb(role.color));
-            sp = sp.color(color).bg(color.alpha(0.18), 1.0).weight(500.0);
+                .map_or(p.link, |role| p.legible(rgb(role.color)));
+            sp = sp.color(color).bg(p.wash(color, 0.18), 1.0).weight(500.0);
             if !target.is_empty() && !target.starts_with("mention:&") {
-                links.push(Link::new(r.start..r.end, target.to_owned()));
+                links.push(Link::new(start..end, target.to_owned()));
             }
         }
         if f.strike {
-            strikes.push((r.start, r.end, None));
+            strikes.push((start, end, None));
         }
         spans.push(sp);
     }
@@ -85,7 +117,7 @@ pub(super) fn markdown_el(s: &State, scope: &str, src: &str, mentions: &[User], 
         if let Some(img) = emoji.image_url().and_then(|url| s.assets.images.get(&url)) {
             let size = body_style().size * 1.1;
             t = t.inline_image(
-                r.start..r.end,
+                r.start + off..r.end + off,
                 InlineImage::new(img.pixels().clone(), size, size * 0.82, size * 0.18)
                     .label(emoji.label()),
             );
@@ -189,6 +221,11 @@ fn embed_view(s: &State, message: &str, e: &Embed, p: &Pal) -> El {
 
 /// Message text (Discord markdown) followed by its attachments.
 pub(super) fn message_body(s: &State, m: &Message, p: &Pal) -> El {
+    message_body_led(s, m, p, None)
+}
+
+/// [`message_body`] whose first line starts with compact mode's author.
+pub(super) fn message_body_led(s: &State, m: &Message, p: &Pal, lead: Option<&Lead>) -> El {
     if let Some(e) = s.composing.editing().filter(|e| e.id == m.id) {
         let input = text_input(&e.edit, body_style())
             .key("edit-input")
@@ -218,7 +255,7 @@ pub(super) fn message_body(s: &State, m: &Message, p: &Pal) -> El {
                             .center()
                             .radius(sc(4.0))
                             .fill(p.hover)
-                            .hover(p.selected)
+                            .reacts(p.selected)
                             .child(text("✕").font(style(13.0, 600.0)).color(p.text))
                             .on_press(move |s: &mut State| {
                                 s.composing.drop_edit_file(id.clone());
@@ -244,24 +281,17 @@ pub(super) fn message_body(s: &State, m: &Message, p: &Pal) -> El {
                     .focusable(true)
                     .px(sc(4.0))
                     .radius(sc(3.0))
-                    .hover(p.danger.alpha(0.2))
+                    .reacts(p.wash_hover(p.danger, 0.2))
                     .child(text(tr("Delete message")).font(style(12.0, 600.0)).color(p.danger))
                     .on_press(move |s: &mut State, tx: &mut Tx| s.ask_delete_message(&id, tx)),
             );
-        return col().w_full().gap(sc(4.0)).child(field.child(input)).child(hints);
-    }
-    let mut body = col().w_full().gap(sc(4.0));
-    if m.is_loading() && m.content.is_empty() && m.embeds.is_empty() && m.attachments.is_empty() {
-        body = body.child(
-            text(tf!("{display} is thinking…", display = m.author.display()))
-                .font(style(14.0, 400.0))
-                .color(p.muted),
-        );
+        let lead = lead.map(|l| markdown_el_led(s, &m.id, "", &[], p, Some(l)));
+        return col().w_full().gap(sc(4.0)).children(lead).child(field.child(input)).child(hints);
     }
     if m.kind == 21
         && let Some(starter) = m.referenced_message.as_deref()
     {
-        return message_body(s, starter, p);
+        return message_body_led(s, starter, p, lead);
     }
     // A notice's text is in its own line.
     let (content, embeds) = if m.is_notice() && m.kind != 24 {
@@ -269,9 +299,20 @@ pub(super) fn message_body(s: &State, m: &Message, p: &Pal) -> El {
     } else {
         (m.content.as_str(), m.embeds.as_slice())
     };
-    body = body.children(reading::prose(s, &m.id, content, &m.mentions, p));
+    let mut body = col()
+        .w_full()
+        .gap(sc(4.0))
+        .children(reading::prose_led(s, &m.id, content, &m.mentions, p, lead));
+    if m.is_loading() && m.content.is_empty() && m.embeds.is_empty() && m.attachments.is_empty() {
+        body = body.child(
+            text(tf!("{display} is thinking…", display = m.author.display()))
+                .font(style(14.0, 400.0))
+                .color(p.muted),
+        );
+    }
     body = body.children(content::parts(s, m, p));
-    for e in embeds.iter().filter(|e| !e.is_empty()) {
+    let carded = gifts::embedded(m);
+    for e in embeds.iter().enumerate().filter(|(i, e)| !e.is_empty() && !carded.contains(i)).map(|(_, e)| e) {
         let covered = e.url.as_deref().and_then(|url| s.spoilered_link(&m.id, content, url));
         body = body.child(match covered {
             Some(key) => reading::cover(key, p),
@@ -280,6 +321,7 @@ pub(super) fn message_body(s: &State, m: &Message, p: &Pal) -> El {
     }
     body = body.children(components::view::message_components(s, m, p));
     body = body.children(servers::invites::cards(s, m, p));
+    body = body.children(gifts::cards(s, m, p));
     if !m.reactions.is_empty() {
         let mut chips = row().gap(sc(6.0));
         for r in &m.reactions {
@@ -290,18 +332,20 @@ pub(super) fn message_body(s: &State, m: &Message, p: &Pal) -> El {
                     .pixels_fit(img.pixels(), SurfaceFit::Fit),
                 None => text(r.emoji.label()).font(style(15.0, 500.0)).color(p.text),
             };
-            let mut chip = row()
+            let mut chip = keyed(outlined(row(), p))
                 .key(format!("react-{}-{}", m.id, r.emoji.api_key()))
                 .role("button")
                 .label(tf!("React {label}", label = r.emoji.label()))
+                .a11y_value(r.count.to_string())
+                .checked(r.me || r.me_burst)
                 .h(sc(26.0))
                 .px(sc(8.0))
                 .gap(sc(6.0))
                 .center_y()
                 .radius(sc(6.0))
-                .fill(if r.me || r.me_burst { p.blurple.alpha(0.25) } else { p.hover })
+                .fill(if r.me || r.me_burst { p.wash(p.blurple, 0.25) } else { p.hover })
                 .border(1.0, reactions::burst_color(r).unwrap_or(if r.me || r.me_burst { p.blurple } else { Color::TRANSPARENT }))
-                .hover(p.selected)
+                .reacts(p.selected)
                 .child(glyph)
                 .children((r.count_details.burst > 0).then(|| text("✦").font(style(12.0, 700.0)).color(reactions::burst_color(r).unwrap_or(p.link))))
                 .child(

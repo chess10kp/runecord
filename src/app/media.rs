@@ -70,7 +70,7 @@ pub(super) fn safe_name(name: &str) -> String {
     if clean.is_empty() { "file".into() } else { clean }
 }
 
-fn clock_time(seconds: f64) -> String {
+pub(super) fn clock_time(seconds: f64) -> String {
     let s = seconds.max(0.0) as u64;
     format!("{}:{:02}", s / 60, s % 60)
 }
@@ -139,6 +139,11 @@ impl State {
         self.want_original();
     }
 
+    /// Whether a file of a message is a spoiler nobody opened yet.
+    pub(super) fn is_spoilered(&self, message: &str, a: &Attachment) -> bool {
+        a.is_spoiler() && self.is_covered(Self::cover_key(message, &a.url))
+    }
+
     /// Opens the picture of a message whose preview is `preview`, with its others to page to.
     fn view_picture(&mut self, message: &str, preview: &str) {
         let Some(m) = self.current_messages().iter().find(|m| m.id == message) else {
@@ -149,7 +154,7 @@ impl State {
         let embeds = m.embeds.iter().chain(forwarded.flat_map(|f| f.embeds.iter()));
         let pictures: Vec<Picture> = files
             .filter(|a| a.is_image())
-            .filter(|a| !a.is_spoiler() || !self.is_covered(Self::cover_key(&m.id, &a.url)))
+            .filter(|a| !self.is_spoilered(&m.id, a))
             .map(Attachment::picture)
             .chain(embeds.filter(|e| e.video.is_none()).filter_map(Embed::picture))
             .collect();
@@ -205,19 +210,20 @@ impl State {
         self.media.failed.clear();
     }
 
-    /// Keys while the viewer is open: all of them are its own.
-    pub(super) fn viewer_key(&mut self, ev: &KeyEvent, tx: &mut Tx) -> bool {
-        if self.media.viewer.is_none() || self.overlays.menu.is_some() {
-            return false;
-        }
+    /// Keys while the viewer is open; None while it is closed. True when the viewer took the key.
+    /// False for any other: the focused button gets it, and no shortcut of the window runs. An
+    /// open menu lies over the viewer and has taken its keys before.
+    pub(super) fn viewer_key(&mut self, ev: &KeyEvent, tx: &mut Tx) -> Option<bool> {
+        self.media.viewer.as_ref()?;
         match ev.key {
             Key::Escape => self.close_viewer(),
             Key::Left => self.page_viewer(-1),
             Key::Right => self.page_viewer(1),
             Key::Command('s') => self.save_viewed(tx),
-            _ => {}
+            // Tab, Enter and Space are its buttons'.
+            _ => return Some(false),
         }
-        true
+        Some(true)
     }
 
     fn save_viewed(&mut self, tx: &mut Tx) {
@@ -443,6 +449,8 @@ pub(super) fn viewable(frame: El, message: &str, preview: String, label: &str) -
     frame
         .role("link")
         .label(label.to_owned())
+        .focusable(true)
+        .keyboard_focus_only()
         .on_press(move |s: &mut State| s.view_picture(&message, &preview))
 }
 
@@ -457,7 +465,7 @@ fn sound_view(s: &State, url: &str, name: &str, length: Option<f64>, waveform: &
     let time = player.map_or(0.0, Player::time);
     let part = length.filter(|l| *l > 0.0).map_or(0.0, |l| (time / l).clamp(0.0, 1.0)) as f32;
     let (source, seek) = (url.to_owned(), url.to_owned());
-    let play = el()
+    let play = keyed(el())
         .key(format!("play-{url}"))
         .role("button")
         .label(format!("{} {name}", if playing { tr("Pause") } else { tr("Play") }))
@@ -465,7 +473,7 @@ fn sound_view(s: &State, url: &str, name: &str, length: Option<f64>, waveform: &
         .radius(sc(17.0))
         .center()
         .fill(p.blurple)
-        .hover(p.blurple_hover)
+        .reacts_deep(p.blurple_hover)
         .child(
             text(if playing { "❚❚" } else { "▶" })
                 .font(style(13.0, 700.0))
@@ -496,10 +504,21 @@ fn sound_view(s: &State, url: &str, name: &str, length: Option<f64>, waveform: &
                 .fill(if passed { p.blurple } else { p.muted.alpha(0.6) })
         }));
     }
-    let bar = bar
-        .role("slider")
-        .label(tf!("Position in {name}", name = name))
-        .on_press(move |s: &mut State, tx: &mut Tx| s.seek_to(&seek, tx, length));
+    // Until the length is known there is nowhere to go in it.
+    let bar = match length.filter(|l| *l > 0.0) {
+        Some(end) => {
+            let stepped = url.to_owned();
+            keyed(bar)
+                .key(format!("seek-{url}"))
+                .role("slider")
+                .label(tf!("Position in {name}", name = name))
+                .range_value(time, 0.0, end)
+                .a11y_value(clock_time(time))
+                .on_step(move |s: &mut State, steps, _: &mut Tx| s.assets.players.skip(&stepped, length, f64::from(steps) * 5.0))
+                .on_press(move |s: &mut State, tx: &mut Tx| s.seek_to(&seek, tx, length))
+        }
+        None => bar,
+    };
     let shown = match (length, playing || time > 0.0) {
         (Some(l), true) => format!("{} / {}", clock_time(time), clock_time(l)),
         (Some(l), false) => clock_time(l),
@@ -587,13 +606,20 @@ fn text_file_view(s: &State, a: &Attachment, p: &Pal) -> El {
         let note = |t: String, color| text(t).font(style(13.0, 400.0)).color(color);
         view = view.child(match file {
             TextFile::Loading => note(tr("Loading…").into(), p.muted),
-            TextFile::Failed(e) => note(tf!("Could not load this file: {e}", e = e), p.danger),
+            TextFile::Failed(e) => {
+                let url = a.url.clone();
+                failed(format!("text-retry-{url}"), tf!("Could not load this file: {e}", e = e), p, move |s, _| {
+                    s.media.texts.remove(&url);
+                    s.toggle_text(&url);
+                })
+            }
             TextFile::Loaded(t) => el()
                 .key(format!("text-body-{}", a.url))
                 .w_full()
                 .max_h(sc(320.0))
                 .scroll(ScrollSpec::default())
-                .child(reading::code_view(Some(&a.extension()), t.clone(), p)),
+                .child(reading::code_view(Some(&a.extension()), t.clone(), p))
+                .slim_bar(p),
         });
     }
     view
@@ -602,7 +628,7 @@ fn text_file_view(s: &State, a: &Attachment, p: &Pal) -> El {
 /// One attachment of a message, covered while it's an unopened spoiler.
 pub(super) fn attachment_view(s: &State, m: &Message, a: &Attachment, p: &Pal) -> El {
     let key = State::cover_key(&m.id, &a.url);
-    let covered = a.is_spoiler() && s.is_covered(key);
+    let covered = s.is_spoilered(&m.id, a);
     if a.is_image() || a.has_type("video/") && a.width.is_some() {
         let [w, h] = a.fit(400.0, 300.0);
         // As large as fits, in the picture's own shape.
@@ -620,7 +646,7 @@ pub(super) fn attachment_view(s: &State, m: &Message, a: &Attachment, p: &Pal) -
             None => frame,
         };
         let frame = if a.is_image() {
-            viewable(frame, &m.id, a.thumb_url(), alt.unwrap_or(a.shown_name()))
+            ring_outside(viewable(frame, &m.id, a.thumb_url(), alt.unwrap_or(a.shown_name())), p)
         } else {
             return col()
                 .gap(sc(4.0))
@@ -665,7 +691,7 @@ pub(super) fn attachment_view(s: &State, m: &Message, a: &Attachment, p: &Pal) -
 
 /// An attachment in the edit box: a small still of a picture or video, else its usual view.
 pub(super) fn edit_preview(s: &State, m: &Message, a: &Attachment, p: &Pal) -> El {
-    let covered = a.is_spoiler() && s.is_covered(State::cover_key(&m.id, &a.url));
+    let covered = s.is_spoilered(&m.id, a);
     let Some(pixels) = s.assets.images.pixels(&a.still_url()).filter(|_| a.width.is_some() && !covered) else {
         return attachment_view(s, m, a, p);
     };
@@ -677,7 +703,9 @@ pub(super) fn edit_preview(s: &State, m: &Message, a: &Attachment, p: &Pal) -> E
 pub(super) fn pending_buttons(s: &State, id: u64, p: &Pal) -> El {
     let o = s.media.options.get(&id).cloned().unwrap_or_default();
     let toggle = |key: &str, label: &str, on: bool, press: Box<dyn Fn(&mut State, &mut Tx)>| {
-        el().key(format!("{key}-{id}"))
+        keyed(el())
+            .key(format!("{key}-{id}"))
+            .checked(on)
             .role("button")
             .label(label.to_owned())
             .help(label.to_owned())
@@ -685,8 +713,8 @@ pub(super) fn pending_buttons(s: &State, id: u64, p: &Pal) -> El {
             .px(sc(8.0))
             .center()
             .radius(sc(4.0))
-            .fill(if on { p.blurple.alpha(0.35) } else { Color::TRANSPARENT })
-            .hover(p.selected)
+            .fill(if on { p.wash(p.blurple, 0.35) } else { Color::TRANSPARENT })
+            .reacts(p.selected)
             .child(
                 text(if key == "alt" { "ALT" } else { tr("Spoiler") })
                     .font(style(12.0, 700.0))
@@ -761,19 +789,21 @@ pub(super) fn viewer_view(s: &State, p: &Pal, window: [f32; 2]) -> Option<El> {
         None => frame.fill(p.rail),
     };
     let stage = if v.actual && (w > room[0] || h > room[1]) {
-        el().key("viewer-scroll").w(room[0]).h(room[1]).scroll_xy().child(frame)
+        el().key("viewer-scroll").w(room[0]).h(room[1]).scroll_xy().child(frame).slim_bars_xy(p)
     } else {
         frame
     };
     let arrow = |key: &str, label: &str, glyph: &str, step| {
-        el().key(key.to_owned())
+        outlined(el(), p)
+            .key(key.to_owned())
             .role("button")
             .label(label.to_owned())
+            .focusable(true)
             .size(sc(44.0), sc(44.0))
             .center()
             .radius(sc(22.0))
             .fill(p.panel)
-            .hover(p.selected)
+            .reacts(p.selected)
             .child(text(glyph.to_owned()).font(style(22.0, 600.0)).color(p.text))
             .on_press(move |s: &mut State| s.page_viewer(step))
     };
@@ -814,7 +844,7 @@ pub(super) fn viewer_view(s: &State, p: &Pal, window: [f32; 2]) -> Option<El> {
         .child(button("viewer-save", tr("Save"), Tone::Primary, p, |s, tx| s.save_viewed(tx)))
         .child(button("viewer-close", tr("Close"), Tone::Plain, p, |s, _| s.close_viewer()));
     Some(
-        col()
+        layer(col())
             .key("viewer")
             .role("dialog")
             .label(tr("Picture"))

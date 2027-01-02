@@ -19,6 +19,8 @@ pub struct Local {
     pub adult: HashSet<String>,
     /// How loud people are in calls, where not 1.0; 0.0 mutes them.
     pub volumes: HashMap<String, f32>,
+    /// Requests to join our game that we answered, by message: whether we said yes.
+    pub game_requests: HashMap<String, bool>,
 }
 
 /// The remembered state's file: beside the visit history, one per account.
@@ -68,7 +70,8 @@ impl State {
             && self.local_store.saved.pinned_dms == self.local.pinned_dms
             && self.local_store.saved.show_offline == self.local.show_offline
             && self.local_store.saved.adult == self.local.adult
-            && self.local_store.saved.volumes == self.local.volumes;
+            && self.local_store.saved.volumes == self.local.volumes
+            && self.local_store.saved.game_requests == self.local.game_requests;
         if same {
             return;
         }

@@ -1,6 +1,7 @@
 //! Our status and everyone's presence.
 
 use super::*;
+use crate::clock::seconds as now;
 use crate::proto::Wire;
 use settings_proto::Kind;
 use std::sync::atomic::{AtomicI64, Ordering};
@@ -18,8 +19,9 @@ const STATUSES: [(&str, &str); 4] = [
     ("invisible", "Invisible"),
 ];
 
-fn now() -> i64 {
-    chrono::Utc::now().timestamp()
+/// A status in words.
+pub(in crate::app) fn label(status: &str) -> &'static str {
+    STATUSES.iter().find(|s| s.0 == status).map_or_else(|| if status == "offline" { tr("Offline") } else { tr("Online") }, |s| tr(s.1))
 }
 
 pub fn note_input() {
@@ -31,6 +33,28 @@ pub(in crate::app) struct Presence {
     pub status: String,
     /// What they're doing, one line each; the custom status first.
     pub lines: Vec<String>,
+    /// Whether the first line is a custom status.
+    pub custom: bool,
+    /// The games others can join or watch them in.
+    pub games: Vec<party::Playing>,
+    /// What they play on Spotify.
+    pub song: Option<Box<listen::Song>>,
+}
+
+impl Presence {
+    /// The first line that isn't a custom status.
+    pub fn playing(&self) -> Option<&str> {
+        self.lines.get(usize::from(self.custom)).map(String::as_str)
+    }
+
+    /// The lines without the song, where that is shown by itself.
+    pub fn lines_beside_song(&self) -> impl Iterator<Item = &String> {
+        fn said(t: &str) -> Option<&str> {
+            Some(t).filter(|t| !t.is_empty())
+        }
+        let song = self.song.as_ref().map(|s| listening_line("Spotify", said(&s.title), said(&s.artists)));
+        self.lines.iter().filter(move |l| Some(*l) != song.as_ref())
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -44,9 +68,10 @@ struct Custom {
 #[derive(Default)]
 pub(in crate::app) struct Own {
     /// As chosen; empty until the account's settings arrive.
-    status: String,
+    pub(super) status: String,
     custom: Option<Custom>,
     idle_since: Option<i64>,
+    pub(super) private: bool,
 }
 
 fn activity_line(a: &Value) -> Option<String> {
@@ -58,11 +83,7 @@ fn activity_line(a: &Value) -> Option<String> {
             None => tf!("Playing {name}", name = name),
         },
         1 => tf!("Streaming {unwrap_or}", unwrap_or = s("details").unwrap_or(name)),
-        2 => match (s("details"), s("state")) {
-            (Some(song), Some(by)) => tf!("Listening to {song} by {replace}", song = song, replace = by.replace(';', ",")),
-            (Some(song), None) => tf!("Listening to {song}", song = song),
-            _ => tf!("Listening to {name}", name = name),
-        },
+        2 => listening_line(name, s("details"), s("state")),
         3 => tf!("Watching {unwrap_or}", unwrap_or = s("details").unwrap_or(name)),
         4 => {
             let emoji = a["emoji"]["name"].as_str().map(|n| {
@@ -76,12 +97,24 @@ fn activity_line(a: &Value) -> Option<String> {
     })
 }
 
+fn listening_line(name: &str, song: Option<&str>, by: Option<&str>) -> String {
+    match (song, by) {
+        (Some(song), Some(by)) => tf!("Listening to {song} by {replace}", song = song, replace = by.replace(';', ",")),
+        (Some(song), None) => tf!("Listening to {song}", song = song),
+        _ => tf!("Listening to {name}", name = name),
+    }
+}
+
 fn parse(v: &Value) -> Presence {
     let mut acts: Vec<&Value> = v["activities"].as_array().into_iter().flatten().collect();
     acts.sort_by_key(|a| a["type"] != 4);
+    let custom = acts.first().is_some_and(|a| a["type"] == 4 && activity_line(a).is_some());
     Presence {
         status: v["status"].as_str().unwrap_or("offline").to_owned(),
+        games: acts.iter().copied().filter_map(party::playing).collect(),
+        song: acts.iter().copied().find_map(listen::Song::parse).map(Box::new),
         lines: acts.into_iter().filter_map(activity_line).collect(),
+        custom,
     }
 }
 
@@ -151,6 +184,13 @@ impl State {
         });
         self.people.own.status = status.unwrap_or_else(|| "online".into());
         self.people.own.custom = custom.filter(|c| !c.text.is_empty() || !c.emoji.is_empty());
+        // On unless turned off; an empty wrapper holds "off".
+        self.people.own.private = set.wrapped(3).is_some_and(|m| m.varint(1) != Some(1));
+    }
+
+    /// The account is set not to show what it's doing.
+    pub(super) fn hides_activity(&self) -> bool {
+        self.people.own.private
     }
 
     /// Our status as others see it now.
@@ -261,8 +301,7 @@ impl State {
             .iter()
             .map(|&(id, label)| {
                 let on = self.people.own.status == id;
-                let label = tr(label);
-                MenuItem::new(if on { format!("✓ {label}") } else { label.to_owned() }, move |s, _| s.set_status(id))
+                MenuItem::choice(tr(label), on, move |s, _| s.set_status(id))
             })
             .collect();
         items.push(MenuItem::Separator);
@@ -272,7 +311,7 @@ impl State {
         }
         items.push(MenuItem::Separator);
         items.push(MenuItem::sub(tr("Switch account"), self.account_menu()));
-        items.push(MenuItem::new(tr("My account"), |s, _| s.open_account()));
+        items.push(MenuItem::new(tr("My account"), |s, _| s.open_settings_page(SettingsPage::Account)));
         items.push(MenuItem::Separator);
         if let Some(me) = self.session.me.clone() {
             items.extend(self.user_menu(&me));
@@ -344,8 +383,7 @@ impl State {
             let emoji = if c.emoji_id.is_some() { format!(":{}:", c.emoji) } else { c.emoji.clone() };
             return format!("{emoji} {}", c.text).trim().to_owned();
         }
-        let status = self.own_status();
-        STATUSES.iter().find(|s| s.0 == status).map_or(tr("Online"), |s| tr(s.1)).to_owned()
+        label(self.own_status()).to_owned()
     }
 }
 
@@ -353,12 +391,12 @@ impl State {
 pub(in crate::app) fn scene_presences(s: &mut State) {
     for item in s.guilds.all_members() {
         if let MemberItem::Member { user, status } = item {
-            let p = Presence { status: status.clone(), lines: Vec::new() };
+            let p = Presence { status: status.clone(), ..Default::default() };
             s.people.presences.insert(user.id.clone(), p);
         }
     }
     for (r, line) in s.people.friends.iter().zip(["Playing Minecraft", "Listening to Rain"]) {
-        let p = Presence { status: "idle".into(), lines: vec![line.into()] };
+        let p = Presence { status: "idle".into(), lines: vec![line.into()], ..Default::default() };
         s.people.presences.insert(r.friend_id().to_owned(), p);
     }
 }
@@ -367,14 +405,17 @@ pub(in crate::app) fn scene_presences(s: &mut State) {
 pub(in crate::app) fn face(s: &State, u: &User, size: f32, p: &Pal) -> El {
     let status = s.status_of(&u.id);
     let picture = avatar(s, u.display(), &u.id, size, u.avatar_url(), p);
-    let dot = el()
-        .pin(None, None, Some(-sc(2.0)), Some(-sc(2.0)))
-        .size(sc(12.0), sc(12.0))
-        .radius(sc(6.0))
+    let dot = (size * 0.28).max(12.0);
+    // The dot sits on the circle's edge, which is further in on a larger picture.
+    let inset = (size * 0.146 - dot / 2.0).floor();
+    let mark = el()
+        .pin(None, None, Some(sc(inset)), Some(sc(inset)))
+        .size(sc(dot), sc(dot))
+        .radius(sc(dot / 2.0))
         .fill(p.side)
         .center()
-        .child(el().size(sc(8.0), sc(8.0)).radius(sc(4.0)).fill(status_color(status, p)));
-    el().child(flair::decorated(s, u, size, picture)).child(dot)
+        .child(el().size(sc(dot / 1.5), sc(dot / 1.5)).radius(sc(dot / 3.0)).fill(status_color(status, p)));
+    el().child(flair::decorated(s, u, size, picture)).child(mark)
 }
 
 /// A name with what the person is doing under it.

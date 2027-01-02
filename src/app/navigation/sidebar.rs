@@ -1,36 +1,50 @@
+use super::NavMetrics;
+use crate::app::icons::Round;
 use crate::app::*;
 
-#[allow(clippy::too_many_arguments)]
-fn nav_item(
+/// What a sidebar row shows and which state it is in.
+struct NavRow {
     key: String,
     label: String,
-    glyph: Option<&str>,
+    glyph: Option<&'static str>,
     selected: bool,
     unread: bool,
-    // Mentions to count.
+    /// Mentions to count.
     badge: u64,
     muted: bool,
+    /// A small second line.
+    note: Option<String>,
+}
+
+impl NavRow {
+    /// A plain row: not selected, unread or muted.
+    fn plain(key: &str, label: String, glyph: Option<&'static str>) -> Self {
+        Self { key: key.to_owned(), label, glyph, selected: false, unread: false, badge: 0, muted: false, note: None }
+    }
+}
+
+fn nav_item(
+    item: NavRow,
     p: &Pal,
+    // Scaled row height, from the navigation density.
+    height: f32,
     lead: Option<El>,
     on: impl Fn(&mut State, &mut Tx) + 'static,
 ) -> El {
-    let hover = if selected { p.selected } else { p.hover };
-    let mut r = el()
+    let NavRow { key, label, glyph, selected, unread, badge, muted, note } = item;
+    let mut r = keyed(el())
         .key(key)
         .role("button")
-        .label(label.clone())
+        .label(access::state_label(&label, unread, badge, muted))
+        .a11y_selected(selected)
+        .focus_selected(selected)
         .w_full()
-        .h(sc(34.0))
+        .h(height)
         .px(sc(8.0))
         .gap(sc(8.0))
         .center_y()
-        .radius(sc(4.0))
-        .fill(if selected {
-            p.selected
-        } else {
-            Color::TRANSPARENT
-        })
-        .hover(hover);
+        .radius(control_radius())
+        .chosen(selected, p);
     if let Some(l) = lead {
         r = r.child(l);
     } else if let Some(glyph) = glyph {
@@ -41,15 +55,20 @@ fn nav_item(
         );
     }
     let strong = selected || unread;
-    r = r.child(
-        text(label)
-            .font(style(16.0, if unread { 700.0 } else { 500.0 }))
-            .color(if strong { p.text } else if muted { p.muted.alpha(0.5) } else { p.muted })
+    let name = text(label)
+        .font(style(if note.is_some() { 15.0 } else { 16.0 }, if unread { 700.0 } else { 500.0 }))
+        .color(if strong { p.text } else if muted { p.muted.alpha(if p.outline.is_some() { 1.0 } else { 0.5 }) } else { p.muted })
+        .max_lines(1);
+    r = r.child(match note {
+        // The tightest rows have no room for a second line.
+        Some(note) if height >= sc(34.0) => col()
             .w(0.0)
             .grow(1.0)
             .min_w(0.0)
-            .max_lines(1),
-    );
+            .child(name.w_full())
+            .child(text(note).font(style(11.0, 400.0)).color(p.muted).w_full().max_lines(1)),
+        _ => name.w(0.0).grow(1.0).min_w(0.0),
+    });
     if badge > 0 {
         r = r.children(notify::badge_view(badge));
     } else if unread && !selected {
@@ -85,10 +104,9 @@ pub(in crate::app) fn voice_display_name(s: &State, id: &str) -> String {
 
 
 pub(in crate::app) fn sidebar_view(s: &State, p: &Pal, width: f32) -> El {
-    let friends_page = s.location.guild.as_deref() == Some(FRIENDS);
+    let dm_page = matches!(s.location.guild.as_deref(), Some(DMS | FRIENDS) | None);
     let (heading, chans): (String, &[Channel]) = match s.location.guild.as_deref() {
-        Some(FRIENDS) => (tr("Friends").into(), &[]),
-        Some(DMS) | None => (tr("Direct Messages").into(), &s.location.dms[..]),
+        Some(DMS | FRIENDS) | None => (tr("Direct Messages").into(), &s.location.dms[..]),
         Some(id) => (
             s.guilds
                 .get(id)
@@ -97,238 +115,23 @@ pub(in crate::app) fn sidebar_view(s: &State, p: &Pal, width: f32) -> El {
             s.channels.get(id).unwrap_or_default(),
         ),
     };
-    let mut list = col().w_full().gap(sc(2.0)).padding(sc(8.0));
-    if friends_page {
-        list = list.child(nav_item("back-to-dms".into(), tr("Direct Messages").into(), Some("‹"), false, false, 0, false, p, None, |s, tx| {
-            s.visit_guild(DMS, tx)
-        }));
-    } else if matches!(s.location.guild.as_deref(), Some(DMS) | None) {
+    let m = NavMetrics::current();
+    let row_h = m.row;
+    let mut list = arrow_list(col()).w_full().gap(m.gap).padding(sc(8.0));
+    if dm_page {
         let people = rune::icon(&icons::PEOPLE, sc(20.0)).color(p.muted);
-        list = list.child(nav_item("open-friends".into(), tr("Friends").into(), None, false, false, 0, false, p, Some(el().child(people)), |s, tx| {
-            s.visit_guild(FRIENDS, tx)
-        }));
+        let friends = NavRow {
+            selected: s.location.guild.as_deref() == Some(FRIENDS),
+            badge: s.people.friend_requests().len() as u64,
+            ..NavRow::plain("open-friends", tr("Friends").into(), None)
+        };
+        list = list.child(nav_item(friends, p, row_h, Some(el().child(people)), |s, tx| s.visit_guild(FRIENDS, tx)));
+        let bag = rune::icon(&icons::SHOP, sc(20.0)).color(p.muted);
+        list = list.child(nav_item(NavRow::plain("open-shop", tr("Shop").into(), None), p, row_h, Some(el().child(bag)), |s, _| s.open_shop()));
+        let target = rune::icon(&icons::QUEST, sc(20.0)).color(p.muted);
+        list = list.child(nav_item(NavRow::plain("open-quests", tr("Quests").into(), None), p, row_h, Some(el().child(target)), |s, _| s.open_quests()));
     }
-    if friends_page {
-        let create = el()
-            .key("create-group-dm")
-            .role("button")
-            .label(if s.people.group_dm_creating() {
-                tr("Creating group DM")
-            } else {
-                tr("Create group DM from selected friends")
-            })
-            .h(sc(34.0))
-            .px(sc(10.0))
-            .center()
-            .radius(sc(4.0))
-            .fill(p.blurple)
-            .hover(p.blurple_hover)
-            .child(
-                text(if s.people.group_dm_creating() {
-                    tr("Creating…").to_owned()
-                } else {
-                    tf!("New group DM ({len}/{MAX_GROUP_DM_RECIPIENTS})", len = s.people.group_dm_count(), MAX_GROUP_DM_RECIPIENTS = MAX_GROUP_DM_RECIPIENTS)
-                })
-                    .font(style(13.0, 600.0))
-                    .color(Color::WHITE),
-            )
-            .on_press(|s: &mut State| s.create_group_dm());
-        list = list.child(people::friends::tabs_view(s, p));
-        if s.friends_tab_is_list() {
-            list = list.child(create);
-        }
-        for relationship in s.people.friend_requests().iter().filter(|_| s.friends_tab_is_pending()) {
-            let Some(user) = relationship.user.as_ref() else {
-                continue;
-            };
-            let (user, request_id) = (user.clone(), user.id.clone());
-            let name = user.display().to_owned();
-            let accept_id = request_id.clone();
-            let decline_id = request_id.clone();
-            let pending = s.people.friend_update_pending(&request_id);
-            list = list.child(
-                row()
-                    .key(format!("friend-request-{}", user.id))
-                    .w_full()
-                    .h(sc(38.0))
-                    .center_y()
-                    .gap(sc(4.0))
-                    .child(
-                        text(tf!("Request: {name}", name = name))
-                            .font(style(13.0, 500.0))
-                            .color(p.text)
-                            .grow(1.0),
-                    )
-                    .child(
-                        el().role("button")
-                            .label(if pending {
-                                tf!("Updating {name}'s friend request", name = name)
-                            } else {
-                                tf!("Accept {name}'s friend request", name = name)
-                            })
-                            .h(sc(30.0))
-                            .px(sc(8.0))
-                            .center()
-                            .radius(sc(4.0))
-                            .hover(p.hover)
-                            .child(
-                                text(if pending { tr("Working…") } else { tr("Accept") })
-                                    .font(style(12.0, 600.0))
-                                    .color(p.green),
-                            )
-                            .on_press(move |s: &mut State| {
-                                s.respond_friend_request(&accept_id, true)
-                            }),
-                    )
-                    .child(
-                        el().role("button")
-                            .label(if pending {
-                                tf!("Updating {name}'s friend request", name = name)
-                            } else {
-                                tf!("Decline {name}'s friend request", name = name)
-                            })
-                            .h(sc(30.0))
-                            .px(sc(8.0))
-                            .center()
-                            .radius(sc(4.0))
-                            .hover(p.hover)
-                            .child(
-                                text(if pending { tr("Working…") } else { tr("Decline") })
-                                    .font(style(12.0, 600.0))
-                                    .color(p.danger),
-                            )
-                            .on_press(move |s: &mut State| {
-                                s.respond_friend_request(&decline_id, false)
-                            }),
-                    ),
-            );
-        }
-        if s.people.friends_loading() && !s.people.friends_loaded() {
-            list = list.child(
-                text(tr("Loading friends…"))
-                    .font(style(14.0, 400.0))
-                    .color(p.muted)
-                    .padding(sc(8.0)),
-            );
-        } else if let Some(error) = s.people.friends_error() {
-            let retry = el()
-                .key("friends-retry")
-                .role("button")
-                .label(tr("Retry loading friends"))
-                .h(sc(32.0))
-                .px(sc(10.0))
-                .center()
-                .radius(sc(4.0))
-                .fill(p.hover)
-                .hover(p.selected)
-                .child(text(tr("Retry")).font(style(13.0, 600.0)).color(p.link))
-                .on_press(|s: &mut State| s.load_friends());
-            list = list.child(
-                col()
-                    .w_full()
-                    .gap(sc(8.0))
-                    .padding(sc(8.0))
-                    .child(
-                        text(tf!("Could not load friends: {error}", error = error))
-                            .font(style(13.0, 400.0))
-                            .color(p.danger)
-                            .w_full()
-                            .wrap(),
-                    )
-                    .child(retry),
-            );
-        } else if s.friends_tab_is_list() && s.people.friends().is_empty() {
-            list = list.child(
-                text(if s.people.friends_loaded() {
-                    tr("No friends yet.")
-                } else {
-                    tr("Loading friends…")
-                })
-                .font(style(14.0, 400.0))
-                .color(p.muted)
-                .padding(sc(8.0)),
-            );
-        } else {
-            list = list.children(people::friends::others_view(s, p));
-            for relationship in s.people.friends() {
-                let Some(user) = relationship.user.as_ref() else {
-                    continue;
-                };
-                if !s.friend_listed(&user.id) {
-                    continue;
-                }
-                let (user, profile) = (user.clone(), user.clone());
-                let name = relationship.nickname.clone().unwrap_or_else(|| user.display().to_owned());
-                let selected = s.people.in_group_dm(&user.id);
-                let group_user = user.clone();
-                list = list.child(
-                    row()
-                        .key(format!("friend-{}", user.id))
-                        .on_secondary_press({
-                            let user = user.clone();
-                            move |s: &mut State, at, _: &mut Tx| s.open_menu(at, s.user_menu(&user))
-                        })
-                        .w_full()
-                        .h(sc(44.0))
-                        .gap(sc(4.0))
-                        .center_y()
-                        .child(
-                            row()
-                                .role("button")
-                                .label(tf!("Open DM with {name}", name = name))
-                                .grow(1.0)
-                                .shrink()
-                                .h_full()
-                                .px(sc(8.0))
-                                .gap(sc(8.0))
-                                .center_y()
-                                .radius(sc(4.0))
-                                .hover(p.hover)
-                                .child(people::status::face(s, &user, 30.0, p))
-                                .child(people::status::name_and_doing(&name, s.doing(&user.id), p.text, p))
-                                .on_press(move |s: &mut State, tx: &mut Tx| {
-                                    s.open_dm_for(&user, tx)
-                                }),
-                        )
-                        .child(
-                            el().key(format!("group-select-{}", group_user.id))
-                                .role("button")
-                                .label(if selected {
-                                    tf!("Remove {name} from group DM selection", name = name)
-                                } else {
-                                    tf!("Add {name} to group DM selection", name = name)
-                                })
-                                .h(sc(30.0))
-                                .px(sc(7.0))
-                                .center()
-                                .radius(sc(4.0))
-                                .hover(p.hover)
-                                .child(
-                                    text(if selected { tr("Selected") } else { tr("Group") })
-                                        .font(style(12.0, 600.0))
-                                        .color(p.link),
-                                )
-                                .on_press(move |s: &mut State| {
-                                    s.toggle_group_dm_member(&group_user)
-                                }),
-                        )
-                        // Also in the row's menu.
-                        .children((!s.is_narrow()).then(|| {
-                            el().key(format!("friend-profile-{}", profile.id))
-                                .role("button")
-                                .label(tf!("View {name}'s profile", name = name))
-                                .h(sc(30.0))
-                                .px(sc(8.0))
-                                .center()
-                                .radius(sc(4.0))
-                                .hover(p.hover)
-                                .child(text(tr("Profile")).font(style(12.0, 600.0)).color(p.link))
-                                .on_press(move |s: &mut State| s.show_profile(profile.clone()))
-                        })),
-                );
-            }
-        }
-    } else if chans.is_empty() {
+    if chans.is_empty() {
         list = list.child(
             text(tr("Nothing here yet."))
                 .font(style(14.0, 400.0))
@@ -336,8 +139,7 @@ pub(in crate::app) fn sidebar_view(s: &State, p: &Pal, width: f32) -> El {
                 .padding(sc(8.0)),
         );
     }
-    let dm_page = !friends_page && matches!(s.location.guild.as_deref(), Some(DMS) | None);
-    let ordered: Vec<&Channel> = if dm_page || friends_page {
+    let ordered: Vec<&Channel> = if dm_page {
         Vec::new()
     } else {
         sidebar_order(chans, s.guilds.collapsed())
@@ -347,7 +149,7 @@ pub(in crate::app) fn sidebar_view(s: &State, p: &Pal, width: f32) -> El {
         if count > 0 {
             let g = g.to_owned();
             let label = if count == 1 { tr("1 event").to_owned() } else { tf!("{count} events", count = count) };
-            list = list.child(nav_item("server-events".into(), label, Some("◷"), false, false, 0, false, p, None, move |s, _| {
+            list = list.child(nav_item(NavRow::plain("server-events", label, Some("◷")), p, row_h, None, move |s, _| {
                 s.open_events(&g)
             }));
         }
@@ -362,17 +164,17 @@ pub(in crate::app) fn sidebar_view(s: &State, p: &Pal, width: f32) -> El {
             .collect();
         let (keys, colors) = (ids.clone(), p.clone());
         list = list.child(
-            col()
+            arrow_list(col())
                 .key("dm-rows")
                 .w_full()
-                .gap(sc(2.0))
+                .gap(m.gap)
                 .growth(rune::GrowthSpec::default())
                 .virtual_rows(
                     ids.len(),
-                    sc(36.0),
+                    m.pitch(),
                     move |_: &State, i| format!("chan-{}", keys[i]).into(),
                     move |s: &State, i| {
-                        s.location.dms.iter().find(|c| c.id == ids[i]).map_or_else(el, |c| channel_line(s, c, &colors))
+                        s.location.dms.iter().find(|c| c.id == ids[i]).map_or_else(el, |c| channel_line(s, c, &colors, row_h))
                     },
                 ),
         );
@@ -387,17 +189,18 @@ pub(in crate::app) fn sidebar_view(s: &State, p: &Pal, width: f32) -> El {
         if ch.is_category() {
             let shut = s.guilds.collapsed().contains(&ch.id);
             list = list.child(arrange(
-                row()
+                keyed(row())
                     .key(format!("cat-{}", ch.id))
                     .role("button")
+                    .expanded(!shut)
                     .label(ch.title())
                     .w_full()
-                    .h(sc(28.0))
+                    .h(m.category)
                     .px(sc(6.0))
                     .gap(sc(4.0))
                     .center_y()
-                    .hover(p.hover)
-                    .radius(sc(4.0))
+                    .reacts(p.hover)
+                    .radius(control_radius())
                     .child(
                         text(if shut { "▸" } else { "▾" })
                             .font(style(11.0, 600.0))
@@ -425,25 +228,145 @@ pub(in crate::app) fn sidebar_view(s: &State, p: &Pal, width: f32) -> El {
             list = list.children(rows.next().map(|line| arrange(line, ch))).children(rows);
             continue;
         }
-        list = list.child(arrange(channel_line(s, ch, p), ch));
+        list = list.child(arrange(channel_line(s, ch, p, row_h), ch));
         for t in s.sidebar_threads(&ch.id) {
             let (id, menu) = (t.id.clone(), t.id.clone());
             let item = nav_item(
-                format!("chan-{}", t.id),
-                t.title(),
-                Some("↳"),
-                s.location.channel.as_deref() == Some(t.id.as_str()),
-                s.channel_unread(&t.id) && !s.is_muted(&t.id),
-                s.badge(&t.id),
-                s.is_muted(&t.id),
+                NavRow {
+                    key: format!("chan-{}", t.id),
+                    label: t.title(),
+                    glyph: Some("↳"),
+                    selected: s.location.channel.as_deref() == Some(t.id.as_str()),
+                    unread: s.channel_unread(&t.id) && !s.is_muted(&t.id),
+                    badge: s.badge(&t.id),
+                    muted: s.is_muted(&t.id),
+                    note: None,
+                },
                 p,
+                row_h,
                 None,
-                move |s: &mut State, tx: &mut Tx| s.open_channel(&id, tx),
+                move |s: &mut State, tx: &mut Tx| s.pick_channel(&id, tx),
             )
             .on_secondary_press(move |s: &mut State, at, _: &mut Tx| s.open_menu(at, s.channel_menu(&menu)));
             list = list.child(el().w_full().pl(sc(20.0)).child(reading::prefetching(item, &t.id)));
         }
     }
+    col()
+        .role("navigation")
+        .label(heading.clone())
+        .w(width)
+        .h_full()
+        .fill(p.side)
+        .radius(sc(8.0))
+        .child(
+            row()
+                .w_full()
+                .h(sc(48.0))
+                .pl(sc(16.0))
+                .pr(sc(8.0))
+                .gap(sc(2.0))
+                .center_y()
+                .child(text(heading).font(style(16.0, 700.0)).color(p.text).w(0.0).grow(1.0).min_w(0.0).max_lines(1))
+                .children(admin::settings::header_buttons(s, p)),
+        )
+        .child(divider(p.edge))
+        .child(
+            col()
+                .key("channel-list")
+                .w_full()
+                .grow(1.0)
+                .shrink()
+                .scroll(ScrollSpec::default())
+                .child(list)
+                .slim_bar(p),
+        )
+}
+
+/// A compact call button; its look follows the one in the call, and its icon says the same as its colour.
+fn voice_toggle(key: &str, (label, glyph, look): (&str, &'static rune::Icon, Round), p: &Pal, press: impl Fn(&mut State, &mut Tx) + 'static) -> El {
+    let (fill, hover, color) = match look {
+        Round::Held => (p.wash(p.danger, 0.18), p.wash_hover(p.danger, 0.3), p.danger),
+        Round::On => (p.wash(p.green, 0.18), p.wash_hover(p.green, 0.3), p.green),
+        _ => (p.hover, p.selected, p.text),
+    };
+    outlined(el(), p)
+        .key(key.to_owned())
+        .role("button")
+        .label(label.to_owned())
+        .help(label.to_owned())
+        .focusable(true)
+        .w(0.0)
+        .grow(1.0)
+        .min_w(0.0)
+        .h(sc(32.0))
+        .center()
+        .radius(control_radius())
+        .fill(fill)
+        .reacts(hover)
+        .child(rune::icon(glyph, sc(18.0)).color(color))
+        .on_press(press)
+}
+
+/// Our call: its connection and place, leading back to it, and the quick controls.
+fn voice_area(s: &State, p: &Pal) -> El {
+    let call = &s.voice_call;
+    let (status, tone) = s.voice_status_line(p);
+    let channel = call.channel().and_then(|id| s.channel(id)).map(Channel::title).unwrap_or_default();
+    let place = match s.call_server() {
+        Some(server) => format!("{channel} / {server}"),
+        None => channel,
+    };
+    let shown = if s.call_shown() { tr("Back to chat") } else { tr("Show the call") };
+    let head = row()
+        .w_full()
+        .gap(sc(4.0))
+        .center_y()
+        .child(
+            row()
+                .key("call-show")
+                .role("button")
+                .label(format!("{shown}: {status}, {place}"))
+                .help(shown)
+                .focusable(true)
+                .w(0.0)
+                .grow(1.0)
+                .min_w(0.0)
+                .px(sc(4.0))
+                .py(sc(2.0))
+                .gap(sc(8.0))
+                .center_y()
+                .radius(control_radius())
+                .reacts(p.hover)
+                .child(rune::icon(&icons::SIGNAL, sc(18.0)).color(tone))
+                .child(
+                    col()
+                        .w(0.0)
+                        .grow(1.0)
+                        .min_w(0.0)
+                        .child(text(status).font(style(13.0, 600.0)).color(tone).w_full().wrap().max_lines(3))
+                        .child(text(place).font(style(12.0, 400.0)).color(p.muted).w_full().max_lines(1)),
+                )
+                .on_press(|s: &mut State| s.show_call(!s.call_shown())),
+        )
+        .child(icons::icon_button("voice-leave", tr("Leave call"), &icons::HANG_UP, false, p, |s, _| s.disconnect_voice()));
+    let mute = if call.muted() { (tr("Unmute microphone"), &icons::MIC_OFF, Round::Held) } else { (tr("Mute microphone"), &icons::MIC, Round::Plain) };
+    let deafen = if call.deafened() { (tr("Undeafen"), &icons::HEADPHONES_OFF, Round::Held) } else { (tr("Deafen"), &icons::HEADPHONES, Round::Plain) };
+    let mut controls = row()
+        .w_full()
+        .gap(sc(6.0))
+        .child(voice_toggle("voice-mute", mute, p, |s, _| s.toggle_voice_mute()))
+        .child(voice_toggle("voice-deafen", deafen, p, |s, _| s.toggle_voice_deafen()));
+    if s.may_show_video() {
+        controls = controls.child(voice_toggle("voice-camera", video::camera_face(s), p, |s, _| s.toggle_camera()));
+        if call.guild().is_some() {
+            controls = controls.child(voice_toggle("voice-share", video::share_face(s), p, State::ask_screen_share));
+        }
+    }
+    col().key("voice-area").w_full().padding(sc(8.0)).gap(sc(6.0)).child(head).child(controls)
+}
+
+/// The floating account and connected-voice area, spanning the server rail and the channel list.
+pub(in crate::app) fn account_panel(s: &State, p: &Pal) -> El {
     let (me, me_id) =
         s.session.me.as_ref()
             .map(|u| (u.display().to_owned(), u.id.clone()))
@@ -466,14 +389,15 @@ pub(in crate::app) fn sidebar_view(s: &State, p: &Pal, width: f32) -> El {
             col()
                 .key("own-status")
                 .role("button")
-                .label(tr("Set your status"))
+                .label(format!("{}, {me}", tr("Set your status")))
+                .has_popup(rune::HasPopup::Menu)
                 .focusable(true)
                 .w(0.0)
                 .grow(1.0)
                 .min_w(0.0)
                 .gap(sc(1.0))
-                .radius(sc(4.0))
-                .hover(p.hover)
+                .radius(control_radius())
+                .reacts(p.hover)
                 .child(text(me).font(style(14.0, 600.0)).color(p.text).w_full().max_lines(1))
                 .child(
                     row()
@@ -495,143 +419,29 @@ pub(in crate::app) fn sidebar_view(s: &State, p: &Pal, width: f32) -> El {
                                 .max_lines(1),
                         ),
                 )
-                .on_press(|s: &mut State, tx: &mut Tx| {
-                    let at = tx.press_point().map_or(rune::PointerPress { x: 90.0, y: 560.0 }, |p| p.window());
-                    s.open_menu(at, s.own_menu())
-                }),
+                .on_press(|s: &mut State, tx: &mut Tx| s.open_menu_from("own-status", s.own_menu(), tx)),
         )
-        .child(if s.is_narrow() {
-            icons::icon_button("settings", tr("Settings"), &icons::SETTINGS, false, p, |s, _| s.location.screen = Screen::Settings)
-        } else {
-            el().key("settings")
-                .role("button")
-                .label(tr("Settings"))
-                .h(sc(30.0))
-                .px(sc(10.0))
-                .center()
-                .radius(sc(4.0))
-                .hover(p.hover)
-                .child(text(tr("Settings")).font(style(13.0, 500.0)).color(p.muted))
-                .on_press(|s: &mut State| s.location.screen = Screen::Settings)
-        });
-    let voice_controls = if s.voice_call.is_connected() && s.session.worker.is_some()
-    {
-        Some(
-            row()
-                .w_full()
-                .px(sc(8.0))
-                .gap(sc(6.0))
-                .child(
-                    el()
-                        .key("voice-mute")
-                        .role("button")
-                        .label(if s.voice_call.muted() { tr("Unmute microphone") } else { tr("Mute microphone") })
-                        .grow(1.0)
-                        .h(sc(28.0))
-                        .center()
-                        .radius(sc(4.0))
-                        .hover(p.hover)
-                        .child(
-                            text(if s.voice_call.muted() { tr("Unmute") } else { tr("Mute") })
-                                .font(style(12.0, 500.0))
-                                .color(p.text),
-                        )
-                        .on_press(|s: &mut State| s.toggle_voice_mute()),
-                )
-                .child(
-                    el()
-                        .key("voice-deafen")
-                        .role("button")
-                        .label(if s.voice_call.deafened() { tr("Undeafen") } else { tr("Deafen") })
-                        .grow(1.0)
-                        .h(sc(28.0))
-                        .center()
-                        .radius(sc(4.0))
-                        .hover(p.hover)
-                        .child(
-                            text(if s.voice_call.deafened() { tr("Undeafen") } else { tr("Deafen") })
-                                .font(style(12.0, 500.0))
-                                .color(p.text),
-                        )
-                        .on_press(|s: &mut State| s.toggle_voice_deafen()),
-                ),
-        )
-    } else {
-        None
-    };
-    let mut panel = col().w_full().fill(p.panel).child(user_row).child(
-        row().w_full().px(sc(8.0)).pb(sc(8.0)).child(
-            el().key("panel-logout")
-                .role("button")
-                .label(tr("Log out"))
-                .grow(1.0)
-                .h(sc(28.0))
-                .center()
-                .radius(sc(4.0))
-                .fill(p.danger.alpha(0.18))
-                .hover(p.danger.alpha(0.3))
-                .child(text(tr("Log out")).font(style(13.0, 600.0)).color(p.danger))
-                .on_press(|s: &mut State| s.logout()),
-        ),
-    );
-    if let Some(controls) = voice_controls {
-        let (status, tone) = match s.voice_call.status() {
-            None | Some(VoiceStatus::Connecting) => (tr("Voice connecting…").to_owned(), p.muted),
-            Some(VoiceStatus::Connected | VoiceStatus::Speaking(..) | VoiceStatus::CameraFailed(_)) => (tr("Voice connected").to_owned(), p.green),
-            Some(VoiceStatus::Retrying(why)) => (tf!("Voice reconnecting: {why}", why = why), p.danger),
-            Some(VoiceStatus::Failed(why)) => (tf!("Voice failed: {why}", why = why), p.danger),
-        };
-        panel = panel
-            .child(
-                row()
-                    .w_full()
-                    .px(sc(8.0))
-                    .pb(sc(4.0))
-                    .child(
-                        el().key("call-show")
-                            .role("button")
-                            .label(tr("Show the call"))
-                            .w_full()
-                            .radius(sc(4.0))
-                            .hover(p.hover)
-                            .child(text(status).font(style(12.0, 500.0)).color(tone).w_full().wrap())
-                            .on_press(|s: &mut State| s.show_call(!s.call_shown())),
-                    ),
-            )
-            .child(controls)
-            .child(el().w_full().px(sc(8.0)).pb(sc(8.0)).child(video::call_buttons(s, p)));
+        .child(icons::icon_button("panel-logout", tr("Log out"), &icons::SIGN_OUT, false, p, |s, _| s.logout()))
+        .child(icons::icon_button("settings", tr("Settings"), &icons::SETTINGS, false, p, |s, _| s.open_user_settings()));
+    let mut panel = col()
+        .key("account-panel")
+        .w_full()
+        .fill(p.panel)
+        .radius(sc(8.0))
+        .border(1.0, p.edge);
+    if s.voice_call.is_connected() && s.session.worker.is_some() {
+        panel = panel.child(voice_area(s, p)).child(divider(p.edge));
     }
-    col()
-        .w(width)
-        .h_full()
-        .fill(p.side)
-        .child(
-            row()
-                .w_full()
-                .h(sc(48.0))
-                .pl(sc(16.0))
-                .pr(sc(8.0))
-                .gap(sc(2.0))
-                .center_y()
-                .child(text(heading).font(style(16.0, 700.0)).color(p.text).w(0.0).grow(1.0).min_w(0.0).max_lines(1))
-                .children(admin::settings::header_buttons(s, p)),
-        )
-        .child(divider(p.edge))
-        .child(
-            col()
-                .w_full()
-                .grow(1.0)
-                .shrink()
-                .scroll(ScrollSpec::default())
-                .child(list),
-        )
-        .child(panel)
+    if let Some(bar) = people::listen::bar(s, p) {
+        panel = panel.child(bar).child(divider(p.edge));
+    }
+    panel.child(user_row)
 }
 
 /// A text channel, forum or DM in the sidebar, fetched ahead when the pointer rests on it.
 // Out of line for `benches/view_instructions.rs`: DM rows build during layout, outside `view`.
 #[inline(never)]
-fn channel_line(s: &State, ch: &Channel, p: &Pal) -> El {
+fn channel_line(s: &State, ch: &Channel, p: &Pal, height: f32) -> El {
     let lead = ch.is_dm().then(|| match &ch.recipients[..] {
         [u] if ch.kind == 1 => people::status::face(s, u, 28.0, p),
         _ => avatar(s, &ch.title(), &ch.id, 28.0, ch.icon_url(), p),
@@ -645,16 +455,20 @@ fn channel_line(s: &State, ch: &Channel, p: &Pal) -> El {
     };
     let id = ch.id.clone();
     let line = nav_item(
-        format!("chan-{}", ch.id),
-        ch.title(),
-        glyph,
-        s.location.channel.as_deref() == Some(ch.id.as_str()),
-        s.has_unread(ch),
-        s.channel_badge(ch),
-        s.is_muted_channel(ch),
+        NavRow {
+            key: format!("chan-{}", ch.id),
+            label: ch.title(),
+            glyph,
+            selected: s.location.channel.as_deref() == Some(ch.id.as_str()),
+            unread: s.has_unread(ch),
+            badge: s.channel_badge(ch),
+            muted: s.is_muted_channel(ch),
+            note: (ch.kind == 3).then(|| tf!("{count} members", count = ch.recipients.len() + 1)),
+        },
         p,
+        height,
         lead,
-        move |s: &mut State, tx: &mut Tx| s.open_channel(&id, tx),
+        move |s: &mut State, tx: &mut Tx| s.pick_channel(&id, tx),
     )
     .on_secondary_press({
         let id = ch.id.clone();

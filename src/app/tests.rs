@@ -513,13 +513,20 @@ fn a_narrow_window_keeps_everything_inside() {
             assert!(w > 0.0 && x >= 0.0 && x + w <= WIDTH, "{key}: {x} + {w}");
         }
     };
-    let rt = open(scene_main);
-    inside(&rt, &["search-open", "pins-open", "archived-open", "channel-more", "settings"]);
+    let mut rt = open(scene_main);
+    inside(&rt, &["back-to-channels", "search-open", "pins-open", "archived-open", "channel-more", "composer"]);
+    rt.click("back-to-channels");
+    settle(&mut rt);
+    inside(&rt, &["chan-20", "settings"]);
     let rect = |key: &str| rt.elements().into_iter().find(|e| e.key.as_deref() == Some(key)).unwrap().rect;
     let (rail, tile) = (rect("rail"), rect("guild-@dms"));
     assert!(tile[0] + tile[2] <= rail[0] + rail[2], "{tile:?} in {rail:?}");
-    inside(&open(scene_settings), &["settings-done", "theme-preview-auto", "accent-0"]);
+    inside(&open(scene_settings), &["page-close", "settings-pages", "theme-preview-auto", "accent-0"]);
     inside(&open(scene_switcher), &["switcher-input", "sw-0"]);
+    let mut rt = open(people::listen::scene_bar);
+    rt.click("back-to-channels");
+    settle(&mut rt);
+    inside(&rt, &["listening-bar", "listening-stop"]);
 
     // The server settings show their pages and the open one in turn.
     let mut rt = open(admin::settings::scene_roles);
@@ -533,11 +540,371 @@ fn a_narrow_window_keeps_everything_inside() {
 }
 
 /// Runs enough frames for queued input and follow-up layout to apply.
-fn settle(rt: &mut rune::Runtime<State>) {
+pub(super) fn settle(rt: &mut rune::Runtime<State>) {
     for _ in 0..3 {
         rt.settle_all();
         rt.frame(1.0 / 60.0);
     }
+}
+
+fn shows(rt: &rune::Runtime<State>, key: &str) -> bool {
+    rt.elements().iter().any(|e| !e.exiting && e.key.as_deref() == Some(key))
+}
+
+fn press(rt: &mut rune::Runtime<State>, key: Key) {
+    rt.update(|s, tx| {
+        s.on_key(&KeyEvent { key, mods: Default::default() }, tx);
+    });
+    settle(rt);
+}
+
+#[test]
+fn settings_fit_a_narrow_window() {
+    const WIDTH: f32 = 360.0;
+    let wanted = |name: &str| {
+        // The themes scene changes the configuration other tests read.
+        (name.starts_with("settings") && name != "settings-themes") || name.starts_with("server-") || ["account", "voice-settings", "onboarding", "automod", "audit-log"].contains(&name)
+    };
+    for (name, scene) in SCENES.iter().filter(|s| wanted(s.0)) {
+        let mut s = State { assets: AssetsState { cache: Some(ImageCache::new(Arc::new(|| {}))), ..Default::default() }, ..State::default() };
+        scene(&mut s);
+        // Some of the server scenes are of the main window or a dialog.
+        if s.overlays.pages.last().is_none_or(|page| page.kind.titled()) {
+            continue;
+        }
+        let mut rt = rune::Runtime::new(s, view, (WIDTH, 700.0), rune::Env::new(true, 1.0));
+        settle(&mut rt);
+        let page: Vec<_> = rt.elements().into_iter().filter(|e| (e.path.contains("settings-body-") || e.path.contains("settings-nav") || e.path.contains("unsaved-bar")) && e.rect[2] > 0.0).collect();
+        assert!(!page.is_empty(), "{name}");
+        for e in page {
+            let [x, _, w, _] = e.rect;
+            assert!(x >= -0.5 && x + w <= WIDTH + 0.5, "{name}: {} {:?} at {:?}", e.path, e.text, e.rect);
+        }
+        assert!(shows(&rt, "page-close"), "{name}");
+    }
+}
+
+#[test]
+fn settings_open_their_list_first_in_a_narrow_window() {
+    let mut s = State::default();
+    scene_main(&mut s);
+    let mut rt = rune::Runtime::new(s, view, (360.0, 700.0), rune::Env::new(true, 1.0));
+    settle(&mut rt);
+    rt.update(|s, _| s.open_user_settings());
+    settle(&mut rt);
+    assert!(shows(&rt, "settings-search") && shows(&rt, "settings-nav") && !shows(&rt, "settings-pages"));
+    rt.click("settings-page-privacy");
+    settle(&mut rt);
+    assert_eq!(rt.state.settings_page(), Some(SettingsPage::Privacy));
+    assert!(shows(&rt, "rich-presence") && !shows(&rt, "settings-nav"));
+    rt.click("settings-pages");
+    settle(&mut rt);
+    assert!(shows(&rt, "settings-page-account") && !shows(&rt, "rich-presence"));
+    // Asked for by name, a section opens at once.
+    rt.update(|s, _| s.open_settings_page(SettingsPage::Voice));
+    settle(&mut rt);
+    assert!(shows(&rt, "mic-test") && shows(&rt, "settings-pages"));
+}
+
+#[test]
+fn settings_sections_open_at_their_top_and_closing_returns_to_the_channel() {
+    let mut s = State::default();
+    scene_settings(&mut s);
+    let mut rt = rune::Runtime::new(s, view, (1040.0, 700.0), rune::Env::new(true, 1.0));
+    settle(&mut rt);
+    let (guild, channel) = (rt.state.location.guild.clone(), rt.state.location.channel.clone());
+    let top = rect_of(&rt, "theme-preview-auto");
+    rt.update(|_, tx| tx.scroll_to_y("settings-body-Appearance", 200.0));
+    settle(&mut rt);
+    assert!(rect_of(&rt, "theme-preview-auto")[1] < top[1] - 100.0);
+    rt.click("settings-page-accessibility");
+    settle(&mut rt);
+    assert!(rt.state.settings_page() == Some(SettingsPage::Accessibility) && !shows(&rt, "theme-preview-auto"));
+    rt.click("settings-page-appearance");
+    settle(&mut rt);
+    assert_eq!(rect_of(&rt, "theme-preview-auto"), top);
+
+    rt.update(|s, tx| s.open_dialog(dialog::Dialog::confirm("Sure?", "", "Yes", |_, _, _| {}), tx));
+    settle(&mut rt);
+    press(&mut rt, Key::Escape);
+    assert!(rt.state.overlays.dialog.is_none() && rt.state.settings_page() == Some(SettingsPage::Appearance));
+    press(&mut rt, Key::Escape);
+    assert!(rt.state.settings_page().is_none());
+    assert_eq!((&rt.state.location.guild, &rt.state.location.channel), (&guild, &channel));
+    assert!(shows(&rt, "composer"));
+}
+
+#[test]
+fn searching_the_settings_finds_sections_by_what_is_in_them() {
+    let mut s = State::default();
+    scene_settings(&mut s);
+    let mut rt = rune::Runtime::new(s, view, (1040.0, 700.0), rune::Env::new(true, 1.0));
+    settle(&mut rt);
+    let sections = |rt: &rune::Runtime<State>| -> Vec<String> {
+        let all = rt.elements().into_iter().filter_map(|e| e.key);
+        all.filter(|k| k.starts_with("settings-page-")).collect()
+    };
+    assert_eq!(sections(&rt).len(), 18);
+    assert!(shows(&rt, "settings-logout"));
+    rt.update(|s, _| s.settings.find = TextEdit::new(" Noise "));
+    settle(&mut rt);
+    assert_eq!(sections(&rt), ["settings-page-voice"]);
+    rt.click("settings-page-voice");
+    settle(&mut rt);
+    assert!(shows(&rt, "noise-suppression"));
+    rt.update(|s, _| s.settings.find = TextEdit::new("zzz"));
+    settle(&mut rt);
+    assert!(sections(&rt).is_empty() && shows(&rt, "noise-suppression"), "the open section stays");
+}
+
+#[test]
+fn logging_out_from_the_settings_asks_first() {
+    let mut s = State::default();
+    scene_settings(&mut s);
+    let mut rt = rune::Runtime::new(s, view, (1040.0, 900.0), rune::Env::new(true, 1.0));
+    settle(&mut rt);
+    rt.click("settings-logout");
+    settle(&mut rt);
+    assert!(rt.state.session.me.is_some());
+    rt.click("dialog-submit");
+    assert!(rt.state.session.me.is_none() && rt.state.location.screen == Screen::Login && rt.state.overlays.pages.is_empty());
+}
+
+#[test]
+fn a_message_in_the_open_channel_is_unread_behind_the_settings() {
+    let mut s = State::default();
+    scene_main(&mut s);
+    assert!(!s.mark_unread(&msg("20", "9")));
+    s.open_settings_page(SettingsPage::Account);
+    assert!(s.mark_unread(&msg("20", "9")));
+}
+
+fn rect_of(rt: &rune::Runtime<State>, key: &str) -> [f32; 4] {
+    rt.elements()
+        .into_iter()
+        .find(|e| e.key.as_deref() == Some(key))
+        .unwrap_or_else(|| panic!("no element keyed {key}"))
+        .rect
+}
+
+/// A scene whose commands are taken, as those of a logged-in account.
+fn call_window(scene: fn(&mut State), size: (f32, f32)) -> (rune::Runtime<State>, tokio::sync::mpsc::UnboundedReceiver<Cmd>) {
+    let (mut s, rx) = rest::testing::state();
+    scene(&mut s);
+    let mut rt = rune::Runtime::new(s, view, size, rune::Env::new(true, 1.0));
+    settle(&mut rt);
+    (rt, rx)
+}
+
+fn label_of(rt: &rune::Runtime<State>, key: &str) -> String {
+    rt.elements().into_iter().find(|e| e.key.as_deref() == Some(key)).and_then(|e| e.label).unwrap_or_else(|| panic!("no label on {key}"))
+}
+
+#[test]
+fn calls_fit_every_window_and_nothing_in_them_overlaps() {
+    let scenes: [(&str, fn(&mut State)); 9] = [
+        ("video", video::scene_call),
+        ("alone", video::scene_alone),
+        ("crowd", video::scene_crowd),
+        ("deafened", video::scene_deafened),
+        ("focus", video::scene_focus),
+        ("full", video::scene_full),
+        ("reconnecting", video::scene_reconnecting),
+        ("stage", video::scene_stage_call),
+        ("invited", video::scene_stage_invited),
+    ];
+    for (name, scene) in scenes {
+        for (width, height) in [(360.0, 700.0), (560.0, 700.0), (1280.0, 800.0)] {
+            let (rt, _rx) = call_window(scene, (width, height));
+            let at = format!("{name} at {width}x{height}");
+            let full = name == "full";
+            for key in if full { &["call-controls", "call-full", "call-leave"][..] } else { &["call-chat", "call-full-open", "call-stage", "call-controls", "call-deafen", "call-leave"] } {
+                let [x, y, w, h] = rect_of(&rt, key);
+                assert!(w > 0.0 && h > 0.0 && x >= 0.0 && y >= 0.0 && x + w <= width + 0.5 && y + h <= height + 0.5, "{key} in {at}: {:?}", [x, y, w, h]);
+            }
+            assert!(!shows(&rt, "nav-column") || width > 544.0, "{at}");
+            let tiles: Vec<(String, [f32; 4])> = rt
+                .elements()
+                .into_iter()
+                .filter_map(|e| Some((e.key?, e.rect)))
+                .filter(|(key, _)| key.starts_with("tile-camera:") || key.starts_with("tile-stream:") || key.starts_with("audience-"))
+                .collect();
+            assert!(!tiles.is_empty(), "{at}");
+            for (i, (a, [ax, ay, aw, ah])) in tiles.iter().enumerate() {
+                for (b, [bx, by, bw, bh]) in &tiles[i + 1..] {
+                    let apart = ax + aw <= bx + 0.5 || bx + bw <= ax + 0.5 || ay + ah <= by + 0.5 || by + bh <= ay + 0.5;
+                    assert!(apart, "{a} over {b} in {at}");
+                }
+            }
+            if !full {
+                let (stage, controls) = (rect_of(&rt, "call-stage"), rect_of(&rt, "call-controls"));
+                assert!(stage[1] + stage[3] <= controls[1] + 0.5, "{at}: {stage:?} {controls:?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn muting_shows_everywhere_the_call_does() {
+    let (mut rt, _rx) = call_window(video::scene_call, (1280.0, 800.0));
+    assert_eq!(label_of(&rt, "tile-camera:1"), "Ann");
+    rt.click("call-mute");
+    settle(&mut rt);
+    assert!(rt.state.voice_call.muted());
+    assert_eq!(label_of(&rt, "call-mute"), "Unmute microphone");
+    assert_eq!(label_of(&rt, "voice-mute"), "Unmute microphone");
+    assert_eq!(label_of(&rt, "tile-camera:1"), "Ann · muted");
+    assert_eq!(label_of(&rt, "voice-participant-12-1"), "Voice participant Ann · muted");
+    rt.click("voice-deafen");
+    settle(&mut rt);
+    assert_eq!(label_of(&rt, "call-deafen"), "Undeafen");
+    assert_eq!(label_of(&rt, "tile-camera:1"), "Ann · deafened");
+    assert_eq!(label_of(&rt, "tile-camera:9"), "Bob · speaking");
+    assert_eq!(label_of(&rt, "voice-participant-12-8"), "Voice participant Cleo · muted · live");
+}
+
+#[test]
+fn a_tile_grows_when_pressed_and_escape_goes_back_step_by_step() {
+    let (mut rt, _rx) = call_window(video::scene_call, (1280.0, 800.0));
+    let small = rect_of(&rt, "tile-camera:9")[2];
+    rt.click("tile-camera:9");
+    settle(&mut rt);
+    assert!(rect_of(&rt, "tile-camera:9")[2] > small && shows(&rt, "call-strip"));
+    rt.click("tile-camera:9");
+    settle(&mut rt);
+    assert!(rect_of(&rt, "tile-camera:9")[2] <= small + 0.5 && !shows(&rt, "call-strip"));
+    // Everyone together fills the screen as well.
+    rt.click("call-full-open");
+    settle(&mut rt);
+    assert!(shows(&rt, "full-picture") && shows(&rt, "tile-camera:1"));
+    press(&mut rt, Key::Escape);
+    assert!(!shows(&rt, "full-picture") && shows(&rt, "call-view"));
+    rt.click("tile-watch-8");
+    settle(&mut rt);
+    assert_eq!(rt.state.voice_call.watching(), Some("guild:100:12:8"));
+    assert!(shows(&rt, "call-strip"), "a stream we start to watch is large");
+    rt.click("call-full-open");
+    settle(&mut rt);
+    assert!(shows(&rt, "full-picture") && !shows(&rt, "tile-camera:1"));
+    press(&mut rt, Key::Escape);
+    assert!(!shows(&rt, "full-picture") && shows(&rt, "call-strip"));
+    press(&mut rt, Key::Escape);
+    assert!(!shows(&rt, "call-strip") && shows(&rt, "call-view"));
+    rt.click("call-chat");
+    settle(&mut rt);
+    assert!(shows(&rt, "composer") && !shows(&rt, "call-view"));
+    rt.click("call-show");
+    settle(&mut rt);
+    assert!(shows(&rt, "call-view"));
+}
+
+#[test]
+fn settings_opened_from_a_full_screen_call_end_the_full_screen() {
+    let (mut rt, _rx) = call_window(video::scene_full, (1280.0, 800.0));
+    assert!(shows(&rt, "full-picture"));
+    rt.update(|s, tx| {
+        let mods = rune::Mods { cmd: true, ctrl: true, ..Default::default() };
+        s.on_key(&KeyEvent { key: Key::Command(','), mods }, tx);
+    });
+    settle(&mut rt);
+    assert!(!shows(&rt, "full-picture"), "nothing covers the settings");
+    rt.update(|s, tx| {
+        s.tick(1.0, tx);
+    });
+    press(&mut rt, Key::Escape);
+    assert!(shows(&rt, "call-view") && shows(&rt, "call-strip") && !shows(&rt, "full-picture"));
+}
+
+#[test]
+fn a_private_call_sits_above_its_conversation() {
+    let (mut rt, _rx) = call_window(video::scene_dm_call, (1280.0, 800.0));
+    let (dock, composer) = (rect_of(&rt, "call-dock"), rect_of(&rt, "composer"));
+    assert!(dock[1] + dock[3] < composer[1], "{dock:?} {composer:?}");
+    assert!(!shows(&rt, "call-share"), "private calls can't share a screen");
+    let small = rect_of(&rt, "tile-camera:9")[2];
+    rt.click("tile-camera:9");
+    settle(&mut rt);
+    assert!(rect_of(&rt, "tile-camera:9")[2] > small);
+    press(&mut rt, Key::Escape);
+    assert!(rect_of(&rt, "tile-camera:9")[2] <= small + 0.5);
+    rt.click("call-expand");
+    settle(&mut rt);
+    assert!(shows(&rt, "call-view") && !shows(&rt, "call-dock") && !shows(&rt, "composer"));
+    rt.click("call-chat");
+    settle(&mut rt);
+    assert!(shows(&rt, "call-dock") && shows(&rt, "composer"));
+
+    // There is no room for both here, so the call gets the whole window instead.
+    let (mut rt, _rx) = call_window(video::scene_dm_call, (360.0, 700.0));
+    assert!(!shows(&rt, "call-dock"));
+    rt.click("back-to-channels");
+    settle(&mut rt);
+    rt.click("call-show");
+    settle(&mut rt);
+    assert!(shows(&rt, "call-view") && !shows(&rt, "nav-column"));
+    rt.click("call-chat");
+    settle(&mut rt);
+    assert!(shows(&rt, "composer") && !shows(&rt, "nav-column"));
+}
+
+#[test]
+fn a_stage_separates_its_audience_and_answers_an_invitation() {
+    let (rt, _rx) = call_window(video::scene_stage_call, (1280.0, 800.0));
+    let (speaker, listener) = (rect_of(&rt, "tile-camera:9"), rect_of(&rt, "audience-8"));
+    assert!(speaker[1] + speaker[3] <= listener[1], "{speaker:?} {listener:?}");
+    assert_eq!(label_of(&rt, "audience-8"), "Cleo · raised hand");
+    assert!(!shows(&rt, "call-mute") && !shows(&rt, "call-camera"), "the audience isn't heard or seen");
+
+    let (mut rt, mut rx) = call_window(video::scene_stage_invited, (360.0, 700.0));
+    rt.click("call-stage-accept");
+    settle(&mut rt);
+    let (_, request) = rest::testing::next_call(&mut rx).expect("an answer");
+    assert_eq!(request.path, "/guilds/100/voice-states/@me");
+    assert_eq!(request.body.unwrap()["suppress"], false);
+}
+
+#[test]
+fn voice_controls_stay_inside_a_narrow_sidebar() {
+    let (mut rt, _rx) = call_window(scene_voice, (360.0, 700.0));
+    rt.click("back-to-channels");
+    settle(&mut rt);
+    let nav = rect_of(&rt, "nav-column");
+    for key in ["call-show", "voice-leave", "voice-mute", "voice-deafen", "voice-camera", "voice-share", "voice-participant-12-9", "stream-preview-9", "stream-watch-9", "soundboard-12"] {
+        let [x, _, w, h] = rect_of(&rt, key);
+        assert!(w > 0.0 && h > 0.0 && x >= nav[0] && x + w <= nav[0] + nav[2] + 0.5, "{key}: {x} + {w} in {nav:?}");
+    }
+    assert!(label_of(&rt, "call-show").ends_with("Lounge / Rune Club"));
+}
+
+#[test]
+fn ringing_and_sharing_fit_a_narrow_window() {
+    let inside = |rt: &rune::Runtime<State>, key: &str| {
+        let [x, y, w, h] = rect_of(rt, key);
+        assert!(w > 0.0 && x >= 0.0 && y >= 0.0 && x + w <= 360.0 && y + h <= 700.0, "{key}: {:?}", [x, y, w, h]);
+        [x, y, w, h]
+    };
+    let (mut rt, _rx) = call_window(calls::scene_incoming_group, (360.0, 700.0));
+    inside(&rt, "incoming-call");
+    let (decline, accept) = (inside(&rt, "call-decline"), inside(&rt, "call-accept"));
+    assert!(decline[0] + decline[2] < accept[0]);
+    rt.click("call-decline");
+    settle(&mut rt);
+    assert!(!shows(&rt, "incoming-call"));
+
+    let (mut rt, _rx) = call_window(video::scene_share, (360.0, 700.0));
+    let (slow, fast) = (inside(&rt, "dialog-1-0"), inside(&rt, "dialog-1-1"));
+    assert_eq!(slow[1], fast[1], "choices stand side by side");
+    inside(&rt, "dialog-submit");
+    rt.click("dialog-1-0");
+    settle(&mut rt);
+    let chosen = |rt: &rune::Runtime<State>| match rt.state.overlays.dialog.as_ref().unwrap().fields[1].kind {
+        dialog::FieldKind::Segments(_, at) => at,
+        _ => panic!("not side by side"),
+    };
+    assert_eq!(chosen(&rt), 0);
+    rt.click("dialog-1-1");
+    settle(&mut rt);
+    assert_eq!(chosen(&rt), 1);
 }
 
 #[test]
@@ -682,6 +1049,13 @@ fn pasted_and_dropped_files_are_attached_while_text_still_pastes() {
     );
     settle(&mut rt);
     assert!(!rt.state.composing.draft().focused);
+    assert_eq!(rt.state.composing.attachments().len(), 2);
+
+    // What covers the chat keeps a paste from reaching the draft out of sight.
+    rt.update(|s, _| s.palette.shortcuts_open = true);
+    settle(&mut rt);
+    rt.paste_content(ClipboardContent::default().with_files(["/tmp/d.txt".into()]));
+    settle(&mut rt);
     assert_eq!(rt.state.composing.attachments().len(), 2);
 }
 
@@ -921,20 +1295,302 @@ fn profile_request_success_and_failure_update_only_the_open_profile() {
 }
 
 #[test]
-fn profile_layout_keeps_actions_inside_short_viewports() {
-    for (height, scale) in [
-        (300.0, 1.0),
-        (360.0, 1.0),
-        (420.0, 1.0),
-        (600.0, 1.0),
-        (768.0, 1.0),
-        (700.0, 1.25),
-        (600.0, 2.0),
-    ] {
-        let (card, top) = profile_layout(height, scale);
-        assert!(card >= 240.0);
-        assert!((card + top * 2.0) * scale <= height + 0.01);
+fn profiles_fit_every_window_with_their_actions_in_reach() {
+    for scene in [people::card::scene_profile_full, people::card::scene_profile_popout] {
+        for (width, height) in [(1280.0, 800.0), (360.0, 700.0), (360.0, 300.0)] {
+            let mut s = State::default();
+            scene(&mut s);
+            let mut rt = rune::Runtime::new(s, view, (width, height), rune::Env::new(true, 1.0));
+            settle(&mut rt);
+            for key in ["profile-card", "profile-close", "profile-more"] {
+                let [x, y, w, h] = rect_of(&rt, key);
+                assert!(w > 0.0 && x >= 0.0 && y >= 0.0 && x + w <= width && y + h <= height, "{key} at {width}x{height}: {:?}", [x, y, w, h]);
+            }
+        }
     }
+}
+
+#[test]
+fn a_profile_opened_by_key_takes_the_focus() {
+    let mut s = State::default();
+    people::friends_page::scene_friends_all(&mut s);
+    let mut rt = rune::Runtime::new(s, view, (1280.0, 800.0), rune::Env::new(true, 1.0));
+    settle(&mut rt);
+    rt.update(|s, tx| s.show_profile_at(demo_user("9", "Bob"), tx));
+    settle(&mut rt);
+    assert!(rt.elements().iter().any(|e| e.focused && e.key.as_deref() == Some("profile-close")));
+}
+
+#[test]
+fn a_pressed_name_opens_a_popout_that_expands_to_the_full_card() {
+    let mut s = State::default();
+    people::friends_page::scene_friends_all(&mut s);
+    let mut rt = rune::Runtime::new(s, view, (1280.0, 800.0), rune::Env::new(true, 1.0));
+    settle(&mut rt);
+    rt.click("active-9");
+    settle(&mut rt);
+    let popout = rect_of(&rt, "profile-card")[2];
+    rt.click("profile-expand");
+    settle(&mut rt);
+    assert!(rect_of(&rt, "profile-card")[2] > popout);
+    rt.click("profile-close");
+    settle(&mut rt);
+    assert!(rt.state.people.profile().is_none());
+}
+
+#[test]
+fn the_friends_page_keeps_dms_beside_it_and_fills_a_narrow_window() {
+    let mut s = State::default();
+    people::friends_page::scene_friends_all(&mut s);
+    let mut rt = rune::Runtime::new(s, view, (1280.0, 800.0), rune::Env::new(true, 1.0));
+    settle(&mut rt);
+    let keys = |rt: &rune::Runtime<State>| rt.elements().into_iter().filter_map(|e| e.key).collect::<Vec<_>>();
+    let wide = keys(&rt);
+    for key in ["open-friends", "dm-rows", "active-now", "friends-page", "friends-tab-All"] {
+        assert!(wide.iter().any(|k| k == key), "{key}");
+    }
+    assert!(!wide.iter().any(|k| k == "composer"), "there is no one to write to here");
+
+    let mut s = State::default();
+    people::friends_page::scene_friends_all(&mut s);
+    let mut rt = rune::Runtime::new(s, view, (360.0, 700.0), rune::Env::new(true, 1.0));
+    settle(&mut rt);
+    for key in ["friends-tab-Blocked", "add-friend", "friends-search", "friend-30", "friend-more-30"] {
+        let [x, _, w, _] = rect_of(&rt, key);
+        assert!(w > 0.0 && x >= 0.0 && x + w <= 360.0, "{key}");
+    }
+    rt.click("back-to-dms");
+    settle(&mut rt);
+    assert_eq!(rt.state.location.guild.as_deref(), Some(DMS));
+    assert!(keys(&rt).iter().any(|k| k == "rail"));
+}
+
+fn window(scene: fn(&mut State), width: f32, height: f32) -> rune::Runtime<State> {
+    let mut s = State::default();
+    scene(&mut s);
+    let mut rt = rune::Runtime::new(s, view, (width, height), rune::Env::new(true, 1.0));
+    settle(&mut rt);
+    rt
+}
+
+#[test]
+fn search_opens_beside_the_chat_and_stays_while_results_are_opened() {
+    let mut rt = window(search::scene_search_long, 1280.0, 800.0);
+    let (panel, composer) = (rect_of(&rt, "side-panel"), rect_of(&rt, "composer"));
+    assert!(composer[0] + composer[2] <= panel[0] && panel[0] + panel[2] <= 1280.0, "{composer:?} {panel:?}");
+    assert!(!shows(&rt, "member-rows"), "the panel takes the members' place");
+    rt.click("search-result-903");
+    settle(&mut rt);
+    assert_eq!(rt.state.location.channel.as_deref(), Some("22"));
+    assert!(shows(&rt, "search-result-903") && !shows(&rt, "panel-back"));
+    rt.click("search-close");
+    settle(&mut rt);
+    assert!(!shows(&rt, "side-panel") && shows(&rt, "member-rows"));
+}
+
+#[test]
+fn a_narrow_window_goes_between_results_and_the_chat() {
+    let mut rt = window(search::scene_search_long, 360.0, 700.0);
+    assert!(!shows(&rt, "nav-column") && !shows(&rt, "composer"));
+    for key in ["search-input", "search-submit", "search-filters", "search-sort", "search-close", "search-result-901"] {
+        let [x, _, w, _] = rect_of(&rt, key);
+        assert!(w > 0.0 && x >= 0.0 && x + w <= 360.0, "{key}: {x} + {w}");
+    }
+    rt.click("search-result-902");
+    settle(&mut rt);
+    assert!(shows(&rt, "composer") && !shows(&rt, "side-panel"));
+    rt.click("panel-back");
+    settle(&mut rt);
+    assert!(shows(&rt, "search-result-902") && !shows(&rt, "composer"));
+    rt.click("search-close");
+    settle(&mut rt);
+    assert!(shows(&rt, "composer") && rt.state.location.panel.is_none());
+}
+
+#[test]
+fn pins_open_their_message_and_stay() {
+    let mut rt = window(scene_pins_populated, 1280.0, 800.0);
+    rt.click("pinned-14");
+    settle(&mut rt);
+    assert!(shows(&rt, "pinned-14") && shows(&rt, "msg-14"));
+    assert!(rt.state.is_flashing("14"));
+}
+
+#[test]
+fn a_forum_fits_a_narrow_window_and_leads_back_to_the_channels() {
+    let mut rt = window(threads::forum::scene_forum_long, 360.0, 700.0);
+    for key in ["back-to-channels", "channel-more", "forum-view", "forum-new-post", "filter-tag-q", "filter-tag-3", "forum-post-34", "forum-post-32"] {
+        let [x, _, w, _] = rect_of(&rt, key);
+        assert!(w > 0.0 && x >= 0.0 && x + w <= 360.0, "{key}: {x} + {w}");
+    }
+    let (pinned, next) = (rect_of(&rt, "forum-post-34"), rect_of(&rt, "forum-post-32"));
+    assert!(pinned[1] + pinned[3] <= next[1], "the pinned post comes first: {pinned:?} {next:?}");
+    rt.click("back-to-channels");
+    settle(&mut rt);
+    assert!(shows(&rt, "nav-column") && !shows(&rt, "forum-post-34"));
+    rt.click("chan-30");
+    settle(&mut rt);
+    assert!(shows(&rt, "forum-post-34") && !shows(&rt, "nav-column"));
+
+    let mut rt = window(scene_thread, 360.0, 700.0);
+    assert!(!shows(&rt, "nav-column"));
+    for key in ["thread-back", "pins-open", "channel-more", "composer"] {
+        let [x, _, w, _] = rect_of(&rt, key);
+        assert!(w > 0.0 && x >= 0.0 && x + w <= 360.0, "{key}: {x} + {w}");
+    }
+    rt.click("thread-back");
+    settle(&mut rt);
+    assert!(shows(&rt, "forum-post-31"));
+}
+
+#[test]
+fn forum_posts_become_a_gallery_and_filters_that_match_nothing_can_be_cleared() {
+    let mut rt = window(threads::forum::scene_forum_long, 1280.0, 800.0);
+    let wide = rect_of(&rt, "forum-post-34")[2];
+    rt.click("forum-view");
+    settle(&mut rt);
+    rt.click("menu-4");
+    settle(&mut rt);
+    let (first, second) = (rect_of(&rt, "forum-post-34"), rect_of(&rt, "forum-post-32"));
+    assert!(first[2] < wide && first[1] == second[1] && first[0] + first[2] <= second[0], "{first:?} {second:?}");
+
+    let mut rt = window(threads::forum::scene_forum_filtered, 1280.0, 800.0);
+    assert!(!shows(&rt, "forum-post-31"));
+    rt.click("forum-clear-tags");
+    settle(&mut rt);
+    assert!(shows(&rt, "forum-post-31") && !shows(&rt, "forum-clear-tags"));
+}
+
+#[test]
+fn a_post_being_written_keeps_its_text_clear_of_the_tags() {
+    let rt = window(scene_forum_create, 360.0, 700.0);
+    let (title, body, tag) = (rect_of(&rt, "forum-post-title"), rect_of(&rt, "forum-post-body"), rect_of(&rt, "post-tag-tag-q"));
+    assert!(title[1] + title[3] <= body[1], "{title:?} {body:?}");
+    assert!(body[1] + body[3] <= tag[1], "{body:?} {tag:?}");
+}
+
+#[test]
+fn messages_behind_a_full_width_panel_stay_unread_until_the_chat_shows() {
+    let opens: [fn(&mut State, &mut Tx); 2] = [State::open_pins, State::open_search];
+    for open in opens {
+        let (mut s, mut rx) = reading();
+        let mut tx = Tx::default();
+        s.admin.width.set(360.0);
+        s.apply(Event::Message(numbered(140)), &mut tx);
+        open(&mut s, &mut tx);
+        s.tick(s.now, &mut tx);
+        assert_eq!(acks(&mut rx), ["140"], "seen before the panel opened");
+        s.apply(Event::Acked { channel: "20".into(), message: "140".into() }, &mut tx);
+
+        let me = s.session.me.clone().unwrap();
+        s.apply(Event::Message(Message { mentions: vec![me], ..numbered(141) }), &mut tx);
+        assert!(s.channel_unread("20") && s.badge("20") == 1);
+        assert_eq!(s.notify.current.as_ref().map(|n| n.message_id.as_str()), Some("141"));
+        s.tick(s.now + 2.0, &mut tx);
+        s.window_focus(true);
+        assert!(acks(&mut rx).is_empty());
+
+        s.close_panel();
+        s.tick(s.now, &mut tx);
+        assert_eq!(acks(&mut rx), ["141"]);
+        assert!(!s.channel_unread("20") && s.badge("20") == 0 && s.notify.current.is_none());
+        s.apply(Event::Acked { channel: "20".into(), message: "141".into() }, &mut tx);
+        assert!(!s.unread.is_unread("20") && !s.unread.is_mentioned("20"));
+    }
+}
+
+#[test]
+fn a_chat_beside_its_panel_or_opened_from_it_is_read() {
+    let (mut s, mut rx) = reading();
+    let mut tx = Tx::default();
+    s.admin.width.set(1280.0);
+    s.open_pins(&mut tx);
+    s.apply(Event::Message(numbered(140)), &mut tx);
+    s.tick(s.now + 2.0, &mut tx);
+    assert_eq!(acks(&mut rx), ["140"]);
+    s.apply(Event::Acked { channel: "20".into(), message: "140".into() }, &mut tx);
+
+    s.admin.width.set(360.0);
+    s.tick(s.now, &mut tx);
+    s.apply(Event::Message(numbered(141)), &mut tx);
+    s.jump_from_panel("20", "120", &mut tx);
+    s.tick(s.now, &mut tx);
+    assert_eq!(acks(&mut rx), ["141"]);
+}
+
+#[test]
+fn a_narrow_window_shows_the_channels_or_the_open_chat() {
+    let (s, mut rx) = reading();
+    let mut rt = rune::Runtime::new(s, view, (360.0, 700.0), rune::Env::new(true, 1.0));
+    settle(&mut rt);
+    assert!(shows(&rt, "composer") && !shows(&rt, "nav-column"));
+    rt.update(|s, tx| {
+        *s.composing.draft_mut() = TextEdit::new("half a thought");
+        tx.scroll_to_instant("messages-20", 0.0, 50.0);
+    });
+    // Settling would follow the newest message again, and `click` settles first.
+    run(&mut rt, 0.2);
+    let below_top = |rt: &rune::Runtime<State>, key: &str| rect_of(rt, key)[1] - rect_of(rt, "messages-20")[1];
+    let seen = rt.elements().into_iter().filter(|e| e.visible[3] > 0.0 && e.visible[3] == e.rect[3]);
+    let row = seen.filter_map(|e| e.key).find(|k| k.starts_with("msg-")).expect("a message in view");
+    let before = below_top(&rt, &row);
+    assert!(!rt.state.timeline.visible_messages.contains("139"), "the newest message is further down");
+
+    rt.update(|s, tx| s.show_navigation(tx));
+    settle(&mut rt);
+    assert!(!shows(&rt, "composer") && rect_of(&rt, "nav-column")[2] == 360.0);
+    // As every frame does: the chat is noticed going out of view.
+    rt.update(|s, tx| _ = s.tick(s.now, tx));
+    rt.update(|s, tx| s.apply(Event::Message(numbered(140)), tx));
+    settle(&mut rt);
+    assert!(rt.state.channel_unread("20") && acks(&mut rx).is_empty(), "nobody saw it");
+
+    rt.click("chan-20");
+    run(&mut rt, 0.2);
+    assert!(shows(&rt, "composer") && !shows(&rt, "nav-column"));
+    assert_eq!(rt.state.composing.draft().text, "half a thought");
+    assert!((below_top(&rt, &row) - before).abs() < 1.0, "{row} was at {before}, is at {}", below_top(&rt, &row));
+    rt.update(|s, tx| _ = s.tick(s.now + 2.0, tx));
+    assert_eq!(acks(&mut rx), ["140"], "an open chat is read wherever it is scrolled to");
+
+    // Everything that leads to a channel shows its chat.
+    let ways: [fn(&mut State, &mut Tx); 4] = [
+        |s, tx| s.visit_guild("100", tx),
+        |s, _| s.jump_to_message("20", "120", Some("100")),
+        |s, tx| s.open_channel("22", tx),
+        |s, tx| _ = s.on_key(&KeyEvent { key: Key::Escape, mods: Default::default() }, tx),
+    ];
+    for (i, way) in ways.into_iter().enumerate() {
+        rt.update(|s, tx| s.show_navigation(tx));
+        settle(&mut rt);
+        assert!(shows(&rt, "nav-column"), "{i}");
+        rt.update(way);
+        settle(&mut rt);
+        assert!(shows(&rt, "chat") && !shows(&rt, "nav-column"), "{i}");
+    }
+
+    // Another server shows what it has before anything in it is opened.
+    rt.update(|s, tx| s.show_navigation(tx));
+    settle(&mut rt);
+    rt.click("guild-101");
+    settle(&mut rt);
+    assert!(shows(&rt, "nav-column") && rt.state.location.guild.as_deref() == Some("101") && rt.state.location.channel.is_none());
+}
+
+#[test]
+fn an_age_restricted_channel_is_unread_until_it_is_confirmed() {
+    let (mut s, mut rx) = reading();
+    let mut tx = Tx::default();
+    let mut channel = s.channel("20").unwrap().clone();
+    channel.nsfw = true;
+    s.channels.upsert("100", channel);
+    s.tick(s.now, &mut tx);
+    s.apply(Event::Message(numbered(140)), &mut tx);
+    s.tick(s.now + 2.0, &mut tx);
+    assert!(acks(&mut rx).is_empty() && s.channel_unread("20"));
+    s.local.adult.insert("20".into());
+    s.tick(s.now, &mut tx);
+    assert_eq!(acks(&mut rx), ["140"]);
 }
 
 #[test]
@@ -1721,7 +2377,7 @@ fn open_and_own_messages_do_not_alert_and_notification_expires() {
 fn notification_activation_opens_the_target_channel() {
     let mut s = State {
         location: LocationState {
-            screen: Screen::Settings,
+            screen: Screen::Main,
             dms: vec![Channel {
                 id: "7".into(),
                 kind: 1,
@@ -1749,7 +2405,9 @@ fn notification_activation_opens_the_target_channel() {
     s.unread.set_unread("22");
     s.unread.set_mentioned("22");
     let mut tx = Tx::default();
+    s.open_settings_page(SettingsPage::Notifications);
     s.open_notification("22", Some("100"), &mut tx);
+    assert!(s.settings_page().is_none(), "the settings would cover the channel");
     assert_eq!(s.location.screen, Screen::Main);
     assert_eq!(s.location.guild.as_deref(), Some("100"));
     assert_eq!(s.location.channel.as_deref(), Some("22"));
@@ -3324,7 +3982,7 @@ fn server_folders_group_the_rail_and_open_on_press() {
 
     let mut rt = rune::Runtime::new(s, view, (1040.0, 700.0), rune::Env::new(true, 1.0));
     settle(&mut rt);
-    assert!(rt.find_by_role("button", "Rune Club").is_ok());
+    assert!(rt.find_by_role("button", "Rune Club, unread").is_ok());
     assert!(rt.find_by_role("button", "Folder Games").is_ok());
     assert!(
         rt.find_all_by_role("button", "Rust Lang").is_empty(),
@@ -3341,5 +3999,702 @@ fn server_folders_group_the_rail_and_open_on_press() {
     assert!(
         rt.find_all_by_role("button", "Rust Lang").is_empty(),
         "closed again"
+    );
+}
+
+#[test]
+fn dialog_fits_a_narrow_window_and_returns_focus_after_dismissal() {
+    let mut s = State::default();
+    scene_main(&mut s);
+    let mut rt = rune::Runtime::new(s, view, (400.0, 380.0), rune::Env::new(true, 1.0));
+    settle(&mut rt);
+    for backdrop in [false, true] {
+        rt.update(|_, tx| tx.focus("channel-more", true));
+        settle(&mut rt);
+        rt.update(|s, tx| {
+            let field = dialog::Field::text("name", "Name", "general");
+            s.open_dialog(dialog::Dialog::new("Edit channel", "Save", vec![field], |s, _, _| s.close_dialog()), tx);
+        });
+        settle(&mut rt);
+        let [x, y, w, h] = rect_of(&rt, "dialog-card");
+        assert!(x > 0.0 && y > 0.0 && x + w < 400.0 && y + h < 380.0, "{x} {y} {w} {h}");
+        assert!(rt.elements().iter().any(|e| e.focused && e.key.as_deref() == Some("dialog-0")));
+        if backdrop {
+            rt.pointer_down(3.0, 3.0);
+            rt.pointer_up(3.0, 3.0);
+        } else {
+            rt.update(|s, tx| assert!(s.on_key(&KeyEvent { key: Key::Escape, mods: Default::default() }, tx)));
+        }
+        settle(&mut rt);
+        assert!(rt.state.overlays.dialog.is_none());
+        assert!(rt.elements().iter().any(|e| e.focused && e.key.as_deref() == Some("channel-more")));
+    }
+}
+
+#[test]
+fn picker_switches_without_stacking_and_outside_press_reaches_the_draft() {
+    let mut s = State::default();
+    scene_main(&mut s);
+    let mut rt = rune::Runtime::new(s, view, (1040.0, 700.0), rune::Env::new(true, 1.0));
+    settle(&mut rt);
+    for (trigger, search) in [
+        ("composer-gif", "gif-search-input"),
+        ("composer-sticker", "sticker-search"),
+        ("composer-emoji", "emoji-picker-search"),
+    ] {
+        rt.click(trigger);
+        settle(&mut rt);
+        let panels = usize::from(rt.state.composing.gifs.is_some())
+            + usize::from(rt.state.sticker_picker_open())
+            + usize::from(rt.state.composing.emoji_picker.is_some());
+        assert_eq!(panels, 1, "{trigger}");
+        assert!(rt.elements().iter().any(|e| e.focused && e.key.as_deref() == Some(search)), "{search}");
+    }
+    let [x, y, w, h] = rect_of(&rt, "composer");
+    rt.pointer_move(x + w / 2.0, y + h / 2.0);
+    settle(&mut rt);
+    rt.pointer_down(x + w / 2.0, y + h / 2.0);
+    rt.pointer_up(x + w / 2.0, y + h / 2.0);
+    settle(&mut rt);
+    assert!(rt.state.composing.emoji_picker.is_none());
+    assert!(rt.state.composing.draft().focused);
+}
+
+#[test]
+fn narrow_window_gif_picker_keeps_search_and_all_tabs_visible() {
+    let mut s = State::default();
+    composing::gifs::scene_gif_picker(&mut s);
+    let mut rt = rune::Runtime::new(s, view, (360.0, 700.0), rune::Env::new(true, 1.0));
+    settle(&mut rt);
+    let [left, top, width, height] = rect_of(&rt, "composer-picker");
+    assert!(left >= 0.0 && left + width <= 360.0 && top >= 0.0 && top + height <= 700.0);
+    for key in ["picker-gifs", "picker-stickers", "picker-emoji", "gif-search-input"] {
+        let [x, y, w, h] = rect_of(&rt, key);
+        assert!(w >= 44.0 && x >= left && x + w <= left + width && y >= top && y + h <= top + height, "{key}");
+    }
+    rt.update(|s, tx| assert!(s.on_key(&KeyEvent { key: Key::Escape, mods: Default::default() }, tx)));
+    settle(&mut rt);
+    assert!(!rt.state.composer_picker_open());
+    assert!(rect_of(&rt, "composer")[2] > 0.0, "the message box returns on dismissal");
+}
+
+#[test]
+fn picker_tooltip_waits_for_hover_and_dismisses_on_leave() {
+    let mut s = State::default();
+    scene_main(&mut s);
+    let mut rt = rune::Runtime::new(s, view, (1040.0, 700.0), rune::Env::new(true, 1.0));
+    settle(&mut rt);
+    let [x, y, w, h] = rect_of(&rt, "composer-gif");
+    rt.pointer_move(x + w / 2.0, y + h / 2.0);
+    rt.frame(0.01);
+    assert!(rt.help_tooltip().is_none());
+    for _ in 0..90 {
+        rt.frame(1.0 / 60.0);
+    }
+    assert_eq!(rt.help_tooltip().map(|(text, _)| text), Some("GIFs"));
+    rt.pointer_move(1.0, 1.0);
+    settle(&mut rt);
+    assert!(rt.help_tooltip().is_none());
+}
+
+#[test]
+fn enter_in_sticker_search_focuses_a_choice_without_sending() {
+    let mut s = State::default();
+    content::scene_stickers(&mut s);
+    let mut rt = rune::Runtime::new(s, view, (1040.0, 700.0), rune::Env::new(true, 1.0));
+    settle(&mut rt);
+    rt.update(|_, tx| tx.focus("sticker-search", true));
+    settle(&mut rt);
+    rt.key(KeyEvent { key: Key::Enter, mods: Default::default() });
+    settle(&mut rt);
+    assert!(rt.state.sticker_picker_open());
+    assert!(rt.elements().iter().any(|e| e.focused && e.key.as_deref() == Some("sticker-Wave")));
+}
+
+#[test]
+fn menu_flyouts_flip_at_the_window_edges_and_preserve_keyboard_focus() {
+    use menu::MenuItem;
+    let mut s = State::default();
+    scene_main(&mut s);
+    let mut rt = rune::Runtime::new(s, view, (900.0, 600.0), rune::Env::new(true, 1.0));
+    settle(&mut rt);
+    rt.update(|_, tx| tx.focus("composer", false));
+    settle(&mut rt);
+    for (x, y) in [(1.0, 1.0), (899.0, 599.0)] {
+        rt.update(|s, _| {
+            let sub = MenuItem::sub("More", vec![MenuItem::new("Copy", |s, _| s.toast("Copied"))]);
+            s.open_menu(rune::PointerPress { x, y }, vec![sub]);
+        });
+        settle(&mut rt);
+        rt.click("menu-0");
+        settle(&mut rt);
+        let parent = rect_of(&rt, "menu-list");
+        let child = rect_of(&rt, "menu-list-1");
+        for [left, top, w, h] in [parent, child] {
+            assert!(left >= 0.0 && top >= 0.0 && left + w <= 900.5 && top + h <= 600.5);
+        }
+        assert!(child[0] >= parent[0] + parent[2] || child[0] + child[2] <= parent[0], "{parent:?} {child:?}");
+        rt.click("menu-1-0");
+        settle(&mut rt);
+        assert!(rt.state.overlays.menu.is_none());
+        assert!(rt.state.composing.draft().focused);
+    }
+}
+
+#[test]
+fn picker_escape_returns_to_the_button_shortcut_or_reaction_opener() {
+    let mut s = State::default();
+    scene_main(&mut s);
+    let mut rt = rune::Runtime::new(s, view, (1040.0, 700.0), rune::Env::new(true, 1.0));
+    settle(&mut rt);
+    for opener in ["composer-gif", "composer-sticker", "composer-emoji", "composer", "reaction-picker-15"] {
+        match opener {
+            "composer" => rt.update(|s, tx| s.toggle_gif_picker(tx)),
+            "reaction-picker-15" => rt.update(|s, tx| s.toggle_emoji_picker("15", tx)),
+            _ => rt.click(opener),
+        }
+        settle(&mut rt);
+        rt.update(|s, tx| assert!(s.on_key(&KeyEvent { key: Key::Escape, mods: Default::default() }, tx)));
+        settle(&mut rt);
+        let focused = rt.elements().into_iter().find(|e| e.focused).and_then(|e| e.key);
+        assert_eq!(focused.as_deref(), Some(opener));
+    }
+}
+
+#[test]
+fn picker_tab_switches_keep_the_control_that_first_opened_it() {
+    let mut s = State::default();
+    scene_main(&mut s);
+    let mut rt = rune::Runtime::new(s, view, (1040.0, 700.0), rune::Env::new(true, 1.0));
+    settle(&mut rt);
+    let escape = |rt: &mut rune::Runtime<State>| {
+        rt.update(|s, tx| assert!(s.on_key(&KeyEvent { key: Key::Escape, mods: Default::default() }, tx)));
+        settle(rt);
+        rt.elements().into_iter().find(|e| e.focused).and_then(|e| e.key)
+    };
+    // Opened by its button, then moved through tabs, shortcuts and the other buttons.
+    rt.click("composer-emoji");
+    settle(&mut rt);
+    for step in ["picker-gifs", "picker-stickers", "shortcut-emoji", "composer-gif", "shortcut-sticker"] {
+        match step {
+            "shortcut-emoji" => rt.update(|s, tx| s.show_emoji_picker(None, tx)),
+            "shortcut-sticker" => rt.update(|s, tx| s.toggle_sticker_picker(tx)),
+            _ => rt.click(step),
+        }
+        settle(&mut rt);
+        assert!(rt.state.composer_picker_open(), "{step}");
+    }
+    assert!(rt.state.sticker_picker_open());
+    assert_eq!(escape(&mut rt).as_deref(), Some("composer-emoji"));
+    // Opened from the keyboard, it still goes back to the message box after a tab switch.
+    rt.update(|s, tx| s.toggle_gif_picker(tx));
+    settle(&mut rt);
+    rt.click("picker-stickers");
+    settle(&mut rt);
+    rt.click("picker-emoji");
+    settle(&mut rt);
+    assert_eq!(escape(&mut rt).as_deref(), Some("composer"));
+}
+
+#[test]
+fn the_footer_budget_shrinks_the_draft_before_the_timeline() {
+    let line = body_style().line_px();
+    let cap = COMPOSER_MAX_LINES as f32 * line + sc(24.0);
+    let tall = shell::footer_budget(900.0, line);
+    assert_eq!(tall.lines, COMPOSER_MAX_LINES);
+    assert!((tall.composer - cap).abs() < 0.5, "{tall:?}");
+    let short = shell::footer_budget(420.0, line);
+    assert!(short.lines >= 1 && short.lines < COMPOSER_MAX_LINES, "{short:?}");
+    assert!((short.composer - (short.lines as f32 * line + sc(24.0)).max(sc(44.0))).abs() < 0.5);
+    assert!(short.extras < tall.extras);
+    // Past the point where nothing fits, one line and two suggestions still show.
+    let tiny = shell::footer_budget(100.0, line);
+    assert_eq!(tiny.lines, 1);
+    assert!(tiny.composer >= sc(44.0) && tiny.extras >= sc(80.0) - 0.01, "{tiny:?}");
+}
+
+#[test]
+fn a_short_window_keeps_the_timeline_the_box_and_the_chosen_suggestion_in_view() {
+    const SIZE: (f32, f32) = (1040.0, 520.0);
+    let mut s = State::default();
+    scenes::scene_composer_stack(&mut s);
+    let mut rt = rune::Runtime::new(s, view, SIZE, rune::Env::new(true, 1.0));
+    settle(&mut rt);
+
+    let bar = rect_of(&rt, "composer-bar");
+    assert!(bar[1] + bar[3] <= SIZE.1 + 0.5, "the box leaves the window: {bar:?}");
+    // What opens above the box starts below the least of the timeline.
+    let top = ["reply-cancel", "upload-files", "hints"]
+        .iter()
+        .map(|key| rect_of(&rt, key)[1])
+        .fold(f32::MAX, f32::min);
+    assert!(top >= sc(48.0 + 1.0 + 96.0) - sc(4.0) - 0.5, "the footer covers the timeline from {top}");
+    let hints = rect_of(&rt, "hints");
+    assert!(hints[1] + hints[3] <= bar[1] + 0.5, "{hints:?} over {bar:?}");
+
+    // Walking the suggestions scrolls the chosen one into the list.
+    let count = rt.elements().iter().filter(|e| e.key.as_deref().is_some_and(|k| k.starts_with("hint-"))).count();
+    assert!(count > 1);
+    for _ in 1..count {
+        rt.update(|s, tx| {
+            assert!(s.on_key(&KeyEvent { key: Key::Down, mods: Default::default() }, tx));
+        });
+        settle(&mut rt);
+    }
+    let hints = rect_of(&rt, "hints");
+    let last = rect_of(&rt, &format!("hint-{}", count - 1));
+    assert!(
+        last[1] >= hints[1] - 0.5 && last[1] + last[3] <= hints[1] + hints[3] + 0.5,
+        "hint-{} at {last:?} outside {hints:?}",
+        count - 1
+    );
+    let bar = rect_of(&rt, "composer-bar");
+    assert!(bar[1] + bar[3] <= SIZE.1 + 0.5);
+}
+
+#[test]
+fn dragged_files_say_whether_they_can_be_attached_under_the_box() {
+    let mut s = State::default();
+    scene_main(&mut s);
+    let mut rt = rune::Runtime::new(s, view, (1040.0, 700.0), rune::Env::new(true, 1.0));
+    settle(&mut rt);
+    let before = rect_of(&rt, "composer-bar");
+    let paths: Vec<std::path::PathBuf> = vec!["/scene/a.png".into(), "/scene/b.txt".into()];
+
+    rt.drag_files(paths.clone(), Some((600.0, 300.0)));
+    settle(&mut rt);
+    assert_eq!(rt.state.composing.file_drag, Some(composing::FileDrag::Accepted { files: 2 }));
+    // The feedback takes the status line's place: the box and the timeline above it stay put.
+    let (bar, note) = (rect_of(&rt, "composer-bar"), rect_of(&rt, "drop-feedback"));
+    assert!((bar[1] - before[1]).abs() < 0.5 && (bar[3] - before[3]).abs() < 0.5, "{bar:?} moved from {before:?}");
+    assert!(note[1] >= bar[1] + bar[3] - 0.5, "{note:?} over {bar:?}");
+    rt.drag_files_leave();
+    settle(&mut rt);
+    assert_eq!(rt.state.composing.file_drag, None);
+    assert!(rt.elements().iter().all(|e| e.key.as_deref() != Some("drop-feedback")));
+
+    // A panel beside the chat leaves the box usable; one in its place doesn't.
+    for (width, drag) in [(1040.0, composing::FileDrag::Accepted { files: 2 }), (800.0, composing::FileDrag::Rejected)] {
+        let mut rt = window(scene_main, width, 700.0);
+        rt.update(|s, _| s.show_panel(ChannelPanel::Pins));
+        settle(&mut rt);
+        rt.drag_files(paths.clone(), Some((600.0, 300.0)));
+        settle(&mut rt);
+        assert_eq!(rt.state.composing.file_drag, Some(drag), "{width}");
+        let note = rect_of(&rt, "drop-feedback");
+        assert!(note[3] > 0.0 && note[1] + note[3] <= 700.5);
+        if drag == composing::FileDrag::Rejected {
+            rt.drop_files(paths.clone(), Some((600.0, 300.0)));
+            settle(&mut rt);
+            assert!(rt.state.composing.attachments().is_empty());
+        }
+    }
+
+    // While files upload nothing more can be attached: the drag is refused, and so is the drop.
+    let files = rt.state.composing.attachments().len();
+    rt.state.composing.attach(|id| PendingAttachment {
+        id,
+        source: FileSource::Path("/scene/c.bin".into()),
+        name: "c.bin".into(),
+        size: Some(1),
+        content_type: "application/octet-stream".into(),
+        loading: false,
+        error: None,
+        preview: None,
+    });
+    rt.state.composing.sending("1".into(), true);
+    assert!(!rt.state.can_attach());
+    rt.drag_files(paths.clone(), Some((600.0, 300.0)));
+    settle(&mut rt);
+    assert_eq!(rt.state.composing.file_drag, Some(composing::FileDrag::Rejected));
+    assert!(rect_of(&rt, "drop-feedback")[3] > 0.0);
+    rt.drop_files(paths, Some((600.0, 300.0)));
+    settle(&mut rt);
+    assert_eq!(rt.state.composing.file_drag, None);
+    assert_eq!(rt.state.composing.attachments().len(), files + 1);
+}
+
+/// Every way the window can look, and whether the open channel's messages show in it.
+#[test]
+fn alerts_show_once_on_every_screen_and_only_a_visible_chat_is_in_view() {
+    fn titled(s: &mut State) {
+        scene_main(s);
+        s.open_page("Page", |_, _| el());
+    }
+    fn pins(s: &mut State) {
+        scene_main(s);
+        s.show_panel(ChannelPanel::Pins);
+    }
+    let screens: [(&str, fn(&mut State), f32, bool); 10] = [
+        ("chat", scene_main, 1040.0, true),
+        ("panel beside the chat", pins, 1280.0, true),
+        ("panel in its place", pins, 800.0, false),
+        ("friends", scene_friends, 1040.0, false),
+        ("call", video::scene_call, 1280.0, false),
+        ("full screen call", video::scene_full, 1280.0, false),
+        ("private call above the chat", video::scene_dm_call, 1280.0, true),
+        ("settings", scene_settings, 1040.0, false),
+        ("titled page", titled, 1040.0, false),
+        ("age question", servers::access::scene_age_gate, 1040.0, false),
+    ];
+    let mut alerts = State::default();
+    scene_notifications(&mut alerts);
+    for (name, scene, width, seen) in screens {
+        let (mut rt, _rx) = call_window(scene, (width, 800.0));
+        rt.state.notify.current = alerts.notify.current.clone();
+        rt.state.overlays.notice = Some("Something failed".into());
+        settle(&mut rt);
+        for key in ["notice", "incoming-notification"] {
+            let found: Vec<_> = rt.elements().into_iter().filter(|e| !e.exiting && e.key.as_deref() == Some(key)).map(|e| e.rect).collect();
+            assert!(matches!(found[..], [[_, y, w, h]] if w > 0.0 && h > 0.0 && y >= 0.0 && y + h <= 800.5), "{key} on {name}: {found:?}");
+        }
+        let in_view = rt.state.location.channel.clone().is_some_and(|c| rt.state.in_view(&c));
+        assert_eq!(in_view, seen, "{name}");
+    }
+}
+
+/// Frames for `seconds`, without finishing what moves.
+fn run(rt: &mut rune::Runtime<State>, seconds: f64) {
+    for _ in 0..(seconds * 60.0).ceil() as usize {
+        rt.frame(1.0 / 60.0);
+    }
+}
+
+fn type_in(rt: &mut rune::Runtime<State>, letter: &str) {
+    rt.key(KeyEvent { key: Key::Text(letter.into()), mods: Default::default() });
+    rt.frame(1.0 / 60.0);
+}
+
+/// Escape as the window hears it, and the one frame after.
+fn escape(rt: &mut rune::Runtime<State>) {
+    rt.update(|s, tx| {
+        s.on_key(&KeyEvent { key: Key::Escape, mods: Default::default() }, tx);
+    });
+    rt.frame(1.0 / 60.0);
+}
+
+fn closing(rt: &rune::Runtime<State>, key: &str) -> bool {
+    rt.elements().iter().any(|e| e.exiting && e.key.as_deref() == Some(key))
+}
+
+fn middle(rt: &rune::Runtime<State>, key: &str) -> (f32, f32) {
+    let [x, y, w, h] = rect_of(rt, key);
+    (x + w / 2.0, y + h / 2.0)
+}
+
+/// A click where `key` is now, with whatever is moving left as it is.
+fn click_now(rt: &mut rune::Runtime<State>, key: &str) {
+    let (x, y) = middle(rt, key);
+    rt.pointer_move(x, y);
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    rt.frame(1.0 / 60.0);
+}
+
+fn rename_dialog(s: &mut State, tx: &mut Tx) {
+    s.open_dialog(dialog::Dialog::new("Edit channel", "Save", vec![dialog::Field::text("name", "Name", "")], |_, _, _| {}), tx);
+}
+
+#[test]
+fn a_dialog_takes_what_is_typed_while_it_opens_and_the_draft_what_is_typed_while_it_closes() {
+    let mut rt = window(scene_main, 1040.0, 700.0);
+    rt.update(|_, tx| tx.focus("composer", false));
+    settle(&mut rt);
+    let draft = rt.state.composing.draft().text.clone();
+    rt.update(rename_dialog);
+    rt.frame(1.0 / 60.0);
+    type_in(&mut rt, "a");
+    type_in(&mut rt, "b");
+    assert!(rt.elements().iter().any(|e| e.key.as_deref() == Some("dialog") && e.opacity < 1.0), "it is still fading in");
+    let dialog::FieldKind::Text(name) = &rt.state.overlays.dialog.as_ref().unwrap().fields[0].kind else { panic!() };
+    assert_eq!(name.text, "ab");
+    assert_eq!(rt.state.composing.draft().text, draft);
+    escape(&mut rt);
+    assert!(rt.state.overlays.dialog.is_none() && closing(&rt, "dialog"));
+    type_in(&mut rt, "z");
+    assert_eq!(rt.state.composing.draft().text.len(), draft.len() + 1, "{}", rt.state.composing.draft().text);
+}
+
+#[test]
+fn escape_twice_closes_the_dialog_and_then_the_page_under_it() {
+    let mut rt = window(scene_settings, 1040.0, 700.0);
+    rt.update(rename_dialog);
+    settle(&mut rt);
+    escape(&mut rt);
+    assert!(rt.state.overlays.dialog.is_none() && rt.state.settings_page().is_some());
+    escape(&mut rt);
+    assert!(rt.state.settings_page().is_none() && closing(&rt, "page"));
+    // Opened again before it is gone, it is there to be used.
+    rt.update(|s, _| s.open_user_settings());
+    run(&mut rt, 0.5);
+    assert!(shows(&rt, "page") && !closing(&rt, "page"));
+    click_now(&mut rt, "settings-page-accessibility");
+    assert_eq!(rt.state.settings_page(), Some(SettingsPage::Accessibility));
+}
+
+#[test]
+fn a_click_during_a_closing_dialog_reaches_what_is_under_it() {
+    let mut rt = window(scene_main, 1040.0, 700.0);
+    rt.update(rename_dialog);
+    settle(&mut rt);
+    escape(&mut rt);
+    assert!(closing(&rt, "dialog"));
+    click_now(&mut rt, "chan-22");
+    assert_eq!(rt.state.location.channel.as_deref(), Some("22"));
+}
+
+#[test]
+fn menus_open_and_close_at_once() {
+    let mut rt = window(scene_main, 1040.0, 700.0);
+    rt.update(|s, _| s.open_menu(rune::PointerPress { x: 400.0, y: 300.0 }, s.channel_menu("22")));
+    rt.frame(1.0 / 60.0);
+    assert!(rt.elements().iter().any(|e| e.key.as_deref() == Some("menu") && e.opacity == 1.0));
+    escape(&mut rt);
+    assert!(!closing(&rt, "menu") && !shows(&rt, "menu"));
+}
+
+#[test]
+fn switching_channels_quickly_leaves_only_the_last_one() {
+    let mut rt = window(scene_main, 1040.0, 700.0);
+    for id in ["22", "20", "23"] {
+        click_now(&mut rt, &format!("chan-{id}"));
+    }
+    assert_eq!(rt.state.location.channel.as_deref(), Some("23"));
+    let lists: Vec<String> = rt.elements().into_iter().filter_map(|e| e.key)
+        .filter(|k| (k.starts_with("messages-") || k.starts_with("no-messages-")) && !k.ends_with("-scroll-area"))
+        .collect();
+    assert!(matches!(&lists[..], [only] if only.ends_with("-23")), "{lists:?}");
+}
+
+#[test]
+fn controls_answer_the_pointer_and_the_press_and_letting_go_elsewhere_does_nothing() {
+    let mut rt = window(scene_main, 1040.0, 700.0);
+    let fill = |rt: &rune::Runtime<State>, key: &str| {
+        let e = rt.elements().into_iter().find(|e| !e.exiting && e.key.as_deref() == Some(key)).unwrap();
+        e.effective_fill.map(|c| c.hex())
+    };
+    for key in ["chan-20", "chan-22", "settings", "composer-gif", "composer-emoji", "nav-back", "inbox-open"] {
+        rt.pointer_move(1.0, 1.0);
+        run(&mut rt, 1.0);
+        let rest = fill(&rt, key);
+        let (x, y) = middle(&rt, key);
+        rt.pointer_move(x, y);
+        run(&mut rt, 1.0);
+        let pointed = fill(&rt, key);
+        if key == "chan-20" {
+            assert_eq!(rest, pointed, "the open channel stays filled");
+        } else {
+            assert_ne!(rest, pointed, "{key} under the pointer");
+        }
+        rt.pointer_down(x, y);
+        run(&mut rt, 0.5);
+        assert_ne!(fill(&rt, key), pointed, "{key} held");
+        rt.pointer_move(1.0, 1.0);
+        rt.pointer_up(1.0, 1.0);
+        run(&mut rt, 1.0);
+        assert_eq!(fill(&rt, key), rest, "{key} let go");
+    }
+    assert_eq!(rt.state.location.channel.as_deref(), Some("20"));
+    assert!(rt.state.overlays.pages.is_empty() && !rt.state.composer_picker_open());
+}
+
+#[test]
+fn a_waiting_dialog_dims_its_button() {
+    let rt = window(scene_dialog_busy, 1040.0, 700.0);
+    let button = |key: &str| rt.elements().into_iter().find(|e| e.key.as_deref() == Some(key)).unwrap();
+    assert!(button("dialog-submit").disabled && button("dialog-submit").layer_opacity < 1.0);
+    assert!(!button("dialog-cancel").disabled && button("dialog-cancel").layer_opacity == 1.0);
+}
+
+#[test]
+fn the_chat_keeps_its_scroll_bar_and_side_lists_show_theirs_under_the_pointer() {
+    let mut rt = window(scene_scroll_bars, 1280.0, 800.0);
+    let part = |rt: &rune::Runtime<State>, area: &str, key: &str| {
+        let area = format!("{area}-scroll-area/");
+        rt.elements().into_iter().find(|e| e.path.contains(&area) && e.key.as_deref() == Some(key)).unwrap_or_else(|| panic!("{area} {key}"))
+    };
+    rt.pointer_move(1.0, 1.0);
+    run(&mut rt, 2.0);
+    assert_eq!(part(&rt, "messages-20", "scroll-bar").opacity, 1.0);
+    assert_eq!(part(&rt, "member-list", "scroll-bar").opacity, 0.0);
+    let rows = rect_of(&rt, "member-rows");
+    let (x, y) = middle(&rt, "member-list");
+    rt.pointer_move(x, y);
+    run(&mut rt, 0.5);
+    assert!(part(&rt, "member-list", "scroll-bar").opacity > 0.9);
+    assert_eq!(rect_of(&rt, "member-rows"), rows, "the rows keep their place");
+    rt.pointer_move(1.0, 1.0);
+    run(&mut rt, 2.0);
+    assert_eq!(part(&rt, "member-list", "scroll-bar").opacity, 0.0);
+
+    let newest = rt.state.current_messages().last().unwrap().id.clone();
+    assert!(rt.state.timeline.visible_messages.contains(&newest));
+    let [x, y, w, h] = part(&rt, "messages-20", "thumb").rect;
+    let (x, y) = (x + w / 2.0, y + h / 2.0);
+    rt.pointer_move(x, y);
+    run(&mut rt, 0.2);
+    rt.pointer_down(x, y);
+    for step in 1..=10 {
+        rt.pointer_move(x, y - 20.0 * step as f32);
+        rt.frame(1.0 / 60.0);
+    }
+    rt.pointer_up(x, y - 200.0);
+    run(&mut rt, 0.2);
+    assert!(!rt.state.timeline.visible_messages.contains(&newest), "dragging the thumb scrolls back");
+    rt.wheel(x, y - 200.0, -100_000.0);
+    run(&mut rt, 0.5);
+    assert!(rt.state.timeline.visible_messages.contains(&newest), "a wheel over the bar scrolls the chat");
+}
+
+#[test]
+fn placeholders_keep_the_chat_and_the_members_where_they_will_be() {
+    let (mut s, _rx) = rest::testing::state();
+    s.composing.take_reply();
+    let (messages, members) = (s.timeline.messages.take("20"), s.guilds.members("100").cloned().unwrap());
+    s.forget_history("20");
+    s.guilds.clear_members();
+    let mut rt = rune::Runtime::new(s, view, (1040.0, 700.0), rune::Env::new(true, 1.0));
+    settle(&mut rt);
+    let before = ["composer", "member-list", "channel-list"].map(|key| rect_of(&rt, key));
+    for words in ["Loading messages…", "Loading members…"] {
+        assert!(rt.elements().iter().any(|e| e.label.as_deref() == Some(words)), "{words}");
+    }
+    let first = |rt: &rune::Runtime<State>, part: &str, words: fn(&str) -> bool| {
+        let all = rt.elements();
+        let e = all.iter().find(|e| e.path.contains(part) && e.label.as_deref().is_some_and(words)).unwrap();
+        e.rect[1]
+    };
+    let waiting = first(&rt, "member-list", |l| l == "Loading members…");
+    rt.update(|s, _| {
+        s.timeline.messages.replace("20".into(), messages);
+        s.guilds.set_members("100".into(), members);
+    });
+    settle(&mut rt);
+    assert_eq!(["composer", "member-list", "channel-list"].map(|key| rect_of(&rt, key)), before);
+    assert!(shows(&rt, "msg-15") && shows(&rt, "member-rows"));
+    let there = first(&rt, "member-rows", |l| l.starts_with("View "));
+    assert!((waiting - there).abs() < 0.5, "the first member moves from {waiting} to {there}");
+}
+
+/// How light `path` is drawn, over everything that holds it, and what else of it shows: its place,
+/// borders, words and opacity, and the fills of its parts.
+fn look(rt: &rune::Runtime<State>, path: &str) -> Option<(f64, Vec<String>)> {
+    let parts = |c: Color| {
+        let hex = c.hex();
+        [1, 3, 5, 7].map(|i| f64::from(u8::from_str_radix(&hex[i..i + 2], 16).unwrap()) / 255.0)
+    };
+    let all: Vec<_> = rt.elements().into_iter().filter(|e| !e.exiting).collect();
+    all.iter().find(|e| e.path == path)?;
+    let inside = |outer: &str, inner: &str| inner.strip_prefix(outer).is_some_and(|rest| rest.is_empty() || rest.starts_with('/'));
+    let mut holders: Vec<_> = all.iter().filter(|e| inside(&e.path, path)).collect();
+    holders.sort_by_key(|e| e.path.len());
+    let mut drawn = [0.0; 3];
+    for c in holders.iter().filter_map(|e| e.effective_fill) {
+        let [r, g, b, a] = parts(c);
+        for (under, over) in drawn.iter_mut().zip([r, g, b]) {
+            *under += (over - *under) * a;
+        }
+    }
+    let [r, g, b] = drawn.map(|v| if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) });
+    // The pill beside a server's picture answers for it.
+    let scope = if path.contains("/guild-") { path.rsplitn(3, '/').last().unwrap() } else { path };
+    let rest = all.iter().filter(|e| inside(scope, &e.path));
+    let rest = rest.map(|e| {
+        let fill = e.effective_fill.filter(|_| e.path != path);
+        format!("{:.1?} {:?} {:?} {:?} {:.2}", e.rect, fill.map(Color::hex), e.border_color.map(Color::hex), e.text_color.map(Color::hex), e.opacity)
+    });
+    Some((0.2126 * r + 0.7152 * g + 0.0722 * b, rest.collect()))
+}
+
+#[test]
+fn every_control_of_every_scene_has_a_name_and_answers_the_pointer_and_the_press() {
+    const ROLES: [&str; 8] = ["button", "tab", "menuitem", "option", "switch", "checkbox", "radio", "combobox"];
+    // Media in the chat is left as it is under the pointer; its badge says that it plays.
+    const MEDIA: [&str; 4] = ["Play video", "Pause video", "Play GIF", "Stop GIF"];
+    let land = |rt: &mut rune::Runtime<State>| {
+        rt.frame(1.0 / 60.0);
+        rt.settle_all();
+        rt.frame(1.0 / 60.0);
+    };
+    let differ = |a: &(f64, Vec<String>), b: &(f64, Vec<String>)| (a.0.max(b.0) + 0.05) / (a.0.min(b.0) + 0.05) >= 1.04 || a.1 != b.1;
+    // One of each kind is enough: the same row comes again and again. Of a kind are controls of a
+    // role and a family of keys (`server-tab-…`) that look alike at rest.
+    let mut done = HashSet::new();
+    let mut silent = Vec::new();
+    let mut nameless = Vec::new();
+    for (name, scene) in SCENES {
+        crate::config::set(Config::default());
+        i18n::choose("en");
+        let mut rt = window(*scene, 1280.0, 800.0);
+        let p = pal(crate::config::get().theme, true);
+        let marks = [p.selected, p.blurple, p.link].map(Color::hex);
+        let all: Vec<_> = rt.elements().into_iter().filter(|e| !e.exiting).collect();
+        let inside = |outer: &str, inner: &str| inner.strip_prefix(outer).is_some_and(|rest| rest.starts_with('/'));
+        for e in all.iter().filter(|e| e.focusable) {
+            let said = |name: Option<&str>| name.is_some_and(|n| !n.trim().is_empty());
+            // Elements keep a password field's name to themselves; a screen reader is told it.
+            let named = said(e.label.as_deref().or(e.accessible_name.as_deref()))
+                || e.key.is_some() && rt.accessibility_tree().nodes.iter().any(|(_, n)| n.author_id() == e.key.as_deref() && said(n.label()));
+            if !named || matches!(e.role, "" | "group" | "generic" | "none") {
+                nameless.push(format!("{name}: {} ({}) {:?}", e.path, e.role, e.label));
+            }
+        }
+        // What only takes presses, as a card over the window does, has the role of a group or a dialog.
+        let controls: Vec<_> = all
+            .iter()
+            .filter(|e| ROLES.contains(&e.role) && !e.disabled && e.visible[2] >= 8.0 && e.visible[3] >= 8.0)
+            .filter(|e| !e.label.as_deref().is_some_and(|l| MEDIA.contains(&l)))
+            .collect();
+        for e in &controls {
+            let what = e.key.as_deref().unwrap_or(&e.path);
+            // The open server shows by its pill, and a picture filling the window has nothing beside it.
+            let open = rt.state.location.guild.as_deref().is_some_and(|g| what.strip_prefix("guild-") == Some(g));
+            let whole = e.rect[2] >= 1279.0 && e.rect[3] >= 799.0;
+            let chosen = open || whole || e.item_selected || marks.contains(&e.fill.hex());
+            let family = e.key.as_deref().and_then(|k| k.rsplit_once('-')).map_or(what, |(family, _)| family);
+            // The colours of its words and icons tell a red button from the plain one beside it.
+            let words = all.iter().filter(|c| inside(&e.path, &c.path)).filter_map(|c| c.text_color.map(Color::hex)).collect::<std::collections::BTreeSet<_>>();
+            let kind = (e.role, family.replace(|c: char| c.is_ascii_digit(), ""), chosen, e.fill.hex(), e.rect[3].round() as i32, words);
+            if done.contains(&kind) {
+                continue;
+            }
+            let [x, y, w, h] = e.visible;
+            let (x, y) = (x + w / 2.0, y + h / 2.0);
+            // Something may lie over it, or another control in its middle.
+            let hit = rt.element_at_with(x, y, rune::Pick::new().interactive(true)).map(|hit| hit.path.to_string()).unwrap_or_default();
+            let top = controls.iter().filter(|c| hit == c.path || inside(&c.path, &hit)).max_by_key(|c| c.path.len());
+            if top.is_none_or(|top| top.path != e.path) {
+                continue;
+            }
+            rt.pointer_move(1.0, 1.0);
+            land(&mut rt);
+            let Some(rest) = look(&rt, &e.path) else { continue };
+            rt.pointer_move(x, y);
+            land(&mut rt);
+            let Some(pointed) = look(&rt, &e.path) else { continue };
+            rt.pointer_down(x, y);
+            land(&mut rt);
+            let held = look(&rt, &e.path);
+            rt.pointer_move(1.0, 1.0);
+            rt.pointer_up(1.0, 1.0);
+            rt.frame(1.0 / 60.0);
+            let Some(held) = held else { continue };
+            if !chosen && !differ(&rest, &pointed) {
+                silent.push(format!("{name}: {what} under the pointer"));
+            }
+            if !differ(&pointed, &held) {
+                silent.push(format!("{name}: {what} held"));
+            }
+            done.insert(kind);
+        }
+    }
+    assert!(done.len() > 50, "only {} kinds of control were tried", done.len());
+    assert!(
+        nameless.is_empty() && silent.is_empty(),
+        "{} without a name or role:\n{}\n{} don't answer:\n{}",
+        nameless.len(),
+        nameless.join("\n"),
+        silent.len(),
+        silent.join("\n"),
     );
 }

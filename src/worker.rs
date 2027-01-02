@@ -3,9 +3,9 @@
 
 #[path = "voice.rs"]
 mod voice;
-pub use voice::{CameraTest, MicrophoneTest, Quality, VoiceStatus, dsp, list_devices, may_share, picture, recorder, settings as voice_settings, sounds};
+pub use voice::{CameraTest, MicrophoneTest, Quality, VoiceStatus, dsp, effects, list_devices, may_share, picture, recorder, settings as voice_settings, sounds};
 
-use crate::app::Request;
+use crate::app::{Failure, Request};
 use crate::api::{Api, ApiError, LoginStep, UploadLimits};
 use crate::folders::GuildFolder;
 use crate::guild::GuildUpdate;
@@ -13,9 +13,10 @@ use crate::gateway::{self, GatewayEvent, GwCmd};
 use crate::gif::{self, Gif};
 use crate::model::{
     Attachment, Channel, Embed, Emoji, Guild, GuildRole, MemberItem, Message, ReadState,
-    Relationship, User,
+    Relationship, Sealed, User,
 };
 use crate::slash::{self, IndexSource, InteractionUpdate, SlashCommand};
+use crate::spotify;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -270,6 +271,17 @@ pub enum Cmd {
     Call {
         id: u64,
         request: Request,
+    },
+    /// Gets a token for the account's Spotify, answered by `Event::SpotifyToken`, which takes
+    /// two requests and sorts out why there is none.
+    SpotifyToken {
+        id: u64,
+    },
+    /// Answered by `Event::Spotify`; they run one after another.
+    Spotify {
+        id: u64,
+        token: spotify::Token,
+        action: spotify::Action,
     },
     /// A raw payload for the gateway; dropped while disconnected.
     Gateway(serde_json::Value),
@@ -572,7 +584,15 @@ pub enum Event {
     },
     Called {
         id: u64,
-        result: Result<serde_json::Value, String>,
+        result: Result<Sealed, Failure>,
+    },
+    SpotifyToken {
+        id: u64,
+        result: Result<spotify::Linked, spotify::Problem>,
+    },
+    Spotify {
+        id: u64,
+        result: Result<Option<spotify::Playing>, spotify::Problem>,
     },
     /// Every gateway dispatch as Discord sent it, after its typed event if it has one.
     Dispatch {
@@ -614,6 +634,13 @@ impl Out {
 pub struct Handle {
     pub cmds: UnboundedSender<Cmd>,
     pub events: Receiver<Event>,
+}
+
+impl Handle {
+    /// Stands in for a worker in scenes: nobody receives its commands, and no event ever comes.
+    pub fn idle() -> Self {
+        Self { cmds: unbounded_channel().0, events: channel().1 }
+    }
 }
 
 // The initial gateway snapshot leaves large free ranges in glibc's thread
@@ -659,6 +686,8 @@ pub fn start(wake: Waker, api_base: String, gateway_url: String) -> Handle {
                 let mut gw: Option<tokio::sync::mpsc::UnboundedSender<GwCmd>> = None;
                 let mut qr: Option<tokio::task::JoinHandle<()>> = None;
                 let mut uploads: HashMap<String, tokio::task::JoinHandle<()>> = HashMap::new();
+                let (player, asked) = unbounded_channel();
+                let player_task = tokio::spawn(use_spotify(asked, out.clone()));
                 while let Some(cmd) = cmd_rx.recv().await {
                     match cmd {
                         Cmd::Login(token) => {
@@ -752,7 +781,7 @@ pub fn start(wake: Waker, api_base: String, gateway_url: String) -> Handle {
                         }
                         Cmd::Gateway(payload) => {
                             if let Some(g) = &gw {
-                                let _ = g.send(GwCmd::Raw(payload));
+                                let _ = g.send(GwCmd::Raw(Sealed(payload)));
                             }
                         }
                         Cmd::WatchStream { stream_key } => if let Some(g) = &gw { let _ = g.send(GwCmd::StreamWatch { stream_key }); },
@@ -764,6 +793,7 @@ pub fn start(wake: Waker, api_base: String, gateway_url: String) -> Handle {
                                 upload.abort();
                             }
                         }
+                        Cmd::Spotify { id, token, action } => _ = player.send((id, token, action)),
                         other => {
                             let Some(a) = api.clone() else { continue };
                             let upload = match &other {
@@ -778,12 +808,39 @@ pub fn start(wake: Waker, api_base: String, gateway_url: String) -> Handle {
                         }
                     }
                 }
+                // Music we started is still stopped when its account goes.
+                drop((gw, player));
+                let _ = tokio::time::timeout(std::time::Duration::from_secs(5), player_task).await;
             });
         })
         .expect("spawn worker thread");
     Handle {
         cmds: cmd_tx,
         events: ev_rx,
+    }
+}
+
+/// Spotify may swap requests sent together, so each waits for the one before.
+async fn use_spotify(mut asked: tokio::sync::mpsc::UnboundedReceiver<(u64, spotify::Token, spotify::Action)>, out: Out) {
+    while let Some((id, token, action)) = asked.recv().await {
+        let result = spotify::run(&token, &action).await;
+        out.send(Event::Spotify { id, result });
+    }
+}
+
+async fn spotify_token(api: &Api) -> Result<spotify::Linked, spotify::Problem> {
+    use spotify::Problem;
+    let request = Request::get("/users/@me/connections");
+    let list = api.call(&request, Vec::new(), CALL_LIMITS).await.map_err(|e| Problem::Down(e.to_string()))?;
+    let (account, shown) = spotify::connection(&list)?;
+    let request = Request::get(format!("/users/@me/connections/spotify/{account}/access-token"));
+    match api.call(&request, Vec::new(), CALL_LIMITS).await {
+        Ok(v) => {
+            let token = v["access_token"].as_str().filter(|t| !t.is_empty()).ok_or(Problem::Relink)?;
+            Ok(spotify::Linked { token: spotify::Token::new(token), shown })
+        }
+        Err(ApiError::Http(400 | 403 | 404, _)) => Err(Problem::Relink),
+        Err(e) => Err(Problem::Down(e.to_string())),
     }
 }
 
@@ -1276,7 +1333,12 @@ async fn handle(api: Api, cmd: Cmd, out: Out) {
         | Cmd::QrStop
         | Cmd::SecurityKey { .. }
         | Cmd::CancelSend { .. }
+        | Cmd::Spotify { .. }
         | Cmd::SendSms { .. } => {}
+        Cmd::SpotifyToken { id } => {
+            let result = spotify_token(&api).await;
+            out.send(Event::SpotifyToken { id, result });
+        }
         Cmd::FetchGuildEmojis { guild } => {
             let result = api.guild_emojis(&guild).await.map_err(|e| e.to_string());
             out.send(Event::GuildEmojis { guild, result });
@@ -1606,12 +1668,11 @@ async fn handle(api: Api, cmd: Cmd, out: Out) {
             if let Err(ApiError::MfaNeeded(mfa)) = result {
                 return out.send(Event::MfaNeeded { id, request, mfa });
             }
-            let result = result.map_err(|e| e.to_string());
-            out.send(Event::Called { id, result });
+            out.send(Event::Called { id, result: result.map(Sealed).map_err(Failure::from) });
         }
         Cmd::FetchImage { url } => {
             static SLOTS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(8);
-            let bytes = if is_cdn(&url) {
+            let bytes = if is_picture(&url) {
                 let _slot = SLOTS.acquire().await;
                 fetch_bytes(&url).await
             } else {
@@ -1850,6 +1911,11 @@ async fn read_upload_files(
     })
     .await
     .map_err(|e| ApiError::Net(format!("file reader failed: {e}")))?
+}
+
+/// Discord's CDN, and the album pictures Spotify activities name.
+fn is_picture(url: &str) -> bool {
+    is_cdn(url) || spotify::is_art(url)
 }
 
 /// Only Discord's own CDN hosts are fetched, over https.

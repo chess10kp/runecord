@@ -66,6 +66,8 @@ impl Draft {
 #[derive(Default)]
 pub struct Composing {
     pub(super) emoji_picker: Option<EmojiPicker>,
+    /// Where keyboard focus returns when the open emoji, GIF or sticker picker is dismissed.
+    pub(super) picker_return: Option<composing::picker::PickerOrigin>,
     /// The open channel's draft.
     open: Draft,
     /// Other channels' drafts, never empty ones.
@@ -86,6 +88,17 @@ pub struct Composing {
     selected: usize,
     dismissed: bool,
     pub(super) gifs: Option<gifs::Picker>,
+    /// A file drag over the window, for the feedback under the message box.
+    pub(super) file_drag: Option<FileDrag>,
+}
+
+/// What dropping the files being dragged over the window would do.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::app) enum FileDrag {
+    /// They attach to the draft; `files` is 0 when the platform doesn't say how many.
+    Accepted { files: usize },
+    /// Files can't be attached here.
+    Rejected,
 }
 
 impl Composing {
@@ -353,6 +366,33 @@ struct Hint {
     image: Option<String>,
 }
 
+impl Hint {
+    /// What a mention reads as in the box, which keeps `insert` behind it; None for other text.
+    fn chip(&self) -> Option<String> {
+        let sign = if self.insert.starts_with("<@") {
+            '@'
+        } else if self.insert.starts_with("<#") {
+            '#'
+        } else {
+            return None;
+        };
+        Some(format!("{sign}{}", self.label.strip_prefix(sign).unwrap_or(&self.label)))
+    }
+}
+
+/// What a box says to Discord: its text, with each mention as the token behind it.
+pub(super) fn written(edit: &TextEdit) -> String {
+    let mut out = String::with_capacity(edit.text.len());
+    let mut at = 0;
+    for (range, token) in edit.pills() {
+        out.push_str(&edit.text[at..range.start]);
+        out.push_str(token);
+        at = range.end;
+    }
+    out.push_str(&edit.text[at..]);
+    out
+}
+
 /// Whether `at` is inside inline code or a code block.
 fn in_code(text: &str, at: usize) -> bool {
     let before = &text[..at];
@@ -369,6 +409,7 @@ impl State {
     /// Opens a channel's composer in place of the open one's. Every change of channel goes
     /// through here, so nothing written in one can be sent to another.
     pub(super) fn set_channel(&mut self, id: Option<String>) {
+        self.location.behind = None;
         if self.location.channel == id {
             return;
         }
@@ -387,6 +428,7 @@ impl State {
         }
         self.composing.switch(self.location.channel.take(), id.as_deref());
         self.location.channel = id;
+        self.content.pointed = None;
     }
 
     pub(super) fn drop_draft(&mut self, channel: &str) {
@@ -462,7 +504,8 @@ impl State {
         let sign = text[start..caret].chars().next().filter(|c| matches!(c, '@' | '#' | ':'))?;
         let typed = &text[start + 1..caret];
         let enough = sign != ':' || !typed.contains(':');
-        (enough && !in_code(text, start)).then_some((sign, start..caret))
+        let picked = self.composing.open.text.pills().any(|(r, _)| r.contains(&start));
+        (enough && !picked && !in_code(text, start)).then_some((sign, start..caret))
     }
 
     fn hints(&self) -> Vec<Hint> {
@@ -618,8 +661,17 @@ impl State {
         let Some((sign, range)) = self.trigger() else {
             return;
         };
-        self.composing.open.text.set_selection(range.start, range.end);
-        self.composing.open.text.insert(&format!("{} ", hint.insert));
+        let edit = &mut self.composing.open.text;
+        edit.undo_group(|edit| {
+            match hint.chip() {
+                Some(name) => edit.replace_with_pill(range, hint.insert.clone(), &name),
+                None => {
+                    edit.set_selection(range.start, range.end);
+                    edit.insert(&hint.insert);
+                }
+            }
+            edit.insert(" ");
+        });
         self.composing.seen.clear();
         if sign == ':' {
             self.note_emoji_used(&hint.insert);
@@ -649,15 +701,22 @@ impl State {
             return false;
         }
         let at = self.hint_selection(count);
-        match ev.key {
-            Key::Down => self.select_hint((at + 1) % count),
-            Key::Up => self.select_hint((at + count - 1) % count),
+        let next = match ev.key {
+            Key::Down => (at + 1) % count,
+            Key::Up => (at + count - 1) % count,
             Key::Escape => {
                 self.composing.seen.clone_from(&self.composing.open.text.text);
                 self.composing.dismissed = true;
+                return true;
             }
-            _ => self.take_hint(&hints[at], tx),
-        }
+            _ => {
+                self.take_hint(&hints[at], tx);
+                return true;
+            }
+        };
+        self.select_hint(next);
+        // The list scrolls when the window leaves it little room.
+        tx.scroll_into_view(format!("hint-{next}"));
         true
     }
 
@@ -710,23 +769,32 @@ impl State {
     pub(super) fn composing_guild_items(&self, _guild: &str, _items: &mut Vec<MenuItem>) {}
 }
 
-/// The suggestions above the message box.
-pub(super) fn hints_view(s: &State, p: &Pal) -> Option<El> {
+impl State {
+    /// The suggestion the arrow keys are on while the message box keeps the keyboard.
+    pub(super) fn active_hint(&self) -> Option<String> {
+        let count = self.hints().len();
+        (count > 0).then(|| format!("hint-{}", self.hint_selection(count)))
+    }
+}
+
+/// The suggestions above the message box, at most `max_h` tall.
+pub(super) fn hints_view(s: &State, p: &Pal, max_h: f32) -> Option<El> {
     let hints = s.hints();
     if hints.is_empty() {
         return None;
     }
     let at = s.hint_selection(hints.len());
-    let mut list = col()
+    let frame = col()
         .key("hints")
         .role("listbox")
         .label(tr("Suggestions"))
         .w_full()
-        .padding(sc(6.0))
-        .gap(sc(2.0))
+        .max_h(max_h)
         .radius(sc(8.0))
         .fill(p.side)
-        .border(1.0, p.hover);
+        .border(1.0, p.hover)
+        .scroll(ScrollSpec::default());
+    let mut list = col().w_full().padding(sc(6.0)).gap(sc(2.0));
     for (i, h) in hints.into_iter().enumerate() {
         let picture = h.image.as_ref().map(|url| {
             let frame = el().size(sc(20.0), sc(20.0)).radius(sc(4.0));
@@ -745,34 +813,38 @@ pub(super) fn hints_view(s: &State, p: &Pal) -> Option<El> {
                 .key(format!("hint-{i}"))
                 .role("option")
                 .label(h.label.clone())
+                .a11y_selected(i == at)
                 .w_full()
                 .h(sc(32.0))
                 .px(sc(8.0))
                 .gap(sc(8.0))
                 .center_y()
                 .radius(sc(4.0))
-                .fill(if i == at { p.selected } else { Color::TRANSPARENT })
-                .hover(p.hover)
+                .chosen(i == at, p)
+                // The suggestions close with the box's focus, which a press would otherwise take.
+                .preserve_focus_on_press(true)
                 .children(picture)
                 .child(text(label).font(style(14.0, 600.0)).color(p.text).grow(1.0))
                 .child(text(h.detail.clone()).font(style(13.0, 400.0)).color(p.muted).shrink().min_w(0.0).max_lines(1))
                 .on_press(move |s: &mut State, tx: &mut Tx| s.take_hint(&h, tx)),
         );
     }
-    Some(list)
+    Some(frame.child(list).slim_bar(p))
 }
 
 /// Turns the ping of the reply on or off.
 pub(super) fn ping_toggle(s: &State, p: &Pal) -> El {
     let on = !s.composing.open.quiet_reply;
-    el().key("reply-ping")
+    keyed(el())
+        .key("reply-ping")
         .role("switch")
+        .checked(on)
         .label(tr("Notify the author of the message"))
         .h(sc(24.0))
         .px(sc(8.0))
         .center()
         .radius(sc(4.0))
-        .hover(p.selected)
+        .reacts(p.selected)
         .child(
             text(if on { "@ On" } else { "@ Off" })
                 .font(style(12.0, 700.0))
@@ -921,14 +993,90 @@ mod tests {
     }
 
     #[test]
-    fn suggestions_insert_tokens_and_stay_out_of_code() {
+    fn mentions_show_names_and_send_ids() {
+        let (mut s, mut rx) = testing::state();
+        let mut tx = Tx::default();
+        let enter = KeyEvent { key: Key::Enter, mods: Default::default() };
+        let mut two_words = demo_user("77", "Zoe Ng");
+        two_words.username = "zoe".into();
+        s.timeline.messages.edit("20", |l| l[0].author = two_words).expect("scene channel");
+        typed(&mut s, "hey @zo");
+        assert!(s.hint_key(&enter, &mut tx));
+        assert_eq!(s.composing.open.text.text, "hey @Zoe Ng ");
+        s.composing.open.text.insert("see #ran");
+        assert!(s.hint_key(&enter, &mut tx));
+        assert_eq!(s.composing.open.text.text, "hey @Zoe Ng see #random ");
+
+        s.set_channel(Some("22".into()));
+        s.set_channel(Some("20".into()));
+        s.send_draft(&mut tx);
+        assert_eq!(sent(&mut rx)[0].1, "hey <@77> see <#22>", "a kept draft still knows who it names");
+    }
+
+    #[test]
+    fn a_mention_is_one_piece_to_the_editor() {
+        let (mut s, mut rx) = testing::state();
+        let mut tx = Tx::default();
+        let enter = KeyEvent { key: Key::Enter, mods: Default::default() };
+        typed(&mut s, "@bo");
+        assert!(s.hint_key(&enter, &mut tx));
+        s.composing.open.text.undo();
+        assert_eq!(s.composing.open.text.text, "@bo");
+        s.composing.open.text.redo();
+        let end = "@Bob".len();
+        s.composing.open.text.set_selection(end, end);
+        assert!(s.hints().is_empty() && !s.hint_key(&enter, &mut tx), "Enter beside a mention sends");
+        s.composing.open.text.set_selection(0, end);
+        for content in ["**<@9>**", "<@9>"] {
+            let bold = KeyEvent { key: Key::Command('b'), mods: rune::Mods { cmd: true, ..Default::default() } };
+            assert!(s.on_key(&bold, &mut tx));
+            assert_eq!(written(&s.composing.open.text).trim(), content);
+        }
+        s.send_draft(&mut tx);
+        assert_eq!(sent(&mut rx)[0].1, "<@9>");
+        typed(&mut s, "@Bob");
+        s.composing.dismissed = true;
+        s.send_draft(&mut tx);
+        assert_eq!(sent(&mut rx)[0].1, "@Bob", "a name that was only typed stays text");
+    }
+
+    #[test]
+    fn a_clicked_suggestion_becomes_a_mention() {
+        let mut s = State::default();
+        scene_autocomplete(&mut s);
+        let mut rt = rune::Runtime::new(s, view, (1040.0, 700.0), rune::Env::new(true, 1.0));
+        let settle = |rt: &mut rune::Runtime<State>| {
+            for _ in 0..3 {
+                rt.settle_all();
+                rt.frame(1.0 / 60.0);
+            }
+        };
+        rt.update(|s, tx| {
+            s.composing.open.text.set_selection(5, 5);
+            tx.focus("composer", false);
+        });
+        settle(&mut rt);
+        let token = rt.state.hints()[0].insert.clone();
+        rt.click("hint-0");
+        settle(&mut rt);
+        assert_eq!(written(&rt.state.composing.open.text), format!("Ask {token} "));
+        assert!(rt.state.composing.open.text.text.starts_with("Ask @"));
+
+        rt.update(|s, _| s.composing.open.text.insert("@bo"));
+        settle(&mut rt);
+        assert!(!rt.state.hints().is_empty());
+        rt.update(|_, tx| tx.blur());
+        settle(&mut rt);
+        assert!(rt.state.hints().is_empty(), "suggestions close with the box, leaving Escape to others");
+    }
+
+    #[test]
+    fn suggestions_offer_tokens_and_stay_out_of_code() {
         let (mut s, _rx) = testing::state();
         let mut tx = Tx::default();
         let labels = |s: &State| s.hints().iter().map(|h| h.insert.clone()).collect::<Vec<_>>();
         typed(&mut s, "hey @bo");
         assert_eq!(labels(&s)[0], "<@9>");
-        assert!(s.hint_key(&KeyEvent { key: Key::Enter, mods: Default::default() }, &mut tx));
-        assert_eq!(s.composing.open.text.text, "hey <@9> ");
         typed(&mut s, "see #ran");
         assert_eq!(labels(&s), ["<#22>"]);
         typed(&mut s, "x :smil");

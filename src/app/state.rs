@@ -5,7 +5,6 @@ pub enum Screen {
     #[default]
     Login,
     Main,
-    Settings,
 }
 
 #[derive(Default, PartialEq, Debug, Clone, Copy)]
@@ -132,12 +131,28 @@ pub(super) struct SessionState {
     pub(super) ready_seen: bool,
 }
 
+/// Where the open channel was left when the navigation took its place.
+#[derive(Default)]
+pub(super) struct Behind {
+    pub(super) place: Option<rune::ScrollAnchor>,
+    /// Its newest message was in view, so the list follows what came since.
+    pub(super) at_end: bool,
+}
+
 #[derive(Default)]
 pub(super) struct LocationState {
     pub(super) screen: Screen,
     pub(super) guild: Option<String>,
     pub(super) channel: Option<String>,
     pub(super) panel: Option<ChannelPanel>,
+    /// The chat shows a message opened from the panel, in front of it where both don't fit.
+    pub(super) panel_behind: bool,
+    /// The message last opened from the panel, marked there.
+    pub(super) panel_jump: Option<String>,
+    /// Set while a window with room for one pane shows the navigation instead of the open channel.
+    pub(super) behind: Option<Behind>,
+    /// The control that had the keyboard when the panel opened.
+    pub(super) panel_return: Option<String>,
     pub(super) dms: Vec<Channel>,
 }
 
@@ -167,8 +182,12 @@ pub(super) struct TimelineState {
 #[derive(Default)]
 pub(super) struct PaletteState {
     pub(super) switcher: Option<Switcher>,
-    /// Recent messages that mention us, newest first, as of the last time the palette opened.
+    /// The open inbox's tab.
+    pub(super) inbox: Option<inbox::Tab>,
+    /// Recent messages that mention us, newest first, as of the last time the palette or the
+    /// inbox opened.
     pub(super) mentions: Vec<Message>,
+    pub(super) mentions_loading: bool,
     pub(super) mentions_error: Option<String>,
     pub(super) shortcuts_open: bool,
 }
@@ -196,6 +215,7 @@ pub(super) struct OverlaysState {
 
 #[derive(Default)]
 pub struct State {
+    pub(super) access: access::Access,
     pub(super) session: SessionState,
     pub(super) location: LocationState,
     pub(super) timeline: TimelineState,
@@ -217,19 +237,28 @@ pub struct State {
     pub(super) typing: typing::Typing,
     /// Recent channels and back/forward.
     pub(super) navigation: navigation::Navigation,
+    /// Unscaled channel list width while dragging, before saving on release.
+    pub(super) sidebar_preview: Option<f32>,
     pub(super) content: content::Content,
     pub(super) components: components::Components,
     pub(super) reading: reading::Reading,
     pub(super) composing: composing::Composing,
     pub(super) media: media::Media,
     pub(super) notify: notify::Notify,
+    /// What is drawn above a running game.
+    pub(super) game_overlay: game_overlay::GameOverlay,
     pub(super) people: people::People,
     pub(super) servers: servers::Servers,
     pub(super) thread_tools: threads::Threads,
     pub(super) admin: admin::Admin,
+    /// Which settings are open, and how.
+    pub(super) settings: settings::Settings,
     pub(super) account: account::AccountState,
     pub(super) search: search::Search,
+    pub(super) shop: shop::Shop,
+    pub(super) quests: quests::Quests,
     pub(super) reactions: reactions::Reactions,
+    pub(super) gifts: gifts::Gifts,
     pub(super) calls: rest::Calls,
     pub(super) voice: voice::Voice,
     pub(super) calling: calls::Calling,

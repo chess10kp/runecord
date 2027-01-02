@@ -1,5 +1,6 @@
 //! Rune application wiring and shared interface.
 
+mod access;
 mod account;
 mod admin;
 mod calls;
@@ -8,10 +9,13 @@ mod composing;
 mod content;
 mod dialog;
 mod directory;
+mod game_overlay;
+mod gifts;
 mod guild;
 mod guilds;
 mod icons;
 mod images;
+mod inbox;
 mod media;
 mod mfa;
 mod menu;
@@ -22,6 +26,7 @@ pub mod people;
 mod login;
 mod pins;
 mod players;
+mod quests;
 mod reactions;
 mod reading;
 mod local;
@@ -44,9 +49,11 @@ mod voice_call;
 mod events;
 mod message_content;
 mod playback;
+mod resize;
 mod scenes;
 mod settings;
 mod shell;
+mod shop;
 mod state;
 mod timeline;
 mod ui;
@@ -56,30 +63,29 @@ mod tests;
 
 use account::session::login_view;
 use composing::attachments::{attachment_size, composer_attachments};
-use composing::picker::emoji_markup;
+use composing::picker::{PickerOrigin, emoji_markup};
 use composing::send::{COMPOSER_MAX_LINES, composer_tools};
 use images::loading::is_gif_media_url;
 use message_content::*;
 use navigation::rail::rail_view;
 use navigation::sidebar::{voice_display_name, sidebar_view};
 use notify::alerts::{notification_preview, notification_banner};
-use people::contacts::profile_view;
+use people::card::profile_view;
 use people::members::{status_color, members_view};
 use pins::panel::pins_panel;
 use playback::{embed_media, playback_failed, video_player};
-use search::panel::{channel_label, result_snippet, search_panel};
+use search::card::{covered_words, message_card, message_picture, message_words, plain_text, shorten, wanted_picture};
+use search::panel::{channel_label, search_panel};
 use settings::*;
 use shortcuts::matching::{starts_with_lower, contains_lower, match_rank};
 use threads::posts::{archived_threads_panel, thread_author, forum_view};
 use timeline::{pin_action_available, ephemeral_footer, messages_view};
 use ui::*;
 use scenes::*;
-use shell::responsive_layout;
+use shell::{alerts_view, responsive_layout};
 
 #[cfg(test)]
 use images::loading::gif_frame_count;
-#[cfg(test)]
-use people::contacts::profile_layout;
 #[cfg(test)]
 use shell::ResponsiveLayout;
 
@@ -102,7 +108,7 @@ use crate::model::{
 use crate::slash::{IndexSource, parse_index};
 use crate::i18n::{self, tf, tr};
 use crate::worker::{self, Cmd, Event, FileRequest, FileSource, Handle, UploadFile, VoiceStatus};
-pub use rest::Request;
+pub use rest::{Failure, Request};
 pub use shortcuts::palette::{Switcher, Target};
 use rune::TextStyle;
 use rune::{
@@ -148,9 +154,7 @@ pub fn spec() -> AppSpec<State> {
             // the keyring is left alone then.
             let api = std::env::var("RUNECORD_API").ok();
             let gateway = std::env::var("RUNECORD_GATEWAY").ok();
-            // Headless scene snapshots (--scene/--snap) must never log in to a real account.
-            let headless = std::env::args().any(|a| a == "--scene" || a == "--snap");
-            i18n::choose(&crate::config::get().language);
+            let headless = crate::drawing_scene();
             composing::spelling::choose();
             s.session.persist_token = api.is_none() && gateway.is_none() && !headless;
             if !headless {
@@ -165,20 +169,22 @@ pub fn spec() -> AppSpec<State> {
                 s.navigation = navigation::Navigation::saved_to(Some(path));
             }
             s.assets.cache = Some(ImageCache::new(waker.clone()));
-            // Headless scene snapshots show stills and never start playback.
-            if !headless {
-                // The frame caps are for motion that can wait: a new video picture is drawn at once.
-                let picture: Waker = {
-                    let waker = waker.clone();
-                    Arc::new(move || match notify::tray::APP.get() {
-                        Some(app) => app.wake_urgent(),
-                        None => waker(),
-                    })
-                };
-                s.assets.players.set_waker(picture.clone());
-                worker::picture::on_picture(picture);
-                crate::presence::on_change(waker.clone());
+            // A scene shows stills of what it holds: nothing plays, and nothing is fetched.
+            if headless {
+                s.session.worker = Some(Handle::idle());
+                scenes::wait_for_pictures(s);
+                return;
             }
+            // The frame caps are for motion that can wait: a new video picture is drawn at once.
+            let picture: Waker = {
+                let waker = waker.clone();
+                Arc::new(move || match notify::tray::APP.get() {
+                    Some(app) => app.wake_urgent(),
+                    None => waker(),
+                })
+            };
+            s.assets.players.set_waker(picture.clone());
+            worker::picture::on_picture(picture);
             // A closed window isn't polled: its events are taken in through the app's handle.
             let wake: Waker = Arc::new(move || {
                 waker();
@@ -191,6 +197,7 @@ pub fn spec() -> AppSpec<State> {
                     });
                 }
             });
+            crate::presence::on_change(wake.clone());
             let api = api.unwrap_or_else(|| crate::api::DEFAULT_BASE.into());
             let gateway = gateway.unwrap_or_else(|| crate::gateway::DEFAULT_URL.into());
             s.start_accounts(std::rc::Rc::new(move || worker::start(wake.clone(), api.clone(), gateway.clone())));

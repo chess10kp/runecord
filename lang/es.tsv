@@ -21,7 +21,6 @@
 1 minute	1 minuto
 1 new message	1 mensaje nuevo
 1 person	1 persona
-1 result · page {page} of {pages}	1 resultado · página {page} de {pages}
 1 week	1 semana
 10 minutes	10 minutos
 10 people	10 personas
@@ -55,8 +54,6 @@ Accept friend request	Aceptar solicitud de amistad
 Accept the rules	Aceptar las reglas
 Accept this server's rules to talk here.	Acepta las reglas de este servidor para hablar aquí.
 Accept {name}'s friend request	Aceptar la solicitud de amistad de {name}
-Account	Cuenta
-Active posts	Publicaciones activas
 Add	Añadir
 Add a description	Añadir una descripción
 Add a friend	Añadir un amigo
@@ -179,7 +176,6 @@ Checking size…	Comprobando tamaño…
 Choose 1 to {room} people.	Elige de 1 a {room} personas.
 Choose a banner	Elige un banner
 Choose a group icon	Elige un icono para el grupo
-Choose a post to read its conversation.	Elige una publicación para leer su conversación.
 Choose a server and channel, or open a direct message.	Elige un servidor y un canal, o abre un mensaje directo.
 Choose a server icon	Elige un icono para el servidor
 Choose a sticker (320 × 320, up to 512 KB)	Elige un sticker (320 × 320, hasta 512 KB)
@@ -263,7 +259,6 @@ Could not load the server's rules: {e}	No se pudieron cargar las reglas del serv
 Could not load this file: {e}	No se pudo cargar este archivo: {e}
 Could not load this server's stickers: {e}	No se pudieron cargar los stickers de este servidor: {e}
 Could not load this: {e}	No se pudo cargar: {e}
-Could not load your account: {e}	No se pudo cargar tu cuenta: {e}
 Could not load your favourites: {e}	No se pudieron cargar tus favoritos: {e}
 Could not load your privacy settings: {e}	No se pudieron cargar tus ajustes de privacidad: {e}
 Could not load your profile: {e}	No se pudo cargar tu perfil: {e}
@@ -290,7 +285,6 @@ Couldn't load commands: {e}	No se pudieron cargar los comandos: {e}
 Couldn't load roles: {e}	No se pudieron cargar los roles: {e}
 Couldn't play this here. Open in browser	No se puede reproducir aquí. Ábrelo en el navegador
 Create	Crear
-Create a forum post	Crear una publicación
 Create a poll	Crear una encuesta
 Create a server	Crear un servidor
 Create an invite	Crear una invitación
@@ -300,7 +294,6 @@ Create emoji and stickers	Crear emojis y stickers
 Create event	Crear evento
 Create events	Crear eventos
 Create forum post	Crear publicación en el foro
-Create group DM from selected friends	Crear un grupo con los amigos seleccionados
 Create invite	Crear invitación
 Create invites	Crear invitaciones
 Create polls	Crear encuestas
@@ -309,7 +302,6 @@ Create private threads	Crear hilos privados
 Create public threads	Crear hilos públicos
 Create thread	Crear hilo
 Creating forum post	Creando publicación
-Creating group DM	Creando grupo
 Creating…	Creando…
 Current password	Contraseña actual
 Custom emoji unavailable: {error}	Emojis personalizados no disponibles: {error}
@@ -456,7 +448,6 @@ Go to	Ir a
 Go to the original message	Ir al mensaje original
 Go to the pinned message	Ir al mensaje fijado
 Go to {display}'s message	Ir al mensaje de {display}
-Group	Grupo
 Group name	Nombre del grupo
 Happening now	En curso
 Have a token? Paste it instead	¿Tienes un token? Pégalo
@@ -542,7 +533,6 @@ Log out everywhere	Cerrar todas las sesiones
 Logged in as {me}	Sesión iniciada como {me}
 Logged out there	Sesión cerrada
 Logging in…	Iniciando sesión…
-Login	Inicio de sesión
 Login code to scan	Código de inicio de sesión para escanear
 Looking for that member: try again in a moment.	Buscando a ese miembro: inténtalo de nuevo en un momento.
 Make a choice	Elige una opción
@@ -598,7 +588,7 @@ Muted	Silenciado
 Muted 1 server	1 servidor silenciado
 Muted {n} servers	{n} servidores silenciados
 Mutual friends	Amigos en común
-Mutual servers: {mutual}	Servidores en común: {mutual}
+Mutual servers	Servidores en común
 My account	Mi cuenta
 Name	Nombre
 Name the channel.	Pon nombre al canal.
@@ -632,7 +622,6 @@ Nickname for {display}	Apodo para {display}
 Nickname for {name}	Apodo para {name}
 No GIFs found.	No se encontraron GIF.
 No active posts in this forum.	No hay publicaciones activas en este foro.
-No bio provided.	Sin biografía.
 No browser could be opened.	No se pudo abrir ningún navegador.
 No channel called “{value}”.	No hay ningún canal llamado «{value}».
 No emoji matches.	Ningún emoji coincide.
@@ -670,7 +659,6 @@ Older messages didn't load: {e}	No se cargaron los mensajes anteriores: {e}
 Oldest	Más antiguos
 Oldest unread / newest messages	No leído más antiguo / mensajes más nuevos
 On	Sí
-On Discord since {day}	En Discord desde el {day}
 On your phone, open Discord, go to your profile, then Settings and Scan QR code.	En tu teléfono, abre Discord, ve a tu perfil, luego a Ajustes y Escanear código QR.
 Online	En línea
 Only files on Discord's servers can be saved. Open it in the browser instead.	Solo se pueden guardar archivos de los servidores de Discord. Ábrelo en el navegador.
@@ -689,14 +677,12 @@ Open the thread	Abrir el hilo
 Open thread	Abrir hilo
 Open video	Abrir vídeo
 Open {name}	Abrir {name}
-Open {place}	Abrir {place}
 Opens hidden in the tray when "Close to tray" is on.	Se abre oculto en la bandeja cuando «Cerrar a la bandeja» está activado.
 Or another member's username	O el nombre de usuario de otro miembro
 Out of the folder	Sacar de la carpeta
 Overview	Resumen
 Password	Contraseña
 Password changed: other devices are logged out	Contraseña cambiada: se cerró la sesión en los demás dispositivos
-Password, two-factor login, devices, connections and privacy.	Contraseña, verificación en dos pasos, dispositivos, conexiones y privacidad.
 Paste a token to continue.	Pega un token para continuar.
 Paste your token	Pega tu token
 Pause	Pausar
@@ -714,7 +700,6 @@ Pin / unpin	Fijar / desfijar
 Pin message	Fijar mensaje
 Pin messages	Fijar mensajes
 Pin to the top	Fijar arriba
-Pinned message from {display}	Mensaje fijado de {display}
 Pinned messages	Mensajes fijados
 Pixels, before scale.	Píxeles, antes de la escala.
 Place or link, if somewhere else	Lugar o enlace, si es en otro sitio
@@ -768,7 +753,6 @@ Recent mentions	Menciones recientes
 Record a voice message	Grabar un mensaje de voz
 Recording failed: {e}	Falló la grabación: {e}
 Recording{unwrap_or_default} {seconds}	Grabando{unwrap_or_default} {seconds}
-Refresh	Actualizar
 Refresh posts	Actualizar publicaciones
 Reload	Recargar
 Remove	Quitar
@@ -800,11 +784,9 @@ Report sent	Reporte enviado
 Report server	Reportar servidor
 Request a code to your phone.	Pide un código para tu teléfono.
 Request cancelled	Solicitud cancelada
-Request: {name}	Solicitud: {name}
 Results	Resultados
 Retry	Reintentar
 Retry custom emoji load	Reintentar la carga de emojis personalizados
-Retry loading friends	Reintentar la carga de amigos
 Revoke	Revocar
 Role	Rol
 Role or member	Rol o miembro
@@ -834,9 +816,6 @@ Search GIFs; arrows or Tab, then Enter sends	Buscar GIF; flechas o Tab, luego In
 Search channels and people	Buscar canales y personas
 Search emoji	Buscar emojis
 Search messages	Buscar mensajes
-Search messages across this server. Search runs only when you submit the query.	Busca mensajes en este servidor. La búsqueda empieza al enviar la consulta.
-Search messages in this channel. Search runs only when you submit the query.	Busca mensajes en este canal. La búsqueda empieza al enviar la consulta.
-Search messages in this conversation. Search runs only when you submit the query.	Busca mensajes en esta conversación. La búsqueda empieza al enviar la consulta.
 Search stickers	Buscar stickers
 Search the server	Buscar en el servidor
 Search this channel	Buscar en este canal
@@ -852,7 +831,6 @@ Select messages	Seleccionar mensajes
 Select one answer	Selecciona una respuesta
 Select one or more answers	Selecciona una o más respuestas
 Select {label} theme	Seleccionar el tema {label}
-Selected	Seleccionado
 Selected message	Mensaje seleccionado
 Send	Enviar
 Send / new line	Enviar / línea nueva
@@ -910,8 +888,6 @@ Slowmode	Modo lento
 Slowmode: wait {slow_left}	Modo lento: espera {slow_left}
 Slurs	Insultos discriminatorios
 Somewhere else	En otro sitio
-Sort: newest	Orden: más nuevas
-Sort: recent activity	Orden: actividad reciente
 Speak	Hablar
 Stage	Escenario
 Start / stop screen sharing	Empezar / dejar de compartir pantalla
@@ -939,7 +915,6 @@ Switch account	Cambiar de cuenta
 Switch between your server and DMs	Alternar entre tu servidor y los MD
 System	Sistema
 Tags (up to 5)	Etiquetas (hasta 5)
-Tags: {tags}	Etiquetas: {tags}
 Text	Texto
 Text me a code	Envíame un código por SMS
 Text message code	Código por mensaje de texto
@@ -1026,7 +1001,6 @@ Unpin message	Desfijar mensaje
 Unread mentions	Menciones sin leer
 Until I turn it back on	Hasta que lo vuelva a activar
 Up to {room} more	Hasta {room} más
-Updating {name}'s friend request	Actualizando la solicitud de amistad de {name}
 Upload a file	Subir un archivo
 Use 2 to 32 letters, digits or underscores.	Usa de 2 a 32 letras, dígitos o guiones bajos.
 Use SMS instead	Usar SMS
@@ -1045,8 +1019,6 @@ View reactions	Ver reacciones
 View the audit log	Ver el registro de auditoría
 View {display}'s profile	Ver el perfil de {display}
 View {name}'s profile	Ver el perfil de {name}
-View: gallery	Vista: galería
-View: list	Vista: lista
 Voice	Voz
 Voice and screen share	Voz y pantalla compartida
 Voice connected	Voz conectada
@@ -1092,9 +1064,6 @@ Your account will only need its password.	Tu cuenta solo necesitará su contrase
 Your profile in {name}	Tu perfil en {name}
 Your session ended. Log in again.	Tu sesión terminó. Inicia sesión de nuevo.
 Zoom in / out / reset	Acercar / alejar / restablecer
-a date	una fecha
-a day, month or year	un día, mes o año
-a link, file, image…	un enlace, archivo, imagen…
 a message	un mensaje
 added permissions to	añadió permisos a
 added the AutoMod rule	añadió la regla de AutoMod
@@ -1144,7 +1113,6 @@ disconnected members from voice	desconectó a miembros de la voz
 ended the stage {content}.	terminó el escenario {content}.
 has: takes one of {join}.	has: admite uno de {join}.
 hopped into the server.	saltó al servidor.
-in a channel	en un canal
 in {n} day	dentro de {n} día
 in {n} days	dentro de {n} días
 in {n} hour	dentro de {n} hora
@@ -1170,20 +1138,16 @@ just showed up.	acaba de aparecer.
 left the group.	salió del grupo.
 less than a minute left	queda menos de un minuto
 made a change	hizo un cambio
-mentions someone	menciona a alguien
-messages that aren't pinned	mensajes que no están fijados
 moved members to another voice channel	movió a miembros a otro canal de voz
 now	ahora
 pinned a message of	fijó un mensaje de
 pinned a message to this channel.	fijó un mensaje en este canal.
-pinned messages	mensajes fijados
 pinned: takes true or false.	pinned: admite true o false.
 pruned members	purgó miembros
 removed permissions from	quitó permisos de
 removed {name} from the group.	quitó a {name} del grupo.
 reported a false alarm.	informó de una falsa alarma.
 reported a raid.	informó de una incursión.
-sent by someone	enviado por alguien
 started a call that lasted a minute.	empezó una llamada que duró un minuto.
 started a call that lasted less than a minute.	empezó una llamada que duró menos de un minuto.
 started a call that lasted {minutes60} h {minutes602} min.	empezó una llamada que duró {minutes60} h {minutes602} min.
@@ -1209,7 +1173,6 @@ your phone	tu teléfono
 {count} hidden messages	{count} mensajes ocultos
 {count} messages	{count} mensajes
 {c} times	{c} veces
-{display} in {channel_id}	{display} en {channel_id}
 {display} is thinking…	{display} está pensando…
 {display} used	{display} usó
 {display}'s server	Servidor de {display}
@@ -1249,7 +1212,6 @@ your phone	tu teléfono
 {seconds3600} h left	Quedan {seconds3600} h
 {seconds60} min left	Quedan {seconds60} min
 {seconds86_400} d left	Quedan {seconds86_400} d
-{total} results · page {page} of {pages}	{total} resultados · página {page} de {pages}
 {what} failed: {e}	Falló {what}: {e}
 {who} reacted with {label}	{who} reaccionó con {label}
 “{long}” is longer than 55 characters.	«{long}» tiene más de 55 caracteres.
@@ -1259,7 +1221,6 @@ your phone	tu teléfono
 Unmute for me	Activar para mí
 Mute for me	Silenciar para mí
 Volume: {percent}%	Volumen: {percent}%
-Voice and audio	Voz y audio
 Could not use the microphone: {error}	No se pudo usar el micrófono: {error}
 Key, like F8 or ctrl+shift+t	Tecla, como F8 o ctrl+shift+t
 Push-to-talk key	Tecla de pulsar para hablar
@@ -1302,7 +1263,6 @@ Deafen sound	Sonido al ensordecer
 When you deafen or undeafen.	Cuando te ensordeces o dejas de estarlo.
 Join and leave sounds	Sonidos de entrada y salida
 When someone enters or leaves your call.	Cuando alguien entra o sale de tu llamada.
-Microphone, speaker, push to talk and sounds.	Micrófono, altavoz, pulsar para hablar y sonidos.
  · speaking	 · hablando
 Stop	Detener
 Calling	Llamar
@@ -1369,7 +1329,6 @@ Watch	Ver
 Leave full screen	Salir de pantalla completa
 Full screen	Pantalla completa
 Camera	Cámara
-Share	Compartir
 Back to chat	Volver al chat
 No camera is connected.	No hay ninguna cámara conectada.
 Camera preview	Vista previa de la cámara
@@ -1740,7 +1699,6 @@ GIF {i1}	GIF {i1}
 Generate Template	Generar plantilla
 Get Started	Empezar
 Get hyped for stickers! These custom stickers are available for everyone to use in your server. Nitro members can use them in any server.	¡Llegan las pegatinas! Cualquiera puede usar estas pegatinas en tu servidor. Los miembros con Nitro pueden usarlas en cualquiera.
-Give it a title of 2 to 100 characters and a description of up to 120.	Ponle un título de 2 a 100 caracteres y una descripción de hasta 120.
 Give your mods a break while keeping your server safe! Set up filters to moderate content and automate a custom response when they're found, and AutoMod will make it happen.	Da un respiro a tus moderadores: crea filtros con una respuesta automática y AutoMod se encarga del resto.
 Help keep things safe	Ayuda a que sea un lugar seguro
 Here's a list of all active invite links. You can revoke any one of these.	Lista de todos los enlaces de invitación activos. Puedes revocar cualquiera.
@@ -1846,7 +1804,6 @@ Role is locked because it is your highest ranked role or has a higher rank than 
 Role name	Nombre del rol
 Roles and permissions	Roles y permisos
 Roles — {count}	Roles: {count}
-Roles: {join}	Roles: {join}
 Rules	Reglas
 Rules or Guidelines Channel	Canal de reglas o normas
 Safety Notifications Channel	Canal de avisos de seguridad
@@ -1978,3 +1935,954 @@ config.toml: ignored settings this version doesn't know or can't read: {names}	c
 Not saved until you fix the file. {e}	No se guarda hasta que arregles el archivo. {e}
 ‹ All settings	‹ Todos los ajustes
 All skin tones	Todos los tonos de piel
+Navigation density	Densidad de navegación
+Spacing of the server, channel and DM lists.	Espaciado de las listas de servidores, canales y mensajes directos.
+Compact	Compacta
+Spacious	Amplia
+Go forward	Ir adelante
+Resize channel list	Cambiar el tamaño de la lista de canales
+1 mutual friend	1 amigo en común
+{count} mutual friends	{count} amigos en común
+1 mutual server	1 servidor en común
+{count} mutual servers	{count} servidores en común
+{count} members	{count} miembros
+{name}'s profile	Perfil de {name}
+Active now	Activos ahora
+It's quiet for now…	Todo tranquilo por ahora…
+When a friend starts a game or another activity, it shows here.	Cuando un amigo empiece un juego u otra actividad, aparecerá aquí.
+Incoming friend request	Solicitud de amistad recibida
+Outgoing friend request	Solicitud de amistad enviada
+Search friends	Buscar amigos
+No one matches your search.	Nadie coincide con tu búsqueda.
+Pick at least one more friend.	Elige al menos un amigo más.
+View full profile	Ver perfil completo
+Member since	Miembro desde
+Note (only visible to you)	Nota (solo visible para ti)
+A tag has 2 to 4 characters.	Una etiqueta tiene de 2 a 4 caracteres.
+A template's title has 2 to 100 characters.	El título de una plantilla tiene de 2 a 100 caracteres.
+An app or Discord manages this role.	Una aplicación o Discord gestiona este rol.
+An app or Discord manages this role. Nobody can be given it or lose it here.	Una aplicación o Discord gestiona este rol. Aquí no se puede dar ni quitar a nadie.
+Choose a system messages channel first. They are sent there.	Elige primero un canal de mensajes del sistema. Se envían allí.
+Community servers filter messages from everyone.	Los servidores de comunidad filtran los mensajes de todos.
+Community servers need at least the Low level.	Los servidores de comunidad necesitan al menos el nivel Bajo.
+Fix the marked field to save your changes.	Corrige el campo marcado para guardar los cambios.
+No accounts are connected yet.	Aún no hay cuentas conectadas.
+No other devices are logged in.	No hay otros dispositivos con la sesión iniciada.
+No settings match your search.	Ningún ajuste coincide con tu búsqueda.
+Search settings	Buscar ajustes
+Use at most {most} characters.	Usa como máximo {most} caracteres.
+Use letters, digits and dashes only.	Usa solo letras, cifras y guiones.
+Works once "Push to talk" is chosen in Voice and video.	Funciona al elegir "Pulsar para hablar" en Voz y vídeo.
+You can change only what you added yourself.	Solo puedes cambiar lo que añadiste tú.
+You can change what is here, but your roles don't let you add more.	Puedes cambiar lo que hay, pero tus roles no te dejan añadir más.
+You can't change the dimmed permissions, as you don't have them yourself.	No puedes cambiar los permisos atenuados porque tú no los tienes.
+Your roles no longer let you see this page.	Tus roles ya no te permiten ver esta página.
+Your roles no longer let you see this page. What you changed on it was not saved.	Tus roles ya no te permiten ver esta página. Lo que cambiaste en ella no se ha guardado.
+Generate the template to keep what you wrote, or reset it to leave.	Genera la plantilla para conservar lo que escribiste, o restablécela para salir.
+User settings	Ajustes de usuario
+App settings	Ajustes de la aplicación
+Voice and video	Voz y vídeo
+Accessibility	Accesibilidad
+Notifications	Notificaciones
+Keybinds	Atajos
+Advanced	Avanzado
+Message from someone you blocked or ignored	Mensaje de alguien a quien bloqueaste o ignoraste
+%b %-d, %Y %H:%M	%-d %b %Y, %H:%M
+1 result	1 resultado
+Back to channels	Volver a los canales
+Back to pinned messages	Volver a los mensajes fijados
+Back to search results	Volver a los resultados
+Channels and conversations with unread messages show here.	Aquí aparecen los canales y conversaciones con mensajes sin leer.
+Clear filters	Quitar filtros
+Filters	Filtros
+From a specific user	De un usuario concreto
+Inbox	Bandeja de entrada
+Inbox, with unread mentions	Bandeja de entrada, con menciones sin leer
+Includes a specific type of data	Incluye un tipo de contenido concreto
+Jump	Ir
+Loading mentions…	Cargando menciones…
+Mark all as read	Marcar todo como leído
+Mentions	Menciones
+Mentions a specific user	Menciona a un usuario concreto
+Messages that aren't pinned	Mensajes que no están fijados
+Messages that mention you, your roles or everyone show here.	Aquí aparecen los mensajes que te mencionan a ti, a tus roles o a todos.
+No posts match these tags.	Ninguna publicación tiene estas etiquetas.
+No recent mentions	No hay menciones recientes
+No results	Sin resultados
+Page {page} of {pages}	Página {page} de {pages}
+Pinned	Fijado
+Press Enter to search.	Pulsa Intro para buscar.
+Sent after a date	Enviado después de una fecha
+Sent before a date	Enviado antes de una fecha
+Sent in a specific channel	Enviado en un canal concreto
+Sent on a day, month or year	Enviado en un día, mes o año
+Sort and view	Orden y vista
+Sort by date posted	Ordenar por fecha de publicación
+Sort by recent activity	Ordenar por actividad reciente
+Sort: {order}	Orden: {order}
+The original message was deleted.	El mensaje original se eliminó.
+Try other words or fewer filters.	Prueba con otras palabras o menos filtros.
+Unread	Sin leer
+Unread mentions in {name}	Menciones sin leer en {name}
+View as gallery	Ver como galería
+View as list	Ver como lista
+You're all caught up	Estás al día
+after: yesterday	after: yesterday
+before: 2026-12-25	before: 2026-12-25
+during: 2026-12	during: 2026-12
+from: user	from: usuario
+has: link, embed or file	has: link, embed o file
+in: channel	in: canal
+mentions: user	mentions: usuario
+pinned: false	pinned: false
+pinned: true	pinned: true
+{total} results	{total} resultados
+No one is speaking yet.	Nadie está hablando todavía.
+ · raised hand	 · mano levantada
+Expand the call	Ampliar la llamada
+Turn on camera	Activar la cámara
+Turn off camera	Desactivar la cámara
+Calling…	Llamando…
+Incoming group call	Llamada de grupo entrante
+LIVE	EN VIVO
+ · live	 · en vivo
+1 in the audience	1 en el público
+{count} in the audience	{count} en el público
+Raised hands: {count}	Manos levantadas: {count}
+Ash	Ceniza
+Onyx	Ónix
+Sync with system	Sincronizar con el sistema
+Colour schemes	Esquemas de color
+GIFs	GIF
+Drop to attach files	Suelta para adjuntar archivos
+Drop to attach 1 file	Suelta para adjuntar 1 archivo
+Drop to attach {files} files	Suelta para adjuntar {files} archivos
+You can't attach files here.	No puedes adjuntar archivos aquí.
+Find running games	Buscar juegos en ejecución
+Looks for running games that don't report themselves, and shows the last one started. Nothing else that runs here is sent.	Busca juegos en ejecución que no informan por sí mismos y muestra el último que se inició. No se envía nada más de lo que se ejecuta aquí.
+No game found. Start one to choose whether it's shown.	No se encontró ningún juego. Inicia uno para elegir si se muestra.
+Show {name} on your account	Mostrar {name} en tu cuenta
+A game	Un juego
+Asks to join: {game}	Pide unirse: {game}
+Invitation to watch: {game}	Invitación para mirar: {game}
+Invitation to play: {game}	Invitación para jugar: {game}
+Invite to {game}	Invitar a {game}
+You're no longer in a party others can join	Ya no estás en un grupo al que otros puedan unirse
+Sending the invitation	Enviar la invitación
+Could not send the invitation: {e}	No se pudo enviar la invitación: {e}
+{game} takes it from here	{game} se encarga a partir de aquí
+{game} stopped running before you could join.	{game} se cerró antes de que pudieras unirte.
+This invitation no longer works.	Esta invitación ya no funciona.
+Could not join {game}: {e}	No se pudo entrar en {game}: {e}
+Discord gave no conversation	Discord no dio ninguna conversación
+Could not ask {name}: {e}	No se pudo preguntar a {name}: {e}
+Asked {name} to let you in	Le has pedido a {name} que te deje entrar
+{game} is running here, but it isn't taking invitations.	{game} se está ejecutando aquí, pero no acepta invitaciones.
+{game} isn't running here. Start it to join.	{game} no se está ejecutando aquí. Inícialo para unirte.
+To join from here, turn on activity from local apps in the settings.	Para unirte desde aquí, activa la actividad de las aplicaciones locales en los ajustes.
+Join {game}	Unirse a {game}
+Ask to join {game}	Pedir unirse a {game}
+This invitation has expired.	Esta invitación ha caducado.
+This invitation has ended.	Esta invitación ha terminado.
+Can't tell whether {name} is still playing.	No se puede saber si {name} sigue jugando.
+The party is full.	El grupo está completo.
+Joining…	Uniéndose…
+Spectate	Mirar
+You declined.	Has rechazado la solicitud.
+You sent an invitation.	Has enviado una invitación.
+You were invited.	Te han invitado.
+This request has expired.	Esta solicitud ha caducado.
+Waiting for an invitation.	Esperando una invitación.
+You aren't in a party of {game} that others can join.	No estás en un grupo de {game} al que otros puedan unirse.
+Accept {name}'s request to join	Aceptar la solicitud de {name} para unirse
+Decline {name}'s request to join	Rechazar la solicitud de {name} para unirse
+Your party is full.	Tu grupo está completo.
+You asked to join	Has pedido unirte
+{name} asks to join your game	{name} pide unirse a tu partida
+Invitation to watch	Invitación para mirar
+Invitation to play	Invitación para jugar
+{now} of {most} in the party	{now} de {most} en el grupo
+Game overlay	Superposición en juegos
+Show over games	Mostrar sobre los juegos
+Who is in your call and new messages, in a corner of the running game. It never takes the keyboard or the mouse.	Quién está en tu llamada y los mensajes nuevos, en una esquina del juego. Nunca toma el teclado ni el ratón.
+The desktop refused the overlay: {e}	El escritorio rechazó la superposición: {e}
+Corner	Esquina
+Of the screen the desktop picks: the main one on X11.	De la pantalla que elija el escritorio: la principal en X11.
+Top left	Arriba a la izquierda
+Top right	Arriba a la derecha
+Bottom left	Abajo a la izquierda
+Bottom right	Abajo a la derecha
+People in the call	Personas en la llamada
+With who is speaking, muted or deafened.	Con quién habla, está silenciado o ensordecido.
+The ones that alert you, for a few seconds.	Los que te avisan, durante unos segundos.
+Streamer mode hides names, pictures and messages here too. Recordings of the whole screen include the overlay.	El modo streamer también oculta aquí nombres, imágenes y mensajes. Las grabaciones de toda la pantalla incluyen la superposición.
+Games	Juegos
+Found on this computer, along with apps that report being played. The overlay doesn't show them on your account; "Find running games" does.	Encontrados en este equipo, junto con las aplicaciones que informan de que se están usando. La superposición no los muestra en tu cuenta; «Buscar juegos en ejecución» sí.
+Show the overlay over {name}	Mostrar la superposición sobre {name}
+You	Tú
+{n} more	{n} más
+App {id}	App {id}
+Works on this desktop, also above fullscreen games. A game that runs outside the desktop, like one in its own gamescope session, can't be drawn over.	Funciona en este escritorio, también sobre juegos a pantalla completa. No se puede mostrar sobre un juego que se ejecuta fuera del escritorio, como en una sesión propia de gamescope.
+Works on this desktop above windowed and borderless games. One in exclusive fullscreen may cover it.	Funciona en este escritorio sobre juegos en ventana y sin bordes. Uno a pantalla completa exclusiva puede taparla.
+This desktop, like GNOME, has no layer-shell, so the overlay goes through XWayland. Some fullscreen games may cover it; borderless ones work best.	Este escritorio, como GNOME, no tiene layer-shell, así que la superposición pasa por XWayland. Algunos juegos a pantalla completa pueden taparla; los de ventana sin bordes van mejor.
+Can't work here: gamescope, as in Steam's Game Mode, has no place for other programs' overlays.	No puede funcionar aquí: gamescope, como en el modo Juego de Steam, no admite superposiciones de otros programas.
+Can't work here: the desktop offers neither layer-shell nor XWayland, so nothing can be kept above other windows.	No puede funcionar aquí: el escritorio no ofrece ni layer-shell ni XWayland, así que nada puede quedarse encima de otras ventanas.
+Album: {album}	Álbum: {album}
+Discord can no longer use your Spotify account. Link it again.	Discord ya no puede usar tu cuenta de Spotify. Vuelve a vincularla.
+Finish in your browser, then try again	Termina en el navegador y vuelve a intentarlo
+Joining {name}…	Uniéndote a {name}…
+Link Spotify	Vincular Spotify
+Listen along	Escuchar a la vez
+Listening along	Escuchando a la vez
+Songs play on your own Spotify. Link your Spotify account first.	Las canciones suenan en tu propio Spotify. Vincula antes tu cuenta de Spotify.
+Open the song's page	Abrir la página de la canción
+Listening along with {name}	Escuchando a la vez que {name}
+Listening to Spotify	Escuchando Spotify
+No longer listening along, as you paused or changed your Spotify	Ya no escuchas a la vez, porque pausaste o cambiaste tu Spotify
+Open Spotify	Abrir Spotify
+Play on Spotify	Reproducir en Spotify
+Playing on your Spotify	Reproduciendo en tu Spotify
+See Spotify Premium	Ver Spotify Premium
+Song progress	Progreso de la canción
+Spotify can't be reached: {e}	No se puede conectar con Spotify: {e}
+Spotify didn't allow it: {e}	Spotify no lo permitió: {e}
+Spotify isn't open anywhere. Open it, play something for a moment, then try again.	Spotify no está abierto en ningún sitio. Ábrelo, reproduce algo un momento y vuelve a intentarlo.
+Spotify lets other apps play music only for Premium accounts.	Spotify solo permite que otras aplicaciones reproduzcan música con cuentas Premium.
+Spotify takes no more requests for now. Try again in a few minutes.	Spotify no acepta más peticiones por ahora. Inténtalo de nuevo en unos minutos.
+Spotify takes no requests for now. The music pauses in {seconds} s.	Spotify no acepta peticiones por ahora. La música se pausará en {seconds} s.
+Spotify takes no requests for now. The song plays to its end.	Spotify no acepta peticiones por ahora. La canción sonará hasta el final.
+Stop listening along	Dejar de escuchar a la vez
+This song can't be listened to along.	Esta canción no se puede escuchar a la vez.
+Waiting for {name} to play on	Esperando a que {name} siga escuchando
+You can only listen along with friends.	Solo puedes escuchar a la vez con amigos.
+Waiting for {name}'s next song	Esperando la próxima canción de {name}
+Your connections changed. Try again.	Tus conexiones han cambiado. Inténtalo de nuevo.
+{name} is listening along with you.	{name} ya escucha a la vez que tú.
+{name} isn't listening to Spotify right now.	{name} no está escuchando Spotify ahora mismo.
+{name} stopped listening to Spotify	{name} dejó de escuchar Spotify
+Only its owner can add this app to a server.	Solo su propietario puede añadir esta aplicación a un servidor.
+This app can only be added to an account, not to a server.	Esta aplicación solo puede añadirse a una cuenta, no a un servidor.
+This app doesn't say how it is added to a server.	Esta aplicación no indica cómo se añade a un servidor.
+Could not check which apps are installed: {e}	No se pudo comprobar qué aplicaciones están instaladas: {e}
+{name} was added	Se ha añadido {name}
+Installed	Instalada
+Verified	Verificada
+In {n} servers	En {n} servidores
+Search apps	Buscar aplicaciones
+Find apps for your server and see what they ask for before you add them.	Encuentra aplicaciones para tu servidor y mira qué piden antes de añadirlas.
+No apps match.	Ninguna aplicación coincide.
+{page} of {pages}	{page} de {pages}
+You need the Manage Server permission to add apps to this server.	Necesitas el permiso Gestionar servidor para añadir aplicaciones a este servidor.
+This app is in your server.	Esta aplicación está en tu servidor.
+Manage in Integrations	Gestionar en Integraciones
+Discord's page opens in your browser. Nothing is added until you agree there.	La página de Discord se abre en tu navegador. No se añade nada hasta que aceptes allí.
+This app has its own page for being added. Choose this server there.	Esta aplicación tiene su propia página para añadirla. Elige este servidor allí.
+Discord doesn't list all of this server's apps, so this one may be in it already.	Discord no muestra todas las aplicaciones de este servidor, así que puede que esta ya esté en él.
+Finish in your browser. Your apps are checked again when you come back.	Termina en tu navegador. Tus aplicaciones se comprueban de nuevo cuando vuelvas.
+Open the page again	Abrir la página de nuevo
+Add to Server	Añadir al servidor
+Check now	Comprobar ahora
+Adds its bot to the server	Añade su bot al servidor
+Adds its commands to the server	Añade sus comandos al servidor
+Sees your username and picture	Ve tu nombre de usuario y tu imagen
+Sees your email address	Ve tu dirección de correo
+Sees which servers you are in	Ve en qué servidores estás
+Can put you in servers	Puede meterte en servidores
+Sees your connected accounts	Ve tus cuentas conectadas
+Makes a webhook that posts in a channel	Crea un webhook que publica en un canal
+The app's own page says what it asks for.	La página de la aplicación indica qué pide.
+Asks for no permissions in the server	No pide permisos en el servidor
+In the server it may	En el servidor podrá
+{n} newer permissions runecord can't name	{n} permisos más nuevos que runecord no sabe nombrar
+Picture {n}	Imagen {n}
+‹ App Directory	‹ Directorio de aplicaciones
+What it asks for	Qué pide
+Popular commands	Comandos populares
+Watch a video	Ver un vídeo
+Terms of Service	Términos del servicio
+Privacy Policy	Política de privacidad
+Open on Discord's website	Abrir en la web de Discord
+Links	Enlaces
+View Server Subscription Insights	Ver estadísticas de suscripciones al servidor
+Use Clyde AI	Usar Clyde AI
+Mark Messages as Official	Marcar mensajes como oficiales
+In 1 server	En 1 servidor
+Checking which apps are installed…	Comprobando qué aplicaciones están instaladas…
+This app isn't in the server yet. If you didn't finish, open the page again.	Esta aplicación aún no está en el servidor. Si no terminaste, abre la página de nuevo.
+Authorized apps	Aplicaciones autorizadas
+Discord's answer made no sense.	La respuesta de Discord no se entiende.
+Unknown app	Aplicación desconocida
+{name} loses the access to your account shown here. What it already saved about you stays with it, and a bot or webhook it added to a server stays there. To use it again, you have to authorize it again.	{name} pierde el acceso a tu cuenta que se muestra aquí. Lo que ya guardó sobre ti sigue en su poder, y un bot o webhook que añadió a un servidor se queda allí. Para volver a usarla, tendrás que autorizarla de nuevo.
+If you added its commands to your account, they go too.	Si añadiste sus comandos a tu cuenta, también desaparecen.
+Deauthorize {name}?	¿Desautorizar {name}?
+Deauthorize	Desautorizar
+Deauthorize {name}	Desautorizar {name}
+{name} lost this access to your account	{name} perdió este acceso a tu cuenta
+Discord lists no permissions for it.	Discord no indica ningún permiso.
+It can	Puede
+Apps and websites you gave access to your Discord account. Services you linked to show on your profile are under Connections.	Aplicaciones y sitios web a los que diste acceso a tu cuenta de Discord. Los servicios que vinculaste para mostrarlos en tu perfil están en Conexiones.
+Open Connections	Abrir Conexiones
+No apps can use your account.	Ninguna aplicación puede usar tu cuenta.
+Another permission: {scope}	Otro permiso: {scope}
+Services you linked to your account, like Spotify or Steam, which you can show on your profile. Apps and websites you gave access to your account are under Authorized apps.	Servicios que vinculaste a tu cuenta, como Spotify o Steam, y que puedes mostrar en tu perfil. Las aplicaciones y sitios web a los que diste acceso a tu cuenta están en Aplicaciones autorizadas.
+Open Authorized apps	Abrir Aplicaciones autorizadas
+Change your display name	Cambiar tu nombre visible
+Send people invites to what you're playing, as you	Enviar invitaciones a lo que estás jugando, en tu nombre
+See the online status, custom status and activities of you and your friends, and what your friends played recently	Ver el estado en línea, el estado personalizado y las actividades tuyas y de tus amigos, y a qué jugaron tus amigos hace poco
+Change your online status, custom status, what you're shown as playing, and whether you get messages in games	Cambiar tu estado en línea, tu estado personalizado, a qué se muestra que juegas y si recibes mensajes en los juegos
+Read the builds of apps you develop	Leer las compilaciones de las aplicaciones que desarrollas
+Upload builds to apps you develop	Subir compilaciones a las aplicaciones que desarrollas
+Add its commands, and message you directly	Añadir sus comandos y enviarte mensajes directos
+Change who may use its commands in servers you manage	Cambiar quién puede usar sus comandos en los servidores que gestionas
+Change its own commands	Cambiar sus propios comandos
+Manage purchases in apps you develop	Gestionar las compras en las aplicaciones que desarrollas
+Manage the products, store pages and achievements of apps you develop	Gestionar los productos, las páginas de tienda y los logros de las aplicaciones que desarrollas
+Manage the identities that link your account to apps	Gestionar las identidades que vinculan tu cuenta con aplicaciones
+Add its bot to a server	Añadir su bot a un servidor
+See the services linked to your account, hidden ones too	Ver los servicios vinculados a tu cuenta, también los ocultos
+See who you have direct messages and groups with	Ver con quién tienes mensajes directos y grupos
+Read your direct and group messages	Leer tus mensajes directos y de grupo
+Send, edit and delete direct messages as you	Enviar, editar y eliminar mensajes directos en tu nombre
+See your email address and whether it's verified	Ver tu correo electrónico y si está verificado
+Stay connected to Discord as you	Mantenerse conectada a Discord como tú
+Add you to group messages	Añadirte a mensajes de grupo
+See which servers you're in	Ver en qué servidores estás
+See the channels of your servers	Ver los canales de tus servidores
+Join servers for you	Unirse a servidores por ti
+See your nickname, roles and other details in your servers	Ver tu apodo, tus roles y otros datos en tus servidores
+See your username, avatar, banner, language, Nitro plan and whether you use two-factor authentication	Ver tu nombre de usuario, avatar, banner, idioma, plan de Nitro y si usas la autenticación en dos pasos
+Manage game lobbies for you, and read and send messages in them	Gestionar salas de juego por ti, y leer y enviar mensajes en ellas
+Read messages in group chats it manages and, through Discord's own app on your computer, in every channel you see there	Leer los mensajes de los grupos que gestiona y, mediante la aplicación de Discord en tu ordenador, de todos los canales que ves en ella
+Confirm who you are and see basic details of your account	Confirmar quién eres y ver datos básicos de tu cuenta
+See the country of your payment method	Ver el país de tu método de pago
+See the online status, custom status and activities of you and your friends	Ver el estado en línea, el estado personalizado y las actividades tuyas y de tus amigos
+See your friends, requests, and blocked and ignored people	Ver tus amigos, solicitudes y personas bloqueadas e ignoradas
+Add, remove and block people for you	Añadir, eliminar y bloquear personas por ti
+Update what servers check before giving you a role	Actualizar lo que comprueban los servidores antes de darte un rol
+Control Discord's own app on your computer in every way it allows	Controlar la aplicación de Discord en tu ordenador de todas las formas que permite
+Change what you're playing through Discord's own app	Cambiar a qué juegas mediante la aplicación de Discord
+Use Discord as you	Usar Discord como tú
+Read the notifications Discord's own app shows you	Leer las notificaciones que te muestra la aplicación de Discord
+See whether you're sharing your screen	Ver si compartes tu pantalla
+Start and stop sharing your screen	Empezar y dejar de compartir tu pantalla
+See whether your camera is on	Ver si tu cámara está encendida
+Turn your camera on and off	Encender y apagar tu cámara
+See your voice settings, the voice channel you're in and who is talking	Ver tus ajustes de voz, el canal de voz en el que estás y quién habla
+Change your voice settings and how loud others are for you	Cambiar tus ajustes de voz y el volumen al que oyes a los demás
+Join voice channels as you, ring people in calls, and see everyone in your servers' voice channels	Entrar en canales de voz como tú, llamar a personas y ver a todos los que están en los canales de voz de tus servidores
+Post messages in a channel you picked, through a webhook of its own	Publicar mensajes en un canal que elegiste, mediante un webhook propio
+Discord's answer left out some of what it may do, so it may be able to do more than is shown here.	En la respuesta de Discord falta parte de lo que puede hacer, así que quizá pueda hacer más de lo que se muestra aquí.
+Discord's answer left out what it takes to deauthorize this app here. Use Discord's own app or website for it.	En la respuesta de Discord falta lo necesario para desautorizar aquí esta aplicación. Hazlo en la aplicación o el sitio web de Discord.
+Discord lists only the newest access you gave each app. An earlier one may have allowed more.	Discord solo muestra el acceso más reciente que diste a cada aplicación. Uno anterior pudo permitir más.
+Payment settings	Ajustes de pago
+Subscriptions	Suscripciones
+Billing	Facturación
+Nitro	Nitro
+Card	Tarjeta
+{brand} ending in {last}	{brand} terminada en {last}
+SEPA direct debit	Domiciliación SEPA
+Payment method	Método de pago
+Payment	Pago
+Finish in your browser; this page updates when you come back	Termina en tu navegador; esta página se actualiza cuando vuelvas
+Discord subscription	Suscripción de Discord
+Server subscription	Suscripción a un servidor
+App subscription	Suscripción a una aplicación
+Subscription	Suscripción
+{what} may end at once, as its last payment failed. You won't be charged for it again.	{what} puede terminar de inmediato, porque su último pago falló. No se te volverá a cobrar.
+You keep {what} until {day}. Then it ends, and you won't be charged for it again.	Conservas {what} hasta el {day}. Después termina y no se te volverá a cobrar.
+{what} ends when the time you paid for is over, and you won't be charged for it again.	{what} termina cuando se acabe el tiempo que pagaste, y no se te volverá a cobrar.
+This ends everything in the subscription. To keep a part of it, change it on Discord's page instead.	Esto termina todo lo que incluye la suscripción. Para conservar una parte, cámbiala en la página de Discord.
+Cancel this subscription?	¿Cancelar esta suscripción?
+Cancel subscription	Cancelar suscripción
+Keep it	Conservarla
+{what} goes on. You will be charged on {day}, and again at every renewal until you cancel.	{what} continúa. Se te cobrará el {day}, y de nuevo en cada renovación hasta que canceles.
+Paid with {method}.	Se paga con {method}.
+The last invoice was {total}. The price may have changed since.	La última factura fue de {total}. El precio puede haber cambiado desde entonces.
+Resume this subscription?	¿Reanudar esta suscripción?
+Resume	Reanudar
+Subscription cancelled	Suscripción cancelada
+Subscription resumed	Suscripción reanudada
+Discord's answer doesn't confirm the change. Check the subscription on Discord's page, and change it there if needed.	La respuesta de Discord no confirma el cambio. Comprueba la suscripción en la página de Discord y cámbiala allí si hace falta.
+Could not get the invoice: {e}	No se pudo obtener la factura: {e}
+Discord has no invoice for that payment.	Discord no tiene factura de ese pago.
+$	US$
+{n} Orbs	{n} Orbes
+{symbol}{n}	{n} {symbol}
+{n} {code}	{n} {code}
+every month	cada mes
+every {n} months	cada {n} meses
+every year	cada año
+every {n} years	cada {n} años
+every day	cada día
+every {n} days	cada {n} días
+Unpaid	Sin pagar
+Its first payment hasn't gone through.	Su primer pago no se ha completado.
+Free trial	Prueba gratuita
+The trial lasts until {day}. Unless you cancel before, you will be charged then.	La prueba dura hasta el {day}. Si no cancelas antes, se te cobrará entonces.
+Active	Activa
+Past due	Pago atrasado
+The last payment failed. Fix your payment method before {day} to keep it.	El último pago falló. Arregla tu método de pago antes del {day} para conservarla.
+The last payment failed. Fix your payment method to keep it.	El último pago falló. Arregla tu método de pago para conservarla.
+Cancelled	Cancelado
+You keep it until {day}, and won't be charged again.	La conservas hasta el {day} y no se te volverá a cobrar.
+It ended on {day}.	Terminó el {day}.
+You won't be charged again.	No se te volverá a cobrar.
+Ended	Terminada
+On hold	En espera
+A payment failed. Fix your payment method to get it back.	Un pago falló. Arregla tu método de pago para recuperarla.
+Payment failed	Pago fallido
+Discord will try the payment again. Fix your payment method to keep it.	Discord volverá a intentar el pago. Arregla tu método de pago para conservarla.
+Paused	En pausa
+Resume it on Discord's page.	Reanúdala en la página de Discord.
+Pausing soon	Pausa pendiente
+Change or undo the pause on Discord's page.	Cambia o anula la pausa en la página de Discord.
+Discord gives it a status this version of runecord doesn't know.	Discord le da un estado que esta versión de runecord no conoce.
+{plan}: {price} each {every}	{plan}: {price} cada uno {every}
+{plan}: {price} {every}	{plan}: {price} {every}
+{plan}: paid {every}	{plan}: se paga {every}
+Renews	Se renueva
+Could not load the price	No se pudo cargar el precio
+Next payment	Próximo pago
+Credit used	Crédito usado
+Becomes	Pasa a ser
+Ends	Termina
+Paid with	Se paga con
+Change on Discord	Cambiar en Discord
+You subscribed through {store}. Change or cancel it there.	Te suscribiste a través de {store}. Cámbiala o cancélala allí.
+Could not load your credit: {e}	No se pudo cargar tu crédito: {e}
+Remaining credit	Crédito restante
+You have no subscriptions.	No tienes suscripciones.
+Your account has {name}, but nothing that renews.	Tu cuenta tiene {name}, pero nada que se renueve.
+See Nitro plans	Ver los planes de Nitro
+Plans and payment methods are changed on Discord's own pages, in your browser.	Los planes y métodos de pago se cambian en las páginas de Discord, en tu navegador.
+No longer works	Ya no funciona
+Paid	Pagado
+Failed	Fallido
+Reversed	Revertido
+Refunded	Reembolsado
+Includes {tax} of tax	Incluye {tax} de impuestos
+Plus {tax} of tax	Más {tax} de impuestos
+Invoice	Factura
+Refund invoice	Factura de reembolso
+{amount} refunded	{amount} reembolsados
+Change payment methods on Discord	Cambiar métodos de pago en Discord
+Payment methods	Métodos de pago
+No payment methods are saved.	No hay métodos de pago guardados.
+Billing history	Historial de pagos
+No payments yet.	Aún no hay pagos.
+Show older payments	Mostrar pagos anteriores
+Could not load older payments: {e}	No se pudieron cargar los pagos anteriores: {e}
+The subscription may not have changed	Puede que la suscripción no haya cambiado
+You have no current subscription. This was the last one:	No tienes ninguna suscripción vigente. Esta fue la última:
+Ended subscriptions not listed: {n}	Suscripciones terminadas que no se muestran: {n}
+Amount unavailable	Importe no disponible
+1 Boost	1 mejora
+You have used all {limit} moves Discord allows for now. You can move boosts again on {when}.	Has usado los {limit} movimientos que Discord permite por ahora. Podrás mover mejoras otra vez el {when}.
+A server you're not in	Un servidor en el que no estás
+After this the boost can't be moved for 7 days.	Después de esto la mejora no se puede mover durante 7 días.
+You have {left} of {limit} moves left.	Te quedan {left} de {limit} movimientos.
+Use your boosts on {server}?	¿Usar tus mejoras en {server}?
+How many	Cuántas
+Boost this server	Mejorar este servidor
+Boost	Mejorar
+Thank you for boosting {server}	Gracias por mejorar {server}
+You're in no other server to move it to	No estás en ningún otro servidor al que moverla
+The boost leaves {server} at once. That server may drop to a lower level and lose perks.	La mejora sale de {server} al momento. Ese servidor puede bajar de nivel y perder ventajas.
+Move this boost	Mover esta mejora
+Move	Mover
+Use this boost	Usar esta mejora
+Your boost is now on {server}	Tu mejora está ahora en {server}
+The boost left {old}, but couldn't be put on {new}: {e}. It is unused until you place it again.	La mejora salió de {old}, pero no se pudo poner en {new}: {e}. Queda sin usar hasta que la coloques de nuevo.
+It keeps boosting {server} until {when}. Then it ends and the server loses it.	Sigue mejorando {server} hasta el {when}. Después termina y el servidor la pierde.
+You can use it until {when}. Then it ends.	Puedes usarla hasta el {when}. Después termina.
+It lasts until the time you already paid for runs out. Then it ends. Discord didn't say which day that is.	Dura hasta que se acabe el tiempo que ya pagaste. Después termina. Discord no indicó qué día es.
+Until then you can change your mind.	Hasta entonces puedes cambiar de idea.
+Cancel this boost	Cancelar esta mejora
+Cancel boost	Cancelar mejora
+Boost cancelled	Mejora cancelada
+The boost no longer ends on {when}. It renews then, and you pay for it as before.	La mejora ya no termina el {when}. Ese día se renueva y la pagas como antes.
+The boost no longer ends. It renews, and you pay for it as before.	La mejora ya no termina. Se renueva y la pagas como antes.
+Keep this boost	Conservar esta mejora
+Keep boost	Conservar mejora
+Your boost will renew	Tu mejora se renovará
+No level yet	Aún sin nivel
+This server has the boosts Level {level} takes.	Este servidor tiene las mejoras que pide el nivel {level}.
+1 more boost reaches Level {level}.	Falta 1 mejora para el nivel {level}.
+{n} more boosts reach Level {level}.	Faltan {n} mejoras para el nivel {level}.
+This server has the highest level.	Este servidor tiene el nivel más alto.
+This server picks what its boosts unlock, so its level and perks may differ from the ones listed here.	Este servidor elige qué desbloquean sus mejoras, así que su nivel y sus ventajas pueden ser distintos de los de esta lista.
+{n} emoji, and as many animated ones	{n} emojis, y otros tantos animados
+{n} stickers	{n} pegatinas
+{n} soundboard sounds	{n} sonidos en el panel
+Voice at up to {n} kbps	Voz de hasta {n} kbps
+Background for invites	Fondo para las invitaciones
+Files of up to {n} MB for everyone	Archivos de hasta {n} MB para todos
+Video on stages for {n} people	Vídeo en escenarios para {n} personas
+Banner over the channel list	Banner sobre la lista de canales
+Unlocked	Desbloqueado
+Moving…	Moviendo…
+On cooldown. It can move on {when}.	En espera. Se podrá mover el {when}.
+Paused until {when}.	En pausa hasta el {when}.
+Cancelled. It ends on {when}.	Cancelada. Termina el {when}.
+Cancelled. It ends when its paid time runs out.	Cancelada. Termina cuando se acabe el tiempo pagado.
+Renews on {when}.	Se renueva el {when}.
+Use	Usar
+Unused boost	Mejora sin usar
+Get boosts	Conseguir mejoras
+Discord's page opens in your browser. New boosts show here when you come back.	La página de Discord se abre en tu navegador. Las mejoras nuevas aparecen aquí cuando vuelvas.
+You have no boosts.	No tienes mejoras.
+Nobody boosts this server yet.	Nadie mejora este servidor todavía.
+paid until {when}	pagada hasta el {when}
+the first is paid until {when}	la primera está pagada hasta el {when}
+Show all {n}	Mostrar las {n} personas
+Your boosts	Tus mejoras
+Perks	Ventajas
+Boosters	Quién mejora el servidor
+Paid until {when}.	Pagada hasta el {when}.
+Boosts used for other perks, like a Server Tag, don't count toward a level.	Las mejoras usadas en otras ventajas, como una etiqueta de servidor, no cuentan para el nivel.
+Streams at up to {height}p and 60 fps	Transmisiones de hasta {height}p y 60 fps
+Animated server icon	Icono del servidor animado
+Icons for roles	Iconos para los roles
+Animated banner over the channel list	Banner animado sobre la lista de canales
+{price} a month	{price} al mes
+{price} a year	{price} al año
+{price} a day	{price} al día
+{price} every {n} months	{price} cada {n} meses
+{price} every {n} years	{price} cada {n} años
+{price} every {n} days	{price} cada {n} días
+{price}, plus tax	{price}, más impuestos
+Loading the price…	Cargando el precio…
+Discord gave no price for this tier.	Discord no indicó el precio de este nivel.
+Server Subscriptions	Suscripciones del servidor
+Discord didn't confirm the change. This page shows what it says now.	Discord no confirmó el cambio. Esta página muestra lo que indica ahora.
+You keep {tier} and its benefits until {when}. Then they end and you aren't charged again. Until that day you can resume.	Conservas {tier} y sus beneficios hasta el {when}. Después terminan y no se te cobra más. Hasta ese día puedes reanudarla.
+You keep {tier} and its benefits until the time you already paid for runs out. Discord didn't say which day that is. You aren't charged again.	Conservas {tier} y sus beneficios hasta que se acabe el tiempo que ya pagaste. Discord no indicó qué día es. No se te cobra más.
+{tier} was cancelled	Se canceló {tier}
+{tier} no longer ends on {when}. It renews then and you pay for it as before: {price}	{tier} ya no termina el {when}. Ese día se renueva y la pagas como antes: {price}
+{tier} no longer ends. It renews and you pay for it as before: {price}	{tier} ya no termina. Se renueva y la pagas como antes: {price}
+{tier} will renew	{tier} se renovará
+Resume subscription	Reanudar suscripción
+a channel you can't see	un canal que no puedes ver
+You pay for this through Apple. Change or cancel it in your Apple subscriptions.	Pagas esto a través de Apple. Cámbialo o cancélalo en tus suscripciones de Apple.
+You pay for this through Google Play. Change or cancel it in your Google Play subscriptions.	Pagas esto a través de Google Play. Cámbialo o cancélalo en tus suscripciones de Google Play.
+Changes to {tier} on {when}.	Cambia a {tier} el {when}.
+Cancelled. You keep it until {when}.	Cancelada. La conservas hasta el {when}.
+Cancelled. You keep it until its paid time runs out.	Cancelada. La conservas hasta que se acabe el tiempo pagado.
+Discord couldn't collect the payment. Check how you pay on Discord's page, or you may lose this tier.	Discord no pudo cobrar el pago. Revisa cómo pagas en la página de Discord o podrías perder este nivel.
+Paused.	En pausa.
+Pauses on {when}.	Se pausa el {when}.
+Free trial until {when}.	Prueba gratuita hasta el {when}.
+Open billing on Discord	Abrir la facturación en Discord
+Subscribed	Suscrito
+Benefits	Beneficios
+Subscribe on Discord	Suscribirse en Discord
+Support this server with a monthly subscription and get what its tiers offer.	Apoya a este servidor con una suscripción mensual y consigue lo que ofrecen sus niveles.
+This server sells no subscriptions.	Este servidor no vende suscripciones.
+Your subscriptions	Tus suscripciones
+This server isn't taking new subscriptions now.	Este servidor no acepta suscripciones nuevas ahora.
+Subscribing and changing tiers happen on Discord's page in your browser. What you have shows here when you come back.	Suscribirse y cambiar de nivel se hace en la página de Discord, en tu navegador. Lo que tengas aparece aquí cuando vuelvas.
+Write a YouTube link that starts with https://	Escribe un enlace de YouTube que empiece por https://
+Describe these tiers	Describir estos niveles
+Edit tier	Editar nivel
+Choose a picture for the tier	Elige una imagen para el nivel
+Could not load the prices: {e}	No se pudieron cargar los precios: {e}
+The price of each period, in US dollars. You see it in other currencies before it changes.	El precio de cada periodo, en dólares estadounidenses. Lo verás en otras monedas antes de cambiarlo.
+Price	Precio
+Price of {tier}	Precio de {tier}
+Discord offers no prices now.	Discord no ofrece precios ahora.
+New subscribers to {tier} will pay:	Quienes se suscriban a {tier} pagarán:
+Change the price	Cambiar el precio
+Something else	Otra cosa
+An emoji, like 🎁	Un emoji, como 🎁
+Opens the channel	Abre el canal
+Add a benefit	Añadir un beneficio
+Name the benefit.	Ponle nombre al beneficio.
+Take {benefit} out of {tier}? Its subscribers lose it.	¿Quitar {benefit} de {tier}? Sus suscriptores lo pierden.
+Remove the benefit	Quitar el beneficio
+Nobody new can subscribe to {tier} any more. runecord can't put it back on sale.	Nadie más podrá suscribirse a {tier}. runecord no puede volver a ponerlo a la venta.
+Archive tier	Archivar nivel
+Archive	Archivar
+Tier archived	Nivel archivado
+Delete {tier}? This can't be undone.	¿Eliminar {tier}? No se puede deshacer.
+Delete tier	Eliminar nivel
+Tier deleted	Nivel eliminado
+Subscribers can see every channel	Los suscriptores pueden ver todos los canales
+New tier	Nuevo nivel
+Tier created as a draft	Nivel creado como borrador
+Discord made no group for the tier. Try again.	Discord no creó un grupo para el nivel. Inténtalo de nuevo.
+A tier's name has 1 to 100 characters.	El nombre de un nivel tiene de 1 a 100 caracteres.
+A tier's description has 1 to 1500 characters.	La descripción de un nivel tiene de 1 a 1500 caracteres.
+Discord turned monetization off for this server for good.	Discord desactivó la monetización de este servidor para siempre.
+Waiting for the new owner to finish setting it up on Discord's page.	A la espera de que el nuevo propietario termine de configurarla en la página de Discord.
+On, with restrictions from Discord.	Activada, con restricciones de Discord.
+On. This server can sell subscriptions.	Activada. Este servidor puede vender suscripciones.
+Off. This server can't sell anything yet.	Desactivada. Este servidor aún no puede vender nada.
+Nobody can buy anything new.	Nadie puede comprar nada nuevo.
+You can't apply again.	No puedes volver a solicitarlo.
+These settings can't be changed.	Estos ajustes no se pueden cambiar.
+Subscriptions were ended and paid back in full.	Las suscripciones terminaron y se devolvió todo el dinero.
+Subscriptions were ended and paid back in part.	Las suscripciones terminaron y se devolvió parte del dinero.
+Manage on Discord	Gestionar en Discord
+Set up on Discord	Configurar en Discord
+Payouts on Discord	Cobros en Discord
+Applying, agreeing to terms, publishing tiers and being paid happen on Discord's pages in your browser. What changed shows here when you come back.	Solicitarlo, aceptar las condiciones, publicar niveles y cobrar se hace en las páginas de Discord, en tu navegador. Lo que cambie aparece aquí cuando vuelvas.
+Only the owner can see whether this server is eligible.	Solo el propietario puede ver si este servidor cumple los requisitos.
+Has at least {n} members	Tiene al menos {n} miembros
+Has enough members	Tiene suficientes miembros
+Is at least {n} days old	Tiene al menos {n} días de antigüedad
+Is old enough	Tiene suficiente antigüedad
+Its owner is at least {n} years old	Su propietario tiene al menos {n} años
+Its owner is old enough	Su propietario tiene edad suficiente
+Its owner is in a country where Discord pays creators	Su propietario está en un país donde Discord paga a creadores
+Asks moderators for two-factor login	Pide a los moderadores el inicio de sesión en dos pasos
+Has no safety problems	No tiene problemas de seguridad
+New members stay	Los miembros nuevos se quedan
+Members visit and talk every week	Los miembros lo visitan y hablan cada semana
+yes	sí
+no	no
+This server meets what Discord asks for.	Este servidor cumple lo que pide Discord.
+This server can apply.	Este servidor puede solicitarlo.
+Discord didn't say whether this server can apply.	Discord no indicó si este servidor puede solicitarlo.
+This server doesn't meet what Discord asks for yet.	Este servidor aún no cumple lo que pide Discord.
+Discord is looking at your application.	Discord está revisando tu solicitud.
+Discord turned your last application down.	Discord rechazó tu última solicitud.
+Discord approved your application.	Discord aprobó tu solicitud.
+Your application needs something from you on Discord's page.	Tu solicitud necesita algo de ti en la página de Discord.
+You can apply again on {when}.	Puedes volver a solicitarlo el {when}.
+Discord is still measuring how active this server is.	Discord aún está midiendo la actividad de este servidor.
+Subscriptions first	Primero las suscripciones
+Products first	Primero los productos
+Cheapest first	Primero los más baratos
+Most expensive first	Primero los más caros
+Newest first	Primero los más nuevos
+Trailer	Tráiler
+A YouTube link shown on the shop page.	Un enlace de YouTube que se muestra en la página de la tienda.
+Colour	Color
+Order of the shop	Orden de la tienda
+Order of products	Orden de los productos
+Show how many people subscribe	Mostrar cuántas personas se suscriben
+Only subscribers can use the server	Solo los suscriptores pueden usar el servidor
+Everyone else sees just the shop page.	Los demás solo ven la página de la tienda.
+Draft	Borrador
+None yet.	Aún no hay ninguno.
+About these tiers	Sobre estos niveles
+No description yet.	Aún no hay descripción.
+Describe	Describir
+Only administrators can change tiers and see drafts.	Solo los administradores pueden cambiar los niveles y ver los borradores.
+No tiers yet.	Aún no hay niveles.
+Monetization	Monetización
+Sell subscriptions to your server and choose what each tier brings.	Vende suscripciones a tu servidor y elige qué aporta cada nivel.
+Eligibility	Requisitos
+Tiers	Niveles
+Shop page	Página de la tienda
+The price it renews at isn't known here, so resume it on Discord's page.	Aquí no se sabe a qué precio se renueva, así que reanúdala en la página de Discord.
+Resume on Discord	Reanudar en Discord
+New subscriptions	Suscripciones nuevas
+{tier} was changed by someone else meanwhile. Look at it again and repeat what you wanted to do.	Alguien cambió {tier} mientras tanto. Míralo otra vez y repite lo que querías hacer.
+Camera and effects	Cámara y efectos
+Could not keep the picture: {why}	No se pudo guardar la imagen: {why}
+Choose a background picture	Elige una imagen de fondo
+Choose a PNG, JPEG or WebP picture of at most 20 MB and 50 megapixels.	Elige una imagen PNG, JPEG o WebP de 20 MB y 50 megapíxeles como máximo.
+Light blur	Desenfoque leve
+Strong blur	Desenfoque fuerte
+Studio	Estudio
+Sunset	Atardecer
+Hills	Colinas
+Your picture	Tu imagen
+Black and white	Blanco y negro
+Sepia	Sepia
+Warm	Cálido
+Cool	Frío
+Brighter	Más brillo
+Apply	Aplicar
+Discard	Descartar
+Apply and turn on camera	Aplicar y activar cámara
+Background	Fondo
+Colours	Colores
+Effects are made on this computer. Others see a change only once you apply it.	Los efectos se crean en este ordenador. Los demás solo ven un cambio cuando lo aplicas.
+1 mention	1 mención
+{count} mentions	{count} menciones
+unread	sin leer
+muted	silenciado
+Answer an incoming call	Responder a una llamada
+Decline an incoming call	Rechazar una llamada
+Ctrl and +, − or 0 change it anywhere. A narrow window limits it.	Ctrl y +, − o 0 la cambian en cualquier parte. Una ventana estrecha la limita.
+Decrease {name}: {value}	Reducir {name}: {value}
+Increase {name}: {value}	Aumentar {name}: {value}
+High contrast	Alto contraste
+Readable text and outlined controls in every theme.	Texto legible y controles con borde en todos los temas.
+Reduce motion	Reducir movimiento
+Nothing slides, and moving pictures play only under the pointer.	Nada se desliza, y las imágenes con movimiento solo se reproducen bajo el puntero.
+Its links and buttons	Sus enlaces y botones
+Join {name}	Unirse a {name}
+Show {name}	Mostrar {name}
+Mark {name} as read	Marcar {name} como leído
+Menu	Menú
+Menu of the selected item	Menú del elemento seleccionado
+Messages	Mensajes
+Most votes	Más votada
+Move through a list	Moverse por una lista
+Next / previous control	Control siguiente / anterior
+Next / previous part of the window	Parte siguiente / anterior de la ventana
+Servers	Servidores
+Pinned message from {display}, {time}: {text}	Mensaje fijado de {display}, {time}: {text}
+{author} in {channel}: {preview}	{author} en {channel}: {preview}
+{author} in {place}, {time}: {text}	{author} en {place}, {time}: {text}
+{author}, {time}: {text}	{author}, {time}: {text}
+{label}: {name}	{label}: {name}
+{description} (required)	{description} (obligatorio)
+Categories	Categorías
+Gift inventory	Inventario de regalos
+1 month	1 mes
+{n} months	{n} meses
+1 year	1 año
+{n} years	{n} años
+{n} days	{n} días
+Gift	Regalo
+Free trial of {length}	Prueba gratuita de {length}
+Lasts {length}	Dura {length}
+For {app}	Para {app}
+From {name}	De {name}
+Expired on {day}	Caducó el {day}
+Claim it by {day}	Canjéalo antes del {day}
+Doesn't expire	No caduca
+{left} of {all} left	Quedan {left} de {all}
+Needs a payment method on your account	Necesita un método de pago en tu cuenta
+Only for accounts without a Nitro subscription	Solo para cuentas sin suscripción a Nitro
+You already claimed this gift.	Ya canjeaste este regalo.
+This gift was already claimed.	Este regalo ya fue canjeado.
+This gift expired on {day}.	Este regalo caducó el {day}.
+You can't claim your own gift.	No puedes canjear tu propio regalo.
+This gift is only for accounts without a Nitro subscription.	Este regalo es solo para cuentas sin suscripción a Nitro.
+This gift code doesn't work. It may be mistyped, taken back or expired.	Este código de regalo no funciona. Puede estar mal escrito, anulado o caducado.
+You already have what this gift gives.	Ya tienes lo que da este regalo.
+Discord wants a payment method on your account for this gift. Claim it on Discord's page.	Discord pide un método de pago en tu cuenta para este regalo. Canjéalo en la página de Discord.
+This gift only starts a new subscription, and you already have one.	Este regalo solo inicia una suscripción nueva, y ya tienes una.
+The promotion this gift is from has ended.	La promoción de este regalo ha terminado.
+This gift is for someone else.	Este regalo es para otra persona.
+Discord gives this one only in its own app or on its page.	Discord solo entrega este en su propia aplicación o en su página.
+Your subscription is billed by an app store, so this gift can't be added to it.	Tu suscripción se cobra a través de una tienda de aplicaciones, así que no se le puede añadir este regalo.
+This gift doesn't fit the subscription you have.	Este regalo no es compatible con tu suscripción.
+Your subscription has an unpaid invoice. Pay it on Discord's page, then claim the gift.	Tu suscripción tiene una factura sin pagar. Págala en la página de Discord y luego canjea el regalo.
+Confirm your email address or phone number with Discord first.	Confirma antes tu correo o número de teléfono con Discord.
+Discord wants you to wait before trying another code.	Discord pide que esperes antes de probar otro código.
+Discord wants to see a captcha first. Claim the gift on its page.	Discord pide resolver un captcha antes. Canjea el regalo en su página.
+Discord didn't answer as expected: {e}	Discord no respondió lo esperado: {e}
+You see what the gift is before you claim it.	Verás qué es el regalo antes de canjearlo.
+Gift code or link	Código o enlace de regalo
+Redeem a code	Canjear un código
+Enter a code, or a link like discord.gift/example.	Escribe un código o un enlace como discord.gift/ejemplo.
+Claim {name}?	¿Canjear {name}?
+Claim	Canjear
+You claim this one on Discord's page, in your browser.	Este se canjea en la página de Discord, en tu navegador.
+Open Discord	Abrir Discord
+Enter another code	Escribir otro código
+Gift claimed	Regalo canjeado
+Loading gift…	Cargando regalo…
+Valid until {day}	Válido hasta el {day}
+Claimed	Canjeado
+Not claimed yet, works until {day}	Sin canjear, funciona hasta el {day}
+Not claimed yet	Sin canjear
+Gift link copied. Whoever has it can claim the gift.	Enlace de regalo copiado. Quien lo tenga puede canjear el regalo.
+Redeem a code someone gave you, or see the gifts you can give.	Canjea un código que te dieron o mira los regalos que puedes dar.
+Could not load your gifts: {e}	No se pudieron cargar tus regalos: {e}
+Gifts to give	Regalos para dar
+You have no gifts to give.	No tienes regalos para dar.
+Give them on Discord	Regalarlos en Discord
+Gift links you made	Enlaces de regalo que creaste
+You haven't made any gift links.	No has creado ningún enlace de regalo.
+sent a gift.	envió un regalo.
+Refresh	Actualizar
+Avatar decoration	Decoración de avatar
+Profile effect	Efecto de perfil
+Nameplate	Placa de nombre
+Profile frame	Marco de perfil
+Bundle	Lote
+Other item	Otro artículo
+Shop	Tienda
+Could not load the shop: {e}	No se pudo cargar la tienda: {e}
+Could not load what you own: {e}	No se pudo cargar lo que tienes: {e}
+Continue in your browser. What you own is loaded again when you come back.	Continúa en tu navegador. Lo que tienes se vuelve a cargar cuando regreses.
+You're wearing it now	Ya lo llevas puesto
+Taken off	Quitado
+Could not change what you wear: {e}	No se pudo cambiar lo que llevas: {e}
+You aren't in any server.	No estás en ningún servidor.
+Server tag	Etiqueta de servidor
+That server has no tag.	Ese servidor no tiene etiqueta.
+Owned	Tuyo
+Open on Discord	Abrir en Discord
+What you own couldn't be loaded, so it isn't marked here.	No se pudo cargar lo que tienes, así que no aparece marcado aquí.
+The shop has nothing for your account right now.	La tienda no tiene nada para tu cuenta ahora mismo.
+1 item	1 artículo
+{count} items	{count} artículos
+{count} owned	{count} tuyos
+The shop no longer has this category.	La tienda ya no tiene esta categoría.
+Leaves the shop {when}	Deja la tienda {when}
+No longer sold	Ya no se vende
+Wearing	Puesto
+Expired	Caducado
+Not for sale right now	No está a la venta ahora mismo
+{sale} on sale, usually {regular}	{sale} en oferta, normalmente {regular}
+{price} with Nitro	{price} con Nitro
+Your profile with it on	Tu perfil con el artículo puesto
+You in a list with it on	Tú en una lista con el artículo puesto
+On your profile	En tu perfil
+In lists of people	En las listas de personas
+Yours until {day}	Tuyo hasta el {day}
+It ran out on {day}	Caducó el {day}
+Only people with Nitro can buy this.	Solo pueden comprarlo quienes tienen Nitro.
+Buy on Discord	Comprar en Discord
+You pay on Discord's page, which opens in your browser.	Pagas en la página de Discord, que se abre en tu navegador.
+Only you see this preview, as a still picture.	Solo tú ves esta vista previa, como imagen fija.
+This can't be shown here. Discord's page has a preview.	Esto no se puede mostrar aquí. La página de Discord tiene una vista previa.
+This can only be put on in Discord's own app.	Esto solo se puede poner en la aplicación de Discord.
+Take off	Quitar
+Wear	Poner
+You're wearing this.	Llevas esto puesto.
+You're wearing one.	Llevas uno puesto.
+Choose	Elegir
+Choose a server tag	Elegir una etiqueta de servidor
+The tag of a server you're in, beside your name.	La etiqueta de un servidor en el que estás, junto a tu nombre.
+You don't own anything from the shop yet.	Todavía no tienes nada de la tienda.
+Wearing now	Lo que llevas ahora
+ or 	 o 
+Decorations, effects and nameplates	Decoraciones, efectos y placas
+Save or cancel your changes first.	Primero guarda o cancela tus cambios.
+{price} on sale	{price} en oferta
+Any platform	Cualquier plataforma
+Quests	Misiones
+Could not load your quests: {e}	No se pudieron cargar tus misiones: {e}
+Quest accepted	Misión aceptada
+Discord wants a captcha for this. Continue in your browser.	Discord pide un captcha para esto. Continúa en tu navegador.
+Discord refused that: {e}	Discord lo rechazó: {e}
+The reward only works where you choose it for.	La recompensa solo sirve en la plataforma que elijas.
+Platform	Plataforma
+Claim reward	Reclamar recompensa
+It gave no reason.	No dio ningún motivo.
+Reward claimed	Recompensa reclamada
+Discord is still working on the reward	Discord aún está preparando la recompensa
+Could not get the code: {e}	No se pudo obtener el código: {e}
+Discord has no code for this reward.	Discord no tiene ningún código para esta recompensa.
+Your code	Tu código
+Claimed rewards	Recompensas reclamadas
+Discord has no quests for your account right now.	Discord no tiene misiones para tu cuenta ahora mismo.
+You haven't claimed any rewards yet.	Todavía no has reclamado ninguna recompensa.
+Discord takes no new quests from you until {when}.	Discord no te deja aceptar más misiones hasta el {when}.
+1 quest isn't offered to your account.	1 misión no está disponible para tu cuenta.
+{count} quests aren't offered to your account.	{count} misiones no están disponibles para tu cuenta.
+Accepting tells Discord that you take part. Progress is what Discord reports; runecord never sends any.	Al aceptar, Discord sabe que participas. El progreso es el que indica Discord; runecord nunca envía ninguno.
+Starts {when}	Empieza {when}
+Ends {when}	Termina {when}
+Accepted	Aceptada
+Claim it by {when}	Reclámala antes del {when}
+Completed	Completada
+The time to claim this reward has run out	Se acabó el plazo para reclamar esta recompensa
+Claimed on {when}	Reclamada el {when}
+A quest	Una misión
+Reward	Recompensa
+One of these rewards, while they last	Una de estas recompensas, mientras queden
+Rewards	Recompensas
+{count} Orbs, {more} with Nitro	{count} Orbes, {more} con Nitro
+lasts until {when}	dura hasta el {when}
+expired	caducada
+the game	el juego
+Stream {game} to someone for {time}	Transmite {game} a alguien durante {time}
+Play {game} on a computer for {time}	Juega a {game} en un ordenador durante {time}
+Play {game} on Xbox for {time}	Juega a {game} en Xbox durante {time}
+Play {game} on PlayStation for {time}	Juega a {game} en PlayStation durante {time}
+Watch a video for {time}	Mira un vídeo durante {time}
+Watch a video on a phone for {time}	Mira un vídeo en un teléfono durante {time}
+Play the activity {game} for {time}	Juega a la actividad {game} durante {time}
+Earn an achievement in {game}	Consigue un logro en {game}
+Earn an achievement in the activity {game}	Consigue un logro en la actividad {game}
+A kind of task runecord doesn't know	Un tipo de tarea que runecord no conoce
+Task	Tarea
+Do all of these	Haz todas estas
+Do any one of these	Haz cualquiera de estas
+Not supported here	No disponible aquí
+The game reports this to Discord itself.	El propio juego se lo comunica a Discord.
+runecord can't play, stream or watch for a quest. Do it in Discord's own app.	runecord no puede jugar, transmitir ni ver vídeos para una misión. Hazlo en la aplicación de Discord.
+Open {name} on Discord	Abrir {name} en Discord
+Discord reports {value}	Discord indica {value}
+{done} of {all}	{done} de {all}
+Accept quest	Aceptar misión
+Accept {name}	Aceptar {name}
+Claim the reward of {name}	Reclamar la recompensa de {name}
+Show code	Mostrar código
+Show the code of {name}	Mostrar el código de {name}
+Where to use it	Dónde usarlo
+The activity reports this to Discord itself. It runs in Discord's own app.	La propia actividad se lo comunica a Discord. Funciona en la aplicación de Discord.
+Family Center	Centro familiar
+Friends added	Amistades añadidas
+Servers joined	Servidores a los que se unió
+People and groups called	Personas y grupos con llamadas
+Minutes in voice	Minutos en voz
+Purchases	Compras
+Gifts	Regalos
+This person	Esta persona
+Account {id}	Cuenta {id}
+Discord sent no code.	Discord no envió ningún código.
+On your teen's device, open Family Center and show the code. Copy the link behind it and paste it here.	En el dispositivo de tu adolescente, abre el Centro familiar y muestra el código. Copia el enlace que contiene y pégalo aquí.
+They have to accept before you see anything, and they see the same summary as you.	Tiene que aceptar antes de que veas nada, y ve el mismo resumen que tú.
+Link from their device	Enlace de su dispositivo
+Connect to a teen	Conectar con un adolescente
+That isn't a Family Center link.	Ese no es un enlace del Centro familiar.
+That link is your own.	Ese enlace es el tuyo.
+Request sent	Solicitud enviada
+They can't read what you write. Either of you can disconnect at any time.	No puede leer lo que escribes. Cualquiera de los dos puede desconectarse en cualquier momento.
+Connect with {name}?	¿Conectar con {name}?
+Connected	Conectado
+You will no longer see {name}'s activity. To connect again, they have to accept a new request.	Ya no verás la actividad de {name}. Para volver a conectar, tiene que aceptar una nueva solicitud.
+{name} will no longer see your activity. To connect again, you have to accept a new request.	{name} ya no verá tu actividad. Para volver a conectar, tienes que aceptar una nueva solicitud.
+Disconnected	Desconectado
+This was cleared when you left the page.	Esto se borró al salir de la página.
+Show again	Mostrar de nuevo
+Discord doesn't share Family Center with this account, or no longer does. Nothing of it is kept here.	Discord no comparte el Centro familiar con esta cuenta, o ha dejado de hacerlo. Aquí no se conserva nada.
+You're a parent or guardian	Eres madre, padre o tutor
+You see who your teen is in touch with, never what they write.	Ves con quién está en contacto tu adolescente, nunca lo que escribe.
+You're a connected teen	Eres un adolescente conectado
+Your family sees who you're in touch with, never what you write.	Tu familia ve con quién estás en contacto, nunca lo que escribes.
+No one is connected yet	Todavía no hay nadie conectado
+You can connect to a teen with the code their device shows.	Puedes conectar con un adolescente con el código que muestra su dispositivo.
+You can connect to a parent or guardian by showing them your code.	Puedes conectar con tu madre, padre o tutor mostrándole tu código.
+Discord didn't say how old this account is, so linking isn't offered here. Discord's own app can set it up.	Discord no indicó la edad de esta cuenta, así que aquí no se ofrece conectar. Se puede configurar en la aplicación de Discord.
+Request declined	Solicitud rechazada
+Decline {name}	Rechazar a {name}
+Waiting for them to accept	Esperando a que acepte
+Requests	Solicitudes
+Disconnect {name}	Desconectar a {name}
+Your teen	Tu adolescente
+Your parent or guardian	Tu madre, padre o tutor
+Request expired	Solicitud caducada
+Earlier	Anteriores
+You're connected to {count} teens, the most Discord allows.	Estás conectado con {count} adolescentes, el máximo que permite Discord.
+Connect someone	Conectar a alguien
+Show my code	Mostrar mi código
+The code expired.	El código caducó.
+Discord gave no code: {e}	Discord no dio ningún código: {e}
+Family Center code to scan	Código del Centro familiar para escanear
+Your parent or guardian scans this with Discord on their phone. You then get a request to accept.	Tu madre, padre o tutor lo escanea con Discord en su teléfono. Después recibes una solicitud para aceptar.
+It expires {when}.	Caduca {when}.
+Connect a parent or guardian	Conectar a tu madre, padre o tutor
+Activity	Actividad
+Discord has no summary to share right now.	Discord no tiene ningún resumen para compartir ahora mismo.
+Your activity, as your family sees it	Tu actividad, como la ve tu familia
+Activity of {name}	Actividad de {name}
+The 7 days from {day}	Los 7 días desde el {day}
+Nothing happened in this time.	No pasó nada en este tiempo.
+{count} more	{count} más
+Weekly summary by email	Resumen semanal por correo
+Discord mails you the week's activity.	Discord te envía por correo la actividad de la semana.
+More on Discord	Más en Discord
+People and groups interacted with, by message or reaction	Personas y grupos con los que interactuó, por mensaje o reacción
+Servers interacted with	Servidores con los que interactuó
+{name} will see this about your last 7 days:	{name} verá esto de tus últimos 7 días:
+Someone Discord didn't name	Alguien que Discord no nombró
+Someone wants to connect with you	Alguien quiere conectar contigo
+They see nothing of yours unless you accept.	No ve nada tuyo a menos que aceptes.
+Your request is waiting	Tu solicitud está pendiente
+You see nothing of theirs unless they accept.	No ves nada suyo a menos que acepte.
+Wants to be your parent or guardian	Quiere ser tu madre, padre o tutor
+Copied. The link stays on your clipboard after it expires.	Copiado. El enlace sigue en tu portapapeles después de caducar.
+This page shows the one summary Discord sent, not those of your other teens.	Esta página muestra el único resumen que envió Discord, no los de tus otros adolescentes.
+This page shows no other settings.	Esta página no muestra más ajustes.

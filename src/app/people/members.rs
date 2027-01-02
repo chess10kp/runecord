@@ -19,12 +19,8 @@ pub(in crate::app) fn members_view(s: &State, p: &Pal, width: f32) -> Option<El>
         return None;
     }
     let list = match s.guilds.members(guild) {
-        None => col().w_full().padding(sc(8.0)).child(
-            text(tr("Loading members…"))
-                .font(style(13.0, 500.0))
-                .color(p.muted)
-                .padding(sc(8.0)),
-        ),
+        // A heading's height and the gap under it, then rows as they will be.
+        None => col().w_full().padding(sc(8.0)).pt(sc(30.0) + style(12.0, 600.0).line_px()).child(ghost_people(tr("Loading members…"), 42.0, 2.0, p)),
         Some(items) => {
             let shown = items
                 .iter()
@@ -33,7 +29,7 @@ pub(in crate::app) fn members_view(s: &State, p: &Pal, width: f32) -> Option<El>
                 .unwrap_or(items.len());
             let (keys, rows, colors) = (guild.to_owned(), guild.to_owned(), p.clone());
             // Only rows near the viewport are built; big servers list thousands online.
-            col()
+            arrow_list(col())
                 .key("member-rows")
                 .w_full()
                 .padding(sc(8.0))
@@ -56,6 +52,8 @@ pub(in crate::app) fn members_view(s: &State, p: &Pal, width: f32) -> Option<El>
     };
     Some(
         col()
+            .role("complementary")
+            .label(tr("Members"))
             .w(width)
             .h_full()
             .fill(p.side)
@@ -78,11 +76,13 @@ pub(in crate::app) fn members_view(s: &State, p: &Pal, width: f32) -> Option<El>
             .child(divider(p.edge))
             .child(
                 col()
+                    .key("member-list")
                     .w_full()
                     .grow(1.0)
                     .shrink()
                     .scroll(ScrollSpec::default())
-                    .child(list),
+                    .child(list)
+                    .slim_bar(p),
             ),
     )
 }
@@ -94,37 +94,40 @@ fn member_row(s: &State, guild: &str, item: &MemberItem, p: &Pal) -> El {
     match item {
         MemberItem::Group { id, count } => {
             let name = match id.as_str() {
-                "online" => tr("Online").to_uppercase(),
-                "offline" => tr("Offline").to_uppercase(),
-                role => s.role(role).map_or_else(|| tr("Members").to_uppercase(), |r| r.name.to_uppercase()),
+                "online" => tr("Online").to_owned(),
+                "offline" => tr("Offline").to_owned(),
+                role => s.role(role).map_or_else(|| tr("Members").to_owned(), |r| r.name.clone()),
             };
             text(format!("{name} — {count}"))
-                .font(style(12.0, 700.0))
+                .font(style(12.0, 600.0))
                 .color(p.muted)
-                .padding(sc(8.0))
+                .px(sc(8.0))
+                .pt(sc(16.0))
+                .pb(sc(4.0))
         }
         MemberItem::Member { user, .. } => {
             let profile = user.clone();
-            row()
+            keyed(row())
                 .role("button")
                 .label(tf!("View {display}'s profile", display = user.display()))
+                .description(s.doing(&user.id).unwrap_or_else(|| people::status::label(s.status_of(&user.id))))
                 .w_full()
                 .h(sc(42.0))
                 .px(sc(8.0))
-                .gap(sc(10.0))
+                .gap(sc(12.0))
                 .center_y()
-                .radius(sc(4.0))
-                .hover(p.hover)
+                .radius(sc(8.0))
+                .reacts(p.hover)
                 .children(people::flair::nameplate(s, user))
                 .child(people::status::face(s, user, 32.0, p))
                 .child(people::status::name_and_doing(
                     user.display(),
                     s.doing(&user.id),
-                    s.role_color(guild, &user.id).unwrap_or(p.muted),
+                    s.role_color(guild, &user.id).map_or(p.muted, |c| p.legible(c)),
                     p,
                 ))
                 .children(people::flair::tag(s, user, p))
-                .on_press(move |s: &mut State| s.show_profile(profile.clone()))
+                .on_press(move |s: &mut State, tx: &mut Tx| s.show_profile_at(profile.clone(), tx))
                 .on_secondary_press({
                     let user = user.clone();
                     move |s: &mut State, at, _: &mut Tx| s.open_menu(at, s.user_menu(&user))

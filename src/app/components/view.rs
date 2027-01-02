@@ -195,28 +195,29 @@ fn button_view(s: &State, m: &Message, c: &Value, at: &str, p: &Pal) -> El {
         words.push(tr("Open in store").into());
     }
     let label = words.join(" ");
-    let fill = match style_id {
-        1 => p.blurple,
-        3 => p.green,
-        4 => c_red(),
-        _ => p.hover,
+    // White words have to show on these.
+    let (green, red) = (super::super::c("#248046"), super::super::c("#da373c"));
+    let (fill, hover) = match style_id {
+        1 => (p.blurple, p.blurple_hover),
+        3 => (green, green.brightness(0.85)),
+        4 => (red, red.brightness(0.85)),
+        _ => (p.hover, p.selected),
     };
-    let mut b = el()
+    let mut b = outlined(el(), p)
         .key(format!("component-{at}"))
         .role("button")
         .label(label.clone())
-        .disabled(off)
         .focusable(true)
         .h(sc(32.0))
         .px(sc(14.0))
         .center()
         .radius(sc(6.0))
-        .fill(if off { fill.alpha(0.45) } else { fill })
+        .fill(fill)
         .child(text(label).font(style(14.0, 500.0)).color(if matches!(style_id, 1 | 3 | 4) { Color::WHITE } else { p.text }));
     if off {
-        return b;
+        return b.usable(false);
     }
-    b = b.hover(fill.alpha(0.8));
+    b = if style_id == 2 || style_id > 4 { b.reacts(hover) } else { b.reacts_deep(hover) };
     let store = c["sku_id"].as_str().map(|sku| {
         let app = m.application_id.as_deref().unwrap_or(&m.author.id);
         format!("https://discord.com/application-directory/{app}/store/{sku}")
@@ -226,10 +227,6 @@ fn button_view(s: &State, m: &Message, c: &Value, at: &str, p: &Pal) -> El {
     }
     let (id, c) = (m.id.clone(), c.clone());
     b.on_press(move |s: &mut State, tx: &mut Tx| s.use_component(&id, &c, None, tx))
-}
-
-fn c_red() -> Color {
-    super::super::c("#da373c")
 }
 
 fn select_view(s: &State, m: &Message, c: &Value, at: &str, p: &Pal) -> El {
@@ -251,12 +248,12 @@ fn select_view(s: &State, m: &Message, c: &Value, at: &str, p: &Pal) -> El {
         c["placeholder"].as_str().filter(|t| !t.is_empty()).unwrap_or(tr("Make a selection")).to_owned()
     };
     let single = c["type"] == kind::STRING_SELECT && c["max_values"].as_u64().unwrap_or(1) == 1 && c["min_values"].as_u64() != Some(0);
-    let (id, component) = (m.id.clone(), c.clone());
-    row()
-        .key(format!("component-{at}"))
-        .role("button")
+    let (id, component, key) = (m.id.clone(), c.clone(), format!("component-{at}"));
+    outlined(row(), p)
+        .key(key.clone())
+        .role("combobox")
+        .has_popup(if single { rune::HasPopup::Menu } else { rune::HasPopup::Dialog })
         .label(label.clone())
-        .disabled(off)
         .focusable(true)
         .w_full()
         .max_w(sc(400.0))
@@ -267,13 +264,10 @@ fn select_view(s: &State, m: &Message, c: &Value, at: &str, p: &Pal) -> El {
         .radius(sc(6.0))
         .fill(p.panel)
         .border(1.0, p.edge)
-        .hover(p.hover)
-        .child(text(label).font(style(14.0, 400.0)).color(if chosen.is_empty() || off { p.muted } else { p.text }).grow(1.0))
+        .reacts(p.hover)
+        .child(text(label).font(style(14.0, 400.0)).color(if chosen.is_empty() { p.muted } else { p.text }).grow(1.0))
         .child(text("▾").font(style(12.0, 600.0)).color(p.muted))
         .on_press(move |s: &mut State, tx: &mut Tx| {
-            if off {
-                return;
-            }
             if !single {
                 return s.open_picker(&id, &component);
             }
@@ -281,9 +275,9 @@ fn select_view(s: &State, m: &Message, c: &Value, at: &str, p: &Pal) -> El {
                 let (id, component) = (id.clone(), component.clone());
                 MenuItem::new(label, move |s, tx| s.use_component(&id, &component, Some(vec![value.clone()]), tx))
             });
-            let at = tx.press_point().map_or(rune::PointerPress { x: 400.0, y: 300.0 }, |p| p.window());
-            s.open_menu(at, items.collect())
+            s.open_menu_from(key.clone(), items.collect(), tx)
         })
+        .usable(!off)
 }
 
 fn picture(s: &State, media: &Value, about: Option<&str>, width: f32, height: f32, at: &str, p: &Pal) -> Option<El> {
@@ -297,10 +291,12 @@ fn picture(s: &State, media: &Value, about: Option<&str>, width: f32, height: f3
         _ => (width, height.min(width)),
     };
     let open = media["url"].as_str().unwrap_or(&url).to_owned();
-    let frame = el()
+    let frame = ring_outside(el(), p)
         .key(format!("component-{at}"))
-        .role("button")
+        .role("link")
         .label(about.filter(|a| !a.is_empty()).unwrap_or(tr("Picture")).to_owned())
+        .focusable(true)
+        .keyboard_focus_only()
         .size(sc(w), sc(h))
         .radius(sc(6.0))
         .fill(p.panel)

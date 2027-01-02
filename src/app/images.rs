@@ -9,7 +9,7 @@
 
 pub(super) mod loading;
 
-use super::is_gif_media_url;
+use super::{is_gif_media_url, still};
 use rune::{AnimationControl, Image, Pixels};
 use std::collections::{HashMap, HashSet};
 
@@ -78,17 +78,30 @@ pub struct Images {
     /// Image addresses on screen. One that left without saying so may linger; it was asked for
     /// already.
     visible: HashSet<String>,
+    /// What is being drawn is pointed at, so its animations play even while motion is reduced.
+    lively: std::cell::Cell<bool>,
 }
 
 impl Images {
+    /// A picture; an animation is its first frame while motion is reduced.
     pub fn get(&self, url: &str) -> Option<&Image> {
-        self.decoded.get(url)
+        let image = self.decoded.get(url)?;
+        let held = (still() && !self.lively.get()).then(|| self.fallbacks.get(url)).flatten();
+        Some(held.unwrap_or(image))
+    }
+
+    /// Draws with animations playing if `on`, whatever the motion setting.
+    pub fn drawing<T>(&self, on: bool, draw: impl FnOnce() -> T) -> T {
+        let before = self.lively.replace(on);
+        let drawn = draw();
+        self.lively.set(before);
+        drawn
     }
 
     /// What to draw for `url`: an animated GIF under its own control, or its bounded still if
     /// Rune's animation decode failed. Other images keep the zero-overhead pixel path.
     pub fn pixels(&self, url: &str) -> Option<Pixels> {
-        let image = self.decoded.get(url)?;
+        let image = self.get(url)?;
         if is_gif_media_url(url) {
             if (!image.is_ready() || image.error().is_some())
                 && let Some(fallback) = self.fallbacks.get(url)
@@ -121,6 +134,11 @@ impl Images {
     /// never evicted.
     pub fn insert_local(&mut self, key: &str, image: Image) {
         self.decoded.insert(key.to_owned(), image);
+    }
+
+    /// Every picture held, decoded or not.
+    pub fn all(&self) -> impl Iterator<Item = &Image> {
+        self.decoded.values().chain(self.fallbacks.values())
     }
 
     pub fn remove(&mut self, key: &str) {
@@ -359,6 +377,22 @@ mod tests {
         assert!(images.get(&gone).is_none());
         assert!(!images.has_fallback(&gone) && !images.has_control(&gone));
         assert!(images.request(&gone));
+    }
+
+    #[test]
+    fn a_gif_holds_still_under_reduced_motion_unless_pointed_at() {
+        let cache = ImageCache::new(Arc::new(|| {}));
+        let mut images = Images::default();
+        let gif = media(0);
+        images.insert_animated(gif.clone(), still(&cache, 8), still(&cache, 4));
+        let size = |images: &Images| images.get(&gif).unwrap().wait().unwrap()[0];
+        super::super::note_motion(false);
+        assert_eq!(size(&images), 8);
+        super::super::note_motion(true);
+        assert_eq!(size(&images), 4);
+        images.drawing(true, || assert_eq!(size(&images), 8));
+        assert_eq!(size(&images), 4, "only while that message is drawn");
+        super::super::note_motion(false);
     }
 
     #[test]

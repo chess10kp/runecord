@@ -26,18 +26,20 @@ pub(super) fn button(
         Tone::Primary => (p.blurple, p.blurple_hover, Color::WHITE),
         Tone::Danger => (c("#da373c"), c("#a12d2f"), Color::WHITE),
     };
-    el().key(key.into())
+    let frame = outlined(el(), p)
+        .key(key.into())
         .role("button")
         .label(label.to_owned())
         .focusable(true)
-        .h(sc(32.0))
+        .min_h(sc(32.0))
+        .max_w_full()
         .px(sc(12.0))
         .center()
-        .radius(sc(4.0))
+        .radius(control_radius())
         .fill(fill)
-        .hover(hover)
-        .child(text(label.to_owned()).font(style(13.0, 600.0)).color(color))
-        .on_press(on)
+        .child(text(label.to_owned()).font(style(13.0, 500.0)).color(color).wrap())
+        .on_press(on);
+    if tone == Tone::Plain { frame.reacts(hover) } else { frame.reacts_deep(hover) }
 }
 
 pub enum FieldKind {
@@ -48,6 +50,8 @@ pub enum FieldKind {
     Toggle(bool),
     /// One of `(value, label)`.
     Choice(Vec<(String, String)>, usize),
+    /// The same, side by side.
+    Segments(Vec<(String, String)>, usize),
     /// Any of `(value, label, checked)`.
     Checks(Vec<(String, String, bool)>),
     /// Files, at most so many.
@@ -102,6 +106,20 @@ impl Field {
         Self::new(key, label, FieldKind::Choice(options, at))
     }
 
+    /// [`Self::choice`] side by side, for a few short options.
+    pub fn segments<V: Into<String>, L: Into<String>>(
+        key: &'static str,
+        label: impl Into<String>,
+        options: impl IntoIterator<Item = (V, L)>,
+        selected: &str,
+    ) -> Self {
+        let mut field = Self::choice(key, label, options, selected);
+        if let FieldKind::Choice(options, at) = field.kind {
+            field.kind = FieldKind::Segments(options, at);
+        }
+        field
+    }
+
     pub fn checks(
         key: &'static str,
         label: impl Into<String>,
@@ -147,9 +165,20 @@ pub struct Dialog {
     pub(super) fields: Vec<Field>,
     action: String,
     tone: Tone,
+    /// What the button that gives up says, where "Cancel" could be misread.
+    way_out: Option<&'static str>,
+    other_way: Option<OtherWay>,
     submit: Submit,
     pub error: Option<String>,
     pub busy: bool,
+}
+
+/// Another way to get it done, or to somewhere else, under what is asked.
+struct OtherWay {
+    label: &'static str,
+    on: Submit,
+    /// It is offered only once the request failed.
+    after_failure: bool,
 }
 
 impl Dialog {
@@ -166,6 +195,8 @@ impl Dialog {
             fields,
             action: action.into(),
             tone: Tone::Primary,
+            way_out: None,
+            other_way: None,
             submit: Rc::new(submit),
             error: None,
             busy: false,
@@ -189,6 +220,23 @@ impl Dialog {
         self
     }
 
+    pub fn way_out(mut self, label: &'static str) -> Self {
+        self.way_out = Some(label);
+        self
+    }
+
+    /// What to offer once the request failed.
+    pub fn other_way(mut self, label: &'static str, on: impl Fn(&mut State, &mut Tx) + 'static) -> Self {
+        self.other_way = Some(OtherWay { label, on: Rc::new(move |s: &mut State, _: &Values, tx: &mut Tx| on(s, tx)), after_failure: true });
+        self
+    }
+
+    /// What to offer from the start; it is told what was entered so far.
+    pub fn side_way(mut self, label: &'static str, on: impl Fn(&mut State, &Values, &mut Tx) + 'static) -> Self {
+        self.other_way = Some(OtherWay { label, on: Rc::new(on), after_failure: false });
+        self
+    }
+
     fn values(&self) -> Values {
         Values(
             self.fields
@@ -198,7 +246,7 @@ impl Dialog {
                         FieldKind::Text(e) | FieldKind::Area(e) => vec![e.text.clone()],
                         FieldKind::Secret(e) => vec![e.expose_secret(|p| p.to_owned())],
                         FieldKind::Toggle(on) => on.then(|| "true".to_owned()).into_iter().collect(),
-                        FieldKind::Choice(options, at) => {
+                        FieldKind::Choice(options, at) | FieldKind::Segments(options, at) => {
                             options.get(*at).map(|o| o.0.clone()).into_iter().collect()
                         }
                         FieldKind::Checks(options) => {
@@ -219,11 +267,30 @@ impl Dialog {
 /// How wide a bare page is before it gets margins.
 pub(super) const BARE_WIDTH: f32 = 1018.0;
 
+/// What a page is, as far as leaving it goes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum PageKind {
+    /// Has the plain title bar.
+    Titled,
+    /// The start of the shop, titled too; told apart to load it again while it is open.
+    Shop,
+    /// The quests, titled too; told apart to load it again while it is open.
+    Quests,
+    /// These draw their own title and way out.
+    UserSettings,
+    ServerSettings,
+}
+
+impl PageKind {
+    pub(super) fn titled(self) -> bool {
+        matches!(self, Self::Titled | Self::Shop | Self::Quests)
+    }
+}
+
 /// A page covering the main window, under dialogs and menus.
 pub struct Page {
     title: String,
-    /// It draws its own title and way out.
-    pub(super) bare: bool,
+    pub(super) kind: PageKind,
     view: Rc<dyn Fn(&State, &Pal) -> El>,
 }
 
@@ -260,6 +327,14 @@ impl State {
         submit(self, &values, tx);
     }
 
+    pub(super) fn take_other_way(&mut self, tx: &mut Tx) {
+        let Some(d) = self.overlays.dialog.as_ref().filter(|d| !d.busy) else { return };
+        if let Some(way) = &d.other_way {
+            let (on, values) = (way.on.clone(), d.values());
+            on(self, &values, tx);
+        }
+    }
+
     /// Shows `error` in the open dialog.
     pub fn dialog_error(&mut self, error: impl Into<String>) {
         if let Some(d) = &mut self.overlays.dialog {
@@ -275,11 +350,21 @@ impl State {
         request: Request,
         then: impl FnOnce(&mut State, Value, &mut Tx) + 'static,
     ) {
+        self.submit_call_explained(request, |_, e| e.why, then);
+    }
+
+    /// [`State::submit_call`], with `explain` putting a refusal in the user's words.
+    pub(super) fn submit_call_explained(
+        &mut self,
+        request: Request,
+        explain: impl FnOnce(&mut State, Failure) -> String + 'static,
+        then: impl FnOnce(&mut State, Value, &mut Tx) + 'static,
+    ) {
         let id = self.overlays.dialog.as_mut().map(|d| {
             d.busy = true;
             d.id
         });
-        self.call(request, move |s, result, tx| {
+        self.call_typed(request, move |s, result, tx| {
             let open = s.overlays.dialog.as_ref().map(|d| d.id) == id;
             match result {
                 Ok(v) => {
@@ -288,8 +373,10 @@ impl State {
                     }
                     then(s, v, tx);
                 }
-                Err(e) if open && id.is_some() => s.dialog_error(e),
-                Err(e) => s.overlays.notice = Some(e),
+                Err(e) => {
+                    let e = explain(s, e);
+                    if open && id.is_some() { s.dialog_error(e) } else { s.overlays.notice = Some(e) }
+                }
             }
         });
     }
@@ -300,21 +387,22 @@ impl State {
         title: impl Into<String>,
         view: impl Fn(&State, &Pal) -> El + 'static,
     ) {
-        self.push_page(title.into(), false, Rc::new(view));
+        self.push_page(title.into(), PageKind::Titled, Rc::new(view));
     }
 
     /// A page that is the whole window, without a title bar.
-    pub fn open_bare_page(&mut self, title: impl Into<String>, view: impl Fn(&State, &Pal) -> El + 'static) {
-        self.push_page(title.into(), true, Rc::new(view));
+    pub(super) fn open_bare_page(&mut self, title: impl Into<String>, kind: PageKind, view: impl Fn(&State, &Pal) -> El + 'static) {
+        self.push_page(title.into(), kind, Rc::new(view));
     }
 
-    fn push_page(&mut self, title: String, bare: bool, view: Rc<dyn Fn(&State, &Pal) -> El>) {
+    pub(super) fn push_page(&mut self, title: String, kind: PageKind, view: Rc<dyn Fn(&State, &Pal) -> El>) {
         self.overlays.menu = None;
-        self.overlays.pages.push(Page { title, bare, view });
+        self.overlays.pages.push(Page { title, kind, view });
     }
 
     pub fn close_page(&mut self) {
         self.overlays.pages.pop();
+        self.left_family();
     }
 
     fn dialog_field(&mut self, i: usize) -> Option<&mut FieldKind> {
@@ -354,6 +442,7 @@ pub(super) fn option_row(key: String, role: &'static str, label: &str, on: bool,
         .key(key)
         .role(role)
         .label(label.to_owned())
+        .checked(on)
         .focusable(true)
         .w_full()
         .min_h(sc(30.0))
@@ -361,8 +450,7 @@ pub(super) fn option_row(key: String, role: &'static str, label: &str, on: bool,
         .gap(sc(8.0))
         .center_y()
         .radius(sc(4.0))
-        .hover(p.hover)
-        .fill(if on { p.selected } else { Color::TRANSPARENT })
+        .chosen(on, p)
         .child(
             el().size(sc(16.0), sc(16.0))
                 .center()
@@ -381,7 +469,8 @@ pub(super) fn option_row(key: String, role: &'static str, label: &str, on: bool,
 fn field_view(i: usize, f: &Field, p: &Pal) -> El {
     let key = format!("dialog-{i}");
     let input = |e: El| {
-        e.key(key.clone())
+        outlined(e, p)
+            .key(key.clone())
             .label(f.label.clone())
             .color(p.text)
             .w_full()
@@ -417,18 +506,45 @@ fn field_view(i: usize, f: &Field, p: &Pal) -> El {
             .on_secret_edit(move |s: &mut State| s.dialog_secret(i))
             .on_submit(|s: &mut State, tx: &mut Tx| s.submit_dialog(tx)),
         FieldKind::Choice(options, at) => col()
+            .role("radiogroup")
+            .label(f.label.clone())
+            .focus_group()
             .w_full()
             .max_h(sc(220.0))
             .scroll(ScrollSpec::default())
             .children(options.iter().enumerate().map(|(n, (_, label))| {
-                option_row(format!("{key}-{n}"), "radio", label, n == *at, p).on_press(
+                option_row(format!("{key}-{n}"), "radio", label, n == *at, p).focus_selected(n == *at).on_press(
                     move |s: &mut State| {
                         if let Some(FieldKind::Choice(_, at)) = s.dialog_field(i) {
                             *at = n;
                         }
                     },
                 )
-            })),
+            }))
+            .slim_bar(p),
+        FieldKind::Segments(options, at) => row().role("radiogroup").label(f.label.clone()).focus_group().w_full().gap(sc(4.0)).children(options.iter().enumerate().map(|(n, (_, label))| {
+            let on = n == *at;
+            outlined(el(), p)
+                .key(format!("{key}-{n}"))
+                .role("radio")
+                .label(label.clone())
+                .checked(on)
+                .focus_selected(on)
+                .focusable(true)
+                .w(0.0)
+                .grow(1.0)
+                .min_w(0.0)
+                .h(sc(36.0))
+                .center()
+                .radius(control_radius())
+                .chosen_accent(on, p)
+                .child(text(label.clone()).font(style(14.0, 600.0)).color(if on { Color::WHITE } else { p.text }))
+                .on_press(move |s: &mut State| {
+                    if let Some(FieldKind::Segments(_, at)) = s.dialog_field(i) {
+                        *at = n;
+                    }
+                })
+        })),
         FieldKind::Files(paths, most) => {
             let full = paths.len() >= *most;
             let listed = paths.iter().enumerate().map(|(n, path)| {
@@ -456,9 +572,11 @@ fn field_view(i: usize, f: &Field, p: &Pal) -> El {
                     Err(e) => s.dialog_error(tf!("File picker failed: {e}", e = e)),
                 });
             });
-            col().w_full().gap(sc(6.0)).children(listed).child(row().child(pick.disabled(full)))
+            col().w_full().gap(sc(6.0)).children(listed).child(row().child(pick.usable(!full)))
         }
-        FieldKind::Checks(options) => col()
+        FieldKind::Checks(options) => arrow_list(col())
+            .role("group")
+            .label(f.label.clone())
             .w_full()
             .max_h(sc(260.0))
             .scroll(ScrollSpec::default())
@@ -472,7 +590,8 @@ fn field_view(i: usize, f: &Field, p: &Pal) -> El {
                         }
                     },
                 )
-            })),
+            }))
+            .slim_bar(p),
     };
     labelled(&f.label, p, control)
 }
@@ -498,12 +617,16 @@ pub(super) fn dialog_view(d: &Dialog, p: &Pal, viewport_height: f32) -> El {
                 .wrap(),
         );
     }
+    if let Some(way) = d.other_way.as_ref().filter(|way| !way.after_failure || d.error.is_some()) {
+        body = body.child(row().child(button("dialog-other-way", way.label, Tone::Plain, p, |s, tx| s.take_other_way(tx)).usable(!d.busy)));
+    }
     let action = if d.busy { tr("Working…") } else { &d.action };
     let card = col()
-        .role("dialog")
-        .label(d.title.clone())
-        .w(sc(460.0))
-        .max_h((viewport_height - sc(80.0)).max(sc(200.0)))
+        .key("dialog-card")
+        .role("group")
+        .w_full()
+        .max_w(sc(460.0))
+        .max_h((viewport_height - sc(32.0)).max(0.0))
         .radius(sc(8.0))
         .fill(p.side)
         .border(1.0, p.hover)
@@ -516,34 +639,39 @@ pub(super) fn dialog_view(d: &Dialog, p: &Pal, viewport_height: f32) -> El {
                 .px(sc(20.0))
                 .pt(sc(18.0)),
         )
-        .child(body)
+        .child(body.slim_bar(p))
         .child(
             row()
                 .w_full()
                 .justify_end()
                 .gap(sc(8.0))
                 .padding(sc(16.0))
-                .child(button("dialog-cancel", tr("Cancel"), Tone::Plain, p, |s, tx| {
+                .child(button("dialog-cancel", d.way_out.unwrap_or_else(|| tr("Cancel")), Tone::Plain, p, |s, tx| {
                     s.dismiss_dialog(tx)
                 }))
                 .child(
                     button("dialog-submit", action, d.tone, p, |s, tx| s.submit_dialog(tx))
-                        .disabled(d.busy),
+                        .usable(!d.busy),
                 ),
         )
-        .on_press(|_: &mut State| {});
-    col()
+        // A button would be read as one thing, without what is in it.
+        .on_background_press(|_: &mut State| {});
+    let dim = col()
         .key("dialog")
+        .role(if d.tone == Tone::Danger { "alertdialog" } else { "dialog" })
+        .label(d.title.clone())
         .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
         .fill(Color::BLACK.alpha(0.58))
+        .px(sc(16.0))
         .center()
         .modal_trap()
-        .child(card)
-        .on_press(|s: &mut State, tx: &mut Tx| s.dismiss_dialog(tx))
+        .child(dialog_card(card))
+        .on_press(|s: &mut State, tx: &mut Tx| s.dismiss_dialog(tx));
+    fading(dim)
 }
 
 pub(super) fn page_view(s: &State, page: &Page, p: &Pal, width: f32) -> El {
-    let whole = col()
+    let whole = layer(col())
         .key("page")
         .role("dialog")
         .label(page.title.clone())
@@ -551,12 +679,13 @@ pub(super) fn page_view(s: &State, page: &Page, p: &Pal, width: f32) -> El {
         .fill(p.chat)
         .modal_trap()
         .on_press(|_: &mut State| {});
-    if page.bare {
+    if !page.kind.titled() {
         // The pages keep their widths; what is left over goes to both sides.
         let spare = ((width - sc(BARE_WIDTH)) / 2.0).max(0.0);
         let side = el().w(spare).h_full().fill(p.side);
         return whole.child(row().w_full().h_full().child(side).child((page.view)(s, p).w(0.0).grow(1.0).min_w(0.0)));
     }
+    let alerts = alerts_view(s, p);
     whole
         .child(
             row()
@@ -573,9 +702,12 @@ pub(super) fn page_view(s: &State, page: &Page, p: &Pal, width: f32) -> El {
                 .child(button("page-close", tr("Close"), Tone::Plain, p, |s, _| s.close_page())),
         )
         .child(divider(p.edge))
+        // The page covers the place these show otherwise.
+        .children((!alerts.is_empty()).then(|| col().w_full().px(sc(20.0)).pt(sc(12.0)).gap(sc(8.0)).children(alerts)))
         .child(
             col()
-                .key("page-body")
+                // Each page scrolls by itself.
+                .key(format!("page-body-{}", s.overlays.pages.len()))
                 .w_full()
                 .grow(1.0)
                 .shrink()
@@ -589,7 +721,8 @@ pub(super) fn page_view(s: &State, page: &Page, p: &Pal, width: f32) -> El {
                         .padding(sc(20.0))
                         .gap(sc(12.0))
                         .child((page.view)(s, p)),
-                ),
+                )
+                .wide_bar(p),
         )
 }
 

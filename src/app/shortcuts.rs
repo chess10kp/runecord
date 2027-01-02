@@ -22,6 +22,11 @@ const HELP: &[(&str, &[(&str, &str)])] = &[
             ("Alt+← / →", "Back / forward"),
             ("Ctrl+B", "Previous channel (empty message box)"),
             ("Ctrl+Shift+T", "New group DM"),
+            ("Ctrl+I", "Inbox"),
+            ("F6 / Shift+F6", "Next / previous part of the window"),
+            ("Tab / Shift+Tab", "Next / previous control"),
+            ("↑ / ↓", "Move through a list"),
+            ("Shift+F10 / Menu", "Menu of the selected item"),
         ],
     ),
     (
@@ -36,6 +41,7 @@ const HELP: &[(&str, &[(&str, &str)])] = &[
             ("Ctrl+P", "Pinned messages"),
             ("Ctrl+U", "Member list"),
             ("Ctrl+E", "Emoji picker"),
+            ("Ctrl+G", "GIF picker"),
             ("Ctrl+O / Ctrl+Shift+U", "Upload a file"),
             ("Ctrl+Shift+L", "Copy channel link"),
             ("Ctrl+Shift+A", "Collapse / expand categories"),
@@ -51,6 +57,8 @@ const HELP: &[(&str, &[(&str, &str)])] = &[
             ("Ctrl+Shift+E", "Disconnect from voice"),
             ("Ctrl+Shift+G", "Start / stop screen sharing"),
             ("Ctrl+Shift+W", "Watch / stop watching a live stream"),
+            ("Ctrl+Enter", "Answer an incoming call"),
+            ("Esc", "Decline an incoming call"),
         ],
     ),
     (
@@ -62,7 +70,6 @@ const HELP: &[(&str, &[(&str, &str)])] = &[
             ("Ctrl+B / I / U", "Bold / italic / underline selection"),
             ("Ctrl+Shift+S", "Strikethrough selection"),
             ("Shift+Tab", "Select messages"),
-            ("Tab", "Back to the message box"),
             ("/", "Commands"),
             ("↑ / ↓, Tab, Enter", "Pick a command suggestion"),
             ("/gif …", "Search GIFs; arrows or Tab, then Enter sends"),
@@ -72,6 +79,7 @@ const HELP: &[(&str, &[(&str, &str)])] = &[
         "Selected message",
         &[
             ("↑ / ↓", "Previous / next message"),
+            ("Tab", "Its links and buttons"),
             ("E", "Edit"),
             ("Backspace", "Delete (press twice)"),
             ("R", "Reply"),
@@ -126,16 +134,22 @@ fn toggle_marker(edit: &mut TextEdit, marker: &str) -> bool {
     } else {
         before.ends_with(marker) && after.starts_with(marker)
     };
-    if wrapped {
-        let inner = edit.selected().to_owned();
-        edit.set_selection(a - n, b + n);
-        edit.insert(&inner);
-        edit.set_selection(a - n, b - n);
-    } else {
-        let marked = format!("{marker}{}{marker}", edit.selected());
-        edit.insert(&marked);
-        edit.set_selection(a + n, b + n);
-    }
+    // Only the markers change, so a mention in the selection stays one.
+    edit.undo_group(|edit| {
+        if wrapped {
+            edit.set_selection(b, b + n);
+            edit.insert("");
+            edit.set_selection(a - n, a);
+            edit.insert("");
+            edit.set_selection(a - n, b - n);
+        } else {
+            edit.set_selection(b, b);
+            edit.insert(marker);
+            edit.set_selection(a, a);
+            edit.insert(marker);
+            edit.set_selection(a + n, b + n);
+        }
+    });
     true
 }
 
@@ -155,18 +169,39 @@ impl State {
             self.overlays.notice = res.err();
             return true;
         }
-        if ev.key == Key::Escape && self.overlays.dialog.is_none() && self.overlays.pages.is_empty() && self.overlays.menu.is_none() && self.leave_picture(tx) {
-            return true;
-        }
-        if self.viewer_key(ev, tx) {
-            return true;
-        }
+        // From the topmost thing down, in the order they are drawn.
         if self.overlays.menu.is_some() {
             self.menu_key(ev, tx);
             return true;
         }
-        if self.palette.switcher.is_none() && (self.overlays.dialog.is_some() || !self.overlays.pages.is_empty()) {
-            if ev.key != Key::Escape {
+        // On the card of a call they are its keys, whatever is under it.
+        if tx.focused_path().is_some_and(|path| path.split('/').any(|key| key == "ring-area")) && self.ring_key(ev) {
+            return true;
+        }
+        if self.palette.shortcuts_open {
+            match ev.key {
+                Key::PageUp => tx.scroll_page("shortcuts-list", -1),
+                Key::PageDown => tx.scroll_page("shortcuts-list", 1),
+                _ if ev.key == Key::Escape || is_help_key(ev) => self.palette.shortcuts_open = false,
+                _ => return false,
+            }
+            return true;
+        }
+        if self.palette.switcher.is_some() {
+            return self.switcher_key(ev, tx);
+        }
+        if self.overlays.dialog.is_none()
+            && let Some(taken) = self.viewer_key(ev, tx)
+        {
+            return taken;
+        }
+        if ev.key == Key::Escape && self.call_on_top() && self.leave_picture(tx) {
+            return true;
+        }
+        if self.overlays.dialog.is_some() || !self.overlays.pages.is_empty() {
+            // The chord that opens the settings closes them too.
+            let again = ev.is_command(',') && self.overlays.dialog.is_none() && self.settings_page().is_some();
+            if ev.key != Key::Escape && !again {
                 return false;
             }
             if self.overlays.dialog.is_some() {
@@ -176,26 +211,17 @@ impl State {
             }
             return true;
         }
-        if self.location.screen == Screen::Settings {
-            let close = ev.key == Key::Escape || ev.is_command(',');
-            if close {
-                self.location.screen = Screen::Main;
+        if self.palette.inbox.is_some() {
+            let palette = ev.is_command('k');
+            let close = ev.key == Key::Escape || ev.is_command('i');
+            if close || palette {
+                self.palette.inbox = None;
             }
-            return close;
-        }
-        if self.palette.switcher.is_some() {
-            return self.switcher_key(ev, tx);
-        }
-        if self.palette.shortcuts_open {
-            match ev.key {
-                Key::PageUp => tx.scroll_page("shortcuts-list", -1),
-                Key::PageDown => tx.scroll_page("shortcuts-list", 1),
-                _ if ev.key == Key::Escape || is_help_key(ev) => {
-                    self.palette.shortcuts_open = false;
-                    tx.focus("composer", false);
-                }
-                _ => return false,
+            if !palette {
+                return close;
             }
+        }
+        if ev.key == Key::Enter && self.is_idle(tx) && self.ring_key(ev) {
             return true;
         }
         // Typing in a field ends message selection.
@@ -205,7 +231,9 @@ impl State {
         if ev.key == Key::Tab && !ev.mods.shift && self.search_tab(tx) {
             return true;
         }
-        if self.hint_key(ev, tx) || self.slash_key(ev, tx) {
+        if self.composing.emoji_picker.is_none() && self.composing.gifs.is_none() && !self.sticker_picker_open()
+            && (self.hint_key(ev, tx) || self.slash_key(ev, tx))
+        {
             return true;
         }
         if ev.key == Key::Escape {
@@ -221,18 +249,27 @@ impl State {
         self.selection_key(ev, tx) || self.navigation_key(ev, tx) || self.composer_key(ev, tx)
     }
 
-    /// Closes the topmost thing; with nothing open, marks the channel read (Shift: the server).
+    /// Nothing is open over the chat and nothing is being written. The message box has the
+    /// keyboard most of the time, so an empty one doesn't count.
+    fn is_idle(&self, tx: &Tx) -> bool {
+        self.people.profile().is_none()
+            && self.composing.emoji_picker.is_none()
+            && self.composing.gifs.is_none()
+            && !self.sticker_picker_open()
+            && self.composing.editing().is_none()
+            && self.composing.draft().text.is_empty()
+            && self.composing.attachments().is_empty()
+            && (!tx.text_focused() || tx.focused() == Some("composer"))
+    }
+
+    /// Closes the topmost thing; with nothing open, declines a call that rings, else marks the
+    /// channel read (Shift: the server).
     fn escape_key(&mut self, shift: bool, tx: &mut Tx) -> bool {
         if self.people.profile().is_some() {
             self.close_profile();
             return true;
         }
-        if self.close_sticker_picker() || self.close_gif_picker() {
-            tx.focus("composer", false);
-            return true;
-        }
-        if self.composing.emoji_picker.is_some() {
-            self.close_emoji_picker(tx);
+        if self.dismiss_picker(tx) {
             return true;
         }
         if self.composing.cancel_edit() {
@@ -247,8 +284,14 @@ impl State {
             return true;
         }
         if self.location.panel.is_some() {
-            self.close_panel();
-            tx.focus("composer", false);
+            self.leave_panel(tx);
+            return true;
+        }
+        if self.chat_behind() {
+            self.return_to_chat(tx);
+            return true;
+        }
+        if self.back_to_grid() {
             return true;
         }
         if self.thread_tools.writing_post() && !self.thread_tools.post_sending() {
@@ -257,6 +300,8 @@ impl State {
         }
         if shift {
             self.mark_server_read()
+        } else if self.is_idle(tx) && self.answer_incoming(false) {
+            true
         } else {
             self.mark_channel_read(tx)
         }
@@ -273,22 +318,20 @@ impl State {
             ('\'', false, false) => self.join_open_dm_call(),
             ('k', _, false) | ('t', false, false) => self.open_switcher(tx),
             ('t', true, false) => self.new_group_dm(tx),
-            ('/' | '?', _, false) => {
-                self.palette.shortcuts_open = true;
-                tx.blur();
-            }
-            (',', false, false) => self.location.screen = Screen::Settings,
+            ('/' | '?', _, false) => self.palette.shortcuts_open = true,
+            (',', false, false) => self.open_user_settings(),
             ('h', true, false) => self.open_help(tx),
             ('r', false, false) => self.reload(tx),
             ('p', false, false) => self.toggle_pins(tx),
             ('f', false, false) => self.search_channel(tx),
             ('f', true, false) => self.open_search(tx),
             ('e', false, false) => self.toggle_composer_emoji_picker(tx),
+            ('g', false, false) if self.composer_available() => self.toggle_gif_picker(tx),
             // Input methods often take Ctrl+Shift+U for typing Unicode.
             ('o', false, false) | ('u', true, false) => self.pick_attachments(tx),
             ('u', false, false) => {
                 if !self.format_selection("__") {
-                    tweak(self, |c| c.show_members = !c.show_members);
+                    self.toggle_members();
                 }
             }
             ('b', false, false) => {
@@ -297,7 +340,11 @@ impl State {
                     self.return_to_previous_channel(tx);
                 }
             }
-            ('i', false, false) => return self.format_selection("*"),
+            ('i', false, false) => {
+                if !self.format_selection("*") {
+                    self.open_inbox(tx);
+                }
+            }
             ('s', true, false) => return self.format_selection("~~"),
             ('l', true, false) => self.copy_channel_link(tx),
             ('a', true, false) => self.toggle_all_categories(),
@@ -366,7 +413,7 @@ impl State {
             (Key::PageUp, false, false, true) => self.jump_to_oldest_unread(tx),
             (Key::PageDown, false, false, true) => self.jump_to_present(tx),
             (Key::PageUp | Key::PageDown, false, false, false)
-                if self.location.panel.is_none()
+                if !self.chat_covered()
                     && self.location.channel.is_some()
                     && !self.current_channel().is_some_and(Channel::is_forum) =>
             {
@@ -396,7 +443,6 @@ impl State {
                 let Some(id) = self.current_messages().last().map(|m| m.id.clone()) else {
                     return false;
                 };
-                tx.blur();
                 self.select_message(id, tx);
                 true
             }
@@ -412,7 +458,7 @@ impl State {
             }
             Key::Text(t)
                 if plain
-                    && tx.focused().is_none()
+                    && self.takes_typing(tx, t)
                     && self.composer_available()
                     && !t.chars().any(char::is_control) =>
             {
@@ -447,7 +493,7 @@ impl State {
 
     pub(super) fn composer_available(&self) -> bool {
         self.location.screen == Screen::Main
-            && self.location.panel.is_none()
+            && !self.chat_covered()
             && self.current_channel().is_some_and(|c| !c.is_forum())
             && !self.is_read_only_channel()
     }
@@ -460,8 +506,20 @@ impl State {
     }
 
     fn select_message(&mut self, id: String, tx: &mut Tx) {
-        tx.scroll_into_view(format!("msg-{id}"));
+        let key = format!("msg-{id}");
+        tx.scroll_into_view(key.clone());
+        tx.focus_when_shown(key, true);
         self.timeline.selected_message = Some(id);
+    }
+
+    /// Whether typed text goes to the message box: with nothing focused, or on a selected message,
+    /// where Space still presses.
+    fn takes_typing(&self, tx: &Tx, typed: &str) -> bool {
+        match (tx.focused(), &self.timeline.selected_message) {
+            (None, _) => true,
+            (Some(key), Some(id)) => typed != " " && key.strip_prefix("msg-") == Some(id.as_str()),
+            _ => false,
+        }
     }
 
     /// Up/Down over messages; Down past the newest returns to the message box.
@@ -570,7 +628,7 @@ impl State {
     }
 
     /// Alt+Left/Right through this session's visits, skipping channels no longer known.
-    fn travel(&mut self, forward: bool, tx: &mut Tx) {
+    pub(super) fn travel(&mut self, forward: bool, tx: &mut Tx) {
         while let Some(visit) = if forward {
             self.navigation.forward()
         } else {
@@ -832,12 +890,7 @@ impl State {
     }
 
     fn toggle_pins(&mut self, tx: &mut Tx) {
-        if self.location.panel == Some(ChannelPanel::Pins) {
-            self.close_panel();
-            tx.focus("composer", false);
-        } else {
-            self.open_pins(tx);
-        }
+        self.toggle_panel(ChannelPanel::Pins, State::open_pins, tx);
     }
 
     /// Ctrl+F: search only the open channel. (Ctrl+Shift+F searches the whole server.)
@@ -1045,50 +1098,59 @@ impl State {
     }
 }
 
+/// Every shortcut, under its section's name.
+pub(super) fn help_rows(p: &Pal) -> impl Iterator<Item = El> {
+    HELP.iter().flat_map(move |&(section, keys)| {
+        let name = row().w_full().pt(sc(10.0)).child(text(tr(section)).font(style(12.0, 700.0)).color(p.muted));
+        std::iter::once(name).chain(keys.iter().map(move |&(combo, action)| {
+            row()
+                .w_full()
+                .min_h(sc(22.0))
+                .gap(sc(12.0))
+                .center_y()
+                .child(text(tr(action)).font(style(14.0, 400.0)).color(p.text).w(0.0).grow(1.0).min_w(0.0).wrap())
+                .child(text(combo).font(style(12.0, 600.0)).color(p.muted))
+        }))
+    })
+}
+
 pub(super) fn help_view(dark: bool, viewport_height: f32) -> El {
     let p = pal(crate::config::get().theme, dark);
-    let mut list = col()
+    let close = icons::icon_button("shortcuts-close", tr("Close"), &icons::CLOSE, false, &p, |s, _| s.palette.shortcuts_open = false);
+    let head = row()
+        .w_full()
+        .gap(sc(8.0))
+        .center_y()
+        .child(text(tr("Keyboard shortcuts")).font(style(18.0, 700.0)).color(p.text).w(0.0).grow(1.0).min_w(0.0).wrap())
+        .child(close);
+    let list = col()
         .w_full()
         .gap(sc(4.0))
         .padding(sc(16.0))
-        .child(text(tr("Keyboard shortcuts")).font(style(18.0, 700.0)).color(p.text));
-    for &(section, keys) in HELP {
-        list = list.child(
-            row()
-                .w_full()
-                .pt(sc(10.0))
-                .child(text(tr(section)).font(style(12.0, 700.0)).color(p.muted)),
-        );
-        for &(combo, action) in keys {
-            list = list.child(
-                row()
-                    .w_full()
-                    .min_h(sc(22.0))
-                    .gap(sc(12.0))
-                    .center_y()
-                    .child(text(tr(action)).font(style(14.0, 400.0)).color(p.text).w(0.0).grow(1.0).min_w(0.0).wrap())
-                    .child(text(combo).font(style(12.0, 600.0)).color(p.muted)),
-            );
-        }
-    }
+        .child(head)
+        .children(help_rows(&p));
     let panel = col()
         .key("shortcuts-list")
         .w_full()
         .max_w(sc(520.0))
-        .max_h((viewport_height - sc(80.0)).max(sc(200.0)))
+        .max_h((viewport_height - sc(80.0)).max(0.0))
         .radius(sc(8.0))
         .fill(p.side)
         .border(1.0, p.hover)
         .scroll(ScrollSpec::default())
-        .child(list);
-    col()
+        .child(list)
+        .slim_bar(&p);
+    layer(col())
         .key("shortcuts")
+        .role("dialog")
+        .label(tr("Keyboard shortcuts"))
+        .modal_trap()
         .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
         .fill(Color::BLACK.alpha(0.55))
         .items_center()
         .pt(sc(40.0))
         .px(sc(16.0))
-        .child(panel)
+        .child(panel.on_background_press(|_: &mut State| {}))
         .on_press(|s: &mut State| s.palette.shortcuts_open = false)
 }
 
@@ -1453,9 +1515,9 @@ mod tests {
         s.on_key(&esc, &mut tx);
         assert!(!s.palette.shortcuts_open);
         s.on_key(&ctrl(','), &mut tx);
-        assert_eq!(s.location.screen, Screen::Settings);
-        s.on_key(&esc, &mut tx);
-        assert_eq!(s.location.screen, Screen::Main);
+        assert!(s.settings_page().is_some());
+        s.on_key(&ctrl(','), &mut tx);
+        assert!(s.settings_page().is_none(), "the same keys close them");
 
         s.people.open_profile(demo_user("9", "Bob"));
         s.on_key(&ctrl('k'), &mut tx);

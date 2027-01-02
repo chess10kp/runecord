@@ -22,6 +22,8 @@ impl State {
     }
 
     pub fn logout(&mut self) {
+        self.stop_listening();
+        self.leave_camera_page();
         let id = self.session.me.as_ref().map(|m| m.id.clone()).unwrap_or_default();
         if self.session.persist_token {
             auth::clear(&id);
@@ -40,12 +42,15 @@ impl State {
         let system_notifications = self.notify.system_enabled;
         let people = self.people.for_next_login();
         let players = self.assets.players.for_next_login();
+        let mut video = video::Video::default();
+        video.take_window(&mut self.video);
         *self = State {
             session: SessionState { worker, persist_token, ..Default::default() },
             navigation,
             notify: notify::Notify::new(notification_mode, system_notifications),
             people,
             assets: AssetsState { players, cache, ..Default::default() },
+            video,
             ..State::default()
         };
         if let Err(e) = self.navigation.forget_saved() {
@@ -281,7 +286,7 @@ pub(in crate::app) fn login_view(s: &State, dark: bool) -> El {
             el().w_full()
                 .padding(sc(12.0))
                 .radius(sc(4.0))
-                .fill(p.danger.alpha(0.14))
+                .fill(p.wash(p.danger, 0.14))
                 .child(
                     text(e.to_owned())
                         .font(style(14.0, 500.0))
@@ -293,8 +298,9 @@ pub(in crate::app) fn login_view(s: &State, dark: bool) -> El {
     }
 
     let card = col()
-        .w(sc(480.0))
-        .padding(sc(32.0))
+        .w_full()
+        .max_w(sc(480.0))
+        .padding(sc(if s.admin.width.get() < 420.0 { 16.0 } else { 32.0 }))
         .gap(sc(22.0))
         .radius(sc(8.0))
         .fill(p.chat)
@@ -304,9 +310,12 @@ pub(in crate::app) fn login_view(s: &State, dark: bool) -> El {
                 .w_full()
                 .gap(sc(8.0))
                 .items_center()
-                .child(text(title).font(style(24.0, 700.0)).color(p.text))
-                .child(text(sub).font(style(16.0, 400.0)).color(p.muted)),
+                .child(text(title).font(style(24.0, 700.0)).color(p.text).w_full().wrap().align(rune::Align::Center))
+                .child(text(sub).font(style(16.0, 400.0)).color(p.muted).w_full().wrap().align(rune::Align::Center)),
         )
         .child(form);
-    col().w_full().h_full().center().fill(p.blurple).child(card)
+    // Large text makes the card taller than the window.
+    col().key("app-root").w_full().h_full().fill(p.blurple).scroll(ScrollSpec::default()).child(
+        col().w_full().min_h_frac(1.0).center().child(card),
+    )
 }

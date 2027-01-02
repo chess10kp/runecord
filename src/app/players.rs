@@ -113,6 +113,13 @@ impl Players {
         }
     }
 
+    /// Moves a sound by so many seconds, playing or not.
+    pub fn skip(&mut self, url: &str, length: Option<f64>, seconds: f64) {
+        let player = self.player(url, || Player::audio(url));
+        let end = player.duration().or(length).unwrap_or(f64::MAX);
+        player.seek((player.time() + seconds).clamp(0.0, end));
+    }
+
     /// Plays a GIF in `message` silently in a loop, or stops it.
     pub fn toggle_gif(&mut self, message: &str, url: &str) {
         if self.players.remove(url).is_some() {

@@ -1,16 +1,19 @@
 use crate::app::*;
 
 impl State {
-    /// Notes a live message in a channel that isn't open, unless it is our own.
+    /// Whether a channel is the open one and its chat shows.
+    pub(in crate::app) fn in_view(&self, channel: &str) -> bool {
+        self.location.channel.as_deref() == Some(channel) && !self.chat_hidden()
+    }
+
+    /// Notes a live message in a channel that isn't in view, unless it is our own.
     pub fn mark_unread(&mut self, m: &Message) -> bool {
         if m.is_ephemeral() {
             return false;
         }
         self.unread.note_latest(&m.channel_id, &m.id);
         let mine = self.session.me.as_ref().is_some_and(|u| u.id == m.author.id);
-        let open =
-            self.location.screen == Screen::Main && self.location.channel.as_deref() == Some(m.channel_id.as_str());
-        if mine || open {
+        if mine || self.location.screen == Screen::Main && self.in_view(&m.channel_id) {
             return false;
         }
         let counted = self.counts_mention(m);
@@ -85,13 +88,15 @@ impl State {
     }
 
     pub(in crate::app) fn channel_unread(&self, id: &str) -> bool {
-        self.unread.is_unread(id) && self.location.channel.as_deref() != Some(id)
+        self.unread.is_unread(id) && !self.in_view(id)
     }
 
-    /// Marks the open channel read up to its newest message. One request at a time: the answer
-    /// asks again for what came meanwhile.
+    /// Marks the open channel read up to its newest message, unless the chat is hidden. One
+    /// request at a time: the answer asks again for what came meanwhile.
     pub(in crate::app) fn request_ack(&mut self, channel: &str) {
-        self.send_ack(channel, false);
+        if !self.chat_hidden() {
+            self.send_ack(channel, false);
+        }
     }
 
     /// `overtake` sends a newer id while an older one is still on its way.
@@ -124,7 +129,7 @@ impl State {
 
     /// Acknowledges live messages a second later, so a burst takes one request.
     pub(in crate::app) fn ack_soon(&mut self, tx: &mut Tx) {
-        if self.unread.ack_due.is_none() && !self.unread.window_unfocused {
+        if self.unread.ack_due.is_none() && !self.unread.window_unfocused && !self.chat_hidden() {
             self.unread.ack_due = Some(self.now + ACK_DELAY);
             tx.wake_after(std::time::Duration::from_secs_f64(ACK_DELAY));
         }
@@ -144,10 +149,36 @@ impl State {
 
     /// Acknowledges what was seen but not reported yet, before the channel goes out of view.
     pub(in crate::app) fn settle_ack(&mut self) {
+        if !self.chat_hidden() {
+            self.report_seen();
+        }
+    }
+
+    fn report_seen(&mut self) {
         let Some(channel) = self.location.channel.clone() else { return };
         if self.unread.ack_due.take().is_some() || self.unread.ack_pending(&channel) {
             self.send_ack(&channel, true);
         }
+    }
+
+    /// Follows the chat going out of view, when what was seen is reported, and coming back, when
+    /// what arrived meanwhile is read. Runs before new messages are taken in. True when an alert
+    /// went away.
+    pub(in crate::app) fn follow_cover(&mut self) -> bool {
+        let hidden = self.chat_hidden();
+        if std::mem::replace(&mut self.unread.covered, hidden) == hidden {
+            return false;
+        }
+        if hidden {
+            self.report_seen();
+            return false;
+        }
+        let Some(channel) = self.location.channel.clone() else { return false };
+        // Around an older message the newest ones aren't shown yet.
+        if !self.timeline.viewing_around {
+            self.request_ack(&channel);
+        }
+        self.notify.current.take_if(|n| n.channel_id == channel).is_some()
     }
 
     pub fn window_focus(&mut self, on: bool) {
@@ -157,6 +188,14 @@ impl State {
         self.unread.window_unfocused = !on;
         if on && let Some(channel) = self.location.channel.clone() {
             self.request_ack(&channel);
+        }
+        if on {
+            self.admin_returned();
+            self.back_from_checkout();
+            self.back_from_gift_page();
+            self.shop_refocused();
+            self.quests_refocused();
+            self.family_refocused();
         }
     }
 

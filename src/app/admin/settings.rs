@@ -1,6 +1,9 @@
 //! The server settings: the window's frame, its pages, and the draft an open page edits.
 
 use super::*;
+use crate::app::dialog::PageKind;
+use crate::app::settings::screen;
+pub(super) use crate::app::settings::screen::{card, link, para, room, rule, sheet, strong, switch, title};
 use std::rc::Rc;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -10,6 +13,7 @@ pub(in crate::app) enum Tab {
     Tag,
     Engagement,
     Boosts,
+    BoostStatus,
     Emoji,
     Stickers,
     Soundboard,
@@ -18,6 +22,7 @@ pub(in crate::app) enum Tab {
     Invites,
     Access,
     Integrations,
+    Apps,
     Safety,
     AutoMod,
     Log,
@@ -25,12 +30,16 @@ pub(in crate::app) enum Tab {
     Community,
     Welcome,
     Onboarding,
+    Monetization,
+    Subscriptions,
     Widget,
     Template,
     Vanity,
 }
 
-const EXPRESSIONS: u64 = perm::MANAGE_GUILD_EXPRESSIONS | 1 << 43;
+/// Adding emoji, stickers and sounds, and changing one's own.
+pub(super) const CREATE_EXPRESSIONS: u64 = 1 << 43;
+const EXPRESSIONS: u64 = perm::MANAGE_GUILD_EXPRESSIONS | CREATE_EXPRESSIONS;
 
 /// The sidebar: each heading with its pages, their names and any permission that opens them.
 const GROUPS: [(&str, &[(Tab, &str, u64)]); 7] = [
@@ -47,20 +56,29 @@ const GROUPS: [(&str, &[(Tab, &str, u64)]); 7] = [
         (Tab::Invites, "Invites", perm::MANAGE_GUILD),
         (Tab::Access, "Access", perm::MANAGE_GUILD),
     ]),
-    ("Apps", &[(Tab::Integrations, "Integrations", perm::MANAGE_GUILD | perm::MANAGE_WEBHOOKS)]),
+    ("Apps", &[
+        (Tab::Integrations, "Integrations", perm::MANAGE_GUILD | perm::MANAGE_WEBHOOKS),
+        (Tab::Apps, "App Directory", perm::MANAGE_GUILD | perm::MANAGE_WEBHOOKS),
+    ]),
     ("Moderation", &[
         (Tab::Safety, "Safety Setup", perm::MANAGE_GUILD),
         (Tab::AutoMod, "AutoMod", perm::MANAGE_GUILD),
         (Tab::Log, "Audit Log", perm::VIEW_AUDIT_LOG),
         (Tab::Bans, "Bans", perm::BAN_MEMBERS),
     ]),
-    ("Community", &[(Tab::Community, "Overview", perm::MANAGE_GUILD), (Tab::Onboarding, "Onboarding", perm::MANAGE_GUILD | perm::MANAGE_ROLES), (Tab::Welcome, "Welcome Screen", perm::MANAGE_GUILD)]),
+    ("Community", &[(Tab::Community, "Overview", perm::MANAGE_GUILD), (Tab::Onboarding, "Onboarding", perm::MANAGE_GUILD | perm::MANAGE_ROLES), (Tab::Welcome, "Welcome Screen", perm::MANAGE_GUILD), (Tab::Monetization, "Monetization", perm::MANAGE_GUILD)]),
     ("Other", &[
         (Tab::Widget, "Widget", perm::MANAGE_GUILD),
         (Tab::Template, "Server Template", perm::MANAGE_GUILD),
         (Tab::Vanity, "Custom Invite Link", perm::MANAGE_GUILD),
     ]),
 ];
+
+/// Whether `powers` open a page that needs one of `needs`.
+fn opens(tab: Tab, needs: u64, powers: u64) -> bool {
+    // Discord takes onboarding only from those who may change both the server and its roles.
+    if tab == Tab::Onboarding { powers & needs == needs } else { powers & needs != 0 }
+}
 
 /// What a page asks for when it opens, beside the server itself.
 fn sources(tab: Tab, guild: &str, powers: u64) -> Vec<String> {
@@ -77,6 +95,9 @@ fn sources(tab: Tab, guild: &str, powers: u64) -> Vec<String> {
             let lists = [("webhooks", perm::MANAGE_WEBHOOKS), ("integrations", perm::MANAGE_GUILD)];
             lists.iter().filter(|l| powers & l.1 != 0).flat_map(|l| of(l.0)).collect()
         }
+        // Which apps are in the server already.
+        Tab::Apps if powers & perm::MANAGE_GUILD != 0 => of("integrations"),
+        Tab::BoostStatus => boosts::sources(guild),
         Tab::AutoMod => of("auto-moderation/rules"),
         Tab::Bans => vec![log::bans_path(guild)],
         Tab::Welcome => of("welcome-screen"),
@@ -84,7 +105,7 @@ fn sources(tab: Tab, guild: &str, powers: u64) -> Vec<String> {
         Tab::Widget => of("widget"),
         Tab::Template => of("templates"),
         Tab::Vanity => of("vanity-url"),
-        Tab::Engagement | Tab::Boosts | Tab::Members | Tab::Safety | Tab::Log | Tab::Community => Vec::new(),
+        Tab::Engagement | Tab::Boosts | Tab::Members | Tab::Apps | Tab::Safety | Tab::Log | Tab::Community | Tab::Monetization | Tab::Subscriptions => Vec::new(),
     }
 }
 
@@ -94,8 +115,25 @@ pub struct Draft {
     base: Value,
     texts: Vec<(&'static str, TextEdit)>,
     set: serde_json::Map<String, Value>,
+    /// Why saving failed, unless one field is to blame.
     pub(super) error: Option<String>,
+    fault: Option<Fault>,
     saving: bool,
+}
+
+/// What a draft held when it was sent.
+struct Sent {
+    texts: Vec<String>,
+    set: serde_json::Map<String, Value>,
+    /// The only thing changed, when that is a text: what Discord won't have is about it.
+    only: Option<(&'static str, String)>,
+}
+
+/// What is wrong with a field. Changing its text takes the complaint back.
+struct Fault {
+    key: &'static str,
+    why: String,
+    text: String,
 }
 
 impl Draft {
@@ -150,6 +188,78 @@ impl Draft {
         out
     }
 
+    pub(super) fn blame(&mut self, key: &'static str, why: impl Into<String>) {
+        self.fault = Some(Fault { key, why: why.into(), text: self.typed(key).to_owned() });
+    }
+
+    fn faulty(&self) -> Option<&Fault> {
+        self.fault.as_ref().filter(|f| self.typed(f.key) == f.text)
+    }
+
+    /// What is wrong with a field as it is now.
+    pub(super) fn fault(&self, key: &str) -> Option<&str> {
+        self.faulty().filter(|f| f.key == key).map(|f| f.why.as_str())
+    }
+
+    fn send(&mut self) -> Sent {
+        self.saving = true;
+        let mut changed = self.texts.iter().filter(|(k, e)| e.text != str_of(&self.base, k));
+        let only = changed.next().filter(|_| self.set.is_empty() && changed.next().is_none()).map(|(k, e)| (*k, e.text.clone()));
+        Sent { texts: self.texts.iter().map(|t| t.1.text.clone()).collect(), set: self.set.clone(), only }
+    }
+
+    /// Starts from what was sent and what Discord made of it, keeping what changed since.
+    fn saved(&mut self, sent: Sent, answer: &Value) {
+        let mut later = serde_json::Map::new();
+        for key in sent.set.keys().chain(self.set.keys()) {
+            let now = self.value(key);
+            if now != sent.set.get(key).unwrap_or(&self.base[key]) {
+                later.insert(key.clone(), now.clone());
+            }
+        }
+        for (key, value) in sent.set {
+            self.base[key] = value;
+        }
+        for ((key, _), text) in self.texts.iter().zip(&sent.texts) {
+            self.base[*key] = text.as_str().into();
+        }
+        for (key, value) in answer.as_object().into_iter().flatten() {
+            self.base[key] = value.clone();
+        }
+        for ((key, edit), text) in self.texts.iter_mut().zip(&sent.texts) {
+            // Discord trims, among others.
+            if edit.text == *text && edit.text != str_of(&self.base, key) {
+                *edit = TextEdit::new(str_of(&self.base, key));
+            }
+        }
+        self.set = later;
+    }
+
+    /// The first changed field Discord would refuse, and why.
+    fn check(&self, tab: Tab) -> Result<(), (&'static str, String)> {
+        for (key, edit) in self.texts.iter().filter(|(k, e)| e.text != str_of(&self.base, k)) {
+            let text = edit.text.trim();
+            let count = text.chars().count();
+            let most = |most: usize| (count > most).then(|| tf!("Use at most {most} characters.", most = most));
+            let why = match (tab, *key) {
+                (Tab::Profile, "name") => (!(2..=100).contains(&count)).then(|| tr("A server name has 2 to 100 characters.").to_owned()),
+                (Tab::Profile | Tab::Community, "description") => most(300),
+                (Tab::Welcome, "description") => most(140),
+                (Tab::Tag, "tag") => (!(2..=4).contains(&count)).then(|| tr("A tag has 2 to 4 characters.").to_owned()),
+                (Tab::Tag, _) => (count > 0 && people::profile::parse_color(text).is_none()).then(|| tr("Write the colour as # and six hex digits.").to_owned()),
+                (Tab::Vanity, "code") => text
+                    .chars()
+                    .any(|c| !c.is_ascii_alphanumeric() && c != '-')
+                    .then(|| tr("Use letters, digits and dashes only.").to_owned()),
+                _ => None,
+            };
+            if let Some(why) = why {
+                return Err((*key, why));
+            }
+        }
+        Ok(())
+    }
+
     pub(super) fn dirty(&self) -> bool {
         !self.set.is_empty() || self.texts.iter().any(|(k, e)| e.text != str_of(&self.base, k))
     }
@@ -181,10 +291,17 @@ impl State {
 
     fn first_tab(&self, guild: &str) -> Option<Tab> {
         let powers = self.powers(guild);
-        GROUPS.iter().flat_map(|g| g.1).find(|t| powers & t.2 != 0).map(|t| t.0)
+        GROUPS.iter().flat_map(|g| g.1).find(|t| opens(t.0, t.2, powers)).map(|t| t.0)
     }
 
-    fn open_settings(&mut self, guild: &str, tab: Tab, tx: &mut Tx) {
+    /// Whether our roles still let us see the open page; they can change under it.
+    fn sees_tab(&self) -> bool {
+        let powers = self.powers(&self.admin.guild);
+        // Any member may look at the boosts and at what the server sells, and manage their own.
+        matches!(self.admin.tab, Tab::BoostStatus | Tab::Subscriptions) || GROUPS.iter().flat_map(|g| g.1).any(|t| t.0 == self.admin.tab && opens(t.0, t.2, powers))
+    }
+
+    pub(super) fn open_settings(&mut self, guild: &str, tab: Tab, tx: &mut Tx) {
         // Member menus on these pages act in the open server.
         if self.location.guild.as_deref() != Some(guild) {
             self.visit_guild(guild, tx);
@@ -192,16 +309,14 @@ impl State {
         self.admin.guild = guild.to_owned();
         self.admin.draft = Draft::default();
         self.admin.lists.clear();
+        self.forget_apps();
+        self.admin.boosts.reopen();
+        self.admin.reload = Reload::default();
         self.load_list(format!("/guilds/{guild}"));
         self.open_tab(tab);
         let g = guild.to_owned();
-        self.open_bare_page(tr("Server settings"), move |s, p| frame(s, &g, p));
-    }
-
-    fn show_settings_pages(&mut self) {
-        if !self.keeps_draft() {
-            self.admin.nav_open = true;
-        }
+        self.open_bare_page(tr("Server settings"), PageKind::ServerSettings, move |s, p| view(s, &g, p));
+        self.settings.list_open = screen::narrow(self);
     }
 
     pub(super) fn open_tab(&mut self, tab: Tab) {
@@ -216,22 +331,26 @@ impl State {
         a.role = None;
         a.open_row = None;
         a.sub = false;
-        a.nav_open = false;
         a.page = 0;
+        self.settings.list_open = false;
         for path in sources(tab, &guild, self.powers(&guild)) {
             self.load_list(path);
         }
         match tab {
             Tab::Members => self.search_members(),
             Tab::Log => self.load_log(false),
+            Tab::Apps => self.open_apps(),
+            Tab::Subscriptions => self.load_tier_page(),
+            Tab::Monetization => self.load_monetization(),
             _ => {}
         }
         self.settle_draft();
     }
 
     /// Whether unsaved changes stop leaving the page; the bar flashes to say so.
-    pub(super) fn keeps_draft(&mut self) -> bool {
-        let kept = self.admin.draft.dirty();
+    pub(in crate::app) fn keeps_draft(&mut self) -> bool {
+        let open = self.overlays.pages.last().is_some_and(|p| p.kind == PageKind::ServerSettings);
+        let kept = open && self.admin.draft.dirty() && self.sees_tab();
         if kept {
             self.admin.nag_until = self.now + 0.7;
         }
@@ -257,6 +376,7 @@ impl State {
             }), &["description"]),
             Tab::Onboarding => (got(format!("/guilds/{guild}/onboarding")), &[]),
             Tab::Vanity => (got(format!("/guilds/{guild}/vanity-url")), &["code"]),
+            Tab::Monetization => (got(subscriptions::store_path(&guild)).map(monetization::store_base), &["description", "store_page_trailer_url", "store_page_primary_color"]),
             Tab::Access => (got(format!("/guilds/{guild}/member-verification")).zip(server()).map(|(v, g)| pages::rules_base(&v, &g)), &["rule"]),
             Tab::Template => (Some(json!({"name": "", "description": ""})), &["name", "description"]),
             Tab::Roles => return self.settle_role(),
@@ -281,15 +401,20 @@ impl State {
         if self.admin.draft.saving {
             return;
         }
-        let guild = self.admin.guild.clone();
-        let mut changes = self.admin.draft.changes();
-        if let Some(name) = changes.get("name").and_then(Value::as_str)
-            && !(2..=100).contains(&name.chars().count())
-            && self.admin.tab == Tab::Profile
-        {
-            self.admin.draft.error = Some(tr("A server name has 2 to 100 characters.").into());
+        if self.admin.tab == Tab::Access {
+            // A rule that was written but not added is meant too.
+            self.add_typed_rule();
+        }
+        if !self.admin.draft.dirty() {
             return;
         }
+        self.admin.draft.error = None;
+        self.admin.draft.fault = None;
+        if let Err((key, why)) = self.admin.draft.check(self.admin.tab) {
+            return self.admin.draft.blame(key, why);
+        }
+        let guild = self.admin.guild.clone();
+        let mut changes = self.admin.draft.changes();
         let path = match self.admin.tab {
             Tab::Profile | Tab::Tag => format!("/guilds/{guild}/profile"),
             Tab::Engagement | Tab::Boosts | Tab::Community => format!("/guilds/{guild}"),
@@ -299,6 +424,13 @@ impl State {
                 format!("/guilds/{guild}/onboarding")
             }
             Tab::Vanity => format!("/guilds/{guild}/vanity-url"),
+            Tab::Monetization => {
+                match monetization::store_body(changes) {
+                    Ok(body) => changes = body,
+                    Err((key, why)) => return self.admin.draft.blame(key, why),
+                }
+                subscriptions::store_path(&guild)
+            }
             Tab::Access => {
                 changes = pages::rules_body(&self.admin.draft);
                 format!("/guilds/{guild}/member-verification")
@@ -307,41 +439,61 @@ impl State {
                 let Some(role) = self.admin.role.clone() else { return };
                 match roles::role_body(changes) {
                     Ok(body) => changes = body,
-                    Err(e) => return self.admin.draft.error = Some(e.into()),
+                    Err((key, why)) => return self.admin.draft.blame(key, why),
                 }
                 format!("/guilds/{guild}/roles/{role}")
             }
             _ => return,
         };
-        self.admin.draft.saving = true;
-        self.admin.draft.error = None;
+        let sent = self.admin.draft.send();
         let tab = self.admin.tab;
         let method = if tab == Tab::Onboarding { "PUT" } else { "PATCH" };
-        self.call(Request::new(method, path.clone()).body(Value::Object(changes)), move |s, result, _| {
+        self.call_typed(Request::new(method, path.clone()).body(Value::Object(changes)), move |s, result, tx| {
             if s.admin.tab != tab || !s.admin.draft.saving {
                 return;
             }
             s.admin.draft.saving = false;
             match result {
                 Ok(answer) => {
-                    s.admin.draft = Draft::default();
-                    s.assets.images.remove(NEW_ICON);
-                    if tab == Tab::Roles {
-                        s.take_role(&answer);
-                    } else if tab != Tab::Vanity {
-                        s.admin.lists.insert(path, Ok(answer));
-                    } else {
-                        s.load_list(path);
+                    s.admin.draft.saved(sent, &answer);
+                    if !s.admin.draft.set.contains_key("icon") {
+                        s.assets.images.remove(NEW_ICON);
                     }
-                    if matches!(tab, Tab::Access | Tab::Welcome) {
-                        // Whether the page is on is one of the server's features.
-                        s.load_list(format!("/guilds/{}", s.admin.guild));
+                    match tab {
+                        // The old lists would bring the old values back until the new ones are here.
+                        Tab::Vanity => s.load_list(path),
+                        Tab::Access | Tab::Welcome => {
+                            s.admin.lists.insert(path, Ok(answer));
+                            // Whether the page is on is one of the server's features.
+                            s.load_list(format!("/guilds/{}", s.admin.guild));
+                        }
+                        Tab::Roles => {
+                            s.take_role(&answer);
+                            s.settle_draft();
+                        }
+                        _ => {
+                            s.admin.lists.insert(path, Ok(answer));
+                            s.settle_draft();
+                        }
                     }
-                    s.settle_draft();
                 }
-                Err(e) => s.admin.draft.error = Some(e),
+                Err(e) => match sent.only.filter(|(key, text)| e.invalid && s.admin.draft.typed(key) == text) {
+                    Some((key, _)) => {
+                        s.admin.draft.blame(key, e.why);
+                        s.show_fault(tx);
+                    }
+                    None => s.admin.draft.error = Some(e.why),
+                },
             }
         });
+    }
+
+    /// Goes to the field that kept the draft from being saved.
+    pub(super) fn show_fault(&self, tx: &mut Tx) {
+        if let Some(fault) = self.admin.draft.faulty() {
+            tx.scroll_into_view(format!("draft-{}", fault.key));
+            tx.focus(format!("draft-{}", fault.key), false);
+        }
     }
 
     /// Changes the server at once, for pages without the bar.
@@ -591,80 +743,63 @@ pub(super) fn valid_emoji_name(name: &str) -> bool {
 
 // The frame
 
-/// The pages at the left, the open one beside them, as wide as Discord's.
-fn frame(s: &State, guild: &str, p: &Pal) -> El {
+fn view(s: &State, guild: &str, p: &Pal) -> El {
     let a = &s.admin;
     let powers = s.powers(guild);
     let server = a.lists.get(&format!("/guilds/{guild}")).and_then(|r| r.as_ref().ok());
     let community = server.is_some_and(|g| has_feature(g, "COMMUNITY"));
     let name = s.guilds.list().iter().find(|g| g.id == guild).map_or("", |g| g.name.as_str());
-    let mut nav = col().w(sc(218.0)).pt(sc(60.0)).pb(sc(40.0)).pl(sc(20.0)).pr(sc(6.0)).gap(sc(2.0));
-    let item = |key: String, label: &str, on: bool, color: Color| {
-        row()
-            .key(key)
-            .label(label.to_owned())
-            .focusable(true)
-            .w_full()
-            .h(sc(32.0))
-            .px(sc(10.0))
-            .center_y()
-            .radius(sc(4.0))
-            .fill(if on { p.selected } else { Color::TRANSPARENT })
-            .hover(if on { p.selected } else { p.hover })
-            .child(text(label.to_owned()).font(style(16.0, 500.0)).color(color).grow(1.0))
-    };
-    let line = || el().w_full().px(sc(10.0)).py(sc(8.0)).child(divider(p.selected));
-    let web = |key: &str, label: &str, url: String| {
-        item(key.to_owned(), label, false, p.muted)
-            .role("link")
-            .child(text("↗").font(style(14.0, 600.0)).color(p.muted))
-            .on_press(move |s: &mut State, tx: &mut Tx| s.follow_link(&url, tx))
+    let mut nav = Vec::new();
+    let mut page = match a.tab {
+        Tab::BoostStatus => tr("Server Boost Status"),
+        Tab::Subscriptions => tr("Server Subscriptions"),
+        _ => tr("Server settings"),
     };
     for (heading, pages) in GROUPS {
-        let open: Vec<_> = pages.iter().filter(|t| powers & t.2 != 0 && (!matches!(t.0, Tab::Welcome | Tab::Onboarding) || community)).collect();
+        let open: Vec<_> = pages.iter().filter(|t| opens(t.0, t.2, powers) && (!matches!(t.0, Tab::Welcome | Tab::Onboarding) || community)).collect();
         if open.is_empty() {
             continue;
         }
         if !heading.is_empty() {
-            nav = nav.child(line());
+            nav.push(screen::line(p));
         }
-        let heading = match heading {
-            "" => name.to_uppercase(),
-            "Other" => String::new(),
-            h => tr(h).to_uppercase(),
-        };
-        if !heading.is_empty() {
-            nav = nav.child(text(heading).font(style(12.0, 700.0)).color(p.muted).px(sc(10.0)).py(sc(6.0)));
+        match heading {
+            "" => nav.push(screen::heading(name, p).max_lines(1)),
+            "Other" => {}
+            h => nav.push(screen::heading(tr(h), p)),
         }
         for &&(tab, name, _) in &open {
             let name = if tab == Tab::Community && !community { tr("Enable Community") } else { tr(name) };
-            let on = a.tab == tab;
-            nav = nav.child(
-                item(format!("server-tab-{tab:?}"), name, on, if on { p.text } else { p.muted })
-                    .role("tab")
-                    .a11y_selected(on)
-                    .on_press(move |s: &mut State| s.open_tab(tab)),
-            );
-            if tab == Tab::Integrations {
-                nav = nav.child(web("app-directory", tr("App Directory"), "https://discord.com/application-directory".into()));
+            if a.tab == tab {
+                page = name;
             }
+            nav.push(screen::section(format!("server-tab-{tab:?}"), name, a.tab == tab, p, move |s| s.open_tab(tab)));
         }
     }
-    nav = nav.child(line()).child(web("boost-status", tr("Server Boost Status"), format!("https://discord.com/channels/{guild}/boosts")));
+    nav.push(if nav.is_empty() { screen::heading(name, p).max_lines(1) } else { screen::line(p) });
+    nav.push(screen::section("server-tab-BoostStatus", tr("Server Boost Status"), a.tab == Tab::BoostStatus, p, |s| s.open_tab(Tab::BoostStatus)));
+    if s.guilds.info(guild).is_some_and(|i| i.subscriptions) || a.tab == Tab::Subscriptions {
+        nav.push(screen::section("server-tab-Subscriptions", tr("Server Subscriptions"), a.tab == Tab::Subscriptions, p, |s| s.open_tab(Tab::Subscriptions)));
+    }
     if s.guilds.info(guild).and_then(|i| i.owner_id.as_deref()).is_some_and(|o| s.is_me(o)) {
         let g = guild.to_owned();
-        nav = nav.child(line()).child(
-            item("server-delete".into(), tr("Delete Server"), false, p.danger)
+        nav.push(screen::line(p));
+        nav.push(
+            screen::item("server-delete", tr("Delete Server"), false, p.danger, p)
                 .role("button")
                 .child(rune::icon(&icons::DELETE, sc(16.0)).color(p.danger))
                 .on_press(move |s: &mut State, tx: &mut Tx| s.ask_delete_server(&g, tx)),
         );
     }
+    let seen = s.sees_tab();
     let body = match a.tab {
+        _ if !seen && a.draft.dirty() => lock_note(tr("Your roles no longer let you see this page. What you changed on it was not saved."), p),
+        _ if !seen => lock_note(tr("Your roles no longer let you see this page."), p),
         Tab::Profile => pages::profile(s, guild, p),
         Tab::Tag => pages::tag(s, guild, p),
         Tab::Engagement => pages::engagement(s, guild, p),
         Tab::Boosts => pages::boosts(s, guild, p),
+        Tab::BoostStatus => boosts::view(s, guild, p),
         Tab::Emoji => pages::emoji(s, guild, p),
         Tab::Stickers => pages::stickers(s, guild, p),
         Tab::Soundboard => pages::soundboard(s, guild, p),
@@ -673,6 +808,7 @@ fn frame(s: &State, guild: &str, p: &Pal) -> El {
         Tab::Invites => pages::invites(s, guild, p),
         Tab::Access => pages::access(s, guild, p),
         Tab::Integrations => pages::integrations(s, guild, p),
+        Tab::Apps => apps::view(s, guild, p),
         Tab::Safety => pages::safety(s, guild, p),
         Tab::AutoMod => pages::automod(s, guild, p),
         Tab::Log => log::log_view(s, guild, p),
@@ -680,130 +816,88 @@ fn frame(s: &State, guild: &str, p: &Pal) -> El {
         Tab::Community => pages::community(s, guild, p),
         Tab::Welcome => pages::welcome(s, guild, p),
         Tab::Onboarding => onboarding::view(s, guild, p),
+        Tab::Monetization => monetization::view(s, guild, p),
+        Tab::Subscriptions => subscriptions::view(s, guild, p),
         Tab::Widget => pages::widget(s, guild, p),
         Tab::Template => pages::template(s, guild, p),
         Tab::Vanity => pages::vanity(s, guild, p),
     };
-    let cross = el()
-        .key("page-close")
-        .role("button")
-        .label(tr("Close"))
-        .focusable(true)
-        .size(sc(36.0), sc(36.0))
-        .center()
-        .radius(sc(18.0))
-        .border(sc(2.0), p.muted)
-        .hover(p.hover)
-        .child(text("✕").font(style(14.0, 700.0)).color(p.muted))
-        .on_press(|s: &mut State| s.leave_page());
-    if narrow(s) {
-        let shown = if a.nav_open { nav.w_full().pt(0.0) } else { col().w_full().px(sc(16.0)).pb(sc(100.0)).child(body) };
-        let pages = if a.nav_open { el() } else { link("settings-pages", tr("‹ All settings"), p.link, |s, _| s.show_settings_pages()) };
-        return col()
-            .w_full()
-            .h_full()
-            .fill(if a.nav_open { p.side } else { p.chat })
-            .child(row().w_full().px(sc(16.0)).py(sc(12.0)).center_y().child(pages).child(el().grow(1.0)).child(cross))
-            .child(col().key(if a.nav_open { "settings-nav" } else { "settings-body" }).w_full().h(0.0).grow(1.0).min_h(0.0).scroll(ScrollSpec::default()).child(shown))
-            .children(savable(s).then(|| bar(s, p)));
-    }
-    let close = col()
-        .items_center()
-        .gap(sc(8.0))
-        .pt(sc(60.0))
-        .pr(sc(20.0))
-        .child(cross)
-        .child(text("ESC").font(style(13.0, 600.0)).color(p.muted));
-    let main = row()
-        .w(0.0)
-        .grow(1.0)
-        .shrink()
-        .min_w(0.0)
-        .h_full()
-        .fill(p.chat)
-        .child(
-            col()
-                .key("settings-body")
-                .w(sc(740.0))
-                .shrink()
-                .min_w(0.0)
-                .h_full()
-                .scroll(ScrollSpec::default())
-                .child(col().w_full().pt(sc(60.0)).pb(sc(100.0)).px(sc(40.0)).child(body)),
-        )
-        .child(close)
-        .children(savable(s).then(|| bar(s, p)));
-    row()
-        .w_full()
-        .h_full()
-        .child(col().key("settings-nav").w(sc(218.0)).h_full().fill(p.side).items_end().scroll(ScrollSpec::default()).child(nav))
-        .child(main)
-}
-
-/// Whether the list of pages takes turns with the open one instead of standing beside it.
-fn narrow(s: &State) -> bool {
-    s.admin.width.get() < 760.0
-}
-
-/// How wide the open page is, inside its margins.
-pub(super) fn room(s: &State) -> f32 {
-    if narrow(s) {
-        return s.admin.width.get() - 32.0;
-    }
-    (s.admin.width.get() - 218.0 - 56.0).min(740.0) - 80.0
-}
-
-/// Whether the open page has something its bar would save.
-fn savable(s: &State) -> bool {
-    let d = &s.admin.draft;
-    // A template and a rule being typed have buttons of their own.
-    match s.admin.tab {
-        Tab::Template => false,
-        Tab::Access => !d.set.is_empty(),
-        _ => d.dirty(),
-    }
+    let parts = screen::Parts {
+        title: tr("Server settings"),
+        page,
+        section: format!("{:?}{}{}{}", a.tab, if a.tab == Tab::Apps { a.apps.section() } else { String::new() }, if a.sub { "-sub" } else { "" }, a.role.as_ref().map_or(String::new(), |r| format!("-{r}-{:?}", a.role_tab))),
+        search: None,
+        list: nav,
+        body,
+        bar: (seen && a.draft.dirty()).then(|| bar(s)),
+    };
+    screen::frame(s, parts, p)
 }
 
 /// "Careful — you have unsaved changes!"
-fn bar(s: &State, p: &Pal) -> El {
+fn bar(s: &State) -> El {
     let d = &s.admin.draft;
     let nag = s.now < s.admin.nag_until;
+    let narrow = screen::narrow(s);
     let words = match &d.error {
         Some(e) => e.clone(),
+        None if s.admin.tab == Tab::Template => tr("Generate the template to keep what you wrote, or reset it to leave.").to_owned(),
+        None if d.faulty().is_some() => tr("Fix the marked field to save your changes.").to_owned(),
         None => tr("Careful — you have unsaved changes!").to_owned(),
     };
-    let color = if d.error.is_some() && !nag { p.danger } else { Color::WHITE };
-    row()
-        .key("unsaved-bar")
-        .pin(Some(sc(if narrow(s) { 8.0 } else { 20.0 })), None, Some(sc(if narrow(s) { 8.0 } else { 20.0 })), Some(sc(20.0)))
+    let color = if (d.error.is_some() || d.faulty().is_some()) && !nag { c("#fa777c") } else { Color::WHITE };
+    let words = text(words).key("unsaved-words").font(style(16.0, 500.0)).color(color).wrap();
+    let side = Some(sc(if narrow { 8.0 } else { 20.0 }));
+    // The template page makes its template itself.
+    let save = (s.admin.tab != Tab::Template).then(|| {
+        solid("draft-save", if d.saving { tr("Saving…") } else { tr("Save Changes") }, c("#248046"), c("#1a6334"), |s, tx| {
+            s.save_draft();
+            s.show_fault(tx);
+        })
+        .usable(!d.saving)
+    });
+    let tools = row().gap(sc(8.0)).center_y().child(locked(link("draft-reset", tr("Reset"), Color::WHITE, |s, _| s.reset_draft()), d.saving)).children(save);
+    let bar = if narrow {
+        // Beside the buttons the words would be squeezed into a column.
+        col().pt(sc(12.0)).pb(sc(10.0)).child(words.w_full()).child(tools.w_full().justify_end())
+    } else {
+        row().center_y().child(words.w(0.0).grow(1.0).min_w(0.0)).child(tools)
+    };
+    bar.key("unsaved-bar")
+        .role("status")
+        .pin(side, None, side, side.filter(|_| narrow).or(Some(sc(20.0))))
         .min_h(sc(52.0))
         .pl(sc(16.0))
         .pr(sc(10.0))
         .gap(sc(8.0))
-        .center_y()
         .radius(sc(5.0))
         .fill(if nag { c("#da373c") } else { c("#111214") })
-        .child(text(words).font(style(16.0, 500.0)).color(color).w(0.0).grow(1.0).min_w(0.0).wrap())
-        .child(link("draft-reset", tr("Reset"), Color::WHITE, |s, _| s.reset_draft()))
-        .child(solid("draft-save", if d.saving { tr("Saving…") } else { tr("Save Changes") }, c("#248046"), c("#1a6334"), |s, _| s.save_draft()))
 }
 
 // What the pages are made of
 
-pub(super) fn title(t: &str, p: &Pal) -> El {
-    text(t.to_owned()).font(style(20.0, 600.0)).color(p.text)
+/// A control we can't use now, dimmed. Why goes beside it.
+pub(super) fn locked(e: El, on: bool) -> El {
+    e.usable(!on)
 }
 
-pub(super) fn strong(t: &str, p: &Pal) -> El {
-    text(t.to_owned()).font(style(16.0, 600.0)).color(p.text)
+/// Why something on the page can't be changed.
+pub(super) fn lock_note(why: &str, p: &Pal) -> El {
+    card(p).child(
+        row()
+            .w_full()
+            .padding(sc(12.0))
+            .gap(sc(10.0))
+            .center_y()
+            .child(rune::icon(&icons::LOCK, sc(18.0)).color(p.muted))
+            .child(para(why, p).w(0.0).grow(1.0).min_w(0.0)),
+    )
 }
 
-pub(super) fn para(t: impl Into<String>, p: &Pal) -> El {
-    text(t.into()).font(style(14.0, 400.0)).color(p.muted).w_full().wrap()
-}
-
-pub(super) fn sheet() -> El {
-    col().w_full().gap(sc(20.0))
+/// What is wrong with a field of the draft, for under it.
+pub(super) fn fault(s: &State, key: &str, p: &Pal) -> Option<El> {
+    let why = s.admin.draft.fault(key)?;
+    Some(text(why.to_owned()).key(format!("fault-{key}")).role("status").font(style(13.0, 500.0)).color(p.danger).w_full().wrap())
 }
 
 /// A labelled part of a page.
@@ -825,14 +919,6 @@ pub(super) fn halves(s: &State, a: El, b: El) -> El {
     row().w_full().gap(sc(16.0)).child(half(a)).child(half(b))
 }
 
-pub(super) fn rule(p: &Pal) -> El {
-    el().w_full().py(sc(8.0)).child(divider(p.selected))
-}
-
-pub(super) fn card(p: &Pal) -> El {
-    col().w_full().radius(sc(8.0)).fill(p.side).border(1.0, p.edge)
-}
-
 pub(super) fn solid(key: impl Into<String>, label: &str, fill: Color, hover: Color, on: impl Fn(&mut State, &mut Tx) + 'static) -> El {
     el().key(key.into())
         .role("button")
@@ -843,25 +929,13 @@ pub(super) fn solid(key: impl Into<String>, label: &str, fill: Color, hover: Col
         .center()
         .radius(sc(4.0))
         .fill(fill)
-        .hover(hover)
+        .reacts_deep(hover)
         .child(text(label.to_owned()).font(style(14.0, 500.0)).color(Color::WHITE))
         .on_press(on)
 }
 
 pub(super) fn primary(key: impl Into<String>, label: &str, p: &Pal, on: impl Fn(&mut State, &mut Tx) + 'static) -> El {
     solid(key, label, p.blurple, p.blurple_hover, on)
-}
-
-pub(super) fn link(key: impl Into<String>, label: &str, color: Color, on: impl Fn(&mut State, &mut Tx) + 'static) -> El {
-    el().key(key.into())
-        .role("button")
-        .label(label.to_owned())
-        .focusable(true)
-        .h(sc(36.0))
-        .px(sc(12.0))
-        .center()
-        .child(text(label.to_owned()).font(style(14.0, 500.0)).color(color))
-        .on_press(on)
 }
 
 /// A round button for one row, like Discord's pencil and cross.
@@ -875,31 +949,9 @@ pub(super) fn round(key: impl Into<String>, label: &str, glyph: &'static rune::I
         .center()
         .radius(sc(16.0))
         .fill(p.panel)
-        .hover(p.selected)
+        .reacts(p.selected)
         .child(rune::icon(glyph, sc(16.0)).color(color))
         .on_press(on)
-}
-
-pub(super) fn switch(key: impl Into<String>, label: &str, on: bool, press: impl Fn(&mut State, &mut Tx) + 'static) -> El {
-    let knob = el()
-        .size(sc(18.0), sc(18.0))
-        .center()
-        .radius(sc(9.0))
-        .fill(Color::WHITE)
-        .child(text(if on { "✓" } else { "✕" }).font(style(10.0, 800.0)).color(if on { c("#23a55a") } else { c("#80848e") }));
-    let track = row()
-        .key(key.into())
-        .role("switch")
-        .label(label.to_owned())
-        .a11y_selected(on)
-        .focusable(true)
-        .size(sc(40.0), sc(24.0))
-        .px(sc(3.0))
-        .center_y()
-        .radius(sc(12.0))
-        .fill(if on { c("#23a55a") } else { c("#80848e") })
-        .on_press(press);
-    if on { track.justify_end().child(knob) } else { track.child(knob) }
 }
 
 pub(super) fn switch_row(key: impl Into<String>, name: &str, hint: &str, on: bool, p: &Pal, press: impl Fn(&mut State, &mut Tx) + 'static) -> El {
@@ -914,12 +966,13 @@ pub(super) fn switch_row(key: impl Into<String>, name: &str, hint: &str, on: boo
                 .child(text(name.to_owned()).font(style(16.0, 500.0)).color(p.text).w_full().wrap())
                 .children((!hint.is_empty()).then(|| para(hint, p))),
         )
-        .child(switch(key, name, on, press))
+        .child(switch(key, name, on, p, press))
 }
 
 /// A one-line field of the draft.
 pub(super) fn input(s: &State, key: &'static str, label: &str, p: &Pal) -> El {
     let Some(edit) = s.admin.draft.text(key) else { return el() };
+    let wrong = s.admin.draft.fault(key).is_some();
     text_input(edit, body_style())
         .key(format!("draft-{key}"))
         .label(label.to_owned())
@@ -927,6 +980,8 @@ pub(super) fn input(s: &State, key: &'static str, label: &str, p: &Pal) -> El {
         .w_full()
         .padding(sc(10.0))
         .radius(sc(3.0))
+        .border(1.0, if wrong { p.danger } else { Color::TRANSPARENT })
+        .invalid(wrong)
         .fill(p.input)
         .on_edit(move |s: &mut State| s.draft_edit(key))
 }
@@ -942,6 +997,7 @@ pub(super) fn area(s: &State, key: &'static str, label: &str, most: usize, p: &P
         .gap(sc(4.0))
         .child(auto_grow(input(s, key, label, p), 3, 8).w_full())
         .child(row().w_full().justify_end().child(text(left.to_string()).font(style(12.0, 500.0)).color(if left < 0 { p.danger } else { p.muted })))
+        .children(fault(s, key, p))
 }
 
 /// The search box of a page.
@@ -969,10 +1025,12 @@ pub(super) fn find_box(s: &State, hint: &str, p: &Pal) -> El {
 
 /// A closed list that opens as a menu.
 pub(super) fn select(key: impl Into<String>, label: &str, shown: &str, options: Vec<(String, String)>, p: &Pal, pick: impl Fn(&mut State, &str) + 'static) -> El {
-    let pick = Rc::new(pick);
-    row()
-        .key(key.into())
+    let (pick, key): (_, String) = (Rc::new(pick), key.into());
+    let at = key.clone();
+    outlined(row(), p)
+        .key(key)
         .role("combobox")
+        .has_popup(rune::HasPopup::Menu)
         .label(format!("{label}: {shown}"))
         .focusable(true)
         .w_full()
@@ -981,15 +1039,15 @@ pub(super) fn select(key: impl Into<String>, label: &str, shown: &str, options: 
         .center_y()
         .radius(sc(4.0))
         .fill(p.input)
+        .reacts(p.selected)
         .child(text(shown.to_owned()).font(style(16.0, 400.0)).color(p.text).grow(1.0).shrink())
         .child(text("⌄").font(style(16.0, 700.0)).color(p.muted))
         .on_press(move |s: &mut State, tx: &mut Tx| {
-            let at = tx.press_point().map_or(rune::PointerPress { x: 600.0, y: 300.0 }, |p| p.window());
             let items = options.iter().map(|(value, label)| {
                 let (pick, value) = (pick.clone(), value.clone());
                 MenuItem::new(label.clone(), move |s, _| pick(s, &value))
             });
-            s.open_menu(at, items.collect())
+            s.open_menu_from(at.clone(), items.collect(), tx)
         })
 }
 
@@ -1013,12 +1071,13 @@ pub(super) fn answer(key: impl Into<String>, name: &str, hint: &str, mark: Optio
         .key(key.into())
         .role("radio")
         .label(name.to_owned())
-        .a11y_selected(on)
+        .description(hint.to_owned())
+        .checked(on)
         .focusable(true)
         .w_full()
         .radius(sc(4.0))
-        .fill(if on { p.selected } else { p.side })
-        .hover(p.hover)
+        .fill(p.side)
+        .chosen(on, p)
         .child(el().w(sc(3.0)).h_full().radius(sc(2.0)).fill(mark.unwrap_or(Color::TRANSPARENT)))
         .child(
             row()
@@ -1052,7 +1111,7 @@ pub(super) fn cell(width: f32, e: El) -> El {
 }
 
 pub(super) fn table_row(key: String, p: &Pal) -> El {
-    row().key(key).w_full().min_h(sc(56.0)).px(sc(8.0)).gap(sc(12.0)).center_y().radius(sc(4.0)).hover(p.hover)
+    row().key(key).w_full().min_h(sc(56.0)).px(sc(8.0)).gap(sc(12.0)).center_y().radius(sc(4.0)).reacts(p.hover)
 }
 
 pub(super) fn person(s: &State, user: &Value, size: f32, p: &Pal) -> El {
@@ -1068,7 +1127,7 @@ pub(super) fn person(s: &State, user: &Value, size: f32, p: &Pal) -> El {
 pub(super) fn waiting(s: &State, path: &str, p: &Pal) -> Option<El> {
     match s.admin.lists.get(path) {
         None => Some(para(tr("Loading…"), p)),
-        Some(Err(e)) => Some(para(tf!("Could not load this: {e}", e = e), p)),
+        Some(Err(e)) => Some(list_failed(path, e, p)),
         Some(Ok(_)) => None,
     }
 }
@@ -1103,12 +1162,76 @@ fn scene_open(s: &mut State, tab: Tab) {
         "visibility": 2, "traits": [{"emoji_name": "🎨", "label": "Shaders", "position": 0}], "features": [], "premium_tier": 1});
     s.admin.lists.insert("/guilds/100/profile".into(), Ok(profile));
     s.settle_draft();
-    s.open_bare_page("Server settings", |s, p| frame(s, "100", p));
+    s.open_bare_page("Server settings", PageKind::ServerSettings, |s, p| view(s, "100", p));
 }
 
 pub(in crate::app) fn scene_server_settings(s: &mut State) {
     scene_open(s, Tab::Profile);
     s.admin.draft.type_in("name", "Rune Club!");
+}
+
+pub(in crate::app) fn scene_list(s: &mut State) {
+    scene_open(s, Tab::Profile);
+    s.settings.list_open = true;
+}
+
+pub(in crate::app) fn scene_invalid(s: &mut State) {
+    scene_open(s, Tab::Profile);
+    s.admin.draft.type_in("name", "R");
+    s.save_draft();
+}
+
+pub(in crate::app) fn scene_refused(s: &mut State) {
+    scene_server_settings(s);
+    s.admin.draft.error = Some("HTTP 429: You are being rate limited. Try again in 12 seconds.".into());
+}
+
+/// Our roles stopped allowing the page while it was open.
+pub(in crate::app) fn scene_lost(s: &mut State) {
+    scene_restricted(s, Tab::Engagement, perm::MANAGE_ROLES);
+    s.admin.draft.put("afk_timeout", 60.into());
+}
+
+/// Another's server, where our only role is under one with a long name and over "Artist".
+pub(super) fn scene_restricted(s: &mut State, tab: Tab, powers: u64) {
+    scene_open(s, tab);
+    let info = s.guilds.info_mut("100").expect("the scene's server");
+    info.owner_id = Some("9".into());
+    info.my_roles = vec!["5".into()];
+    for r in info.roles.iter_mut().filter(|r| r.id == "5") {
+        r.permissions = powers;
+    }
+    let role = |id: &str, name: &str, position: i32, managed: bool| crate::model::GuildRole { id: id.into(), name: name.into(), color: 0xeb459e, position, managed, ..Default::default() };
+    info.roles.push(role("7", "Keepers of the Shader Archive and the Northern Render Farm", 3, false));
+    info.roles.push(role("8", "Build Bot", 1, true));
+    s.admin.lists.insert("/guilds/100/roles/member-counts".into(), Ok(json!({"5": 2, "6": 9, "7": 3, "8": 1})));
+}
+
+pub(in crate::app) fn scene_role_locked(s: &mut State) {
+    scene_restricted(s, Tab::Roles, perm::MANAGE_ROLES | perm::KICK_MEMBERS);
+    s.open_role("7");
+}
+
+pub(in crate::app) fn scene_role_managed(s: &mut State) {
+    scene_restricted(s, Tab::Roles, perm::MANAGE_ROLES | perm::KICK_MEMBERS);
+    s.admin.role_tab = roles::RoleTab::Members;
+    s.open_role("8");
+    let bot = json!({"members": [{"member": {"user": {"id": "275928847299117063", "username": "build-bot", "bot": true}}}]});
+    s.admin.lists.insert("role members 8".into(), Ok(bot));
+}
+
+pub(in crate::app) fn scene_permissions_locked(s: &mut State) {
+    scene_restricted(s, Tab::Roles, perm::MANAGE_ROLES | perm::KICK_MEMBERS);
+    s.admin.role_tab = roles::RoleTab::Permissions;
+    s.open_role("6");
+}
+
+pub(in crate::app) fn scene_emoji_locked(s: &mut State) {
+    scene_restricted(s, Tab::Emoji, CREATE_EXPRESSIONS);
+    let me = s.session.me.as_ref().map(|m| m.id.clone());
+    let list = json!([{"id": "31", "name": "rune_wave", "user": {"id": me, "username": "ann"}},
+        {"id": "30", "name": "an_emoji_with_thirty_two_letters", "user": {"id": "9", "username": "bob"}}]);
+    s.admin.lists.insert("/guilds/100/emojis".into(), Ok(list));
 }
 
 pub(in crate::app) fn scene_engagement(s: &mut State) {
@@ -1154,6 +1277,12 @@ pub(in crate::app) fn scene_role_edit(s: &mut State) {
     s.open_role("6");
 }
 
+pub(in crate::app) fn scene_role_invalid(s: &mut State) {
+    scene_role_edit(s);
+    s.admin.draft.type_in("hex", "orange");
+    s.save_draft();
+}
+
 pub(in crate::app) fn scene_role_permissions(s: &mut State) {
     scene_role_edit(s);
     s.admin.role_tab = roles::RoleTab::Permissions;
@@ -1175,6 +1304,7 @@ pub(in crate::app) fn scene_automod(s: &mut State) {
 mod tests {
     use super::super::super::rest::testing as calls;
     use super::super::testing::with_role;
+    use crate::app::tests::settle;
     use super::*;
 
     #[test]
@@ -1274,6 +1404,215 @@ mod tests {
         assert!(!s.admin.draft.dirty() && s.admin.draft.typed("name") == "New name");
         s.leave_page();
         assert!(s.overlays.pages.is_empty());
+    }
+
+    fn runtime(s: State, size: (f32, f32)) -> rune::Runtime<State> {
+        let mut rt = rune::Runtime::new(s, crate::app::view, size, rune::Env::new(true, 1.0));
+        settle(&mut rt);
+        rt
+    }
+
+    fn find(rt: &rune::Runtime<State>, key: &str) -> Option<rune::ElementInfo> {
+        rt.elements().into_iter().find(|e| e.key.as_deref() == Some(key))
+    }
+
+    #[test]
+    fn a_wrong_field_says_so_under_it_until_it_is_changed() {
+        let (mut s, mut rx) = opened(Tab::Profile);
+        s.admin.draft.type_in("name", "R");
+        let mut rt = runtime(s, (360.0, 700.0));
+        assert!(find(&rt, "fault-name").is_none(), "not before saving");
+        rt.click("draft-save");
+        settle(&mut rt);
+        assert!(calls::next_call(&mut rx).is_none());
+        let (field, fault) = (find(&rt, "draft-name").unwrap(), find(&rt, "fault-name").unwrap());
+        assert_eq!(fault.text.as_deref(), Some("A server name has 2 to 100 characters."));
+        assert!(fault.rect[1] >= field.rect[1] + field.rect[3] && fault.rect[1] < field.rect[1] + field.rect[3] + 30.0);
+        rt.update(|s, _| s.draft_edit("name").text = "Ru".into());
+        settle(&mut rt);
+        assert!(find(&rt, "fault-name").is_none());
+        rt.click("draft-save");
+        let (id, _) = calls::next_call(&mut rx).unwrap();
+        // What Discord says about the only change belongs there too, but not a failing network.
+        rt.update(|s, tx| s.finish_call(id, Err(Failure { why: "This name is taken.".into(), invalid: true, code: None }), tx));
+        settle(&mut rt);
+        assert_eq!(find(&rt, "fault-name").unwrap().text.as_deref(), Some("This name is taken."));
+        rt.update(|s, _| s.save_draft());
+        let (id, _) = calls::next_call(&mut rx).unwrap();
+        rt.update(|s, tx| s.finish_call(id, Err(Failure { why: "Discord wants a captcha".into(), invalid: false, code: None }), tx));
+        assert!(rt.state.admin.draft.fault("name").is_none());
+        assert_eq!(rt.state.admin.draft.error.as_deref(), Some("Discord wants a captcha"));
+        // Nor is a field at fault for a value it no longer has.
+        rt.update(|s, _| s.save_draft());
+        let (id, _) = calls::next_call(&mut rx).unwrap();
+        rt.update(|s, tx| {
+            s.draft_edit("name").text = "Rune".into();
+            s.finish_call(id, Err(Failure { why: "This name is taken.".into(), invalid: true, code: None }), tx);
+        });
+        assert!(rt.state.admin.draft.fault("name").is_none() && rt.state.admin.draft.error.is_some());
+    }
+
+    #[test]
+    fn what_changes_while_saving_is_kept_for_the_next_save() {
+        let (mut s, mut rx) = opened(Tab::Profile);
+        let mut tx = Tx::default();
+        s.admin.draft.type_in("name", "New name ");
+        s.admin.draft.put("visibility", 1.into());
+        s.save_draft();
+        let (id, _) = calls::next_call(&mut rx).unwrap();
+        s.admin.draft.type_in("description", "Later");
+        s.admin.draft.put("visibility", 2.into());
+        s.answer_call(id, Ok(json!({"name": "New name", "description": "Graphics people.", "visibility": 1})), &mut tx);
+        assert_eq!((s.admin.draft.typed("name"), s.admin.draft.typed("description")), ("New name", "Later"));
+        s.leave_page();
+        assert_eq!(s.overlays.pages.len(), 1, "the rest is still unsaved");
+        s.save_draft();
+        let (id, r) = calls::next_call(&mut rx).unwrap();
+        assert_eq!(r.body.unwrap(), json!({"description": "Later", "visibility": 2}), "putting a switch back is a change too");
+        s.answer_call(id, Ok(json!({"name": "New name", "description": "Later", "visibility": 2})), &mut tx);
+        assert!(!s.admin.draft.dirty());
+    }
+
+    #[test]
+    fn a_saved_link_does_not_jump_back_while_it_is_fetched_again() {
+        let (mut s, mut rx) = opened(Tab::Vanity);
+        let mut tx = Tx::default();
+        s.admin.lists.insert("/guilds/100/vanity-url".into(), Ok(json!({"code": "old", "uses": 3})));
+        s.settle_draft();
+        s.admin.draft.type_in("code", "new");
+        s.save_draft();
+        let (id, _) = calls::next_call(&mut rx).unwrap();
+        s.answer_call(id, Ok(json!({"code": "new"})), &mut tx);
+        assert!(!s.admin.draft.dirty() && s.admin.draft.typed("code") == "new");
+        s.admin.draft.type_in("code", "newer");
+        let (id, r) = calls::next_call(&mut rx).unwrap();
+        assert_eq!(r.method, "GET");
+        s.answer_call(id, Ok(json!({"code": "new", "uses": 0})), &mut tx);
+        assert!(s.admin.draft.dirty() && s.admin.draft.typed("code") == "newer");
+    }
+
+    #[test]
+    fn the_template_bar_says_how_to_get_out() {
+        let (mut s, _rx) = calls::state();
+        scene_template(&mut s);
+        s.admin.draft.type_in("name", "Starter");
+        let mut rt = runtime(s, (360.0, 700.0));
+        rt.click("page-close");
+        settle(&mut rt);
+        assert_eq!(rt.state.overlays.pages.len(), 1);
+        let words = find(&rt, "unsaved-words").unwrap();
+        assert!(words.text.as_deref().is_some_and(|t| t.contains("Generate the template")));
+        assert!(find(&rt, "template-make").is_some() && find(&rt, "draft-save").is_none());
+        rt.click("draft-reset");
+        settle(&mut rt);
+        rt.click("page-close");
+        assert!(rt.state.overlays.pages.is_empty());
+    }
+
+    #[test]
+    fn the_unsaved_bar_stays_and_keeps_its_words_clear_of_its_buttons() {
+        let (mut s, _rx) = opened(Tab::Profile);
+        s.admin.draft.type_in("name", "Rune Club!");
+        let mut rt = runtime(s, (360.0, 700.0));
+        rt.click("page-close");
+        settle(&mut rt);
+        rt.click("settings-pages");
+        settle(&mut rt);
+        assert!(!rt.state.settings.list_open && rt.state.overlays.pages.len() == 1);
+        let at = |key: &str| find(&rt, key).unwrap_or_else(|| panic!("no {key}")).rect;
+        let (bar, words, reset, save) = (at("unsaved-bar"), at("unsaved-words"), at("draft-reset"), at("draft-save"));
+        assert!(words[1] + words[3] <= reset[1] + 0.5 && reset[0] + reset[2] <= save[0] && bar[1] + bar[3] <= 700.0, "{bar:?} {words:?} {reset:?} {save:?}");
+        rt.click("draft-reset");
+        settle(&mut rt);
+        assert!(find(&rt, "unsaved-bar").is_none());
+        rt.click("page-close");
+        assert!(rt.state.overlays.pages.is_empty());
+    }
+
+    #[test]
+    fn a_notification_does_not_throw_away_changes() {
+        let (mut s, _rx) = opened(Tab::Profile);
+        let mut tx = Tx::default();
+        s.admin.draft.type_in("name", "Rune Club!");
+        s.open_notification("22", Some("100"), &mut tx);
+        assert!(s.admin.draft.dirty() && s.overlays.pages.len() == 1 && s.location.channel.as_deref() != Some("22"));
+        assert!(s.now < s.admin.nag_until, "the bar says why nothing opened");
+        s.admin.nag_until = 0.0;
+        // A link whose channel had to be fetched ends the same way.
+        s.go_to(Some("100"), "22", None, &mut tx);
+        assert!(s.overlays.pages.len() == 1 && s.now < s.admin.nag_until);
+        s.reset_draft();
+        s.open_notification("22", Some("100"), &mut tx);
+        assert!(s.overlays.pages.is_empty() && s.location.channel.as_deref() == Some("22"));
+    }
+
+    #[test]
+    fn a_rule_still_being_written_is_saved_with_the_rest() {
+        let (mut s, mut rx) = calls::state();
+        scene_access(&mut s);
+        s.admin.draft.type_in("rule", " No spam ");
+        s.leave_page();
+        assert_eq!(s.overlays.pages.len(), 1, "it would be lost");
+        s.save_draft();
+        let (_, r) = calls::next_call(&mut rx).unwrap();
+        assert_eq!(r.body.unwrap()["form_fields"][0]["values"], json!(["Be kind", "No spam"]));
+    }
+
+    #[test]
+    fn a_role_above_ours_shows_everything_but_changes_nothing() {
+        let (mut s, _rx) = calls::state();
+        scene_role_locked(&mut s);
+        let mut rt = runtime(s, (1040.0, 1400.0));
+        for key in ["draft-name", "swatch-default", "role-hoist"] {
+            assert!(find(&rt, key).unwrap_or_else(|| panic!("no {key}")).disabled, "{key}");
+            let _ = rt.try_click(key);
+        }
+        assert!(!rt.state.admin.draft.dirty());
+        let items = rt.state.role_items("100", "7");
+        assert!(items.iter().filter(|i| matches!(i, MenuItem::Locked { .. })).count() == 3);
+        // Ours to change is what is below us, but only permissions we have.
+        rt.update(|s, _| {
+            s.admin.role_tab = roles::RoleTab::Permissions;
+            s.open_role("6");
+        });
+        settle(&mut rt);
+        let off = |key: u64| find(&rt, &format!("permission-{key}")).unwrap().disabled;
+        assert!(off(perm::MANAGE_CHANNELS) && !off(perm::MANAGE_ROLES) && !off(perm::KICK_MEMBERS));
+    }
+
+    #[test]
+    fn only_our_own_emoji_can_be_changed_without_managing_them_all() {
+        let (mut s, _rx) = calls::state();
+        scene_emoji_locked(&mut s);
+        let rt = runtime(s, (1040.0, 900.0));
+        let off = |key: &str| find(&rt, key).unwrap_or_else(|| panic!("no {key}")).disabled;
+        assert!(!off("emoji-add") && !off("rename-31") && !off("delete-31"));
+        assert!(off("rename-30") && off("delete-30"));
+        // Our own take the permission to add, which managing them all makes up for.
+        let may = |powers: u64| {
+            let (mut s, _rx) = calls::state();
+            scene_restricted(&mut s, Tab::Emoji, powers);
+            let mine = json!({"user": {"id": s.session.me.as_ref().unwrap().id}});
+            let e = pages::Expressions::of(&s, "100");
+            (e.change(&s, &mine), e.change(&s, &json!({"user": {"id": "9"}})))
+        };
+        assert_eq!(may(0), (false, false));
+        assert_eq!(may(CREATE_EXPRESSIONS), (true, false));
+        assert_eq!(may(perm::MANAGE_GUILD_EXPRESSIONS), (true, true));
+    }
+
+    #[test]
+    fn losing_a_permission_closes_its_page_to_us() {
+        let (mut s, _rx) = calls::state();
+        scene_lost(&mut s);
+        let mut rt = runtime(s, (1040.0, 700.0));
+        assert!(find(&rt, "server-tab-Engagement").is_none() && find(&rt, "server-tab-Roles").is_some());
+        assert!(find(&rt, "notify-0").is_none() && find(&rt, "unsaved-bar").is_none());
+        assert!(rt.elements().iter().any(|e| e.text.as_deref().is_some_and(|t| t.contains("was not saved"))), "the lost changes are mentioned");
+        rt.state.leave_page();
+        assert!(rt.state.overlays.pages.is_empty(), "what can't be saved doesn't keep us");
+        let onboarding = perm::MANAGE_GUILD | perm::MANAGE_ROLES;
+        assert!(!opens(Tab::Onboarding, onboarding, perm::MANAGE_GUILD) && opens(Tab::Onboarding, onboarding, onboarding));
     }
 
     #[test]

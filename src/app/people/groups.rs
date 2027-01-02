@@ -78,7 +78,7 @@ impl State {
         }
     }
 
-    fn note_dm(&mut self, data: &Value) -> bool {
+    pub(super) fn note_dm(&mut self, data: &Value) -> bool {
         let Ok(channel) = serde_json::from_value::<Channel>(data.clone()) else { return false };
         if !channel.is_dm() {
             return false;

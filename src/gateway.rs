@@ -3,7 +3,7 @@
 use crate::folders::{self, GuildFolder};
 use crate::guild::{self, GuildUpdate};
 use crate::model::{
-    Attachment, Channel, Embed, Guild, MemberItem, Message, ReadState, Relationship, User, apply_member_ops, set_group_counts,
+    Attachment, Channel, Embed, Guild, MemberItem, Message, ReadState, Relationship, Sealed, User, apply_member_ops, set_group_counts,
 };
 use crate::slash::{Choice, InteractionUpdate};
 use futures_util::{SinkExt, StreamExt};
@@ -216,7 +216,7 @@ pub enum GwCmd {
     StreamWatch { stream_key: String },
     StreamStopWatch { stream_key: String },
     /// Sent as is; dropped until the session is ready.
-    Raw(Value),
+    Raw(Sealed),
 }
 
 fn subscribe_payload(guild: &str, channel: &str) -> Value {
@@ -771,7 +771,7 @@ async fn connect_once(
                 let Some(cmd) = cmd else { return Exit::Stop };
                 match cmd {
                     GwCmd::Raw(payload) => {
-                        if ready && ws.send(Ws::text(payload.to_string())).await.is_err() {
+                        if ready && ws.send(Ws::text(payload.0.to_string())).await.is_err() {
                             return Exit::Resume("send failed".into());
                         }
                     }

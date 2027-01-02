@@ -97,7 +97,8 @@ fn in_voice(s: &State) -> bool {
 
 const COMMANDS: &[Command] = &[
     command("Upload a file", "attach image picture photo send", "Ctrl+O", State::can_attach, State::pick_attachments),
-    command("Recent mentions", "pings inbox", "!", always, |s, tx| {
+    command("Inbox", "mentions unread pings", "Ctrl+I", always, State::open_inbox),
+    command("Recent mentions", "pings", "!", always, |s, tx| {
         s.open_switcher(tx);
         if let Some(sw) = &mut s.palette.switcher {
             sw.query.insert("!");
@@ -111,19 +112,21 @@ const COMMANDS: &[Command] = &[
     command("Mark server read", "", "Shift+Esc", in_server, |s, _| _ = s.mark_server_read()),
     command("Copy channel link", "url", "Ctrl+Shift+L", in_channel, State::copy_channel_link),
     command("Emoji picker", "", "Ctrl+E", State::composer_available, State::toggle_composer_emoji_picker),
-    command("GIF picker", "", "", State::composer_available, State::toggle_gif_picker),
+    command("GIF picker", "", "Ctrl+G", State::composer_available, State::toggle_gif_picker),
     command("Sticker picker", "", "", State::composer_available, State::toggle_sticker_picker),
     command("Create a poll", "vote", "", State::can_attach, State::create_poll),
     command("Record a voice message", "audio microphone", "", State::can_record, State::start_recording),
     command("New forum post", "thread", "Ctrl+Alt+Shift+N", |s| s.current_channel().is_some_and(Channel::is_forum), State::new_forum_post),
     command("Friends", "people", "", always, |s, tx| s.visit_guild(FRIENDS, tx)),
+    command("Shop", "decorations nameplates profile effects buy", "", always, |s, _| s.open_shop()),
+    command("Quests", "rewards orbs claim", "", always, |s, _| s.open_quests()),
     command("Add a friend", "request", "", always, State::ask_add_friend),
     command("New group DM", "message", "Ctrl+Shift+T", always, State::new_group_dm),
     command("Join with an invite", "server", "", always, State::ask_join_server),
     command("Create a server", "new", "", always, State::ask_create_server),
     command("Create a server from a template", "new", "", always, State::ask_template),
     command("Discover servers", "public explore find join", "", always, |s, _| s.open_discovery()),
-    command("Member list", "show hide people", "Ctrl+U", in_channel, |s, _| tweak(s, |c| c.show_members = !c.show_members)),
+    command("Member list", "show hide people", "Ctrl+U", in_channel, |s, _| s.toggle_members()),
     command("Toggle streamer mode", "hide email private", "", always, |s, _| tweak(s, |c| c.streamer_mode = !c.streamer_mode)),
     command("Collapse / expand categories", "sidebar", "Ctrl+Shift+A", in_server, |s, _| s.toggle_all_categories()),
     command("Toggle mute", "voice microphone", "Ctrl+Shift+M", in_voice, |s, _| s.toggle_voice_mute()),
@@ -135,8 +138,8 @@ const COMMANDS: &[Command] = &[
     command("Set status to invisible", "presence offline", "", always, |s, _| s.set_status("invisible")),
     command("Set a custom status", "presence", "", always, State::edit_custom_status),
     command("Choose a theme", "colour color scheme catppuccin dracula nord gruvbox tokyo night solarized", "", always, |s, _| s.choose_theme()),
-    command("Settings", "preferences options", "Ctrl+,", always, |s, _| s.location.screen = Screen::Settings),
-    command("My account", "password email", "", always, |s, _| s.open_account()),
+    command("Settings", "preferences options", "Ctrl+,", always, |s, _| s.open_user_settings()),
+    command("My account", "password email", "", always, |s, _| s.open_settings_page(SettingsPage::Account)),
     command("Keyboard shortcuts", "keys keybindings", "Ctrl+/", always, |s, _| s.palette.shortcuts_open = true),
     command("Reload", "refresh reconnect", "Ctrl+R", always, State::reload),
     command("Help", "github", "F1", always, State::open_help),
@@ -224,7 +227,7 @@ impl State {
     }
 
     /// Mentions, newest first: unread ones, or every recent one with `all`.
-    fn mention_entries(&self, all: bool) -> Vec<Entry> {
+    pub(in crate::app) fn mention_entries(&self, all: bool) -> Vec<Entry> {
         let unread = |m: &Message| {
             self.unread.is_mentioned(&m.channel_id)
                 && self.unread.read_marker(&m.channel_id).is_none_or(|read| snowflake_cmp(&m.id, read).is_gt())
@@ -245,7 +248,7 @@ impl State {
             };
             seen.insert(&m.channel_id);
             listed.push((&m.id, Entry {
-                label: format!("{}: {}", m.author.display(), notification_preview(m)),
+                label: format!("{}: {}", m.author.display(), notification_preview(self, m)),
                 hint: place(&guild, &m.channel_id),
                 glyph: "@",
                 section: Section::Mentions,
@@ -271,7 +274,7 @@ impl State {
     }
 
     /// The server a channel or thread is in, or [`DMS`].
-    fn home_of(&self, id: &str) -> Option<String> {
+    pub(in crate::app) fn home_of(&self, id: &str) -> Option<String> {
         if self.location.dms.iter().any(|c| c.id == id) {
             return Some(DMS.to_owned());
         }
@@ -390,11 +393,18 @@ impl State {
             sw.select(first);
         }
         tx.focus_when_shown("switcher-input", false);
+        self.load_mentions();
+    }
+
+    /// Asks for the recent messages that mention us.
+    pub(in crate::app) fn load_mentions(&mut self) {
+        self.palette.mentions_loading = true;
         let request = Request::get("/users/@me/mentions?limit=25&roles=true&everyone=true");
         self.call(request, |s, result, _| s.show_mentions(result));
     }
 
     fn show_mentions(&mut self, result: Result<serde_json::Value, String>) {
+        self.palette.mentions_loading = false;
         match result {
             Ok(list) => {
                 self.palette.mentions_error = None;
@@ -419,6 +429,7 @@ impl State {
 
     pub fn pick(&mut self, target: Target, tx: &mut Tx) {
         self.palette.switcher = None;
+        self.palette.inbox = None;
         match target {
             Target::Command(i) => return (COMMANDS[i].run)(self, tx),
             Target::MuteAllServers => return self.set_all_servers_muted(true),
@@ -458,7 +469,6 @@ impl State {
     pub(super) fn switcher_key(&mut self, ev: &KeyEvent, tx: &mut Tx) -> bool {
         if ev.is_command('k') || (ev.is_command('t') && !ev.mods.shift) {
             self.palette.switcher = None;
-            tx.focus("composer", false);
             return true;
         }
         if !matches!(ev.key, Key::Escape | Key::Down | Key::Up | Key::Enter) {
@@ -467,10 +477,7 @@ impl State {
         let entries = self.switcher_entries();
         let sel = self.palette.switcher.as_ref().map_or(0, |s| s.selection(&entries));
         match &ev.key {
-            Key::Escape => {
-                self.palette.switcher = None;
-                tx.focus("composer", false);
-            }
+            Key::Escape => self.palette.switcher = None,
             Key::Down | Key::Up => {
                 if let Some(sw) = &mut self.palette.switcher {
                     let n = entries.len().max(1);
@@ -496,7 +503,7 @@ pub(in crate::app) fn view(s: &State, dark: bool, viewport_height: f32) -> El {
     let sel = sw.selection(&entries);
     let recent = sw.query.text.trim_start().starts_with('!');
     let note = |words: String| text(words).font(style(14.0, 400.0)).color(p.muted).padding(sc(8.0));
-    let mut list = col().w_full().gap(sc(2.0)).padding(sc(8.0));
+    let mut list = col().role("listbox").label(tr("Results")).w_full().gap(sc(2.0)).padding(sc(8.0));
     if let Some(error) = s.palette.mentions_error.clone().filter(|_| recent) {
         list = list.child(note(error));
     } else if entries.is_empty() {
@@ -520,16 +527,16 @@ pub(in crate::app) fn view(s: &State, dark: bool, viewport_height: f32) -> El {
         list = list.child(
             row()
                 .key(format!("sw-{i}"))
-                .role("button")
-                .label(e.label.clone())
+                .role("option")
+                .label(if e.hint.is_empty() { e.label.clone() } else { format!("{}, {}", e.label, e.hint) })
+                .a11y_selected(i == sel)
                 .w_full()
                 .h(sc(36.0))
                 .px(sc(10.0))
                 .gap(sc(10.0))
                 .center_y()
                 .radius(sc(4.0))
-                .fill(if i == sel { p.selected } else { Color::TRANSPARENT })
-                .hover(p.hover)
+                .chosen(i == sel, &p)
                 .child(text(e.glyph).font(style(16.0, 500.0)).color(p.muted).w(sc(18.0)))
                 .child(
                     text(e.label.clone())
@@ -546,6 +553,7 @@ pub(in crate::app) fn view(s: &State, dark: bool, viewport_height: f32) -> El {
     let input = text_input(&sw.query, body_style())
         .key("switcher-input")
         .label(tr("Command palette"))
+        .active_descendant(if entries.is_empty() { String::new() } else { format!("sw-{sel}") })
         .placeholder(tr("Go somewhere or run a command"), p.muted)
         .color(p.text)
         .w_full()
@@ -566,16 +574,20 @@ pub(in crate::app) fn view(s: &State, dark: bool, viewport_height: f32) -> El {
                 .w_full()
                 .max_h((viewport_height - sc(200.0)).clamp(sc(120.0), sc(480.0)))
                 .scroll(ScrollSpec::default())
-                .child(list),
+                .child(list)
+                .slim_bar(&p),
         );
-    col()
+    layer(col())
         .key("switcher")
+        .role("dialog")
+        .label(tr("Command palette"))
+        .modal_trap()
         .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
         .fill(Color::BLACK.alpha(0.55))
         .items_center()
         .pt(sc(80.0))
         .px(sc(16.0))
-        .child(panel)
+        .child(panel.on_background_press(|_: &mut State| {}))
         .on_press(|s: &mut State| s.palette.switcher = None)
 }
 
@@ -664,6 +676,6 @@ mod tests {
         assert!(!typed(&mut s, ">deafen").iter().any(|(_, l)| l == "Toggle deafen"), "not in a call");
         assert_eq!(typed(&mut s, ">settings")[0].1, "Settings");
         s.on_key(&key(Key::Enter, ""), &mut tx);
-        assert!(s.palette.switcher.is_none() && s.location.screen == Screen::Settings);
+        assert!(s.palette.switcher.is_none() && s.settings_page() == Some(SettingsPage::Account));
     }
 }

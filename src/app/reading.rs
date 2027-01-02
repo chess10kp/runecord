@@ -153,11 +153,24 @@ impl State {
             .find(|u| u.id == id)
     }
 
+    /// Opens a page outside the app in the browser, or says why not. Some of their addresses hold a
+    /// code or a key, so they stay out of logs.
+    pub(super) fn open_web(&mut self, url: &str, tx: &mut Tx) -> bool {
+        let open = tx.open_url_redacted(url).is_ok();
+        if !open {
+            self.overlays.notice = Some(tr("No browser could be opened.").into());
+        }
+        open
+    }
+
     /// Follows a link in a message: spoilers, mentions and Discord links act in the app, and
     /// others open in the browser.
     pub fn follow_link(&mut self, url: &str, tx: &mut Tx) {
         if let Some(code) = servers::invites::parse_invite(url) {
             return self.open_invite(code);
+        }
+        if let Some(code) = crate::gift::parse(url) {
+            return self.open_gift(code);
         }
         if let Some(key) = url.strip_prefix("spoiler:").and_then(|k| k.parse().ok()) {
             self.reading.revealed.insert(key);
@@ -167,10 +180,8 @@ impl State {
                 list.flat_map(|m| m.mentions.iter()).find(|u| u.id == id)
             };
             let user = self.known_user(id).or_else(mentioned).cloned();
-            self.show_profile(user.unwrap_or_else(|| User {
-                id: id.to_owned(),
-                ..Default::default()
-            }));
+            let user = user.unwrap_or_else(|| User { id: id.to_owned(), ..Default::default() });
+            self.show_profile_at(user, tx);
         } else if let Some(id) = url.strip_prefix("mention:#") {
             self.go_to(None, id, None, tx);
         } else if url.starts_with("mention:") {
@@ -200,6 +211,10 @@ impl State {
                 None => return self.toast(tr("You can't open that channel.")),
             }
         };
+        // A channel that had to be fetched can arrive once a page has changes.
+        if self.keeps_draft() {
+            return;
+        }
         self.close_all_pages();
         if let Some(message) = message {
             if self.location.guild.as_deref() != Some(place.as_str()) {
@@ -244,22 +259,31 @@ impl State {
         });
     }
 
-    fn close_all_pages(&mut self) {
+    pub(super) fn close_all_pages(&mut self) {
         self.overlays.pages.clear();
+        self.left_family();
         self.overlays.dialog = None;
         self.close_profile();
     }
 
-    /// Shows one message: scrolls to it when it's loaded, else loads the messages around it.
+    /// Shows one message of a conversation; a panel in front of it closes.
     pub(super) fn go_to_message(&mut self, channel: &str, message: &str, tx: &mut Tx) {
+        if self.leaves_panel(channel) {
+            self.close_panel();
+        }
+        self.show_message(channel, message, tx);
+    }
+
+    /// Scrolls to a message when it's loaded, else loads the messages around it.
+    pub(super) fn show_message(&mut self, channel: &str, message: &str, tx: &mut Tx) {
         let loaded = self.location.channel.as_deref() == Some(channel)
             && self.current_messages().iter().any(|m| m.id == message);
         if loaded {
-            self.close_panel();
+            self.location.behind = None;
             tx.scroll_center(format!("msg-{message}"));
         } else {
             let guild = self.location.guild.clone();
-            self.jump_to_message(channel, message, guild.as_deref());
+            self.load_around(channel, message, guild.as_deref());
         }
         self.reading.flash = Some((message.to_owned(), self.now + 2.0));
         tx.wake_after(std::time::Duration::from_secs(2));
@@ -411,7 +435,7 @@ impl State {
             && !self.reading.loading_newer
             && self.reading.newer_error.is_none()
             && !self.current_messages().is_empty();
-        if self.location.panel.is_none() && (wants_older || wants_newer) {
+        if (wants_older || wants_newer) && !self.chat_covered() {
             let wait = self.reading.settled_at - self.now;
             if wait > 0.0 {
                 tx.wake_after(std::time::Duration::from_secs_f64(wait + 0.01));
@@ -437,6 +461,10 @@ impl State {
     }
 
     fn has_relative_times(&mut self) -> bool {
+        // Posts show when they were last active.
+        if self.current_channel().is_some_and(Channel::is_forum) {
+            return true;
+        }
         let Some(channel) = self.location.channel.as_deref() else { return false };
         let revision = self.timeline.messages.revision(channel);
         if let Some((cached, present)) = self.reading.relative_times
@@ -530,17 +558,23 @@ pub(super) fn unread_bar(s: &State, p: &Pal) -> Option<El> {
             .center_y()
             .fill(p.blurple)
             .child(
-                el().key("unread-jump")
+                keyed(el())
+                    .key("unread-jump")
                     .role("button")
                     .label(tf!("{label}: go to the first", label = label))
                     .grow(1.0)
+                    .radius(sc(4.0))
+                    .reacts_deep(p.blurple_hover)
                     .child(text(label).font(style(13.0, 600.0)).color(Color::WHITE))
                     .on_press(|s: &mut State, tx: &mut Tx| s.jump_to_oldest_unread(tx)),
             )
             .child(
-                el().key("unread-read")
+                keyed(el())
+                    .key("unread-read")
                     .role("button")
                     .label(tr("Mark as read"))
+                    .radius(sc(4.0))
+                    .reacts_deep(p.blurple_hover)
                     .child(text(tr("Mark as read")).font(style(13.0, 600.0)).color(Color::WHITE))
                     .on_press(|s: &mut State, tx: &mut Tx| {
                         s.mark_channel_read(tx);
@@ -585,7 +619,8 @@ pub(super) fn empty_view(s: &State, p: &Pal) -> El {
             }));
     }
     if s.timeline.viewing_around || s.location.channel.as_ref().is_some_and(|c| !s.timeline.history_loaded.contains(c)) {
-        return area.child(note(tr("Loading messages…")));
+        // The newest sits at the bottom, as the messages will.
+        return area.padding(0.0).justify_end().clip_soft(0.0).child(ghost_messages(tr("Loading messages…"), p));
     }
     area.child(note(tr("No messages yet. Say hi!")))
 }
@@ -656,17 +691,37 @@ pub(super) fn code_view(lang: Option<&str>, code: String, p: &Pal) -> El {
 
 /// A message's text as blocks. `scope` tells its spoilers from others with the same words.
 pub(super) fn prose(s: &State, scope: &str, content: &str, mentions: &[User], p: &Pal) -> Vec<El> {
+    prose_led(s, scope, content, mentions, p, None)
+}
+
+/// [`prose`] starting with `lead`: inside the first block when that is plain text, so the text
+/// wraps under it, otherwise on a line of its own above.
+pub(super) fn prose_led(
+    s: &State,
+    scope: &str,
+    content: &str,
+    mentions: &[User],
+    p: &Pal,
+    mut lead: Option<&Lead>,
+) -> Vec<El> {
     use markdown::Block;
     let line = |src: &str| markdown_el(s, scope, src, mentions, p);
-    markdown::blocks(content)
+    let mut alone = None;
+    let mut out: Vec<El> = markdown::blocks(content)
         .into_iter()
         .filter_map(|block| {
+            if matches!(&block, Block::Text(t) if t.is_empty()) {
+                return None;
+            }
+            let led = lead.take();
+            if !matches!(block, Block::Text(_)) {
+                alone = alone.or(led);
+            }
             Some(match block {
-                Block::Text(t) if t.is_empty() => return None,
-                Block::Text(t) => line(&t),
+                Block::Text(t) => markdown_el_led(s, scope, &t, mentions, p, led),
                 Block::Code { lang, body } => code_view(lang.as_deref(), body, p),
                 Block::Heading(level, t) => {
-                    let size = body_style().size / crate::config::get().scale.max(0.01);
+                    let size = crate::config::get().font_size;
                     let size = size * [1.5, 1.25, 1.1][usize::from(level - 1).min(2)];
                     line(&t).font(style(size, 700.0)).color(p.text).pt(sc(4.0))
                 }
@@ -693,12 +748,17 @@ pub(super) fn prose(s: &State, scope: &str, content: &str, mentions: &[User], p:
                 })),
             })
         })
-        .collect()
+        .collect();
+    if let Some(l) = alone.or(lead) {
+        out.insert(0, markdown_el_led(s, scope, "", mentions, p, Some(l)));
+    }
+    out
 }
 
 /// Covers something spoilered until it's pressed.
 pub(super) fn cover(key: u64, p: &Pal) -> El {
-    el().key(format!("cover-{key}"))
+    keyed(el())
+        .key(format!("cover-{key}"))
         .role("button")
         .label(tr("Show spoiler"))
         .px(sc(14.0))
@@ -706,7 +766,7 @@ pub(super) fn cover(key: u64, p: &Pal) -> El {
         .center()
         .radius(sc(8.0))
         .fill(p.rail)
-        .hover(p.selected)
+        .reacts(p.selected)
         .child(text("SPOILER").font(style(13.0, 700.0)).color(p.text))
         .on_press(move |s: &mut State| s.uncover(key))
 }
@@ -967,15 +1027,24 @@ mod tests {
             rt.frame(1.0 / 60.0);
             rt.elements().iter().any(|e| e.text.as_deref() == Some(words))
         };
-        assert!(says(&mut rt, "Loading messages…"));
+        // Shapes in the place of the messages, named for screen readers.
+        let waits = |rt: &mut rune::Runtime<State>| {
+            rt.settle_all();
+            rt.frame(1.0 / 60.0);
+            let all = rt.elements();
+            let status = all.iter().find(|e| !e.exiting && e.label.as_deref() == Some("Loading messages…"));
+            let shapes = |path: &str| all.iter().filter(|e| e.path.starts_with(path) && e.effective_fill.is_some() && e.opacity > 0.9 && e.visible[2] > 20.0 && e.visible[3] > 8.0).count();
+            status.is_some_and(|e| e.busy && shapes(&e.path) > 10)
+        };
+        assert!(waits(&mut rt));
         rt.update(|s, tx| s.apply(Event::HistoryFailed { channel: "22".into(), error: "offline".into() }, tx));
-        assert!(says(&mut rt, "Messages didn't load: offline"));
+        assert!(says(&mut rt, "Messages didn't load: offline") && !waits(&mut rt));
         commands(&mut rx);
         rt.update(|s, tx| s.open_channel("22", tx));
         assert!(commands(&mut rx).iter().any(|c| matches!(c, Cmd::OpenChannel(id) if id == "22")), "a retry asks again");
-        assert!(says(&mut rt, "Loading messages…"));
+        assert!(waits(&mut rt));
         rt.update(|s, tx| s.apply(Event::History { channel: "22".into(), messages: vec![] }, tx));
-        assert!(says(&mut rt, "No messages yet. Say hi!"));
+        assert!(says(&mut rt, "No messages yet. Say hi!") && !waits(&mut rt));
     }
 
     #[test]

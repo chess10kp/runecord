@@ -19,9 +19,10 @@ use tokio::{
 };
 
 use super::{
-    capture::CaptureSession,
+    camera::Outgoing,
     dave::VoiceDave,
     dsp::{self, Cleaner, Gate},
+    effects::Look,
     opus::{VoiceOpusDecoder, VoiceOpusEncoder},
     picture::{Part, Receiver, Screen, keyframe_request},
     rtp::{self, VoiceRtpCrypto},
@@ -123,15 +124,16 @@ impl Camera {
         let (tx, frames) = mpsc::channel(2);
         let device = crate::config::get().camera_device.clone();
         let task = tokio::spawn(async move {
-            let mut capture = match CaptureSession::start_camera(&device) {
-                Ok(capture) => capture,
+            // Read for every picture, so a change is in the next one.
+            let mut outgoing = match Outgoing::start(&device, Look::chosen) {
+                Ok(outgoing) => outgoing,
                 Err(error) => {
                     let _ = tx.send(Err(error)).await;
                     return;
                 }
             };
             loop {
-                match capture.next_access_unit().await {
+                match outgoing.next_access_unit().await {
                     // One that can't be sent in time is left out.
                     Ok(frame) => _ = tx.try_send(Ok(frame)),
                     Err(error) => {

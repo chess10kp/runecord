@@ -50,8 +50,10 @@ impl State {
             urls.extend(user.banner_url());
         }
         urls.extend(self.picker_sticker_urls());
-        urls.extend(self.forum_images());
+        urls.extend(self.overlay_pictures());
         self.request_invites();
+        self.follow_hosts();
+        self.request_gifts();
         self.assets.images.trim(&urls);
         for url in urls {
             self.want_image(url);
@@ -79,6 +81,7 @@ impl State {
                     64.0
                 }
                 Some(path) if path.starts_with("emojis/") => 32.0,
+                None if crate::spotify::is_art(&url) => 96.0,
                 _ => 400.0,
             };
             if is_gif_media_url(&url) {

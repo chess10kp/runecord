@@ -116,7 +116,7 @@ impl State {
 }
 
 fn since(at: i64) -> String {
-    let days = (chrono::Utc::now().timestamp() - at) / 86400;
+    let days = (crate::clock::seconds() - at) / 86400;
     match days {
         ..=0 => tr("Today").into(),
         1 => tr("1 day ago").into(),
@@ -186,7 +186,7 @@ pub(super) fn members_view(s: &State, guild: &str, p: &Pal) -> El {
         let color = roles.iter().find(|r| r.color != 0).map_or(p.text, |r| rgb(r.color));
         let joined = member["joined_at"].as_str().and_then(crate::model::epoch_seconds).map_or(String::new(), since);
         let made = user.id.parse::<u64>().map_or(String::new(), |id| since(((id >> 22) / 1000 + 1_420_070_400) as i64));
-        let quiet = member["communication_disabled_until"].as_str().and_then(crate::model::epoch_seconds).is_some_and(|t| t > chrono::Utc::now().timestamp());
+        let quiet = member["communication_disabled_until"].as_str().and_then(crate::model::epoch_seconds).is_some_and(|t| t > crate::clock::seconds());
         let name = member["nick"].as_str().unwrap_or(user.display()).to_owned();
         let role = roles.first().map(|r| {
             row()
@@ -221,13 +221,12 @@ pub(super) fn members_view(s: &State, guild: &str, p: &Pal) -> El {
             .children(how_too.then(|| cell(104.0, word(how(m), p.muted))))
             .child(cell(130.0, row().gap(sc(4.0)).center_y().children(role).children(more)))
             .child(round(format!("member-more-{}", user.id), tr("More Options"), &icons::MORE, p.muted, p, move |s, tx| {
-                let at = tx.press_point().map_or(rune::PointerPress { x: 600.0, y: 300.0 }, |p| p.window());
-                s.open_menu(at, s.member_menu(&g, &a))
+                s.open_menu_from(format!("member-more-{}", a.id), s.member_menu(&g, &a), tx)
             }))
             .on_secondary_press(move |s: &mut State, at, _: &mut Tx| s.open_menu(at, s.member_menu(&g2, &b)))
     });
     let total = v["total_result_count"].as_u64().unwrap_or(list.len() as u64);
-    let step = |key: &str, name: &str, to: usize, ok: bool| link(key, name, if ok { p.text } else { p.muted }, move |s, _| s.admin.page = to).disabled(!ok);
+    let step = |key: &str, name: &str, to: usize, ok: bool| link(key, name, p.text, move |s, _| s.admin.page = to).usable(ok);
     let mut names = vec![(tr("Name"), 0.0)];
     names.extend(joined_too.then(|| (tr("Member Since"), 104.0)));
     names.extend(made_too.then(|| (tr("Joined Discord"), 104.0)));
