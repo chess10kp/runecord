@@ -6,7 +6,8 @@
     scripts/visual.py --twice         this tree against itself: any difference is an error
 
 The base is built and drawn here too, so no pictures are kept in git. Nothing needs a display, a
-graphics driver or an account. Fails when a view can't be drawn, not when one looks different.
+graphics driver or an account. Fails when something can't be built or drawn, not when a view looks
+different.
 """
 
 import argparse
@@ -22,6 +23,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import signal
 import struct
 import subprocess
 import sys
@@ -178,6 +180,8 @@ class View:
     scene: str
     size: str
     reference: str
+    # Discord's articles don't say at what scale their pictures were taken, and the layout is the same
+    # at any. 1 is an ordinary screen's, where a shift of one pixel shows most, and quickest to draw.
     scale: float = 1
     theme: str = 'dark'
     # What "auto" finds the system set to.
@@ -313,8 +317,9 @@ def draw_all(binary, views, folder, fonts):
 def build(tree, target, copy):
     """Builds `tree` and keeps its program as `copy`: the next build puts its own in the same place."""
     command = ['cargo', 'build', '--locked', '--bin', 'runecord', '--message-format=json-render-diagnostics']
-    done = subprocess.run(command, cwd=tree, env=os.environ | {'CARGO_TARGET_DIR': str(target)},
-                          stdout=subprocess.PIPE, text=True)
+    # Two trees take turns in `target`, so what an incremental build keeps would mostly fill the disk.
+    env = os.environ | {'CARGO_TARGET_DIR': str(target), 'CARGO_INCREMENTAL': '0'}
+    done = subprocess.run(command, cwd=tree, env=env, stdout=subprocess.PIPE, text=True)
     if done.returncode:
         sys.exit(f'{tree} does not build')
     made = [json.loads(line).get('executable') for line in done.stdout.splitlines() if line.startswith('{')]
@@ -327,14 +332,18 @@ def git(*arguments):
 
 def build_base(revision, target, copy):
     """Builds a revision in a worktree of its own, and returns its manifest, None if it has none."""
-    tree = Path(tempfile.mkdtemp(prefix='runecord-base-'))
-    git('worktree', 'add', '--detach', str(tree), revision)
-    try:
-        build(tree, target, copy)
-        manifest = tree / MANIFEST
-        return manifest.read_text() if manifest.exists() else None
-    finally:
-        git('worktree', 'remove', '--force', str(tree))
+    with tempfile.TemporaryDirectory(prefix='runecord-base-') as folder:
+        tree = Path(folder) / 'tree'
+        try:
+            git('worktree', 'add', '--detach', str(tree), revision)
+            build(tree, target, copy)
+            manifest = tree / MANIFEST
+            return manifest.read_text() if manifest.exists() else None
+        finally:
+            # Git forgets a worktree that was only half made, and is still locked, once its folder is
+            # gone and it is forced twice. It complains if there was none yet.
+            shutil.rmtree(tree, ignore_errors=True)
+            subprocess.run(['git', '-C', ROOT, 'worktree', 'remove', '--force', '--force', tree], capture_output=True)
 
 
 # Judging
@@ -386,6 +395,12 @@ def judge(before, after, old, new, out, labels=('before', 'after')):
     return sorted(results, key=lambda r: STATUSES.index(r.status))
 
 
+def succeeded(results, twice):
+    """Looking different is what the page is for, unless the same program drew both."""
+    good = {'unchanged'} if twice else set(STATUSES) - {'failed'}
+    return all(r.status in good for r in results)
+
+
 # Reporting
 
 STYLE = '''
@@ -413,8 +428,9 @@ def page(title, facts, results, references):
     """One file with everything in it, so that it can be passed around and opened offline."""
     def reference(view):
         r = references[view.reference]
+        client = f'client {escape(r["client"])}' if r['client'] else 'client version unknown'
         return (f'<p><small>Discord: <a href="{escape(r["url"])}">{escape(r["title"])}</a>, '
-                f'edited {r["edited"]}, read {r["read"]}. <b>Its pictures:</b> {escape(r["shows"])} '
+                f'edited {r["edited"]}, read {r["read"]}, {client}. <b>Its pictures:</b> {escape(r["shows"])} '
                 f'<b>Different on purpose:</b> {escape(r["differs"])}</small></p>')
 
     def entry(result):
@@ -462,6 +478,11 @@ def main():
     args = parser.parse_args()
     if args.base and args.twice:
         parser.error('--twice has no base')
+
+    # Being stopped otherwise skips the cleanup that Ctrl+C gets. `nohup` ignores the second.
+    for stop in (signal.SIGTERM, signal.SIGHUP):
+        if signal.getsignal(stop) != signal.SIG_IGN:
+            signal.signal(stop, lambda number, _: sys.exit(128 + number))
 
     out = args.out.resolve()
     target = Path(os.environ.get('CARGO_TARGET_DIR', ROOT / 'target')).resolve()
@@ -514,8 +535,7 @@ def main():
     if path := os.environ.get('GITHUB_STEP_SUMMARY'):
         with open(path, 'a') as file:
             file.write(told)
-    good = {'unchanged'} if args.twice else set(STATUSES) - {'failed'}
-    return any(r.status not in good for r in results)
+    return 0 if succeeded(results, args.twice) else 1
 
 
 if __name__ == '__main__':

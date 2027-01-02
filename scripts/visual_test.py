@@ -3,8 +3,10 @@
 
 from pathlib import Path
 import re
+import subprocess
 import tempfile
 import unittest
+from unittest import mock
 
 import visual
 from visual import Picture, View
@@ -107,12 +109,39 @@ class Judging(unittest.TestCase):
 
     def test_the_page_needs_nothing_else(self):
         results = self.judge({'a': plain(4, 3)}, {'a': plain(4, 3, BLUE)})
-        about = dict(title='<Article>', url='https://example.com', edited='2026', read='2027', shows='x', differs='y')
+        about = dict(title='<Article>', url='https://example.com', edited='2026', read='2027', client='', shows='x', differs='y')
         page = visual.page('A & B', ['fact'], results, {'r': about})
         self.assertEqual(page.count('src="data:image/png;base64,'), 3)
         self.assertEqual(len(re.findall(r'\ssrc=|<link|@import|url\(', page)), 3)
         self.assertIn('A &amp; B', page)
         self.assertIn('&lt;Article&gt;', page)
+        self.assertIn('client version unknown', page)
+        self.assertIn('client 1.2.3', visual.page('', [], results, {'r': about | {'client': '1.2.3'}}))
+
+    def test_only_failures_fail_a_comparison_but_any_difference_fails_twice(self):
+        for status in visual.STATUSES:
+            results = [visual.Result(view('a'), 'unchanged'), visual.Result(view('b'), status)]
+            self.assertEqual(visual.succeeded(results, twice=False), status != 'failed', status)
+            self.assertEqual(visual.succeeded(results, twice=True), status == 'unchanged', status)
+
+
+class Base(unittest.TestCase):
+    def test_nothing_is_left_when_it_can_not_be_checked_out_or_built(self):
+        with tempfile.TemporaryDirectory() as folder:
+            repo, temporary = Path(folder) / 'repo', Path(folder) / 'tmp'
+            temporary.mkdir()
+            subprocess.run(['git', 'init', '-q', repo], check=True)
+            subprocess.run(['git', '-C', repo, '-c', 'user.name=a', '-c', 'user.email=a@example.com', '-c',
+                            'commit.gpgsign=false', 'commit', '-q', '--allow-empty', '-m', 'a'], check=True)
+            with (mock.patch.object(visual, 'ROOT', repo), mock.patch.object(tempfile, 'tempdir', str(temporary)),
+                  mock.patch.object(visual, 'build', side_effect=SystemExit('does not build')) as build):
+                with self.assertRaises(SystemExit):
+                    visual.build_base('HEAD', None, None)
+                build.assert_called_once()
+                with self.assertRaises(subprocess.CalledProcessError):
+                    visual.build_base('no-such-revision', None, None)
+                self.assertEqual(list(temporary.iterdir()), [])
+                self.assertEqual(len(visual.git('worktree', 'list').splitlines()), 1)
 
 
 class Manifest(unittest.TestCase):

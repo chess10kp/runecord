@@ -617,7 +617,7 @@ pub struct Handle {
 }
 
 impl Handle {
-    /// Takes commands but does nothing with them, for scenes.
+    /// Stands in for a worker in scenes: nobody receives its commands, and no event ever comes.
     pub fn idle() -> Self {
         Self { cmds: unbounded_channel().0, events: channel().1 }
     }

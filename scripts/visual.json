@@ -23,6 +23,7 @@
       "url": "https://support.discord.com/hc/en-us/articles/207260127-How-to-Change-Discord-Color-Themes-and-Customize-Appearance-Settings",
       "edited": "2026-06-27",
       "read": "2027-01-02",
+      "client": "",
       "shows": "The window in light and dark; five default themes as circles, colour themes below them; UI density as compact, default or spacious, and message display as a separate choice.",
       "differs": "AMOLED and the named colour schemes are Runecord's own. Servers without an icon and people without an avatar show initials."
     },
@@ -31,6 +32,7 @@
       "url": "https://support.discord.com/hc/en-us/articles/217047657-How-do-I-switch-to-compact-text-mode",
       "edited": "2022-10-30",
       "read": "2027-01-02",
+      "client": "",
       "shows": "Each message as time, name and text on one line, without avatars.",
       "differs": "A name is not repeated on the following messages of a group; the article's pictures are of an older client that did."
     },
@@ -39,6 +41,7 @@
       "url": "https://support.discord.com/hc/en-us/articles/360057382374-Replies-FAQ",
       "edited": "2020-12-09",
       "read": "2027-01-02",
+      "client": "",
       "shows": "A small line with the answered author and text above the reply, and a toolbar on the message under the pointer.",
       "differs": "None intended."
     },
@@ -47,6 +50,7 @@
       "url": "https://support.discord.com/hc/en-us/articles/210298617-Markdown-Text-101-Chat-Formatting-Bold-Italic-Underline",
       "edited": "2025-04-23",
       "read": "2027-01-02",
+      "client": "",
       "shows": "Headings, small text, mentions and code as the chat shows them, and the same styles in the message box.",
       "differs": "Code blocks name their language."
     },
@@ -55,6 +59,7 @@
       "url": "https://support.discord.com/hc/en-us/articles/12102061808663-Reactions-and-Super-Reactions-FAQ",
       "edited": "2025-12-11",
       "read": "2027-01-02",
+      "client": "",
       "shows": "Reactions as pills with a count under the message, our own outlined in the accent.",
       "differs": "The list of who reacted opens as a page."
     },
@@ -63,6 +68,7 @@
       "url": "https://support.discord.com/hc/en-us/articles/360041139231-How-to-Add-Emojis-on-Discord",
       "edited": "2025-11-06",
       "read": "2027-01-02",
+      "client": "",
       "shows": "GIFs, stickers and emoji as tabs of one panel over the message box; search, skin tone, then the server's and frequently used emoji.",
       "differs": "Categories are a row above the grid, not a column beside it. Emoji are Noto's, not Twemoji."
     },
@@ -71,6 +77,7 @@
       "url": "https://support.discord.com/hc/en-us/articles/360021235192-Sending-GIFs-on-Discord",
       "edited": "2026-06-29",
       "read": "2027-01-02",
+      "client": "",
       "shows": "The same panel on its GIF tab, with a search box over two columns of pictures.",
       "differs": "Three columns, and favourites are a second tab."
     },
@@ -79,6 +86,7 @@
       "url": "https://support.discord.com/hc/en-us/articles/25444343291031-File-Attachments-FAQ",
       "edited": "2026-09-30",
       "read": "2027-01-02",
+      "client": "",
       "shows": "Files as cards with icon, name and size under the message, and the chat settings for pictures.",
       "differs": "Cards say Save and Preview in words."
     },
@@ -87,6 +95,7 @@
       "url": "https://support.discord.com/hc/en-us/articles/22163184112407-Polls-FAQ",
       "edited": "2024-04-25",
       "read": "2027-01-02",
+      "client": "",
       "shows": "A card with question, answers with circles or shares in percent, the vote button and the time left.",
       "differs": "None intended."
     },
@@ -95,6 +104,7 @@
       "url": "https://support.discord.com/hc/en-us/articles/115000468588-How-to-Use-Search-on-Discord",
       "edited": "2025-12-12",
       "read": "2027-01-02",
+      "client": "",
       "shows": "A panel beside the chat with the number of results, filters, sorting and results by channel; a menu of filters under the search box.",
       "differs": "The query is typed in the panel, not in the title bar. Words found are marked."
     },
@@ -103,6 +113,7 @@
       "url": "https://support.discord.com/hc/en-us/articles/360045027712-Inbox-FAQ",
       "edited": "2025-09-12",
       "read": "2027-01-02",
+      "client": "",
       "shows": "A popup under the inbox button with mentions and unreads as tabs, grouped by channel.",
       "differs": "None intended."
     },
@@ -111,6 +122,7 @@
       "url": "https://support.discord.com/hc/en-us/articles/221421867-Pin-Messages-FAQ",
       "edited": "2026-06-13",
       "read": "2027-01-02",
+      "client": "",
       "shows": "The pinned messages as a popup under the pin button, each with Jump and a cross to take it down.",
       "differs": "Pins open beside the chat like search, not as a popup."
     },
@@ -119,6 +131,7 @@
       "url": "https://support.discord.com/hc/en-us/articles/4403205878423-Threads-FAQ",
       "edited": "2024-11-08",
       "read": "2027-01-02",
+      "client": "",
       "shows": "The thread's menu, and its creation with name and private switch.",
       "differs": "A thread takes the place of the channel, not a column beside it."
     },
@@ -127,6 +140,7 @@
       "url": "https://support.discord.com/hc/en-us/articles/6208479917079-Forum-Channels-FAQ",
       "edited": "2024-10-24",
       "read": "2027-01-02",
+      "client": "",
       "shows": "Posts as cards with tags, title, first words, picture, number of messages and age, under sorting, tags and New Post.",
       "differs": "Search is in the title row. The members stay listed."
     },
@@ -135,6 +149,7 @@
       "url": "https://support.discord.com/hc/en-us/articles/115000070311-Quick-Switcher",
       "edited": "2025-09-05",
       "read": "2027-01-02",
+      "client": "",
       "shows": "A box over the darkened window: previous channels at first, then matches with their category and server.",
       "differs": "It also finds commands and recent mentions."
     },
@@ -143,6 +158,7 @@
       "url": "https://support.discord.com/hc/en-us/articles/4409494125719-Scheduled-Events",
       "edited": "2023-09-21",
       "read": "2027-01-02",
+      "client": "",
       "shows": "A dialog with the number of events, Create Event, and a card for each with its time, name, place and Interested.",
       "differs": "The list opens as a page."
     },
@@ -151,6 +167,7 @@
       "url": "https://support.discord.com/hc/en-us/articles/217674288-Friends-List-101",
       "edited": "2025-02-10",
       "read": "2027-01-02",
+      "client": "",
       "shows": "Friends beside the conversations, with Online, All, Pending, Blocked and Add Friend, search, and Active Now.",
       "differs": "Nitro and the shop are not listed."
     },
@@ -159,6 +176,7 @@
       "url": "https://support.discord.com/hc/en-us/articles/4403147417623-Custom-Profiles",
       "edited": "2026-03-11",
       "read": "2027-01-02",
+      "client": "",
       "shows": "The profile's settings with a preview: banner, avatar over its edge, name, status and about me.",
       "differs": "A full profile is one column, without the board of games newer clients have beside it."
     },
@@ -167,6 +185,7 @@
       "url": "https://support.discord.com/hc/en-us/articles/223657667-Group-Chat-and-Calls",
       "edited": "2026-12-16",
       "read": "2027-01-02",
+      "client": "",
       "shows": "A call over the conversation with round controls, the red one leaving it, and the voice panel over the account.",
       "differs": "In a narrow window the call's controls stay in the list."
     },
@@ -175,6 +194,7 @@
       "url": "https://support.discord.com/hc/en-us/articles/360040816151-Go-Live-and-Screen-Share",
       "edited": "2026-06-19",
       "read": "2027-01-02",
+      "client": "",
       "shows": "The dialog with what to share, resolution and frame rate, and the voice panel with its row of buttons.",
       "differs": "What to share is chosen afterwards in the desktop's own dialog."
     },
@@ -183,6 +203,7 @@
       "url": "https://support.discord.com/hc/en-us/articles/1500005513722-Stage-Channels-FAQ",
       "edited": "2026-01-15",
       "read": "2027-01-02",
+      "client": "",
       "shows": "Speakers as tiles over the audience's avatars, with the chat beside them.",
       "differs": "The chat isn't shown beside the stage."
     },
@@ -191,6 +212,7 @@
       "url": "https://support.discord.com/hc/en-us/articles/215253258-Notifications-Settings-101",
       "edited": "2025-07-17",
       "read": "2027-01-02",
+      "client": "",
       "shows": "The dialog of a server with mute, then all messages, only mentions or nothing.",
       "differs": "None intended."
     },
@@ -199,6 +221,7 @@
       "url": "https://support.discord.com/hc/en-us/articles/214836687-Discord-Roles-and-Permissions",
       "edited": "2025-07-18",
       "read": "2027-01-02",
+      "client": "",
       "shows": "Server settings with their list on the left, the roles beside the edited one, colour choices, a preview and the bar for unsaved changes.",
       "differs": "Roles styles that need boosts are left out."
     },
@@ -207,6 +230,7 @@
       "url": "https://support.discord.com/hc/en-us/articles/360057027354-How-to-Log-In-to-your-Discord-Account",
       "edited": "2025-07-09",
       "read": "2027-01-02",
+      "client": "",
       "shows": "A dark card on the brand's blue with email, password and a code to scan.",
       "differs": "A token can be used too. The background has no drawing."
     },
@@ -215,6 +239,7 @@
       "url": "https://support.discord.com/hc/en-us/articles/217916488-Blocking-Privacy-Settings",
       "edited": "2026-12-04",
       "read": "2027-01-02",
+      "client": "",
       "shows": "The settings with their own list, search and a round close button; choices as switches.",
       "differs": "Only settings that Runecord can change are listed."
     },
@@ -223,6 +248,7 @@
       "url": "https://support.discord.com/hc/en-us/articles/1500000056121-Keyboard-Navigation-FAQ",
       "edited": "2020-12-14",
       "read": "2027-01-02",
+      "client": "",
       "shows": "The ring around what has the focus, and the areas a key jumps between.",
       "differs": "Shortcuts are listed for Linux."
     }
