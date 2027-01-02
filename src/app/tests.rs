@@ -1535,6 +1535,8 @@ fn a_narrow_window_shows_the_channels_or_the_open_chat() {
     rt.update(|s, tx| s.show_navigation(tx));
     settle(&mut rt);
     assert!(!shows(&rt, "composer") && rect_of(&rt, "nav-column")[2] == 360.0);
+    // As every frame does: the chat is noticed going out of view.
+    rt.update(|s, tx| _ = s.tick(s.now, tx));
     rt.update(|s, tx| s.apply(Event::Message(numbered(140)), tx));
     settle(&mut rt);
     assert!(rt.state.channel_unread("20") && acks(&mut rx).is_empty(), "nobody saw it");
@@ -1545,7 +1547,7 @@ fn a_narrow_window_shows_the_channels_or_the_open_chat() {
     assert_eq!(rt.state.composing.draft().text, "half a thought");
     assert!((below_top(&rt, &row) - before).abs() < 1.0, "{row} was at {before}, is at {}", below_top(&rt, &row));
     rt.update(|s, tx| _ = s.tick(s.now + 2.0, tx));
-    assert_eq!(acks(&mut rx), ["140"]);
+    assert_eq!(acks(&mut rx), ["140"], "an open chat is read wherever it is scrolled to");
 
     // Everything that leads to a channel shows its chat.
     let ways: [fn(&mut State, &mut Tx); 4] = [
@@ -4625,7 +4627,10 @@ fn every_control_of_every_scene_has_a_name_and_answers_the_pointer_and_the_press
         let all: Vec<_> = rt.elements().into_iter().filter(|e| !e.exiting).collect();
         let inside = |outer: &str, inner: &str| inner.strip_prefix(outer).is_some_and(|rest| rest.starts_with('/'));
         for e in all.iter().filter(|e| e.focusable) {
-            let named = e.label.as_deref().or(e.accessible_name.as_deref()).is_some_and(|n| !n.trim().is_empty());
+            let said = |name: Option<&str>| name.is_some_and(|n| !n.trim().is_empty());
+            // Elements keep a password field's name to themselves; a screen reader is told it.
+            let named = said(e.label.as_deref().or(e.accessible_name.as_deref()))
+                || e.key.is_some() && rt.accessibility_tree().nodes.iter().any(|(_, n)| n.author_id() == e.key.as_deref() && said(n.label()));
             if !named || matches!(e.role, "" | "group" | "generic" | "none") {
                 nameless.push(format!("{name}: {} ({}) {:?}", e.path, e.role, e.label));
             }
@@ -4637,8 +4642,11 @@ fn every_control_of_every_scene_has_a_name_and_answers_the_pointer_and_the_press
             .filter(|e| !e.label.as_deref().is_some_and(|l| MEDIA.contains(&l)))
             .collect();
         for e in &controls {
-            let chosen = e.item_selected || marks.contains(&e.fill.hex());
             let what = e.key.as_deref().unwrap_or(&e.path);
+            // The open server shows by its pill, and a picture filling the window has nothing beside it.
+            let open = rt.state.location.guild.as_deref().is_some_and(|g| what.strip_prefix("guild-") == Some(g));
+            let whole = e.rect[2] >= 1279.0 && e.rect[3] >= 799.0;
+            let chosen = open || whole || e.item_selected || marks.contains(&e.fill.hex());
             let family = e.key.as_deref().and_then(|k| k.rsplit_once('-')).map_or(what, |(family, _)| family);
             // The colours of its words and icons tell a red button from the plain one beside it.
             let words = all.iter().filter(|c| inside(&e.path, &c.path)).filter_map(|c| c.text_color.map(Color::hex)).collect::<std::collections::BTreeSet<_>>();
@@ -4676,7 +4684,13 @@ fn every_control_of_every_scene_has_a_name_and_answers_the_pointer_and_the_press
             done.insert(kind);
         }
     }
-    assert!(nameless.is_empty(), "the keyboard reaches what has no name or role:\n{}", nameless.join("\n"));
     assert!(done.len() > 50, "only {} kinds of control were tried", done.len());
-    assert!(silent.is_empty(), "{} controls don't answer:\n{}", silent.len(), silent.join("\n"));
+    assert!(
+        nameless.is_empty() && silent.is_empty(),
+        "{} without a name or role:\n{}\n{} don't answer:\n{}",
+        nameless.len(),
+        nameless.join("\n"),
+        silent.len(),
+        silent.join("\n"),
+    );
 }
