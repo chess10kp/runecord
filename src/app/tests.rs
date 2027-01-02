@@ -3422,9 +3422,10 @@ fn narrow_window_gif_picker_keeps_search_and_all_tabs_visible() {
         let [x, y, w, h] = rect_of(&rt, key);
         assert!(w >= 44.0 && x >= left && x + w <= left + width && y >= top && y + h <= top + height, "{key}");
     }
-    rt.key(KeyEvent { key: Key::Escape, mods: Default::default() });
+    rt.update(|s, tx| assert!(s.on_key(&KeyEvent { key: Key::Escape, mods: Default::default() }, tx)));
     settle(&mut rt);
-    assert!(rect_of(&rt, "composer")[0] >= 224.0, "navigation returns on dismissal");
+    assert!(!rt.state.composer_picker_open());
+    assert!(rect_of(&rt, "rail")[2] > 0.0, "navigation returns on dismissal");
 }
 
 #[test]
