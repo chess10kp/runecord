@@ -3,7 +3,6 @@
 
 use std::collections::HashMap;
 use std::sync::OnceLock;
-#[cfg(not(test))]
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// A language, by the code settings and the system use.
@@ -34,34 +33,27 @@ pub static LANGUAGES: [Language; 5] = [
 /// The languages a native speaker has read through, a code and a tab before who did.
 const REVIEWED: &str = include_str!("../lang/reviewed.tsv");
 
-/// The language in use, in [`LANGUAGES`].
 #[cfg(not(test))]
 static CURRENT: AtomicUsize = AtomicUsize::new(0);
-
-#[cfg(not(test))]
-fn current() -> usize {
-    CURRENT.load(Ordering::Relaxed)
-}
-
-#[cfg(not(test))]
-fn set_current(language: usize) {
-    CURRENT.store(language, Ordering::Relaxed);
-}
-
-// Tests share the process, so each thread has a language of its own.
 #[cfg(test)]
 thread_local! {
-    static CURRENT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// Tests run side by side, so each has a language of its own.
+    static CURRENT: AtomicUsize = const { AtomicUsize::new(0) };
 }
 
-#[cfg(test)]
+/// The language in use, in [`LANGUAGES`].
 fn current() -> usize {
-    CURRENT.get()
+    #[cfg(not(test))]
+    return CURRENT.load(Ordering::Relaxed);
+    #[cfg(test)]
+    CURRENT.with(|c| c.load(Ordering::Relaxed))
 }
 
-#[cfg(test)]
 fn set_current(language: usize) {
-    CURRENT.set(language);
+    #[cfg(not(test))]
+    CURRENT.store(language, Ordering::Relaxed);
+    #[cfg(test)]
+    CURRENT.with(|c| c.store(language, Ordering::Relaxed));
 }
 
 /// Runs `f` in the language with this code, on this thread alone.
@@ -181,6 +173,20 @@ where
 {
     let dates = LANGUAGES[current()].dates;
     at.format_localized(tr(format), dates).to_string()
+}
+
+/// The day of a time in Unix seconds, here and in the current language.
+pub fn day(at: i64) -> String {
+    date(&local(at), "%B %-d, %Y")
+}
+
+/// The same with the time of day.
+pub fn moment(at: i64) -> String {
+    date(&local(at), "%B %-d, %Y %H:%M")
+}
+
+fn local(at: i64) -> chrono::DateTime<chrono::Local> {
+    chrono::DateTime::from_timestamp(at, 0).unwrap_or_default().with_timezone(&chrono::Local)
 }
 
 /// A whole number, as the current language writes it.

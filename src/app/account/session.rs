@@ -286,7 +286,7 @@ pub(in crate::app) fn login_view(s: &State, dark: bool) -> El {
             el().w_full()
                 .padding(sc(12.0))
                 .radius(sc(4.0))
-                .fill(p.danger.alpha(0.14))
+                .fill(p.wash(p.danger, 0.14))
                 .child(
                     text(e.to_owned())
                         .font(style(14.0, 500.0))
@@ -298,8 +298,9 @@ pub(in crate::app) fn login_view(s: &State, dark: bool) -> El {
     }
 
     let card = col()
-        .w(sc(480.0))
-        .padding(sc(32.0))
+        .w_full()
+        .max_w(sc(480.0))
+        .padding(sc(if s.admin.width.get() < 420.0 { 16.0 } else { 32.0 }))
         .gap(sc(22.0))
         .radius(sc(8.0))
         .fill(p.chat)
@@ -309,9 +310,12 @@ pub(in crate::app) fn login_view(s: &State, dark: bool) -> El {
                 .w_full()
                 .gap(sc(8.0))
                 .items_center()
-                .child(text(title).font(style(24.0, 700.0)).color(p.text))
-                .child(text(sub).font(style(16.0, 400.0)).color(p.muted)),
+                .child(text(title).font(style(24.0, 700.0)).color(p.text).w_full().wrap().align(rune::Align::Center))
+                .child(text(sub).font(style(16.0, 400.0)).color(p.muted).w_full().wrap().align(rune::Align::Center)),
         )
         .child(form);
-    col().w_full().h_full().center().fill(p.blurple).child(card)
+    // Large text makes the card taller than the window.
+    col().key("app-root").w_full().h_full().fill(p.blurple).scroll(ScrollSpec::default()).child(
+        col().w_full().min_h_frac(1.0).center().child(card),
+    )
 }

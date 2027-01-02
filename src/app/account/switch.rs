@@ -55,6 +55,7 @@ impl State {
         self.stop_qr();
         // Nothing looks after a preview behind another account, and the camera would stay on.
         self.leave_camera_page();
+        self.drop_family();
         let mut others = std::mem::take(&mut self.account.others);
         let spawn = self.account.spawn.clone();
         // With no channel open, new messages there count as unread and aren't marked read.
@@ -344,6 +345,23 @@ mod tests {
         s.logout();
         tick(&mut s);
         assert_eq!(accept(&mut game), 4012, "whoever was asked logged out");
+    }
+
+    #[test]
+    fn an_error_of_a_hidden_account_is_read_out_once_it_is_shown() {
+        let (mut s, _first, _made) = two_accounts();
+        s.apply(Event::LoggedIn { user: demo_user("500", "Second"), token: "t2".into() }, &mut Tx::default());
+        let ann = s.account.others[0].session.me.as_ref().unwrap().id.clone();
+        s.account.others[0].overlays.notice = Some("Send failed".into());
+        let mut rt = rune::Runtime::new(s, crate::app::view, (1040.0, 700.0), rune::Env::new(true, 1.0));
+        let said = |rt: &mut rune::Runtime<State>| rt.take_announcements().iter().any(|a| a.0 == "Send failed");
+        rt.update(|s, tx| _ = s.tick(1.0, tx));
+        assert!(!said(&mut rt));
+        rt.update(move |s, tx| {
+            s.switch_to(&ann, tx);
+            s.tick(2.0, tx);
+        });
+        assert!(said(&mut rt));
     }
 
     #[test]

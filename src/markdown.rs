@@ -699,8 +699,7 @@ fn timestamp(tok: &str) -> Option<String> {
         "f" => "%-d %B %Y %H:%M",
         "F" => "%A, %-d %B %Y %H:%M",
         "R" => {
-            let now = chrono::Utc::now().timestamp();
-            return Some(relative(at - now));
+            return Some(relative(at - crate::clock::seconds()));
         }
         _ => return None,
     };

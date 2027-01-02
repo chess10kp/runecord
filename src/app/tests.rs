@@ -513,14 +513,20 @@ fn a_narrow_window_keeps_everything_inside() {
             assert!(w > 0.0 && x >= 0.0 && x + w <= WIDTH, "{key}: {x} + {w}");
         }
     };
-    let rt = open(scene_main);
-    inside(&rt, &["search-open", "pins-open", "archived-open", "channel-more", "settings"]);
+    let mut rt = open(scene_main);
+    inside(&rt, &["back-to-channels", "search-open", "pins-open", "archived-open", "channel-more", "composer"]);
+    rt.click("back-to-channels");
+    settle(&mut rt);
+    inside(&rt, &["chan-20", "settings"]);
     let rect = |key: &str| rt.elements().into_iter().find(|e| e.key.as_deref() == Some(key)).unwrap().rect;
     let (rail, tile) = (rect("rail"), rect("guild-@dms"));
     assert!(tile[0] + tile[2] <= rail[0] + rail[2], "{tile:?} in {rail:?}");
     inside(&open(scene_settings), &["page-close", "settings-pages", "theme-preview-auto", "accent-0"]);
     inside(&open(scene_switcher), &["switcher-input", "sw-0"]);
-    inside(&open(people::listen::scene_bar), &["listening-bar", "listening-stop"]);
+    let mut rt = open(people::listen::scene_bar);
+    rt.click("back-to-channels");
+    settle(&mut rt);
+    inside(&rt, &["listening-bar", "listening-stop"]);
 
     // The server settings show their pages and the open one in turn.
     let mut rt = open(admin::settings::scene_roles);
@@ -563,7 +569,7 @@ fn settings_fit_a_narrow_window() {
         let mut s = State { assets: AssetsState { cache: Some(ImageCache::new(Arc::new(|| {}))), ..Default::default() }, ..State::default() };
         scene(&mut s);
         // Some of the server scenes are of the main window or a dialog.
-        if s.overlays.pages.last().is_none_or(|page| page.kind == dialog::PageKind::Titled) {
+        if s.overlays.pages.last().is_none_or(|page| page.kind.titled()) {
             continue;
         }
         let mut rt = rune::Runtime::new(s, view, (WIDTH, 700.0), rune::Env::new(true, 1.0));
@@ -611,9 +617,9 @@ fn settings_sections_open_at_their_top_and_closing_returns_to_the_channel() {
     rt.update(|_, tx| tx.scroll_to_y("settings-body-Appearance", 200.0));
     settle(&mut rt);
     assert!(rect_of(&rt, "theme-preview-auto")[1] < top[1] - 100.0);
-    rt.click("settings-page-language");
+    rt.click("settings-page-accessibility");
     settle(&mut rt);
-    assert!(shows(&rt, "language-system") && !shows(&rt, "theme-preview-auto"));
+    assert!(rt.state.settings_page() == Some(SettingsPage::Accessibility) && !shows(&rt, "theme-preview-auto"));
     rt.click("settings-page-appearance");
     settle(&mut rt);
     assert_eq!(rect_of(&rt, "theme-preview-auto"), top);
@@ -638,7 +644,7 @@ fn searching_the_settings_finds_sections_by_what_is_in_them() {
         let all = rt.elements().into_iter().filter_map(|e| e.key);
         all.filter(|k| k.starts_with("settings-page-")).collect()
     };
-    assert_eq!(sections(&rt).len(), 16);
+    assert_eq!(sections(&rt).len(), 18);
     assert!(shows(&rt, "settings-logout"));
     rt.update(|s, _| s.settings.find = TextEdit::new(" Noise "));
     settle(&mut rt);
@@ -831,12 +837,14 @@ fn a_private_call_sits_above_its_conversation() {
     // There is no room for both here, so the call gets the whole window instead.
     let (mut rt, _rx) = call_window(video::scene_dm_call, (360.0, 700.0));
     assert!(!shows(&rt, "call-dock"));
+    rt.click("back-to-channels");
+    settle(&mut rt);
     rt.click("call-show");
     settle(&mut rt);
     assert!(shows(&rt, "call-view") && !shows(&rt, "nav-column"));
     rt.click("call-chat");
     settle(&mut rt);
-    assert!(shows(&rt, "composer") && shows(&rt, "nav-column"));
+    assert!(shows(&rt, "composer") && !shows(&rt, "nav-column"));
 }
 
 #[test]
@@ -857,7 +865,9 @@ fn a_stage_separates_its_audience_and_answers_an_invitation() {
 
 #[test]
 fn voice_controls_stay_inside_a_narrow_sidebar() {
-    let (rt, _rx) = call_window(scene_voice, (360.0, 700.0));
+    let (mut rt, _rx) = call_window(scene_voice, (360.0, 700.0));
+    rt.click("back-to-channels");
+    settle(&mut rt);
     let nav = rect_of(&rt, "nav-column");
     for key in ["call-show", "voice-leave", "voice-mute", "voice-deafen", "voice-camera", "voice-share", "voice-participant-12-9", "stream-preview-9", "stream-watch-9", "soundboard-12"] {
         let [x, _, w, h] = rect_of(&rt, key);
@@ -1394,7 +1404,7 @@ fn a_narrow_window_goes_between_results_and_the_chat() {
     assert!(shows(&rt, "search-result-902") && !shows(&rt, "composer"));
     rt.click("search-close");
     settle(&mut rt);
-    assert!(shows(&rt, "nav-column") && rt.state.location.panel.is_none());
+    assert!(shows(&rt, "composer") && rt.state.location.panel.is_none());
 }
 
 #[test]
@@ -1417,7 +1427,10 @@ fn a_forum_fits_a_narrow_window_and_leads_back_to_the_channels() {
     assert!(pinned[1] + pinned[3] <= next[1], "the pinned post comes first: {pinned:?} {next:?}");
     rt.click("back-to-channels");
     settle(&mut rt);
-    assert!(shows(&rt, "nav-column") && rt.state.location.channel.is_none());
+    assert!(shows(&rt, "nav-column") && !shows(&rt, "forum-post-34"));
+    rt.click("chan-30");
+    settle(&mut rt);
+    assert!(shows(&rt, "forum-post-34") && !shows(&rt, "nav-column"));
 
     let mut rt = window(scene_thread, 360.0, 700.0);
     assert!(!shows(&rt, "nav-column"));
@@ -1503,6 +1516,65 @@ fn a_chat_beside_its_panel_or_opened_from_it_is_read() {
     s.jump_from_panel("20", "120", &mut tx);
     s.tick(s.now, &mut tx);
     assert_eq!(acks(&mut rx), ["141"]);
+}
+
+#[test]
+fn a_narrow_window_shows_the_channels_or_the_open_chat() {
+    let (s, mut rx) = reading();
+    let mut rt = rune::Runtime::new(s, view, (360.0, 700.0), rune::Env::new(true, 1.0));
+    settle(&mut rt);
+    assert!(shows(&rt, "composer") && !shows(&rt, "nav-column"));
+    rt.update(|s, tx| {
+        *s.composing.draft_mut() = TextEdit::new("half a thought");
+        tx.scroll_to_instant("messages-20", 0.0, 50.0);
+    });
+    // Settling would follow the newest message again, and `click` settles first.
+    run(&mut rt, 0.2);
+    let below_top = |rt: &rune::Runtime<State>, key: &str| rect_of(rt, key)[1] - rect_of(rt, "messages-20")[1];
+    let seen = rt.elements().into_iter().filter(|e| e.visible[3] > 0.0 && e.visible[3] == e.rect[3]);
+    let row = seen.filter_map(|e| e.key).find(|k| k.starts_with("msg-")).expect("a message in view");
+    let before = below_top(&rt, &row);
+    assert!(!rt.state.timeline.visible_messages.contains("139"), "the newest message is further down");
+
+    rt.update(|s, tx| s.show_navigation(tx));
+    settle(&mut rt);
+    assert!(!shows(&rt, "composer") && rect_of(&rt, "nav-column")[2] == 360.0);
+    // As every frame does: the chat is noticed going out of view.
+    rt.update(|s, tx| _ = s.tick(s.now, tx));
+    rt.update(|s, tx| s.apply(Event::Message(numbered(140)), tx));
+    settle(&mut rt);
+    assert!(rt.state.channel_unread("20") && acks(&mut rx).is_empty(), "nobody saw it");
+
+    rt.click("chan-20");
+    run(&mut rt, 0.2);
+    assert!(shows(&rt, "composer") && !shows(&rt, "nav-column"));
+    assert_eq!(rt.state.composing.draft().text, "half a thought");
+    assert!((below_top(&rt, &row) - before).abs() < 1.0, "{row} was at {before}, is at {}", below_top(&rt, &row));
+    rt.update(|s, tx| _ = s.tick(s.now + 2.0, tx));
+    assert_eq!(acks(&mut rx), ["140"], "an open chat is read wherever it is scrolled to");
+
+    // Everything that leads to a channel shows its chat.
+    let ways: [fn(&mut State, &mut Tx); 4] = [
+        |s, tx| s.visit_guild("100", tx),
+        |s, _| s.jump_to_message("20", "120", Some("100")),
+        |s, tx| s.open_channel("22", tx),
+        |s, tx| _ = s.on_key(&KeyEvent { key: Key::Escape, mods: Default::default() }, tx),
+    ];
+    for (i, way) in ways.into_iter().enumerate() {
+        rt.update(|s, tx| s.show_navigation(tx));
+        settle(&mut rt);
+        assert!(shows(&rt, "nav-column"), "{i}");
+        rt.update(way);
+        settle(&mut rt);
+        assert!(shows(&rt, "chat") && !shows(&rt, "nav-column"), "{i}");
+    }
+
+    // Another server shows what it has before anything in it is opened.
+    rt.update(|s, tx| s.show_navigation(tx));
+    settle(&mut rt);
+    rt.click("guild-101");
+    settle(&mut rt);
+    assert!(shows(&rt, "nav-column") && rt.state.location.guild.as_deref() == Some("101") && rt.state.location.channel.is_none());
 }
 
 #[test]
@@ -3910,7 +3982,7 @@ fn server_folders_group_the_rail_and_open_on_press() {
 
     let mut rt = rune::Runtime::new(s, view, (1040.0, 700.0), rune::Env::new(true, 1.0));
     settle(&mut rt);
-    assert!(rt.find_by_role("button", "Rune Club").is_ok());
+    assert!(rt.find_by_role("button", "Rune Club, unread").is_ok());
     assert!(rt.find_by_role("button", "Folder Games").is_ok());
     assert!(
         rt.find_all_by_role("button", "Rust Lang").is_empty(),
@@ -3937,7 +4009,7 @@ fn dialog_fits_a_narrow_window_and_returns_focus_after_dismissal() {
     let mut rt = rune::Runtime::new(s, view, (400.0, 380.0), rune::Env::new(true, 1.0));
     settle(&mut rt);
     for backdrop in [false, true] {
-        rt.update(|_, tx| tx.focus("settings", true));
+        rt.update(|_, tx| tx.focus("channel-more", true));
         settle(&mut rt);
         rt.update(|s, tx| {
             let field = dialog::Field::text("name", "Name", "general");
@@ -3955,7 +4027,7 @@ fn dialog_fits_a_narrow_window_and_returns_focus_after_dismissal() {
         }
         settle(&mut rt);
         assert!(rt.state.overlays.dialog.is_none());
-        assert!(rt.elements().iter().any(|e| e.focused && e.key.as_deref() == Some("settings")));
+        assert!(rt.elements().iter().any(|e| e.focused && e.key.as_deref() == Some("channel-more")));
     }
 }
 
@@ -4003,7 +4075,7 @@ fn narrow_window_gif_picker_keeps_search_and_all_tabs_visible() {
     rt.update(|s, tx| assert!(s.on_key(&KeyEvent { key: Key::Escape, mods: Default::default() }, tx)));
     settle(&mut rt);
     assert!(!rt.state.composer_picker_open());
-    assert!(rect_of(&rt, "rail")[2] > 0.0, "navigation returns on dismissal");
+    assert!(rect_of(&rt, "composer")[2] > 0.0, "the message box returns on dismissal");
 }
 
 #[test]
@@ -4356,8 +4428,8 @@ fn escape_twice_closes_the_dialog_and_then_the_page_under_it() {
     rt.update(|s, _| s.open_user_settings());
     run(&mut rt, 0.5);
     assert!(shows(&rt, "page") && !closing(&rt, "page"));
-    click_now(&mut rt, "settings-page-language");
-    assert_eq!(rt.state.settings_page(), Some(SettingsPage::Language));
+    click_now(&mut rt, "settings-page-accessibility");
+    assert_eq!(rt.state.settings_page(), Some(SettingsPage::Accessibility));
 }
 
 #[test]
@@ -4534,14 +4606,6 @@ fn look(rt: &rune::Runtime<State>, path: &str) -> Option<(f64, Vec<String>)> {
     Some((0.2126 * r + 0.7152 * g + 0.0722 * b, rest.collect()))
 }
 
-/// These change the configuration other tests read.
-const CONFIGURED: [&str; 5] = ["amoled", "settings-themes", "narrow", "normal", "overlay-settings"];
-
-/// The scenes that leave the configuration and the language alone.
-fn plain_scenes() -> impl Iterator<Item = &'static (&'static str, fn(&mut State))> {
-    SCENES.iter().filter(|(name, _)| !CONFIGURED.contains(name) && !name.starts_with("german-") && !name.starts_with("french-"))
-}
-
 /// The controls past the window's edges that no scrolling brings in, and what meets that shouldn't:
 /// controls over each other, cut off ones, and words that don't fit their control. The latter are
 /// by their place in the tree, as some of it is meant: a menu lies over what is under it.
@@ -4602,31 +4666,41 @@ fn misplaced(rt: &rune::Runtime<State>, (width, height): (f32, f32)) -> (Vec<Str
 
 #[test]
 fn every_scene_fits_its_window_in_the_longest_language() {
+    const SIZES: [(f32, f32); 2] = [(1280.0, 800.0), (360.0, 700.0)];
     let language = i18n::longest();
     assert_ne!(language, "en");
-    let scenes: Vec<_> = plain_scenes().collect();
-    let threads = std::thread::available_parallelism().map_or(1, |n| n.get());
-    let faults: Vec<String> = std::thread::scope(|threads_of| {
-        let parts: Vec<_> = scenes
-            .chunks(scenes.len().div_ceil(threads))
-            .map(|part| {
-                threads_of.spawn(move || {
-                    let mut faults = Vec::new();
-                    for (name, scene) in part {
-                        for size in [(1280.0, 800.0), (360.0, 700.0)] {
-                            let look = || misplaced(&window(*scene, size.0, size.1), size);
-                            let (_, usual) = look();
-                            let (outside, meeting) = i18n::in_language(language, look);
-                            let new = meeting.into_iter().filter(|(place, _)| !usual.contains_key(place)).map(|(_, what)| what);
-                            faults.extend(outside.into_iter().chain(new).map(|what| format!("{name} at {}x{}: {what}", size.0, size.1)));
-                        }
-                    }
-                    faults
-                })
-            })
-            .collect();
-        parts.into_iter().flat_map(|part| part.join().unwrap()).collect()
+    let look = |scene: fn(&mut State), size: (f32, f32)| {
+        crate::config::set(Config::default());
+        misplaced(&window(scene, size.0, size.1), size)
+    };
+    // What meets in the chat does so in most scenes, so these needn't be drawn in English too.
+    let chat = SIZES.map(|size| look(scene_main, size).1);
+    // Those zoomed in choose a language themselves.
+    let scenes: Vec<_> = SCENES.iter().filter(|(name, _)| !name.starts_with("zoomed")).collect();
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let work = || {
+        let mut faults = Vec::new();
+        while let Some((name, scene)) = scenes.get(next.fetch_add(1, std::sync::atomic::Ordering::Relaxed)) {
+            for (size, chat) in SIZES.into_iter().zip(&chat) {
+                let (outside, mut meeting) = i18n::in_language(language, || look(*scene, size));
+                meeting.retain(|place, _| !chat.contains_key(place));
+                if !meeting.is_empty() {
+                    let usual = look(*scene, size).1;
+                    meeting.retain(|place, _| !usual.contains_key(place));
+                }
+                faults.extend(outside.into_iter().chain(meeting.into_values()).map(|what| (format!("{}x{}: {what}", size.0, size.1), *name)));
+            }
+        }
+        faults
+    };
+    let mut faults = std::collections::BTreeMap::<String, Vec<&str>>::new();
+    std::thread::scope(|scope| {
+        let workers: Vec<_> = (0..std::thread::available_parallelism().map_or(1, |n| n.get())).map(|_| scope.spawn(work)).collect();
+        for (what, name) in workers.into_iter().flat_map(|w| w.join().unwrap()) {
+            faults.entry(what).or_default().push(name);
+        }
     });
+    let faults: Vec<String> = faults.iter().map(|(what, names)| format!("{what} in {} and {} more", names[0], names.len() - 1)).collect();
     assert!(faults.is_empty(), "{} faults in {language}:\n{}", faults.len(), faults.join("\n"));
 }
 
@@ -4666,7 +4740,7 @@ fn languages_no_native_speaker_has_checked_say_so_and_where_to_report() {
 }
 
 #[test]
-fn every_control_of_every_scene_answers_the_pointer_and_the_press() {
+fn every_control_of_every_scene_has_a_name_and_answers_the_pointer_and_the_press() {
     const ROLES: [&str; 8] = ["button", "tab", "menuitem", "option", "switch", "checkbox", "radio", "combobox"];
     // Media in the chat is left as it is under the pointer; its badge says that it plays.
     const MEDIA: [&str; 4] = ["Play video", "Pause video", "Play GIF", "Stop GIF"];
@@ -4676,32 +4750,40 @@ fn every_control_of_every_scene_answers_the_pointer_and_the_press() {
         rt.frame(1.0 / 60.0);
     };
     let differ = |a: &(f64, Vec<String>), b: &(f64, Vec<String>)| (a.0.max(b.0) + 0.05) / (a.0.min(b.0) + 0.05) >= 1.04 || a.1 != b.1;
-    let p = pal(crate::config::get().theme, true);
     // One of each kind is enough: the same row comes again and again. Of a kind are controls of a
     // role and a family of keys (`server-tab-…`) that look alike at rest.
     let mut done = HashSet::new();
     let mut silent = Vec::new();
-    for (name, scene) in plain_scenes() {
+    let mut nameless = Vec::new();
+    for (name, scene) in SCENES {
+        crate::config::set(Config::default());
+        i18n::choose("en");
         let mut rt = window(*scene, 1280.0, 800.0);
+        let p = pal(crate::config::get().theme, true);
+        let marks = [p.selected, p.blurple, p.link].map(Color::hex);
         let all: Vec<_> = rt.elements().into_iter().filter(|e| !e.exiting).collect();
         let inside = |outer: &str, inner: &str| inner.strip_prefix(outer).is_some_and(|rest| rest.starts_with('/'));
-        // What only takes presses, to close what is over it or to keep them from what is under it:
-        // nameless, out of the keyboard's reach, and as large as the window or around controls.
-        let surface = |e: &rune::ElementInfo| {
-            let whole = e.rect[2] >= 1279.0 && e.rect[3] >= 799.0;
-            e.label.is_none() && !e.focusable && (whole || all.iter().any(|c| ROLES.contains(&c.role) && c.label.is_some() && inside(&e.path, &c.path)))
-        };
+        for e in all.iter().filter(|e| e.focusable) {
+            let said = |name: Option<&str>| name.is_some_and(|n| !n.trim().is_empty());
+            // Elements keep a password field's name to themselves; a screen reader is told it.
+            let named = said(e.label.as_deref().or(e.accessible_name.as_deref()))
+                || e.key.is_some() && rt.accessibility_tree().nodes.iter().any(|(_, n)| n.author_id() == e.key.as_deref() && said(n.label()));
+            if !named || matches!(e.role, "" | "group" | "generic" | "none") {
+                nameless.push(format!("{name}: {} ({}) {:?}", e.path, e.role, e.label));
+            }
+        }
+        // What only takes presses, as a card over the window does, has the role of a group or a dialog.
         let controls: Vec<_> = all
             .iter()
             .filter(|e| ROLES.contains(&e.role) && !e.disabled && e.visible[2] >= 8.0 && e.visible[3] >= 8.0)
-            .filter(|e| !e.label.as_deref().is_some_and(|l| MEDIA.contains(&l)) && !surface(e))
+            .filter(|e| !e.label.as_deref().is_some_and(|l| MEDIA.contains(&l)))
             .collect();
         for e in &controls {
             let what = e.key.as_deref().unwrap_or(&e.path);
             // The open server shows by its pill, and a picture filling the window has nothing beside it.
             let open = rt.state.location.guild.as_deref().is_some_and(|g| what.strip_prefix("guild-") == Some(g));
             let whole = e.rect[2] >= 1279.0 && e.rect[3] >= 799.0;
-            let chosen = open || whole || e.item_selected || [p.selected, p.blurple, p.link].contains(&e.fill);
+            let chosen = open || whole || e.item_selected || marks.contains(&e.fill.hex());
             let family = e.key.as_deref().and_then(|k| k.rsplit_once('-')).map_or(what, |(family, _)| family);
             // The colours of its words and icons tell a red button from the plain one beside it.
             let words = all.iter().filter(|c| inside(&e.path, &c.path)).filter_map(|c| c.text_color.map(Color::hex)).collect::<std::collections::BTreeSet<_>>();
@@ -4740,5 +4822,12 @@ fn every_control_of_every_scene_answers_the_pointer_and_the_press() {
         }
     }
     assert!(done.len() > 50, "only {} kinds of control were tried", done.len());
-    assert!(silent.is_empty(), "{} controls don't answer:\n{}", silent.len(), silent.join("\n"));
+    assert!(
+        nameless.is_empty() && silent.is_empty(),
+        "{} without a name or role:\n{}\n{} don't answer:\n{}",
+        nameless.len(),
+        nameless.join("\n"),
+        silent.len(),
+        silent.join("\n"),
+    );
 }

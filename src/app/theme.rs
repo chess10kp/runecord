@@ -62,13 +62,104 @@ fn own(mode: Mode, dark: bool) -> Pal {
         Mode::Onyx => &ONYX,
         named => match scheme(named) {
             Some(s) => &s.colors,
-            None if dark => &DARK,
+            None if is_dark(mode, dark) => &DARK,
             None => &LIGHT,
         },
     };
     let [rail, side, chat, panel, input, composer, hover, selected, text, body, muted, edge, blurple, blurple_hover, green, danger, link] = colors.map(rgb_of);
     let avatars = [0x5865f2, 0x747f8d, 0x3ba55d, 0xfaa61a, 0xed4245, 0xeb459e].map(rgb_of);
-    Pal { rail, side, chat, panel, input, composer, hover, selected, text, body, muted, edge, blurple, blurple_hover, green, danger, link, avatars }
+    Pal { rail, side, chat, panel, input, composer, hover, selected, text, body, muted, edge, blurple, blurple_hover, green, danger, link, avatars, accent_text: blurple, outline: None }
+}
+
+thread_local! {
+    /// Whether the window is drawn in high contrast, as of its last drawing.
+    static STRONG: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Takes in whether the system asks for more contrast; the configuration may say otherwise.
+pub(super) fn note_contrast(system: bool) {
+    STRONG.set(crate::config::get().high_contrast.or_system(system));
+}
+
+/// WCAG's contrast of two opaque colours.
+fn contrast(a: Color, b: Color) -> f32 {
+    let (a, b) = (a.luminance(), b.luminance());
+    (a.max(b) + 0.05) / (a.min(b) + 0.05)
+}
+
+/// The least change of `color` towards `far` that `fits`.
+fn towards(color: Color, far: Color, fits: impl Fn(Color) -> bool) -> Color {
+    (0..=100u8).map(|i| color.mix(far, f32::from(i) / 100.0)).find(|color| fits(*color)).unwrap_or(far)
+}
+
+/// How much of a colour lies under words of the same colour in high contrast.
+const WASH: f32 = 0.05;
+
+impl Pal {
+    fn surfaces(&self) -> [Color; 8] {
+        [self.rail, self.side, self.chat, self.panel, self.input, self.composer, self.hover, self.selected]
+    }
+
+    /// Black or white, whichever is further from the surfaces.
+    fn far(&self) -> Color {
+        if contrast(self.chat, Color::WHITE) > contrast(self.chat, Color::BLACK) { Color::WHITE } else { Color::BLACK }
+    }
+
+    /// The colours for high contrast: surfaces closer to black or white, words of at least 4.5:1
+    /// on all of them, and controls outlined with at least 3:1. What is under the pointer or chosen
+    /// keeps its colour, and so stands out more from what is around it.
+    fn strong(mut self) -> Self {
+        let far = self.far();
+        let near = if far == Color::WHITE { Color::BLACK } else { Color::WHITE };
+        for surface in [&mut self.rail, &mut self.side, &mut self.chat, &mut self.panel, &mut self.input, &mut self.composer] {
+            *surface = surface.mix(near, 0.5);
+        }
+        // Colours of one's own can be on both sides, where no words would be readable on all.
+        for surface in [&mut self.rail, &mut self.side, &mut self.chat, &mut self.panel, &mut self.input, &mut self.composer, &mut self.hover, &mut self.selected] {
+            *surface = towards(*surface, near, |c| contrast(c, far) >= 8.0);
+        }
+        let surfaces = self.surfaces();
+        let clear = |color: Color, ratio: f32| towards(color, far, |c| surfaces.iter().all(|s| contrast(c, *s) >= ratio));
+        self.text = clear(self.text, 7.0);
+        self.body = clear(self.body, 7.0);
+        self.edge = clear(self.edge, 3.1);
+        self.outline = Some(self.edge);
+        for words in [&mut self.muted, &mut self.accent_text, &mut self.green, &mut self.danger, &mut self.link] {
+            *words = on_all(*words, far, &surfaces);
+        }
+        let under_white = |color: Color| towards(color, Color::BLACK, |c| contrast(Color::WHITE, c) >= 4.6);
+        self.blurple = under_white(self.blurple);
+        let hover = under_white(self.blurple_hover);
+        self.blurple_hover = if contrast(hover, self.blurple) >= 1.15 { hover } else { self.blurple.mix(Color::BLACK, 0.3) };
+        self
+    }
+
+    /// A colour someone chose for words, kept readable in high contrast.
+    pub(super) fn legible(&self, color: Color) -> Color {
+        if self.outline.is_some() { on_all(color, self.far(), &self.surfaces()) } else { color }
+    }
+
+    /// What words on `back`, a bright colour, are drawn in: white as on Discord, or in high
+    /// contrast whichever of black and white is readable.
+    pub(super) fn words_on(&self, back: Color) -> Color {
+        if self.outline.is_some() && contrast(Color::BLACK, back) > contrast(Color::WHITE, back) { Color::BLACK } else { Color::WHITE }
+    }
+
+    /// `color` as the fill under words of the same colour, `amount` strong.
+    pub(super) fn wash(&self, color: Color, amount: f32) -> Color {
+        color.alpha(if self.outline.is_some() { WASH } else { amount })
+    }
+
+    /// What a control with words of `color` shows under the pointer. A wash light enough for the
+    /// words in high contrast is too light to be noticed.
+    pub(super) fn wash_hover(&self, color: Color, amount: f32) -> Color {
+        if self.outline.is_some() { self.selected } else { color.alpha(amount) }
+    }
+}
+
+/// `color` moved towards `far` until words in it are readable on every surface, washed or not.
+fn on_all(color: Color, far: Color, surfaces: &[Color]) -> Color {
+    towards(color, far, |c| surfaces.iter().all(|s| contrast(c, *s) >= 4.5 && contrast(c, s.mix(c, WASH)) >= 4.5))
 }
 
 /// The part of the configuration that changes a theme's colours.
@@ -82,6 +173,7 @@ fn changes(cfg: &Config, mode: Mode, dark: bool) -> &crate::config::Colors {
     }
 }
 
+/// A theme's colours with the changes of the configuration, and in high contrast if asked for.
 pub(super) fn pal(mode: Mode, dark: bool) -> Pal {
     let cfg = crate::config::get();
     let mut p = own(mode, dark);
@@ -108,7 +200,8 @@ pub(super) fn pal(mode: Mode, dark: bool) -> Pal {
     set(&mut p.green, &o.online);
     set(&mut p.danger, &o.danger);
     set(&mut p.link, &o.link);
-    p
+    p.accent_text = p.blurple;
+    if STRONG.get() { p.strong() } else { p }
 }
 
 /// The default themes in Discord's order, "Auto" (following the system) last, then AMOLED.
@@ -130,8 +223,7 @@ impl State {
     pub(super) fn choose_theme(&mut self) {
         let now = crate::config::get().theme;
         let items = all().map(|(mode, name)| {
-            let label = if mode == now { format!("✓ {name}") } else { name.to_owned() };
-            MenuItem::new(label, move |s, _| s.set_theme(mode))
+            MenuItem::choice(name, mode == now, move |s, _| s.set_theme(mode))
         });
         self.open_menu(rune::PointerPress { x: 400.0, y: 80.0 }, items.collect());
     }
@@ -173,7 +265,8 @@ fn mini(p: &Pal, width: f32) -> El {
 fn theme_choice(mode: Mode, label: &str, selected: bool, p: &Pal) -> El {
     el().key(format!("theme-preview-{mode:?}").to_lowercase())
         .role("radio")
-        .a11y_selected(selected)
+        .checked(selected)
+        .focus_selected(selected)
         .focusable(true)
         .label(tf!("Select {label} theme", label = label))
         .reacts(p.hover)
@@ -189,7 +282,11 @@ fn tile(mode: Mode, label: &str, selected: bool, p: &Pal) -> El {
         .padding(sc(5.0))
         .radius(sc(5.0))
         .fill(p.panel)
-        .border(if selected { 2.0 } else { 1.0 }, if selected { p.blurple } else { p.edge })
+        .border(if selected { 2.0 } else { 1.0 }, match p.outline {
+            _ if !selected => p.edge,
+            Some(_) => p.text,
+            None => p.blurple,
+        })
         .child(
             col()
                 .w_full()
@@ -223,7 +320,11 @@ fn swatch(mode: Mode, label: &str, selected: bool, p: &Pal) -> El {
         .help(label.to_owned())
         .padding(sc(3.0))
         .radius(sc(size / 2.0 + 3.0))
-        .border(2.0, if selected { p.blurple } else { Color::TRANSPARENT })
+        .border(2.0, match p.outline {
+            _ if !selected => Color::TRANSPARENT,
+            Some(_) => p.text,
+            None => p.blurple,
+        })
         .child(face)
 }
 
@@ -236,11 +337,12 @@ pub(super) fn settings(p: &Pal, dark: bool) -> El {
             .child(text(label.to_owned()).font(style(16.0, 600.0)).color(p.text))
             .child(text(hint.to_owned()).font(style(13.0, 400.0)).color(p.muted))
     };
-    let swatches = row().w_full().flex_wrap().gap(sc(12.0)).center_y()
+    let pick = |label: &str| row().role("radiogroup").label(label.to_owned()).focus_group().no_focus_follows();
+    let swatches = pick(tr("Theme")).w_full().flex_wrap().gap(sc(12.0)).center_y()
         .children(base().into_iter().map(|(mode, name)| swatch(mode, name, mode == now, p)));
-    let tiles = row().w_full().flex_wrap().gap(sc(6.0)).children(SCHEMES.iter().map(|s| tile(s.mode, s.name, s.mode == now, p)));
+    let tiles = pick(tr("Colour schemes")).w_full().flex_wrap().gap(sc(6.0)).children(SCHEMES.iter().map(|s| tile(s.mode, s.name, s.mode == now, p)));
     let plain = own(now, dark).blurple;
-    let mut accents = row().gap(sc(8.0)).center_y();
+    let mut accents = pick(tr("Accent colour")).max_w_full().flex_wrap().gap(sc(8.0)).center_y();
     let accent_options = [None, Some("#5865f2"), Some("#3ba55d"), Some("#eb459e"), Some("#faa61a"), Some("#ed4245"), Some("#00a8fc")];
     let chosen = changes(&crate::config::get(), now, dark).accent.clone();
     for (i, hex) in accent_options.into_iter().enumerate() {
@@ -253,15 +355,17 @@ pub(super) fn settings(p: &Pal, dark: bool) -> El {
             Some(h) => chosen.as_deref() == Some(h),
         };
         accents = accents.child(
-            el().key(format!("accent-{i}"))
+            ring_outside(el(), p)
+                .key(format!("accent-{i}"))
                 .role("radio")
-                .a11y_selected(on)
+                .checked(on)
+                .focus_selected(on)
                 .focusable(true)
                 .label(hex.map_or_else(|| tr("The theme's own accent").to_owned(), |hex| tf!("Accent {hex}", hex = hex)))
                 .size(sc(28.0), sc(28.0))
                 .radius(sc(14.0))
                 .fill(hex.map_or(plain, c))
-                .border(if on { 3.0 } else { 0.0 }, p.text)
+                .border(if on { 3.0 } else if p.outline.is_some() { 1.0 } else { 0.0 }, if on { p.text } else { p.edge })
                 .swells()
                 .on_press(move |s: &mut State| {
                     tweak(s, |cfg| {
@@ -296,17 +400,75 @@ pub(super) fn settings(p: &Pal, dark: bool) -> El {
 mod tests {
     use super::*;
 
-    /// WCAG's contrast of two colours.
-    fn contrast(a: u32, b: u32) -> f64 {
-        let light = |n: u32| {
-            let part = |shift: u32| {
-                let v = f64::from(n >> shift & 255) / 255.0;
-                if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) }
-            };
-            0.2126 * part(16) + 0.7152 * part(8) + 0.0722 * part(0)
+    fn contrast(a: u32, b: u32) -> f32 {
+        super::contrast(rgb_of(a), rgb_of(b))
+    }
+
+    #[test]
+    fn high_contrast_is_readable_and_outlined_in_every_theme() {
+        for (mode, name) in all() {
+            let own = own(mode, is_dark(mode, true));
+            let dark = super::contrast(own.chat, Color::WHITE) > super::contrast(own.chat, Color::BLACK);
+            let p = own.strong();
+            readable(name, &p);
+            assert_eq!(dark, super::contrast(p.chat, Color::WHITE) > super::contrast(p.chat, Color::BLACK), "{name} keeps its side");
+        }
+    }
+
+    #[test]
+    fn high_contrast_makes_the_users_own_colours_readable_and_keeps_those_that_are() {
+        let some = |hex: &str| Some(hex.to_owned());
+        let own = |colors: crate::config::Colors| {
+            crate::config::set(Config { theme: Mode::Dark, high_contrast: crate::config::Follow::On, dark: colors, ..Config::default() });
+            note_contrast(false);
+            pal(Mode::Dark, true)
         };
-        let (a, b) = (light(a), light(b));
-        (a.max(b) + 0.05) / (a.min(b) + 0.05)
+        // A light chat in a dark theme, words as grey as what is behind them, a pale accent.
+        let odd = crate::config::Colors {
+            chat: some("#ffffff"),
+            selected: some("#777777"),
+            text: some("#808080"),
+            accent: some("#ffe100"),
+            accent_hover: some("#fff6b0"),
+            online: some("#00ff00"),
+            ..Default::default()
+        };
+        readable("odd colours", &own(odd));
+        let p = own(crate::config::Colors { accent: some("#1d6f42"), accent_hover: some("#0d3b22"), ..Default::default() });
+        readable("a green accent", &p);
+        assert_eq!((p.blurple.hex(), p.blurple_hover.hex()), (c("#1d6f42").hex(), c("#0d3b22").hex()));
+    }
+
+    #[test]
+    fn initials_are_readable_on_every_avatar_in_high_contrast() {
+        let p = own(Mode::Dark, true);
+        assert!(p.avatars.iter().all(|a| p.words_on(*a) == Color::WHITE), "as on Discord otherwise");
+        let p = p.strong();
+        for avatar in p.avatars {
+            assert!(super::contrast(p.words_on(avatar), avatar) >= 4.5, "{}", avatar.hex());
+        }
+    }
+
+    /// Checks a palette for high contrast.
+    fn readable(name: &str, p: &Pal) {
+        for back in p.surfaces() {
+            let words = [("text", p.text), ("body", p.body), ("muted", p.muted), ("accent", p.accent_text), ("green", p.green), ("danger", p.danger), ("link", p.link)];
+            for (what, color) in words {
+                assert!(super::contrast(color, back) >= 4.5, "{name}: {what}");
+            }
+            for color in [p.danger, p.green, p.link] {
+                let washed = back.mix(color, p.wash(color, 0.3).a);
+                assert!(super::contrast(color, washed) >= 4.5, "{name}: on its own colour");
+            }
+            assert!(super::contrast(p.outline.unwrap(), back) >= 3.0, "{name}: outline");
+            // A role's colour may be anything.
+            for role in [0x000000, 0xffffff, 0x1f2023, 0xf1c40f, 0x7f7f7f] {
+                assert!(super::contrast(p.legible(rgb_of(role)), back) >= 4.5, "{name}: role {role:06x}");
+            }
+        }
+        for button in [p.blurple, p.blurple_hover, c("#da373c"), c("#248046")] {
+            assert!(super::contrast(Color::WHITE, button) >= 4.5, "{name}: button");
+        }
     }
 
     #[test]
@@ -341,8 +503,12 @@ mod tests {
             let (a, b) = (a.luminance(), b.luminance());
             (a.max(b) + 0.05) / (a.min(b) + 0.05)
         };
-        for (mode, name) in all() {
-            let p = own(mode, is_dark(mode, true));
+        let palettes = all().flat_map(|(mode, name)| {
+            let own = own(mode, true);
+            let strong = own.clone().strong();
+            [(name.to_owned(), own), (format!("{name} in high contrast"), strong)]
+        });
+        for (name, p) in palettes {
             for back in [p.side, p.chat, p.panel] {
                 assert!(apart(p.hover, back) >= 1.05, "{name}: a row under the pointer {}", apart(p.hover, back));
             }

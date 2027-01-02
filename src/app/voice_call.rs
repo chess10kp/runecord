@@ -228,6 +228,10 @@ impl VoiceCall {
         self.previews.get(user)
     }
 
+    pub fn previews(&self) -> impl Iterator<Item = &Image> {
+        self.previews.values()
+    }
+
     /// A thumbnail came for this sharer, or could not be had.
     pub fn set_preview(&mut self, sharer: &str, image: Option<Image>) {
         match image {

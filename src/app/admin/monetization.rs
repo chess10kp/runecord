@@ -355,7 +355,7 @@ fn eligibility(s: &State, guild: &str, p: &Pal) -> El {
         let met = v[key].as_bool()?;
         let mark = text(if met { "✓" } else { "✕" }).font(style(14.0, 700.0)).color(if met { p.green } else { p.danger });
         let said = format!("{words}: {}", if met { tr("yes") } else { tr("no") });
-        Some(row().key(format!("eligible-{key}")).label(said).w_full().gap(sc(10.0)).child(el().w(sc(18.0)).child(mark)).child(text(words).font(style(14.0, 400.0)).color(p.body).w(0.0).grow(1.0).min_w(0.0).wrap()))
+        Some(row().key(format!("eligible-{key}")).role("group").label(said).w_full().gap(sc(10.0)).child(el().w(sc(18.0)).child(mark)).child(text(words).font(style(14.0, 400.0)).color(p.body).w(0.0).grow(1.0).min_w(0.0).wrap()))
     });
     let verdict = match (v["sufficient"].as_bool(), v["can_apply"].as_bool()) {
         (Some(true), _) => tr("This server meets what Discord asks for."),
@@ -429,6 +429,8 @@ fn tier_card(s: &State, guild: &str, tier: &Tier, edits: bool, p: &Pal) -> El {
     });
     let out = card(p)
         .key(format!("tier-{id}"))
+        .role("group")
+        .label(str_of(listing, "name").to_owned())
         .padding(sc(16.0))
         .gap(sc(12.0))
         .child(tier_head(s, listing, Some(mark), p))

@@ -32,10 +32,12 @@ fn nav_item(
     on: impl Fn(&mut State, &mut Tx) + 'static,
 ) -> El {
     let NavRow { key, label, glyph, selected, unread, badge, muted, note } = item;
-    let mut r = el()
+    let mut r = keyed(el())
         .key(key)
         .role("button")
-        .label(label.clone())
+        .label(access::state_label(&label, unread, badge, muted))
+        .a11y_selected(selected)
+        .focus_selected(selected)
         .w_full()
         .h(height)
         .px(sc(8.0))
@@ -55,7 +57,7 @@ fn nav_item(
     let strong = selected || unread;
     let name = text(label)
         .font(style(if note.is_some() { 15.0 } else { 16.0 }, if unread { 700.0 } else { 500.0 }))
-        .color(if strong { p.text } else if muted { p.muted.alpha(0.5) } else { p.muted })
+        .color(if strong { p.text } else if muted { p.muted.alpha(if p.outline.is_some() { 1.0 } else { 0.5 }) } else { p.muted })
         .max_lines(1);
     r = r.child(match note {
         // The tightest rows have no room for a second line.
@@ -115,7 +117,7 @@ pub(in crate::app) fn sidebar_view(s: &State, p: &Pal, width: f32) -> El {
     };
     let m = NavMetrics::current();
     let row_h = m.row;
-    let mut list = col().w_full().gap(m.gap).padding(sc(8.0));
+    let mut list = arrow_list(col()).w_full().gap(m.gap).padding(sc(8.0));
     if dm_page {
         let people = rune::icon(&icons::PEOPLE, sc(20.0)).color(p.muted);
         let friends = NavRow {
@@ -124,6 +126,10 @@ pub(in crate::app) fn sidebar_view(s: &State, p: &Pal, width: f32) -> El {
             ..NavRow::plain("open-friends", tr("Friends").into(), None)
         };
         list = list.child(nav_item(friends, p, row_h, Some(el().child(people)), |s, tx| s.visit_guild(FRIENDS, tx)));
+        let bag = rune::icon(&icons::SHOP, sc(20.0)).color(p.muted);
+        list = list.child(nav_item(NavRow::plain("open-shop", tr("Shop").into(), None), p, row_h, Some(el().child(bag)), |s, _| s.open_shop()));
+        let target = rune::icon(&icons::QUEST, sc(20.0)).color(p.muted);
+        list = list.child(nav_item(NavRow::plain("open-quests", tr("Quests").into(), None), p, row_h, Some(el().child(target)), |s, _| s.open_quests()));
     }
     if chans.is_empty() {
         list = list.child(
@@ -158,7 +164,7 @@ pub(in crate::app) fn sidebar_view(s: &State, p: &Pal, width: f32) -> El {
             .collect();
         let (keys, colors) = (ids.clone(), p.clone());
         list = list.child(
-            col()
+            arrow_list(col())
                 .key("dm-rows")
                 .w_full()
                 .gap(m.gap)
@@ -183,9 +189,10 @@ pub(in crate::app) fn sidebar_view(s: &State, p: &Pal, width: f32) -> El {
         if ch.is_category() {
             let shut = s.guilds.collapsed().contains(&ch.id);
             list = list.child(arrange(
-                row()
+                keyed(row())
                     .key(format!("cat-{}", ch.id))
                     .role("button")
+                    .expanded(!shut)
                     .label(ch.title())
                     .w_full()
                     .h(m.category)
@@ -238,13 +245,15 @@ pub(in crate::app) fn sidebar_view(s: &State, p: &Pal, width: f32) -> El {
                 p,
                 row_h,
                 None,
-                move |s: &mut State, tx: &mut Tx| s.open_channel(&id, tx),
+                move |s: &mut State, tx: &mut Tx| s.pick_channel(&id, tx),
             )
             .on_secondary_press(move |s: &mut State, at, _: &mut Tx| s.open_menu(at, s.channel_menu(&menu)));
             list = list.child(el().w_full().pl(sc(20.0)).child(reading::prefetching(item, &t.id)));
         }
     }
     col()
+        .role("navigation")
+        .label(heading.clone())
         .w(width)
         .h_full()
         .fill(p.side)
@@ -276,11 +285,12 @@ pub(in crate::app) fn sidebar_view(s: &State, p: &Pal, width: f32) -> El {
 /// A compact call button; its look follows the one in the call, and its icon says the same as its colour.
 fn voice_toggle(key: &str, (label, glyph, look): (&str, &'static rune::Icon, Round), p: &Pal, press: impl Fn(&mut State, &mut Tx) + 'static) -> El {
     let (fill, hover, color) = match look {
-        Round::Held => (p.danger.alpha(0.18), p.danger.alpha(0.3), p.danger),
-        Round::On => (p.green.alpha(0.18), p.green.alpha(0.3), p.green),
+        Round::Held => (p.wash(p.danger, 0.18), p.wash_hover(p.danger, 0.3), p.danger),
+        Round::On => (p.wash(p.green, 0.18), p.wash_hover(p.green, 0.3), p.green),
         _ => (p.hover, p.selected, p.text),
     };
-    el().key(key.to_owned())
+    outlined(el(), p)
+        .key(key.to_owned())
         .role("button")
         .label(label.to_owned())
         .help(label.to_owned())
@@ -379,7 +389,8 @@ pub(in crate::app) fn account_panel(s: &State, p: &Pal) -> El {
             col()
                 .key("own-status")
                 .role("button")
-                .label(tr("Set your status"))
+                .label(format!("{}, {me}", tr("Set your status")))
+                .has_popup(rune::HasPopup::Menu)
                 .focusable(true)
                 .w(0.0)
                 .grow(1.0)
@@ -408,10 +419,7 @@ pub(in crate::app) fn account_panel(s: &State, p: &Pal) -> El {
                                 .max_lines(1),
                         ),
                 )
-                .on_press(|s: &mut State, tx: &mut Tx| {
-                    let at = tx.press_point().map_or(rune::PointerPress { x: 90.0, y: 560.0 }, |p| p.window());
-                    s.open_menu(at, s.own_menu())
-                }),
+                .on_press(|s: &mut State, tx: &mut Tx| s.open_menu_from("own-status", s.own_menu(), tx)),
         )
         .child(icons::icon_button("panel-logout", tr("Log out"), &icons::SIGN_OUT, false, p, |s, _| s.logout()))
         .child(icons::icon_button("settings", tr("Settings"), &icons::SETTINGS, false, p, |s, _| s.open_user_settings()));
@@ -460,7 +468,7 @@ fn channel_line(s: &State, ch: &Channel, p: &Pal, height: f32) -> El {
         p,
         height,
         lead,
-        move |s: &mut State, tx: &mut Tx| s.open_channel(&id, tx),
+        move |s: &mut State, tx: &mut Tx| s.pick_channel(&id, tx),
     )
     .on_secondary_press({
         let id = ch.id.clone();

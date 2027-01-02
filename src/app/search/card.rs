@@ -30,7 +30,7 @@ pub(in crate::app) fn message_card(s: &State, card: MessageCard<'_>, p: &Pal) ->
     } else {
         (m.author.display(), m.author.avatar_url())
     };
-    let color = s.color_here(&m.author.id).filter(|_| here).unwrap_or(p.text);
+    let color = s.color_here(&m.author.id).filter(|_| here).map_or(p.text, |c| p.legible(c));
     let words = plain_text(s, m);
     let marks = matches(&words, card.terms).into_iter().map(|r| Span::new(r.start, r.end).color(p.text).bg(c("#f0b232").alpha(0.35), 2.0));
     let marks = marks.collect();
@@ -121,20 +121,40 @@ pub(in crate::app) fn wanted_picture(s: &State, url: String, p: &Pal) -> El {
 fn stamp(m: &Message) -> String {
     let Ok(at) = chrono::DateTime::parse_from_rfc3339(&m.timestamp) else { return String::new() };
     let at = at.with_timezone(&chrono::Local);
-    let today = at.date_naive() == chrono::Local::now().date_naive();
+    let today = at.date_naive() == crate::clock::now().with_timezone(&chrono::Local).date_naive();
     i18n::date(&at, if today { "%H:%M" } else { "%b %-d, %Y %H:%M" })
 }
 
 /// A message's text on one line: no markdown, and what the chat covers stays covered. None
 /// when it has no text.
 pub(in crate::app) fn message_words(s: &State, m: &Message) -> Option<String> {
+    words_with(s, m, &|_, _| true)
+}
+
+/// [`message_words`] with only the spoilers covered that `covers` says, given their text and number.
+/// Gift codes are left out: these words are read out, announced and shown in previews.
+fn words_with(s: &State, m: &Message, covers: &dyn Fn(&str, u16) -> bool) -> Option<String> {
     let known = withheld(s, m).map(str::to_owned).or_else(|| content::summary(m));
-    known.or_else(|| Some(covered_words(&m.content, &|kind, id| s.mention_name(kind, id, &m.mentions))).filter(|w| !w.is_empty()))
+    let words = known.or_else(|| {
+        let mut words = String::new();
+        flatten(&m.content, &|kind, id| s.mention_name(kind, id, &m.mentions), covers, &mut words);
+        Some(words).filter(|w| !w.is_empty())
+    });
+    words.map(crate::gift::without_codes)
 }
 
 /// [`message_words`] for a card, or what the message has instead of text.
 pub(in crate::app) fn plain_text(s: &State, m: &Message) -> String {
-    if let Some(words) = message_words(s, m) {
+    words_or_kind(message_words(s, m), m)
+}
+
+/// [`plain_text`] as the chat shows it, where spoilers may have been opened.
+pub(in crate::app) fn shown_text(s: &State, m: &Message) -> String {
+    words_or_kind(words_with(s, m, &|src, spoiler| s.spoiler_hidden(&m.id, src, spoiler)), m)
+}
+
+fn words_or_kind(words: Option<String>, m: &Message) -> String {
+    if let Some(words) = words {
         return shorten(words, LENGTH);
     }
     let what = if !m.attachments.is_empty() {
@@ -161,27 +181,27 @@ pub(in crate::app) fn shorten(mut words: String, most: usize) -> String {
 /// Markdown as plain words on one line, with spoilers covered.
 pub(in crate::app) fn covered_words(src: &str, resolve: markdown::Resolve) -> String {
     let mut words = String::new();
-    flatten(src, resolve, &mut words);
+    flatten(src, resolve, &|_, _| true, &mut words);
     words
 }
 
-fn flatten(src: &str, resolve: markdown::Resolve, out: &mut String) {
+fn flatten(src: &str, resolve: markdown::Resolve, covers: &dyn Fn(&str, u16) -> bool, out: &mut String) {
     use markdown::Block;
     for block in markdown::blocks(src) {
         match block {
-            Block::Text(t) | Block::Heading(_, t) | Block::Subtext(t) => push_prose(&t, resolve, out),
-            Block::List(items) => items.iter().for_each(|i| push_prose(&i.text, resolve, out)),
-            Block::Quote(t) => flatten(&t, resolve, out),
+            Block::Text(t) | Block::Heading(_, t) | Block::Subtext(t) => push_prose(&t, resolve, covers, out),
+            Block::List(items) => items.iter().for_each(|i| push_prose(&i.text, resolve, covers, out)),
+            Block::Quote(t) => flatten(&t, resolve, covers, out),
             Block::Code { body, .. } => push_words(&body, out),
         }
     }
 }
 
-fn push_prose(src: &str, resolve: markdown::Resolve, out: &mut String) {
+fn push_prose(src: &str, resolve: markdown::Resolve, covers: &dyn Fn(&str, u16) -> bool, out: &mut String) {
     let (shown, runs) = markdown::parse(src, resolve);
     let mut at = 0;
     let mut open = String::with_capacity(shown.len());
-    for r in runs.iter().filter(|r| r.flags.spoiler != 0) {
+    for r in runs.iter().filter(|r| r.flags.spoiler != 0 && covers(src, r.flags.spoiler)) {
         open.push_str(&shown[at..r.start]);
         open.extend(shown[r.start..r.end].chars().map(|c| if c.is_whitespace() { c } else { '█' }));
         at = r.end;

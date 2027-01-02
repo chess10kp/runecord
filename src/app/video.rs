@@ -140,6 +140,10 @@ impl State {
     pub(super) fn show_call(&mut self, on: bool) {
         self.video.open = on;
         self.video.focus = None;
+        if on {
+            // Its way back is to the chat.
+            self.location.behind = None;
+        }
     }
 
     pub(super) fn toggle_camera(&mut self) {
@@ -440,6 +444,7 @@ fn tile_action(key: String, label: &str, glyph: &'static rune::Icon, press: impl
         .label(label.to_owned())
         .help(label.to_owned())
         .focusable(true)
+        .focus_ring(sc(2.0), -sc(2.0), Color::WHITE)
         .size(sc(24.0), sc(24.0))
         .center()
         .radius(sc(12.0))
@@ -467,6 +472,7 @@ fn tile_view(s: &State, tile: &Tile, [width, height]: [f32; 2], p: &Pal) -> El {
         .role("button")
         .label(format!("{shown}{words}"))
         .focusable(true)
+        .focus_ring(sc(2.0), -sc(2.0), if picture.is_some() { Color::WHITE } else { p.text })
         .size(sc(width), sc(height))
         .radius(sc(8.0))
         .fill(if picture.is_some() { Color::BLACK } else { p.panel })
@@ -523,9 +529,9 @@ fn tile_view(s: &State, tile: &Tile, [width, height]: [f32; 2], p: &Pal) -> El {
     }
     if width >= 180.0 {
         let menu = person.clone();
-        bar = bar.child(tile_action(format!("tile-more-{}", tile.key), tr("More"), &icons::MORE, move |s, tx| {
-            let at = tx.press_point().map_or(rune::PointerPress { x: 520.0, y: 200.0 }, |p| p.window());
-            s.open_menu(at, s.user_menu(&menu))
+        let key = format!("tile-more-{}", tile.key);
+        bar = bar.child(tile_action(key.clone(), tr("More"), &icons::MORE, move |s, tx| {
+            s.open_menu_from(key.clone(), s.user_menu(&menu), tx)
         }));
     }
     if tile.screen {
@@ -627,7 +633,7 @@ fn listener_view(s: &State, user: &str, p: &Pal) -> El {
     let person = s.voice_user(user);
     let name = voice_display_name(s, user);
     let hand = s.raised_hand(user);
-    let menu = person.clone();
+    let (menu, key) = (person.clone(), format!("audience-{user}"));
     let face = el().child(avatar(s, person.display(), user, 44.0, person.avatar_url(), p)).children(hand.then(|| {
         el().pin(None, None, Some(sc(-6.0)), Some(sc(-4.0)))
             .size(sc(22.0), sc(22.0))
@@ -648,10 +654,7 @@ fn listener_view(s: &State, user: &str, p: &Pal) -> El {
         .reacts(p.hover)
         .child(face)
         .child(text(name).font(style(12.0, 500.0)).color(p.body).w_full().px(sc(4.0)).align(rune::Align::Center).max_lines(1))
-        .on_press(move |s: &mut State, tx: &mut Tx| {
-            let at = tx.press_point().map_or(rune::PointerPress { x: 520.0, y: 200.0 }, |p| p.window());
-            s.open_menu(at, s.user_menu(&menu))
-        })
+        .on_press(move |s: &mut State, tx: &mut Tx| s.open_menu_from(key.clone(), s.user_menu(&menu), tx))
         .on_secondary_press(move |s: &mut State, at, _: &mut Tx| s.open_menu(at, s.user_menu(&person)))
 }
 
@@ -670,8 +673,10 @@ fn controls(s: &State, p: &Pal) -> El {
         let (label, glyph, look) = camera_face(s);
         out = out.child(icons::round_button("call-camera", label, glyph, look, p, |s, _| s.toggle_camera()));
         // Lit while others see them.
-        let look = if call.camera() && !Look::chosen().is_plain() { Round::On } else { Round::Plain };
-        out = out.child(icons::round_button("call-effects", tr("Camera and effects"), &icons::EFFECTS, look, p, |s, _| s.open_camera_page()));
+        let used = call.camera() && !Look::chosen().is_plain();
+        let look = if used { Round::On } else { Round::Plain };
+        let button = icons::round_button("call-effects", tr("Camera and effects"), &icons::EFFECTS, look, p, |s, _| s.open_camera_page());
+        out = out.child(icons::pressed(button, used));
         if call.guild().is_some() {
             let (label, glyph, look) = share_face(s);
             out = out.child(icons::round_button("call-share", label, glyph, look, p, State::ask_screen_share));
@@ -789,18 +794,15 @@ pub(super) fn full_view(s: &State, p: &Pal) -> Option<El> {
     if !s.fills_screen() {
         return None;
     }
-    let mut over = popup(col()).key("full-picture").role("dialog").label(tr("Full screen")).pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0));
-    // These open over it without being modal themselves.
-    if s.people.profile().is_none() && s.palette.switcher.is_none() && !s.palette.shortcuts_open {
-        over = over.modal_trap();
-    }
+    let over = popup(col()).key("full-picture").role("dialog").label(tr("Full screen")).modal_trap().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0));
     let alerts = call_alerts(alerts_view(s, p));
     let Some(tile) = s.large_tile() else {
         return Some(over.fill(p.rail).children(alerts).child(call_body(s, p)));
     };
     let size = [s.admin.width.get(), s.video.height.get()];
     // Faint until pointed at or reached by key, so the picture stays clear.
-    let bar = row().hover_group().w_full().justify_center().child(controls(s, p).group_opacity(0.45, 1.0));
+    // It is on black in every theme.
+    let bar = row().hover_group().w_full().justify_center().child(controls(s, &pal(Mode::Dark, true)).group_opacity(0.45, 1.0));
     Some(
         over.fill(Color::BLACK)
             .child(tile_view(s, &tile, size, p))
@@ -816,7 +818,8 @@ fn camera_page(s: &State, p: &Pal) -> El {
 /// Choosing and trying the camera and its effects, for the voice settings and the call.
 pub(super) fn camera_settings(s: &State, p: &Pal) -> Vec<El> {
     let cfg = crate::config::get();
-    let known = rune::media::camera::Camera::devices();
+    // A scene doesn't depend on the cameras of the computer it is drawn on.
+    let known = if crate::drawing_scene() { Vec::new() } else { rune::media::camera::Camera::devices() };
     let mut list = col().w_full().py(sc(12.0)).gap(sc(6.0)).child(text(tr("Camera")).font(style(16.0, 600.0)).color(p.text));
     if known.is_empty() {
         list = list.child(text(tr("No camera is connected.")).font(style(13.0, 400.0)).color(p.muted));
@@ -825,7 +828,7 @@ pub(super) fn camera_settings(s: &State, p: &Pal) -> Vec<El> {
         let (id, name) = (camera.id().to_owned(), camera.name().to_owned());
         let picked = id == cfg.camera_device;
         list = list.child(
-            el().key(format!("camera-{id}")).role("radio").label(name.clone()).checked(picked).w_full().min_h(sc(32.0)).px(sc(10.0)).center_y().radius(sc(4.0))
+            el().key(format!("camera-{id}")).role("radio").label(name.clone()).checked(picked).focusable(true).w_full().min_h(sc(32.0)).px(sc(10.0)).center_y().radius(sc(4.0))
                 .chosen(picked, p)
                 .child(text(name).font(style(14.0, 500.0)).color(if picked { p.text } else { p.body }).w_full().max_lines(1))
                 .on_press(move |s: &mut State| {
@@ -879,7 +882,7 @@ fn look_settings(s: &State, p: &Pal) -> Vec<El> {
             change(s, at);
             s.start_camera_preview();
         };
-        segment(&key, name, on, p, pick).role("radio").checked(on)
+        segment(&key, name, on, p, pick).role("radio").focus_selected(on)
     };
     let kinds = BACKGROUNDS.iter().enumerate().filter(|(_, kind)| **kind != Background::Image || !look.image.is_empty());
     let backgrounds = kinds.map(|(at, kind)| {
@@ -888,14 +891,16 @@ fn look_settings(s: &State, p: &Pal) -> Vec<El> {
     let tints = TINTS.iter().enumerate().map(|(at, kind)| {
         choice(format!("camera-tint-{kind:?}"), tint_name(*kind), look.tint == *kind, |s, at| s.try_look(|look| look.tint = TINTS[at]), at)
     });
+    // Going past a choice doesn't turn the camera on.
+    let group = |label: &str| choices().role("radiogroup").label(label.to_owned()).focus_group().no_focus_follows();
     let mut rows = vec![
         setting_row(
             tr("Background"),
             tr("Effects are made on this computer. Others see a change only once you apply it."),
             p,
-            choices().children(backgrounds).child(button("camera-background-choose", tr("Choose a picture"), Tone::Plain, p, State::choose_background)),
+            group(tr("Background")).children(backgrounds).child(button("camera-background-choose", tr("Choose a picture"), Tone::Plain, p, State::choose_background).focus_group_item(false)),
         ),
-        setting_row(tr("Colours"), "", p, choices().children(tints)),
+        setting_row(tr("Colours"), "", p, group(tr("Colours")).children(tints)),
     ];
     let trying = s.video.trying.is_some();
     let mut confirm = Vec::new();

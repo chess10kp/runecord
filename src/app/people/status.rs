@@ -1,6 +1,7 @@
 //! Our status and everyone's presence.
 
 use super::*;
+use crate::clock::seconds as now;
 use crate::proto::Wire;
 use settings_proto::Kind;
 use std::sync::atomic::{AtomicI64, Ordering};
@@ -21,10 +22,6 @@ const STATUSES: [(&str, &str); 4] = [
 /// A status in words.
 pub(in crate::app) fn label(status: &str) -> &'static str {
     STATUSES.iter().find(|s| s.0 == status).map_or_else(|| if status == "offline" { tr("Offline") } else { tr("Online") }, |s| tr(s.1))
-}
-
-fn now() -> i64 {
-    chrono::Utc::now().timestamp()
 }
 
 pub fn note_input() {
@@ -304,8 +301,7 @@ impl State {
             .iter()
             .map(|&(id, label)| {
                 let on = self.people.own.status == id;
-                let label = tr(label);
-                MenuItem::new(if on { format!("✓ {label}") } else { label.to_owned() }, move |s, _| s.set_status(id))
+                MenuItem::choice(tr(label), on, move |s, _| s.set_status(id))
             })
             .collect();
         items.push(MenuItem::Separator);

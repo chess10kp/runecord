@@ -19,7 +19,7 @@ impl State {
     /// Opens a server (or DMs, or Friends) where you left it: on its last visited channel.
     pub fn visit_guild(&mut self, id: &str, tx: &mut Tx) {
         if self.location.guild.as_deref() == Some(id) && self.location.channel.is_some() {
-            return;
+            return self.return_to_chat(tx);
         }
         self.open_guild(id);
         let last = self
@@ -31,6 +31,61 @@ impl State {
             .or_else(|| self.first_channel(id));
         if let Some(channel) = last {
             self.open_channel(&channel, tx);
+        }
+    }
+
+    /// Opens a server from the rail. Where the channels have the window to themselves it's them
+    /// that open, not one of them.
+    pub(in crate::app) fn pick_guild(&mut self, id: &str, tx: &mut Tx) {
+        if !self.is_single_pane() {
+            self.visit_guild(id, tx);
+        } else if self.location.guild.as_deref() != Some(id) {
+            self.open_guild(id);
+        }
+    }
+
+    /// Opens a channel from the list, or goes back to it where it was left.
+    pub(in crate::app) fn pick_channel(&mut self, id: &str, tx: &mut Tx) {
+        if self.location.channel.as_deref() == Some(id) && self.chat_behind() {
+            return self.return_to_chat(tx);
+        }
+        self.open_channel(id, tx);
+        self.follow_to_chat(tx);
+    }
+
+    /// Shows the navigation in place of the open channel, which stays as it is.
+    pub(in crate::app) fn show_navigation(&mut self, tx: &mut Tx) {
+        let Some(channel) = &self.location.channel else { return };
+        if tx.by_keys() {
+            tx.focus_when_shown(format!("chan-{channel}"), true);
+        }
+        self.location.behind = Some(Behind::default());
+        self.timeline.selected_message = None;
+        tx.read_anchors("rows", 1, |s: &mut State, anchors, _| {
+            if let Some(behind) = &mut s.location.behind {
+                behind.place = anchors.into_iter().next();
+            }
+        });
+        tx.read_scroll_offset(self.list_key(), |s: &mut State, pos, _| {
+            if let (Some(behind), Some(pos)) = (&mut s.location.behind, pos) {
+                behind.at_end = pos.max[1] - pos.offset[1] < 1.0;
+            }
+        });
+    }
+
+    /// Shows the open channel again where the navigation was.
+    pub(in crate::app) fn return_to_chat(&mut self, tx: &mut Tx) {
+        let Some(behind) = self.location.behind.take() else { return };
+        if let Some(place) = behind.place.filter(|_| !behind.at_end) {
+            tx.scroll_to_anchor(place);
+        }
+        self.follow_to_chat(tx);
+    }
+
+    /// The row that was pressed is gone with the list, so the keyboard goes on to the message box.
+    fn follow_to_chat(&self, tx: &mut Tx) {
+        if tx.by_keys() && self.is_single_pane() && self.composer_available() {
+            tx.focus_when_shown("composer", true);
         }
     }
 

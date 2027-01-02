@@ -153,11 +153,24 @@ impl State {
             .find(|u| u.id == id)
     }
 
+    /// Opens a page outside the app in the browser, or says why not. Some of their addresses hold a
+    /// code or a key, so they stay out of logs.
+    pub(super) fn open_web(&mut self, url: &str, tx: &mut Tx) -> bool {
+        let open = tx.open_url_redacted(url).is_ok();
+        if !open {
+            self.overlays.notice = Some(tr("No browser could be opened.").into());
+        }
+        open
+    }
+
     /// Follows a link in a message: spoilers, mentions and Discord links act in the app, and
     /// others open in the browser.
     pub fn follow_link(&mut self, url: &str, tx: &mut Tx) {
         if let Some(code) = servers::invites::parse_invite(url) {
             return self.open_invite(code);
+        }
+        if let Some(code) = crate::gift::parse(url) {
+            return self.open_gift(code);
         }
         if let Some(key) = url.strip_prefix("spoiler:").and_then(|k| k.parse().ok()) {
             self.reading.revealed.insert(key);
@@ -248,6 +261,7 @@ impl State {
 
     pub(super) fn close_all_pages(&mut self) {
         self.overlays.pages.clear();
+        self.left_family();
         self.overlays.dialog = None;
         self.close_profile();
     }
@@ -265,6 +279,7 @@ impl State {
         let loaded = self.location.channel.as_deref() == Some(channel)
             && self.current_messages().iter().any(|m| m.id == message);
         if loaded {
+            self.location.behind = None;
             tx.scroll_center(format!("msg-{message}"));
         } else {
             let guild = self.location.guild.clone();
@@ -543,7 +558,8 @@ pub(super) fn unread_bar(s: &State, p: &Pal) -> Option<El> {
             .center_y()
             .fill(p.blurple)
             .child(
-                el().key("unread-jump")
+                keyed(el())
+                    .key("unread-jump")
                     .role("button")
                     .label(tf!("{label}: go to the first", label = label))
                     .grow(1.0)
@@ -553,7 +569,8 @@ pub(super) fn unread_bar(s: &State, p: &Pal) -> Option<El> {
                     .on_press(|s: &mut State, tx: &mut Tx| s.jump_to_oldest_unread(tx)),
             )
             .child(
-                el().key("unread-read")
+                keyed(el())
+                    .key("unread-read")
                     .role("button")
                     .label(tr("Mark as read"))
                     .radius(sc(4.0))
@@ -704,7 +721,7 @@ pub(super) fn prose_led(
                 Block::Text(t) => markdown_el_led(s, scope, &t, mentions, p, led),
                 Block::Code { lang, body } => code_view(lang.as_deref(), body, p),
                 Block::Heading(level, t) => {
-                    let size = body_style().size / crate::config::get().scale.max(0.01);
+                    let size = crate::config::get().font_size;
                     let size = size * [1.5, 1.25, 1.1][usize::from(level - 1).min(2)];
                     line(&t).font(style(size, 700.0)).color(p.text).pt(sc(4.0))
                 }
@@ -740,7 +757,8 @@ pub(super) fn prose_led(
 
 /// Covers something spoilered until it's pressed.
 pub(super) fn cover(key: u64, p: &Pal) -> El {
-    el().key(format!("cover-{key}"))
+    keyed(el())
+        .key(format!("cover-{key}"))
         .role("button")
         .label(tr("Show spoiler"))
         .px(sc(14.0))

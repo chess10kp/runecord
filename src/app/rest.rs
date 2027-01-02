@@ -14,13 +14,15 @@ pub struct Failure {
     pub why: String,
     /// Discord read what was sent and won't have it, so asking again needs other values.
     pub invalid: bool,
+    /// Discord's number for why it refused, when it gave one.
+    pub code: Option<u64>,
 }
 
 impl From<ApiError> for Failure {
     fn from(e: ApiError) -> Self {
         // Wanting a captcha has the same status, but is not about what was sent.
         let invalid = matches!(&e, ApiError::Http(400, body) if serde_json::from_str::<Value>(body).is_ok_and(|v| v.get("captcha_key").is_none()));
-        Self { why: e.to_string(), invalid }
+        Self { why: e.to_string(), invalid, code: e.code() }
     }
 }
 
@@ -41,7 +43,7 @@ impl Calls {
 }
 
 /// One REST request. `path` starts with `/` and holds already encoded segments and query.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, PartialEq)]
 pub struct Request {
     pub method: &'static str,
     pub path: String,
@@ -54,6 +56,13 @@ pub struct Request {
     pub form: bool,
     /// Proof of who we are, for changes Discord asks it for.
     pub mfa: Option<String>,
+}
+
+/// Bodies hold passwords and some paths hold gift codes, so neither shows.
+impl std::fmt::Debug for Request {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{} {}", self.method, crate::gift::path_without_code(&self.path))
+    }
 }
 
 impl Request {
@@ -131,7 +140,7 @@ impl State {
     }
 
     pub(super) fn answer_call(&mut self, id: u64, result: Result<Value, String>, tx: &mut Tx) {
-        self.finish_call(id, result.map_err(|why| Failure { why, invalid: false }), tx);
+        self.finish_call(id, result.map_err(|why| Failure { why, invalid: false, code: None }), tx);
     }
 
     pub(super) fn finish_call(&mut self, id: u64, result: Result<Value, Failure>, tx: &mut Tx) {
@@ -165,6 +174,8 @@ impl State {
         changed |= self.admin_dispatch(kind, data, tx);
         changed |= self.account_dispatch(kind, data, tx);
         changed |= self.calls_dispatch(kind, data, tx);
+        changed |= self.gifts_dispatch(kind, data);
+        changed |= self.quests_dispatch(kind, data);
         if changed && let Some(sw) = &mut self.palette.switcher {
             sw.invalidate();
         }
@@ -250,7 +261,7 @@ mod tests {
     fn only_refused_values_count_as_invalid() {
         let of = |e: ApiError| Failure::from(e).invalid;
         let taken = r#"{"code": 50020, "message": "That link is taken"}"#;
-        assert_eq!(Failure::from(ApiError::Http(400, taken.into())), Failure { why: "That link is taken".into(), invalid: true });
+        assert_eq!(Failure::from(ApiError::Http(400, taken.into())), Failure { why: "That link is taken".into(), invalid: true, code: Some(50020) });
         assert!(!of(ApiError::Http(400, r#"{"captcha_key": ["captcha-required"]}"#.into())));
         assert!(!of(ApiError::Http(403, taken.into())) && !of(ApiError::Http(429, taken.into())));
         assert!(!of(ApiError::Captcha) && !of(ApiError::MfaNeeded(Value::Null)) && !of(ApiError::UploadLimit("big".into())));

@@ -268,8 +268,7 @@ fn page(s: &State, guild: &str, p: &Pal) -> El {
         if s.may_edit_event(e) {
             let e = e.clone();
             actions = actions.child(button(format!("event-more-{id}"), tr("Manage"), Tone::Plain, p, move |s, tx| {
-                let at = tx.press_point().map_or(rune::PointerPress { x: 500.0, y: 300.0 }, |p| p.window());
-                s.open_menu(at, s.event_menu(&e))
+                s.open_menu_from(format!("event-more-{}", e.id), s.event_menu(&e), tx)
             }));
         }
         actions = actions.child(button(
@@ -278,7 +277,9 @@ fn page(s: &State, guild: &str, p: &Pal) -> El {
             if mine { Tone::Primary } else { Tone::Plain },
             p,
             move |s, _| s.set_interested(&g, &id, !mine),
-        ));
+        )
+        .label(tr("Interested"))
+        .checked(mine));
         list = list.child(
             col()
                 .key(format!("event-{}", e.id))

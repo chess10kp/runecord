@@ -67,9 +67,11 @@ impl State {
             }
             SettingsPage::Privacy => self.load_account("/users/@me/settings", |d| &mut d.privacy),
             SettingsPage::Devices => self.load_account("/auth/sessions", |d| &mut d.sessions),
+            SettingsPage::Family => self.load_family(),
             SettingsPage::Connections => self.load_account("/users/@me/connections", |d| &mut d.connections),
             SettingsPage::Apps => self.load_apps(),
             SettingsPage::Subscriptions => self.load_subscriptions(),
+            SettingsPage::Gifts => self.load_gifts(),
             SettingsPage::Billing => self.load_billing(),
             _ => {}
         }
@@ -278,10 +280,8 @@ impl State {
         self.call(Request::get(format!("/connections/{service}/authorize")), move |s, result, tx| match result {
             Ok(v) => match v["url"].as_str().filter(|u| u.starts_with("https://")) {
                 Some(url) => {
-                    if tx.open_url(url).is_ok() {
+                    if s.open_web(url, tx) {
                         s.toast(after);
-                    } else {
-                        s.overlays.notice = Some(tr("No browser could be opened.").into());
                     }
                 }
                 None => s.overlays.notice = Some(tr("Discord sent no link for that service.").into()),
@@ -336,7 +336,7 @@ impl State {
 }
 
 /// One thing with what can be done to it, which goes below where there is no room beside.
-fn entry(key: &str, label: &str, value: &str, p: &Pal, actions: Vec<El>) -> El {
+pub(super) fn entry(key: &str, label: &str, value: &str, p: &Pal, actions: Vec<El>) -> El {
     row()
         .key(key.to_owned())
         .w_full()
@@ -430,7 +430,7 @@ pub(in crate::app) fn privacy_page(s: &State, p: &Pal) -> El {
         Ok(v) => v,
     };
     let flag = |key: &'static str, label: &str, on: bool, change: Value| {
-        setting_row(label, "", p, switch(key, label, on, move |s: &mut State, _: &mut Tx| s.change_privacy(change.clone())))
+        setting_row(label, "", p, switch(key, label, on, p, move |s: &mut State, _: &mut Tx| s.change_privacy(change.clone())))
     };
     let open = v["default_guilds_restricted"] != true;
     let from = |k: &str| v["friend_source_flags"][k] == true;
@@ -469,7 +469,7 @@ pub(in crate::app) fn devices_page(s: &State, p: &Pal) -> El {
         let info = &x["client_info"];
         let part = |k: &str| info[k].as_str().unwrap_or(tr("Unknown")).to_owned();
         let used = x["approx_last_used_time"].as_str().and_then(crate::model::epoch_seconds);
-        let ago = used.map(|t| markdown::relative(t - chrono::Utc::now().timestamp())).unwrap_or_default();
+        let ago = used.map(|t| markdown::relative(t - crate::clock::seconds())).unwrap_or_default();
         let hash = x["id_hash"].as_str().unwrap_or_default().to_owned();
         let key = format!("session-{hash}");
         let end = button(format!("session-end-{hash}"), tr("Log out"), Tone::Plain, p, move |s, _| s.end_sessions(vec![hash.clone()]));
@@ -495,8 +495,8 @@ pub(in crate::app) fn devices_page(s: &State, p: &Pal) -> El {
 
 pub(in crate::app) fn connections_page(s: &State, p: &Pal) -> El {
     let add = row().pt(sc(8.0)).child(button("connection-add", tr("Connect a service"), Tone::Primary, p, |s, tx| {
-        let at = tx.press_point().map_or(rune::PointerPress { x: 300.0, y: 300.0 }, |p| p.window());
-        s.open_menu(at, SERVICES.iter().map(|&(id, name)| MenuItem::new(name, move |s, _| s.connect_service(id, tr("Finish in your browser, then open this page again")))).collect())
+        let services = SERVICES.iter().map(|&(id, name)| MenuItem::new(name, move |s, _| s.connect_service(id, tr("Finish in your browser, then open this page again"))));
+        s.open_menu_from("connection-add", services.collect(), tx)
     }));
     let out = col()
         .w_full()

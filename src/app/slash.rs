@@ -409,7 +409,7 @@ impl State {
                 popup.items.push(Suggestion {
                     label: format!("{}:", option.name),
                     detail: if option.required {
-                        format!("{} (required)", option.description)
+                        tf!("{description} (required)", description = option.description)
                     } else {
                         option.description.clone()
                     },
@@ -856,6 +856,10 @@ impl State {
         }
     }
 
+    pub(super) fn gif_previews(&self) -> impl Iterator<Item = &Image> {
+        self.slash.gifs.iter().flat_map(|g| g.previews.values())
+    }
+
     /// Posts the highlighted `/gif` result, or says why there's none to post yet. Without a
     /// search, opens the favourites.
     fn send_picked_gif(&mut self, start: usize, tx: &mut Tx) {
@@ -1274,6 +1278,16 @@ impl State {
     }
 }
 
+impl State {
+    /// The command suggestion the arrow keys are on while the message box keeps the keyboard.
+    pub(super) fn active_command(&self) -> Option<String> {
+        let popup = self.slash_popup()?;
+        let gifs = self.slash.gifs.as_ref().filter(|_| matches!(popup.command, Some(Command::Builtin(Builtin::Gif))));
+        let count = gifs.map_or(popup.items.len(), |g| g.results().len());
+        (count > 0).then(|| format!("slash-{}", self.selection(count)))
+    }
+}
+
 /// The suggestion list above the message box, at most `max_h` tall.
 pub(super) fn popup_view(s: &State, p: &Pal, max_h: f32) -> Option<El> {
     let popup = s.slash_popup()?;
@@ -1298,8 +1312,9 @@ pub(super) fn popup_view(s: &State, p: &Pal, max_h: f32) -> Option<El> {
         list = list.child(
             row()
                 .key(format!("slash-{i}"))
-                .role("button")
-                .label(item.label.clone())
+                .role("option")
+                .label(if item.detail.is_empty() { item.label.clone() } else { format!("{}, {}", item.label, item.detail) })
+                .a11y_selected(i == selected)
                 .w_full()
                 .h(sc(32.0))
                 .px(sc(8.0))
@@ -1339,6 +1354,8 @@ pub(super) fn popup_view(s: &State, p: &Pal, max_h: f32) -> Option<El> {
     Some(
         col()
             .key("slash-popup")
+            .role("listbox")
+            .label(tr("Suggestions"))
             .w_full()
             .max_h(sc(if grid.is_some() { 380.0 } else { 300.0 }).min(max_h))
             .radius(sc(8.0))
@@ -1368,8 +1385,9 @@ fn gif_grid(search: &GifSearch, selected: usize, p: &Pal) -> El {
             line = line.child(
                 cell()
                     .key(format!("slash-{i}"))
-                    .role("button")
+                    .role("option")
                     .label(tf!("GIF {i1}", i1 = i + 1))
+                    .a11y_selected(i == selected)
                     .padding(sc(3.0))
                     .radius(sc(6.0))
                     .fill(if i == selected {

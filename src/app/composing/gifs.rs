@@ -42,6 +42,12 @@ pub(in crate::app) struct Picker {
     previews: Images,
 }
 
+impl Picker {
+    pub(in crate::app) fn pictures(&self) -> impl Iterator<Item = &Image> {
+        self.previews.all()
+    }
+}
+
 /// The account's favourite GIFs, newest first.
 #[derive(Default)]
 pub(in crate::app) struct Favorites {

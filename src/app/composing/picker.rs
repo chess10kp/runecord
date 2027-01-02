@@ -124,7 +124,7 @@ impl State {
         if !self.hide_picker() {
             return false;
         }
-        tx.focus(origin.unwrap_or(PickerOrigin::Composer).key(), false);
+        tx.focus(origin.unwrap_or(PickerOrigin::Composer).key(), tx.by_keys());
         true
     }
 

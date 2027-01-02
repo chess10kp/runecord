@@ -104,6 +104,8 @@ fn grant_view(s: &State, n: usize, g: &Grant, p: &Pal) -> El {
     };
     card(p)
         .key(g.id.as_ref().map_or_else(|| format!("app-unknown-{n}"), |id| format!("app-{id}")))
+        .role("group")
+        .label(g.name.clone())
         .padding(sc(16.0))
         .gap(sc(12.0))
         .child(

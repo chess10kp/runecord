@@ -224,7 +224,7 @@ impl State {
         }
         let notes = if cfg.overlay_messages { &self.game_overlay.notes[..] } else { &[] };
         let notes: Vec<_> = notes.iter().map(|n| self.notification_text(n)).collect();
-        (!people.is_empty() || !notes.is_empty()).then(|| Panel { people, more, notes, corner: cfg.overlay_corner, scale: cfg.scale })
+        (!people.is_empty() || !notes.is_empty()).then(|| Panel { people, more, notes, corner: cfg.overlay_corner, scale: fit_scale(cfg.scale) })
     }
 
     /// The avatars on the overlay, to be fetched and kept like those in the window.
@@ -294,7 +294,10 @@ impl State {
 }
 
 fn sheet_spec(corner: Corner) -> OverlaySpec<Sheet> {
-    OverlaySpec::new("runecord-overlay", (sc(WIDTH), 0.0), |sheet: &Sheet, _: &mut Cx<Sheet>| panel_view(&sheet.panel))
+    OverlaySpec::new("runecord-overlay", (sc(WIDTH), 0.0), |sheet: &Sheet, cx: &mut Cx<Sheet>| {
+        cx.reduced_motion(still());
+        panel_view(&sheet.panel)
+    })
         .edge(if corner.bottom() { ScreenEdge::Bottom } else { ScreenEdge::Top })
         .margin(sc(16.0))
         .align(if corner.right() { Align::End } else { Align::Start })
@@ -326,6 +329,11 @@ fn sheet_spec(corner: Corner) -> OverlaySpec<Sheet> {
         })
 }
 
+/// What is behind words on the overlay. In high contrast no game shines through.
+fn backing(p: &Pal, amount: f32) -> Color {
+    if p.outline.is_some() { p.rail } else { p.rail.alpha(amount) }
+}
+
 /// Dark whatever the theme is, to be read above any game.
 fn panel_view(panel: &Panel) -> El {
     let p = pal(Mode::Dark, true);
@@ -333,7 +341,7 @@ fn panel_view(panel: &Panel) -> El {
         el().px(sc(10.0))
             .py(sc(4.0))
             .radius(sc(14.0))
-            .fill(p.rail.alpha(0.75))
+            .fill(backing(&p, 0.75))
             .child(text(tf!("{n} more", n = panel.more)).font(style(12.0, 500.0)).color(p.muted))
     });
     let people: Vec<El> = panel.people.iter().enumerate().map(|(at, person)| person_view(at, person, &p)).chain(more).collect();
@@ -347,7 +355,7 @@ fn panel_view(panel: &Panel) -> El {
             .py(sc(8.0))
             .gap(sc(2.0))
             .radius(sc(8.0))
-            .fill(p.rail.alpha(0.85))
+            .fill(backing(&p, 0.85))
             .child(text(title.clone()).font(style(13.0, 700.0)).color(p.text).w_full().max_lines(1))
             .child(text(body.clone()).font(style(13.0, 400.0)).color(p.body).w_full().wrap().max_lines(3))
     });
@@ -378,7 +386,7 @@ fn person_view(at: usize, person: &Person, p: &Pal) -> El {
         .gap(sc(8.0))
         .center_y()
         .radius(sc(16.0))
-        .fill(p.rail.alpha(0.75))
+        .fill(backing(p, 0.75))
         .child(
             face(&person.name, &person.id, 24.0, person.picture.as_ref().map(|i| &i.0), p)
                 .border(2.0, if person.speaking { p.green } else { Color::TRANSPARENT }),
@@ -421,7 +429,8 @@ pub(super) fn page(s: &State, p: &Pal) -> El {
         return out;
     }
     let corner = |key: &'static str, label: &str, corner: Corner| {
-        segment(key, label, cfg.overlay_corner == corner, p, move |s| tweak(s, |c| c.overlay_corner = corner))
+        let on = cfg.overlay_corner == corner;
+        segment(key, label, on, p, move |s| tweak(s, |c| c.overlay_corner = corner)).role("radio").focus_selected(on)
     };
     let rows = [
         setting_row(
@@ -429,6 +438,9 @@ pub(super) fn page(s: &State, p: &Pal) -> El {
             tr("Of the screen the desktop picks: the main one on X11."),
             p,
             choices()
+                .role("radiogroup")
+                .label(tr("Corner"))
+                .focus_group()
                 .child(corner("overlay-top-left", tr("Top left"), Corner::TopLeft))
                 .child(corner("overlay-top-right", tr("Top right"), Corner::TopRight))
                 .child(corner("overlay-bottom-left", tr("Bottom left"), Corner::BottomLeft))

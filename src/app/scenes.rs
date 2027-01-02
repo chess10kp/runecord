@@ -1,4 +1,10 @@
 use super::*;
+use crate::config::Follow;
+
+/// That many days from now, as Discord writes times.
+pub(super) fn in_days(days: i64) -> String {
+    (crate::clock::now() + chrono::Duration::days(days)).to_rfc3339()
+}
 
 pub(super) fn demo_user(id: &str, n: &str) -> User {
     User {
@@ -612,7 +618,7 @@ pub(super) fn scene_mute_all(s: &mut State) {
     s.palette.switcher.as_mut().expect("scene switcher").query.text = "mute all servers".into();
 }
 
-fn scene_settings_at(s: &mut State, page: SettingsPage) {
+pub(super) fn scene_settings_at(s: &mut State, page: SettingsPage) {
     scene_main(s);
     s.notify.mode = NotificationMode::Priority;
     s.open_settings_page(page);
@@ -639,6 +645,39 @@ fn scene_amoled(s: &mut State) {
     let mut cfg = (*crate::config::get()).clone();
     cfg.theme = Mode::Amoled;
     crate::config::set(cfg);
+}
+
+/// The light theme, whose outlines and greys change the most.
+fn scene_high_contrast(s: &mut State) {
+    scene_main(s);
+    crate::config::set(Config { theme: Mode::Light, high_contrast: Follow::On, ..Config::default() });
+}
+
+fn scene_high_contrast_settings(s: &mut State) {
+    scene_settings_at(s, SettingsPage::Accessibility);
+    crate::config::set(Config { theme: Mode::Nord, high_contrast: Follow::On, ..Config::default() });
+}
+
+/// As large as it gets, in the longer language and with names too long for their lines.
+pub(super) fn scene_zoomed(s: &mut State) {
+    scene_main(s);
+    zoom();
+    let long = "Maximiliana Featherstonehaugh-Cholmondeley of the Northern Reaches";
+    s.guilds.get_mut("100").expect("scene server").name = "The Northern Reaches Weekend Board Game and Hiking Society".into();
+    let mut channel = s.channel("20").expect("scene channel").clone();
+    channel.name = Some("help-with-lifetimes-and-borrowing-for-absolute-beginners".into());
+    s.channels.upsert("100", channel);
+    s.timeline.messages.edit("20", |list| list[0].author.global_name = Some(long.into())).expect("scene channel");
+}
+
+pub(super) fn scene_zoomed_settings(s: &mut State) {
+    scene_settings_at(s, SettingsPage::Accessibility);
+    zoom();
+}
+
+fn zoom() {
+    crate::config::set(Config { scale: 3.0, language: "es".into(), ..Config::default() });
+    i18n::choose("es");
 }
 
 fn scene_settings_themes(s: &mut State) {
@@ -965,16 +1004,6 @@ fn scene_dialog(s: &mut State) {
     ));
 }
 
-/// A scene in another language, to see what its longer words do. Setting up the app takes the
-/// language from the configuration, so it is put there too.
-fn translated(s: &mut State, language: &str, scene: fn(&mut State)) {
-    let mut cfg = (*crate::config::get()).clone();
-    cfg.language = language.to_owned();
-    crate::config::set(cfg);
-    i18n::choose(language);
-    scene(s);
-}
-
 /// A busy server for `benches/view_instructions.rs`: 2000 messages and 300 online members.
 fn scene_bench(s: &mut State) {
     scene_main(s);
@@ -1028,9 +1057,24 @@ fn scene_bench_dms(s: &mut State) {
     s.location.channel = Some(open);
 }
 
+/// Decodes a scene's pictures before its first frame, which then shows them all however slow the
+/// computer is, and starts the moving ones.
+pub(super) fn wait_for_pictures(s: &State) {
+    let files = s.composing.attachments().iter().filter_map(|a| a.preview.as_ref());
+    let gifs = s.composing.gifs.iter().flat_map(|p| p.pictures()).chain(s.gif_previews());
+    for picture in s.assets.images.all().chain(files).chain(gifs).chain(s.voice_call.previews()) {
+        // One that can't be decoded is drawn as such.
+        let _ = picture.wait();
+    }
+}
+
 pub(super) const SCENES: &[(&str, fn(&mut State))] = &[
     ("main", scene_main),
     ("amoled", scene_amoled),
+    ("high-contrast", scene_high_contrast),
+    ("high-contrast-settings", scene_high_contrast_settings),
+    ("zoomed", scene_zoomed),
+    ("zoomed-settings", scene_zoomed_settings),
     ("settings-themes", scene_settings_themes),
     ("voice", scene_voice),
     ("voice-dm", scene_voice_dm),
@@ -1077,6 +1121,30 @@ pub(super) const SCENES: &[(&str, fn(&mut State))] = &[
     ("settings-billing-error", account::billing::scene_billing_error),
     ("settings-billing-older-error", account::billing::scene_billing_older_error),
     ("settings-billing-hidden", account::billing::scene_billing_hidden),
+    ("settings-gifts", gifts::scene_gifts),
+    ("settings-gifts-empty", gifts::scene_gifts_empty),
+    ("settings-gifts-loading", gifts::scene_gifts_loading),
+    ("settings-gifts-error", gifts::scene_gifts_error),
+    ("gift-redeem", gifts::scene_redeem),
+    ("gift-redeem-unknown", gifts::scene_redeem_unknown),
+    ("gift-claim", gifts::scene_claim),
+    ("gift-claim-late", gifts::scene_claim_late),
+    ("gift-on-discord", gifts::scene_on_discord),
+    ("gift-claimed", gifts::scene_claimed),
+    ("gift-expired", gifts::scene_expired),
+    ("gift-cards", gifts::scene_cards),
+    ("settings-family", account::family::scene_parent),
+    ("settings-family-teen", account::family::scene_teen),
+    ("settings-family-request", account::family::scene_request),
+    ("settings-family-waiting", account::family::scene_waiting),
+    ("settings-family-unnamed", account::family::scene_unnamed),
+    ("settings-family-code", account::family::scene_code),
+    ("settings-family-adult", account::family::scene_adult),
+    ("settings-family-unknown", account::family::scene_unknown),
+    ("settings-family-loading", account::family::scene_loading),
+    ("settings-family-error", account::family::scene_error),
+    ("settings-family-revoked", account::family::scene_revoked),
+    ("settings-family-cleared", account::family::scene_cleared),
     ("settings-accessibility", |s| scene_settings_at(s, SettingsPage::Accessibility)),
     ("settings-notifications", scene_settings_notifications),
     ("settings-keybinds", |s| scene_settings_at(s, SettingsPage::Keybinds)),
@@ -1305,14 +1373,23 @@ pub(super) const SCENES: &[(&str, fn(&mut State))] = &[
     ("game-request-expired", people::party::scene_request_expired),
     ("game-invite-menu", people::party::scene_invite_menu),
     ("game-ask", people::party::scene_ask),
-    ("german-chat", |s| translated(s, "de", content::scene_poll)),
-    ("german-settings", |s| translated(s, "de", scene_settings)),
-    ("german-server-settings", |s| translated(s, "de", admin::settings::scene_server_settings)),
-    ("german-dialog", |s| translated(s, "de", scene_dialog)),
-    ("german-call", |s| translated(s, "de", video::scene_call)),
-    ("french-chat", |s| translated(s, "fr", content::scene_poll)),
-    ("french-settings", |s| translated(s, "fr", scene_settings)),
-    ("french-server-settings", |s| translated(s, "fr", admin::settings::scene_server_settings)),
-    ("french-dialog", |s| translated(s, "fr", scene_dialog)),
-    ("french-call", |s| translated(s, "fr", video::scene_call)),
+    ("shop", shop::scene_shop),
+    ("shop-loading", shop::scene_loading),
+    ("shop-empty", shop::scene_empty),
+    ("shop-error", shop::scene_error),
+    ("shop-category", shop::scene_category),
+    ("shop-try-on", shop::scene_try_on),
+    ("shop-bundle", shop::scene_bundle),
+    ("shop-wearing", shop::scene_wearing),
+    ("shop-gone", shop::scene_gone),
+    ("shop-tag", shop::scene_tag),
+    ("shop-owned", shop::scene_owned),
+    ("shop-owned-empty", shop::scene_owned_empty),
+    ("quests", quests::scene_quests),
+    ("quests-claimed", quests::scene_claimed),
+    ("quests-claimed-empty", quests::scene_claimed_empty),
+    ("quests-blocked", quests::scene_blocked),
+    ("quests-empty", quests::scene_empty),
+    ("quests-loading", quests::scene_loading),
+    ("quests-error", quests::scene_error),
 ];

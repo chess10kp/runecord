@@ -675,7 +675,6 @@ Open the thread	Thread öffnen
 Open thread	Thread öffnen
 Open video	Video öffnen
 Open {name}	{name} öffnen
-Open {place}	{place} öffnen
 Opens hidden in the tray when "Close to tray" is on.	Startet verborgen im Infobereich, wenn „In den Infobereich schließen“ an ist.
 Or another member's username	Oder der Benutzername eines anderen Mitglieds
 Out of the folder	Aus dem Ordner entfernen
@@ -699,7 +698,6 @@ Pin / unpin	Anheften / lösen
 Pin message	Nachricht anheften
 Pin messages	Nachrichten anheften
 Pin to the top	Oben anheften
-Pinned message from {display}	Angeheftete Nachricht von {display}
 Pinned messages	Angeheftete Nachrichten
 Pixels, before scale.	Pixel, vor der Skalierung.
 Place or link, if somewhere else	Ort oder Link, falls woanders
@@ -1172,7 +1170,6 @@ your phone	dein Handy
 {count} hidden messages	{count} verborgene Nachrichten
 {count} messages	{count} Nachrichten
 {c} times	{c}-mal
-{display} in {channel_id}	{display} in {channel_id}
 {display} is thinking…	{display} denkt nach …
 {display} used	{display} verwendete
 {display}'s server	Server von {display}
@@ -2700,3 +2697,289 @@ Unmute server {name}	Stummschaltung des Servers {name} aufheben
 kicked	kickte
 banned	bannte
 unbanned	entbannte
+1 mention	1 Erwähnung
+{count} mentions	{count} Erwähnungen
+unread	ungelesen
+muted	stummgeschaltet
+Answer an incoming call	Eingehenden Anruf annehmen
+Decline an incoming call	Eingehenden Anruf ablehnen
+Ctrl and +, − or 0 change it anywhere. A narrow window limits it.	Mit Strg und +, − oder 0 änderst du sie überall. Ein schmales Fenster begrenzt sie.
+Decrease {name}: {value}	{name} verringern: {value}
+Increase {name}: {value}	{name} erhöhen: {value}
+High contrast	Hoher Kontrast
+Readable text and outlined controls in every theme.	Lesbarer Text und umrandete Bedienelemente in jedem Design.
+Reduce motion	Bewegung reduzieren
+Nothing slides, and moving pictures play only under the pointer.	Nichts gleitet, und bewegte Bilder laufen nur unter dem Mauszeiger.
+Its links and buttons	Links und Schaltflächen darin
+Join {name}	{name} beitreten
+Show {name}	{name} anzeigen
+Mark {name} as read	{name} als gelesen markieren
+Menu	Menü
+Menu of the selected item	Menü des ausgewählten Elements
+Messages	Nachrichten
+Most votes	Meiste Stimmen
+Move through a list	Durch eine Liste bewegen
+Next / previous control	Nächstes / vorheriges Bedienelement
+Next / previous part of the window	Nächster / vorheriger Bereich des Fensters
+Servers	Server
+Pinned message from {display}, {time}: {text}	Angeheftete Nachricht von {display}, {time}: {text}
+{author} in {channel}: {preview}	{author} in {channel}: {preview}
+{author} in {place}, {time}: {text}	{author} in {place}, {time}: {text}
+{author}, {time}: {text}	{author}, {time}: {text}
+{label}: {name}	{label}: {name}
+{description} (required)	{description} (erforderlich)
+Categories	Kategorien
+Gift inventory	Geschenkinventar
+1 month	1 Monat
+{n} months	{n} Monate
+1 year	1 Jahr
+{n} years	{n} Jahre
+{n} days	{n} Tage
+Gift	Geschenk
+Free trial of {length}	Kostenlose Testphase: {length}
+Lasts {length}	Laufzeit: {length}
+For {app}	Für {app}
+From {name}	Von {name}
+Expired on {day}	Abgelaufen am {day}
+Claim it by {day}	Löse es bis zum {day} ein
+Doesn't expire	Läuft nicht ab
+{left} of {all} left	Noch {left} von {all} übrig
+Needs a payment method on your account	Dein Account braucht dafür eine Zahlungsmethode
+Only for accounts without a Nitro subscription	Nur für Accounts ohne Nitro-Abonnement
+You already claimed this gift.	Du hast dieses Geschenk bereits eingelöst.
+This gift was already claimed.	Dieses Geschenk wurde bereits eingelöst.
+This gift expired on {day}.	Dieses Geschenk ist am {day} abgelaufen.
+You can't claim your own gift.	Du kannst dein eigenes Geschenk nicht einlösen.
+This gift is only for accounts without a Nitro subscription.	Dieses Geschenk ist nur für Accounts ohne Nitro-Abonnement.
+This gift code doesn't work. It may be mistyped, taken back or expired.	Dieser Geschenkcode funktioniert nicht. Vielleicht ist er falsch geschrieben, zurückgezogen oder abgelaufen.
+You already have what this gift gives.	Du hast bereits, was dieses Geschenk enthält.
+Discord wants a payment method on your account for this gift. Claim it on Discord's page.	Discord verlangt für dieses Geschenk eine Zahlungsmethode in deinem Account. Löse es auf der Seite von Discord ein.
+This gift only starts a new subscription, and you already have one.	Dieses Geschenk startet nur ein neues Abonnement, und du hast bereits eines.
+The promotion this gift is from has ended.	Die Aktion, aus der dieses Geschenk stammt, ist beendet.
+This gift is for someone else.	Dieses Geschenk ist für jemand anderen.
+Discord gives this one only in its own app or on its page.	Discord vergibt dieses nur in der eigenen App oder auf der eigenen Seite.
+Your subscription is billed by an app store, so this gift can't be added to it.	Dein Abonnement wird über einen App-Store abgerechnet. Deshalb kann dieses Geschenk nicht hinzugefügt werden.
+This gift doesn't fit the subscription you have.	Dieses Geschenk passt nicht zu deinem Abonnement.
+Your subscription has an unpaid invoice. Pay it on Discord's page, then claim the gift.	Dein Abonnement hat eine unbezahlte Rechnung. Bezahle sie auf der Seite von Discord und löse dann das Geschenk ein.
+Confirm your email address or phone number with Discord first.	Bestätige zuerst deine E-Mail-Adresse oder Telefonnummer bei Discord.
+Discord wants you to wait before trying another code.	Discord möchte, dass du wartest, bevor du einen anderen Code ausprobierst.
+Discord wants to see a captcha first. Claim the gift on its page.	Discord verlangt zuerst ein Captcha. Löse das Geschenk auf der Seite von Discord ein.
+Discord didn't answer as expected: {e}	Discord hat nicht wie erwartet geantwortet: {e}
+You see what the gift is before you claim it.	Du siehst, was das Geschenk ist, bevor du es einlöst.
+Gift code or link	Geschenkcode oder -link
+Redeem a code	Code einlösen
+Enter a code, or a link like discord.gift/example.	Gib einen Code oder einen Link wie discord.gift/beispiel ein.
+Claim {name}?	{name} einlösen?
+Claim	Einlösen
+You claim this one on Discord's page, in your browser.	Dieses löst du auf der Seite von Discord in deinem Browser ein.
+Open Discord	Discord öffnen
+Enter another code	Anderen Code eingeben
+Gift claimed	Geschenk eingelöst
+Loading gift…	Geschenk wird geladen …
+Valid until {day}	Gültig bis zum {day}
+Claimed	Eingelöst
+Not claimed yet, works until {day}	Noch nicht eingelöst, gültig bis zum {day}
+Not claimed yet	Noch nicht eingelöst
+Gift link copied. Whoever has it can claim the gift.	Geschenklink kopiert. Wer ihn hat, kann das Geschenk einlösen.
+Redeem a code someone gave you, or see the gifts you can give.	Löse einen Code ein, den dir jemand gegeben hat, oder sieh dir an, welche Geschenke du verschenken kannst.
+Could not load your gifts: {e}	Deine Geschenke konnten nicht geladen werden: {e}
+Gifts to give	Geschenke zum Verschenken
+You have no gifts to give.	Du hast keine Geschenke zum Verschenken.
+Give them on Discord	Auf Discord verschenken
+Gift links you made	Von dir erstellte Geschenklinks
+You haven't made any gift links.	Du hast keine Geschenklinks erstellt.
+sent a gift.	hat ein Geschenk gesendet.
+Refresh	Aktualisieren
+Avatar decoration	Avatar-Dekoration
+Profile effect	Profileffekt
+Nameplate	Namensschild
+Profile frame	Profilrahmen
+Bundle	Paket
+Other item	Anderer Artikel
+Shop	Shop
+Could not load the shop: {e}	Der Shop konnte nicht geladen werden: {e}
+Could not load what you own: {e}	Deine Artikel konnten nicht geladen werden: {e}
+Continue in your browser. What you own is loaded again when you come back.	Mach in deinem Browser weiter. Deine Artikel werden neu geladen, wenn du zurückkommst.
+You're wearing it now	Du trägst es jetzt
+Taken off	Abgelegt
+Could not change what you wear: {e}	Was du trägst, konnte nicht geändert werden: {e}
+You aren't in any server.	Du bist auf keinem Server.
+Server tag	Server-Tag
+That server has no tag.	Dieser Server hat keinen Tag.
+Owned	In deinem Besitz
+Open on Discord	Auf Discord öffnen
+What you own couldn't be loaded, so it isn't marked here.	Deine Artikel konnten nicht geladen werden und sind hier deshalb nicht markiert.
+The shop has nothing for your account right now.	Der Shop hat zurzeit nichts für deinen Account.
+1 item	1 Artikel
+{count} items	{count} Artikel
+{count} owned	{count} in deinem Besitz
+The shop no longer has this category.	Diese Kategorie gibt es im Shop nicht mehr.
+Leaves the shop {when}	Verlässt den Shop {when}
+No longer sold	Wird nicht mehr verkauft
+Wearing	Angelegt
+Expired	Abgelaufen
+Not for sale right now	Zurzeit nicht erhältlich
+{sale} on sale, usually {regular}	Im Angebot für {sale}, sonst {regular}
+{price} with Nitro	{price} mit Nitro
+Your profile with it on	Dein Profil damit
+You in a list with it on	Du in einer Liste damit
+On your profile	In deinem Profil
+In lists of people	In Personenlisten
+Yours until {day}	Gehört dir bis zum {day}
+It ran out on {day}	Abgelaufen am {day}
+Only people with Nitro can buy this.	Nur Personen mit Nitro können das kaufen.
+Buy on Discord	Auf Discord kaufen
+You pay on Discord's page, which opens in your browser.	Du bezahlst auf der Seite von Discord, die in deinem Browser geöffnet wird.
+Only you see this preview, as a still picture.	Nur du siehst diese Vorschau, als Standbild.
+This can't be shown here. Discord's page has a preview.	Das kann hier nicht angezeigt werden. Auf der Seite von Discord gibt es eine Vorschau.
+This can only be put on in Discord's own app.	Das lässt sich nur in Discords eigener App anlegen.
+Take off	Ablegen
+Wear	Anlegen
+You're wearing this.	Du trägst das.
+You're wearing one.	Du trägst eines davon.
+Choose	Auswählen
+Choose a server tag	Server-Tag auswählen
+The tag of a server you're in, beside your name.	Der Tag eines Servers, auf dem du bist, neben deinem Namen.
+You don't own anything from the shop yet.	Du besitzt noch nichts aus dem Shop.
+Wearing now	Gerade angelegt
+ or 	 oder 
+Decorations, effects and nameplates	Dekorationen, Effekte und Namensschilder
+Save or cancel your changes first.	Speichere oder verwirf zuerst deine Änderungen.
+{price} on sale	{price} im Angebot
+Any platform	Jede Plattform
+Quests	Quests
+Could not load your quests: {e}	Deine Quests konnten nicht geladen werden: {e}
+Quest accepted	Quest angenommen
+Discord wants a captcha for this. Continue in your browser.	Discord verlangt dafür ein Captcha. Mach in deinem Browser weiter.
+Discord refused that: {e}	Discord hat das abgelehnt: {e}
+The reward only works where you choose it for.	Die Belohnung funktioniert nur auf der Plattform, die du auswählst.
+Platform	Plattform
+Claim reward	Belohnung einlösen
+It gave no reason.	Es wurde kein Grund angegeben.
+Reward claimed	Belohnung eingelöst
+Discord is still working on the reward	Discord bereitet die Belohnung noch vor
+Could not get the code: {e}	Der Code konnte nicht abgerufen werden: {e}
+Discord has no code for this reward.	Discord hat keinen Code für diese Belohnung.
+Your code	Dein Code
+Claimed rewards	Eingelöste Belohnungen
+Discord has no quests for your account right now.	Discord hat zurzeit keine Quests für deinen Account.
+You haven't claimed any rewards yet.	Du hast noch keine Belohnungen eingelöst.
+Discord takes no new quests from you until {when}.	Discord lässt dich bis zum {when} keine neuen Quests annehmen.
+1 quest isn't offered to your account.	1 Quest wird deinem Account nicht angeboten.
+{count} quests aren't offered to your account.	{count} Quests werden deinem Account nicht angeboten.
+Accepting tells Discord that you take part. Progress is what Discord reports; runecord never sends any.	Mit dem Annehmen erfährt Discord, dass du teilnimmst. Der Fortschritt ist der, den Discord meldet; runecord sendet nie welchen.
+Starts {when}	Beginnt {when}
+Ends {when}	Endet {when}
+Accepted	Angenommen
+Claim it by {when}	Bis zum {when} einlösen
+Completed	Abgeschlossen
+The time to claim this reward has run out	Die Frist zum Einlösen dieser Belohnung ist abgelaufen
+Claimed on {when}	Eingelöst am {when}
+A quest	Eine Quest
+Reward	Belohnung
+One of these rewards, while they last	Eine dieser Belohnungen, solange der Vorrat reicht
+Rewards	Belohnungen
+{count} Orbs, {more} with Nitro	{count} Orbs, {more} mit Nitro
+lasts until {when}	gültig bis zum {when}
+expired	abgelaufen
+the game	das Spiel
+Stream {game} to someone for {time}	Streame {game} für jemanden, Dauer: {time}
+Play {game} on a computer for {time}	Spiele {game} auf einem Computer, Dauer: {time}
+Play {game} on Xbox for {time}	Spiele {game} auf der Xbox, Dauer: {time}
+Play {game} on PlayStation for {time}	Spiele {game} auf der PlayStation, Dauer: {time}
+Watch a video for {time}	Sieh dir ein Video an, Dauer: {time}
+Watch a video on a phone for {time}	Sieh dir ein Video auf einem Handy an, Dauer: {time}
+Play the activity {game} for {time}	Spiele die Aktivität {game}, Dauer: {time}
+Earn an achievement in {game}	Verdiene einen Erfolg in {game}
+Earn an achievement in the activity {game}	Verdiene einen Erfolg in der Aktivität {game}
+A kind of task runecord doesn't know	Eine Art von Aufgabe, die runecord nicht kennt
+Task	Aufgabe
+Do all of these	Erledige alle davon
+Do any one of these	Erledige eine davon
+Not supported here	Hier nicht unterstützt
+The game reports this to Discord itself.	Das Spiel meldet das selbst an Discord.
+runecord can't play, stream or watch for a quest. Do it in Discord's own app.	runecord kann für eine Quest nicht spielen, streamen oder Videos ansehen. Erledige das in Discords eigener App.
+Open {name} on Discord	{name} auf Discord öffnen
+Discord reports {value}	Discord meldet {value}
+{done} of {all}	{done} von {all}
+Accept quest	Quest annehmen
+Accept {name}	{name} annehmen
+Claim the reward of {name}	Belohnung von {name} einlösen
+Show code	Code anzeigen
+Show the code of {name}	Code von {name} anzeigen
+Where to use it	Wo du ihn verwendest
+The activity reports this to Discord itself. It runs in Discord's own app.	Die Aktivität meldet das selbst an Discord. Sie läuft in Discords eigener App.
+Family Center	Familiencenter
+Friends added	Hinzugefügte Freunde
+Servers joined	Beigetretene Server
+People and groups called	Angerufene Personen und Gruppen
+Minutes in voice	Minuten in Sprachkanälen und Anrufen
+Purchases	Käufe
+Gifts	Geschenke
+This person	Diese Person
+Account {id}	Account {id}
+Discord sent no code.	Discord hat keinen Code gesendet.
+On your teen's device, open Family Center and show the code. Copy the link behind it and paste it here.	Öffne auf dem Gerät deines Teenagers das Familiencenter und zeige den Code an. Kopiere den Link dahinter und füge ihn hier ein.
+They have to accept before you see anything, and they see the same summary as you.	Die Person muss annehmen, bevor du etwas siehst, und sie sieht dieselbe Zusammenfassung wie du.
+Link from their device	Link vom Gerät der Person
+Connect to a teen	Mit einem Teenager verbinden
+That isn't a Family Center link.	Das ist kein Link des Familiencenters.
+That link is your own.	Das ist dein eigener Link.
+Request sent	Anfrage gesendet
+They can't read what you write. Either of you can disconnect at any time.	Die Person kann nicht lesen, was du schreibst. Jeder von euch kann die Verbindung jederzeit trennen.
+Connect with {name}?	Mit {name} verbinden?
+Connected	Verbunden
+You will no longer see {name}'s activity. To connect again, they have to accept a new request.	Du siehst die Aktivität von {name} dann nicht mehr. Um euch wieder zu verbinden, muss die Person eine neue Anfrage annehmen.
+{name} will no longer see your activity. To connect again, you have to accept a new request.	{name} sieht deine Aktivität dann nicht mehr. Um euch wieder zu verbinden, musst du eine neue Anfrage annehmen.
+Disconnected	Getrennt
+This was cleared when you left the page.	Das wurde gelöscht, als du die Seite verlassen hast.
+Show again	Erneut anzeigen
+Discord doesn't share Family Center with this account, or no longer does. Nothing of it is kept here.	Discord gibt das Familiencenter für diesen Account nicht oder nicht mehr frei. Hier wird nichts davon aufbewahrt.
+You're a parent or guardian	Du bist Elternteil oder erziehungsberechtigt
+You see who your teen is in touch with, never what they write.	Du siehst, mit wem dein Teenager Kontakt hat, aber nie, was er schreibt.
+You're a connected teen	Du bist ein verbundener Teenager
+Your family sees who you're in touch with, never what you write.	Deine Familie sieht, mit wem du Kontakt hast, aber nie, was du schreibst.
+No one is connected yet	Noch ist niemand verbunden
+You can connect to a teen with the code their device shows.	Du kannst dich mit einem Teenager über den Code verbinden, den sein Gerät anzeigt.
+You can connect to a parent or guardian by showing them your code.	Du kannst dich mit einem Elternteil oder Erziehungsberechtigten verbinden, indem du der Person deinen Code zeigst.
+Discord didn't say how old this account is, so linking isn't offered here. Discord's own app can set it up.	Discord hat nicht angegeben, wie alt dieser Account ist. Deshalb wird das Verbinden hier nicht angeboten. In Discords eigener App lässt es sich einrichten.
+Request declined	Anfrage abgelehnt
+Decline {name}	{name} ablehnen
+Waiting for them to accept	Warten auf Annahme
+Requests	Anfragen
+Disconnect {name}	Verbindung mit {name} trennen
+Your teen	Dein Teenager
+Your parent or guardian	Dein Elternteil oder Erziehungsberechtigter
+Request expired	Anfrage abgelaufen
+Earlier	Früher
+You're connected to {count} teens, the most Discord allows.	Du bist mit {count} Teenagern verbunden, mehr erlaubt Discord nicht.
+Connect someone	Jemanden verbinden
+Show my code	Meinen Code anzeigen
+Discord gave no code: {e}	Discord hat keinen Code ausgegeben: {e}
+Family Center code to scan	Code des Familiencenters zum Scannen
+Your parent or guardian scans this with Discord on their phone. You then get a request to accept.	Dein Elternteil oder Erziehungsberechtigter scannt das mit Discord auf dem Handy. Danach erhältst du eine Anfrage, die du annehmen musst.
+It expires {when}.	Er läuft {when} ab.
+Connect a parent or guardian	Elternteil oder Erziehungsberechtigten verbinden
+Activity	Aktivität
+Discord has no summary to share right now.	Discord hat zurzeit keine Zusammenfassung.
+Your activity, as your family sees it	Deine Aktivität, wie deine Familie sie sieht
+Activity of {name}	Aktivität von {name}
+The 7 days from {day}	Die 7 Tage ab dem {day}
+Nothing happened in this time.	In dieser Zeit ist nichts passiert.
+{count} more	{count} weitere
+Weekly summary by email	Wöchentliche Zusammenfassung per E-Mail
+Discord mails you the week's activity.	Discord schickt dir die Aktivität der Woche per E-Mail.
+More on Discord	Mehr auf Discord
+People and groups interacted with, by message or reaction	Personen und Gruppen, mit denen interagiert wurde, per Nachricht oder Reaktion
+Servers interacted with	Server, auf denen interagiert wurde
+{name} will see this about your last 7 days:	{name} sieht dann Folgendes über deine letzten 7 Tage:
+Someone Discord didn't name	Jemand, den Discord nicht benannt hat
+Someone wants to connect with you	Jemand möchte sich mit dir verbinden
+They see nothing of yours unless you accept.	Die Person sieht nichts von dir, es sei denn, du nimmst an.
+Your request is waiting	Deine Anfrage steht noch aus
+You see nothing of theirs unless they accept.	Du siehst nichts von der Person, es sei denn, sie nimmt an.
+Wants to be your parent or guardian	Möchte dein Elternteil oder Erziehungsberechtigter sein
+Copied. The link stays on your clipboard after it expires.	Kopiert. Der Link bleibt auch nach seinem Ablauf in deiner Zwischenablage.
+This page shows the one summary Discord sent, not those of your other teens.	Diese Seite zeigt die eine Zusammenfassung, die Discord gesendet hat, nicht die deiner anderen Teenager.
+This page shows no other settings.	Diese Seite zeigt keine anderen Einstellungen.
+Discord wants a captcha, which can't be shown here	Discord verlangt ein Captcha, das hier nicht angezeigt werden kann

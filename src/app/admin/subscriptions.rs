@@ -268,7 +268,7 @@ fn own_state(s: &State, guild: &str, tier: &Tier, own: &Value, p: &Pal) -> El {
         (9, Some(at)) => lines.push(tf!("Pauses on {when}.", when = day(at))),
         _ => {}
     }
-    lines.extend(seconds(&own["trial_ends_at"]).filter(|at| *at > chrono::Utc::now().timestamp()).map(|at| tf!("Free trial until {when}.", when = day(at))));
+    lines.extend(seconds(&own["trial_ends_at"]).filter(|at| *at > crate::clock::seconds()).map(|at| tf!("Free trial until {when}.", when = day(at))));
     let store = elsewhere(own);
     lines.extend(store.map(str::to_owned));
     let mut tools = Vec::new();
@@ -300,6 +300,8 @@ fn tier_card(s: &State, guild: &str, tier: &Tier, open: bool, p: &Pal) -> El {
     let benefits = benefits_of(listing);
     let out = card(p)
         .key(format!("tier-{id}"))
+        .role("group")
+        .label(str_of(listing, "name").to_owned())
         .padding(sc(16.0))
         .gap(sc(12.0))
         .child(tier_head(s, listing, mine.map(|_| badge(tr("Subscribed"), p.green, p)), p))

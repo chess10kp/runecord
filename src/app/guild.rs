@@ -65,9 +65,7 @@ impl State {
             .is_thread()
             .then(|| c.parent_id.as_deref().and_then(|p| self.channel(p)))
             .flatten();
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0, |d| d.as_secs() as i64);
+        let now = crate::clock::seconds();
         let overwrites = &parent.unwrap_or(c).permission_overwrites;
         let p = info.permissions(guild, &me.id, overwrites, now);
         if !c.is_thread() || p == perm::ALL {

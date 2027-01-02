@@ -4,44 +4,67 @@ use super::*;
 
 const CDN: &str = "https://cdn.discordapp.com";
 
+pub(in crate::app) fn decoration_picture(asset: &str) -> String {
+    // Without `passthrough` they are animations, which we show one picture of.
+    format!("{CDN}/avatar-decoration-presets/{asset}.png?size=96&passthrough=false")
+}
+
+pub(in crate::app) fn nameplate_picture(asset: &str) -> String {
+    format!("{CDN}/assets/collectibles/{asset}static.png")
+}
+
 fn decoration_url(u: &User) -> Option<String> {
     let asset = &u.avatar_decoration_data.as_ref()?.asset;
-    // Without `passthrough` they are animations, which we show one picture of.
-    (!asset.is_empty()).then(|| format!("{CDN}/avatar-decoration-presets/{asset}.png?size=96&passthrough=false"))
+    (!asset.is_empty()).then(|| decoration_picture(asset))
 }
 
 fn nameplate_url(u: &User) -> Option<String> {
     let asset = &u.collectibles.as_ref()?.nameplate.as_ref()?.asset;
-    (!asset.is_empty()).then(|| format!("{CDN}/assets/collectibles/{asset}static.png"))
+    (!asset.is_empty()).then(|| nameplate_picture(asset))
 }
 
 /// `picture`, an avatar of `size`, with the person's decoration around it.
 pub(in crate::app) fn decorated(s: &State, u: &User, size: f32, picture: El) -> El {
-    let Some(url) = decoration_url(u).filter(|_| crate::config::get().decorations) else { return picture };
+    if crate::config::get().decorations { wearing(s, u, size, picture) } else { picture }
+}
+
+/// [`decorated`] even where decorations are turned off, for trying them on.
+pub(in crate::app) fn wearing(s: &State, u: &User, size: f32, picture: El) -> El {
+    let Some(url) = decoration_url(u) else { return picture };
     let over = -sc(size) * 0.1;
     let frame = el().pin(Some(over), Some(over), Some(over), Some(over)).a11y_hidden();
     let frame = match s.assets.images.get(&url) {
         Some(img) => frame.pixels_fit(img.pixels(), SurfaceFit::Fit),
         None => frame,
     };
-    el().child(picture).child(composing::emoji::wanting(frame.key(format!("decoration-{}", u.id)), url))
+    el().child(picture).child(composing::emoji::wanting(frame.key(format!("decoration-{}-{url}", u.id)), url))
 }
 
 /// The picture behind a person's row in a list.
 pub(in crate::app) fn nameplate(s: &State, u: &User) -> Option<El> {
-    let url = nameplate_url(u).filter(|_| crate::config::get().decorations)?;
+    crate::config::get().decorations.then(|| plate(s, u)).flatten()
+}
+
+/// [`nameplate`] even where decorations are turned off, for trying them on.
+pub(in crate::app) fn plate(s: &State, u: &User) -> Option<El> {
+    let url = nameplate_url(u)?;
     let plate = el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).radius(sc(4.0)).a11y_hidden();
     let plate = match s.assets.images.get(&url) {
         // Dimmed, so that the name stays readable on any picture.
         Some(img) => plate.pixels_fit(img.pixels(), SurfaceFit::Fill).group_opacity(0.5, 0.5),
         None => plate,
     };
-    Some(composing::emoji::wanting(plate.key(format!("nameplate-{}", u.id)), url))
+    Some(composing::emoji::wanting(plate.key(format!("nameplate-{}-{url}", u.id)), url))
 }
 
 /// The tag of the server a person shows they belong to.
 pub(in crate::app) fn tag(s: &State, u: &User, p: &Pal) -> Option<El> {
-    let home = u.primary_guild.as_ref().filter(|g| g.identity_enabled != Some(false) && crate::config::get().decorations)?;
+    crate::config::get().decorations.then(|| tag_of(s, u, p)).flatten()
+}
+
+/// [`tag`] even where decorations are turned off, for trying them on.
+pub(in crate::app) fn tag_of(s: &State, u: &User, p: &Pal) -> Option<El> {
+    let home = u.primary_guild.as_ref().filter(|g| g.identity_enabled != Some(false))?;
     let word = home.tag.as_deref().filter(|t| !t.is_empty())?;
     let badge = home.identity_guild_id.as_deref().zip(home.badge.as_deref()).map(|(guild, badge)| {
         let url = format!("{CDN}/guild-tag-badges/{guild}/{badge}.png?size=16");

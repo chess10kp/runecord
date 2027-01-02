@@ -16,6 +16,7 @@ pub(super) mod subscriptions;
 use super::dialog::{Dialog, Field, Tone, button};
 use super::menu::MenuItem;
 use super::*;
+use crate::i18n::day;
 use serde_json::{Value, json};
 
 #[derive(Default)]
@@ -144,10 +145,8 @@ impl State {
 
     /// Paying and setting up happen on Discord's own pages.
     fn open_official(&mut self, url: &str, tx: &mut Tx) {
-        if tx.open_url(url).is_ok() {
+        if self.open_web(url, tx) {
             self.admin.reload.away = true;
-        } else {
-            self.overlays.notice = Some(tr("No browser could be opened.").into());
         }
     }
 
@@ -223,19 +222,6 @@ impl State {
 
 fn seconds(v: &Value) -> Option<i64> {
     crate::model::epoch_seconds(v.as_str()?)
-}
-
-fn local(at: i64) -> chrono::DateTime<chrono::Local> {
-    chrono::DateTime::from_timestamp(at, 0).unwrap_or_default().with_timezone(&chrono::Local)
-}
-
-fn day(at: i64) -> String {
-    i18n::date(&local(at), "%B %-d, %Y")
-}
-
-/// For scenes.
-fn in_days(days: i64) -> String {
-    (chrono::Utc::now() + chrono::Duration::days(days)).to_rfc3339()
 }
 
 fn wrapped(list: impl IntoIterator<Item = El>) -> El {

@@ -1,5 +1,6 @@
 //! Rune application wiring and shared interface.
 
+mod access;
 mod account;
 mod admin;
 mod calls;
@@ -9,6 +10,7 @@ mod content;
 mod dialog;
 mod directory;
 mod game_overlay;
+mod gifts;
 mod guild;
 mod guilds;
 mod icons;
@@ -24,6 +26,7 @@ pub mod people;
 mod login;
 mod pins;
 mod players;
+mod quests;
 mod reactions;
 mod reading;
 mod local;
@@ -50,6 +53,7 @@ mod resize;
 mod scenes;
 mod settings;
 mod shell;
+mod shop;
 mod state;
 mod timeline;
 mod ui;
@@ -150,9 +154,7 @@ pub fn spec() -> AppSpec<State> {
             // the keyring is left alone then.
             let api = std::env::var("RUNECORD_API").ok();
             let gateway = std::env::var("RUNECORD_GATEWAY").ok();
-            // Headless scene snapshots (--scene/--snap) must never log in to a real account.
-            let headless = std::env::args().any(|a| a == "--scene" || a == "--snap");
-            i18n::choose(&crate::config::get().language);
+            let headless = crate::drawing_scene();
             composing::spelling::choose();
             s.session.persist_token = api.is_none() && gateway.is_none() && !headless;
             if !headless {
@@ -167,19 +169,22 @@ pub fn spec() -> AppSpec<State> {
                 s.navigation = navigation::Navigation::saved_to(Some(path));
             }
             s.assets.cache = Some(ImageCache::new(waker.clone()));
-            // Headless scene snapshots show stills and never start playback.
-            if !headless {
-                // The frame caps are for motion that can wait: a new video picture is drawn at once.
-                let picture: Waker = {
-                    let waker = waker.clone();
-                    Arc::new(move || match notify::tray::APP.get() {
-                        Some(app) => app.wake_urgent(),
-                        None => waker(),
-                    })
-                };
-                s.assets.players.set_waker(picture.clone());
-                worker::picture::on_picture(picture);
+            // A scene shows stills of what it holds: nothing plays, and nothing is fetched.
+            if headless {
+                s.session.worker = Some(Handle::idle());
+                scenes::wait_for_pictures(s);
+                return;
             }
+            // The frame caps are for motion that can wait: a new video picture is drawn at once.
+            let picture: Waker = {
+                let waker = waker.clone();
+                Arc::new(move || match notify::tray::APP.get() {
+                    Some(app) => app.wake_urgent(),
+                    None => waker(),
+                })
+            };
+            s.assets.players.set_waker(picture.clone());
+            worker::picture::on_picture(picture);
             // A closed window isn't polled: its events are taken in through the app's handle.
             let wake: Waker = Arc::new(move || {
                 waker();
@@ -192,9 +197,7 @@ pub fn spec() -> AppSpec<State> {
                     });
                 }
             });
-            if !headless {
-                crate::presence::on_change(wake.clone());
-            }
+            crate::presence::on_change(wake.clone());
             let api = api.unwrap_or_else(|| crate::api::DEFAULT_BASE.into());
             let gateway = gateway.unwrap_or_else(|| crate::gateway::DEFAULT_URL.into());
             s.start_accounts(std::rc::Rc::new(move || worker::start(wake.clone(), api.clone(), gateway.clone())));
