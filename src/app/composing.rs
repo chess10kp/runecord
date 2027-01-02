@@ -476,11 +476,10 @@ impl State {
 
     // Autocomplete
 
-    /// The `@`, `#` or `:` word before the caret, if suggestions could complete it. The box need
-    /// not have the focus: pressing a suggestion takes it away before the press counts.
+    /// The `@`, `#` or `:` word before the caret, if suggestions could complete it.
     fn trigger(&self) -> Option<(char, Range<usize>)> {
         let text = &self.composing.open.text.text;
-        if text.starts_with('/') {
+        if !self.composing.open.text.focused || text.starts_with('/') {
             return None;
         }
         let caret = text.floor_char_boundary(self.composing.open.text.focus.min(text.len()));
@@ -668,9 +667,7 @@ impl State {
     /// Keys while suggestions show. Returns true when the key is theirs.
     pub(super) fn hint_key(&mut self, ev: &KeyEvent, tx: &mut Tx) -> bool {
         let wanted = matches!(ev.key, Key::Up | Key::Down | Key::Tab | Key::Enter | Key::Escape);
-        // Escape closes suggestions left open by a press elsewhere; other keys are another control's.
-        let ours = self.composing.open.text.focused || ev.key == Key::Escape;
-        if !wanted || !ours || ev.mods.cmd || ev.mods.alt || ev.mods.shift || self.people.profile().is_some() {
+        if !wanted || ev.mods.cmd || ev.mods.alt || ev.mods.shift || self.people.profile().is_some() {
             return false;
         }
         let hints = self.hints();
@@ -793,6 +790,8 @@ pub(super) fn hints_view(s: &State, p: &Pal) -> Option<El> {
                 .radius(sc(4.0))
                 .fill(if i == at { p.selected } else { Color::TRANSPARENT })
                 .hover(p.hover)
+                // The suggestions close with the box's focus, which a press would otherwise take.
+                .preserve_focus_on_press(true)
                 .children(picture)
                 .child(text(label).font(style(14.0, 600.0)).color(p.text).grow(1.0))
                 .child(text(h.detail.clone()).font(style(13.0, 400.0)).color(p.muted).shrink().min_w(0.0).max_lines(1))
@@ -1029,6 +1028,13 @@ mod tests {
         settle(&mut rt);
         assert_eq!(written(&rt.state.composing.open.text), format!("Ask {token} "));
         assert!(rt.state.composing.open.text.text.starts_with("Ask @"));
+
+        rt.update(|s, _| s.composing.open.text.insert("@bo"));
+        settle(&mut rt);
+        assert!(!rt.state.hints().is_empty());
+        rt.update(|_, tx| tx.blur());
+        settle(&mut rt);
+        assert!(rt.state.hints().is_empty(), "suggestions close with the box, leaving Escape to others");
     }
 
     #[test]
