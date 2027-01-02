@@ -1,0 +1,3004 @@
+ (not confirmed)	 (nicht bestätigt)
+ It reached level {kind8}.	 Der Server hat Level {kind8} erreicht.
+ The winner is {winner}	 Gewonnen hat {winner}
+ for {recording_channel}	 für {recording_channel}
+ until %B %-d, %H:%M	 bis %-d. %B, %H:%M
+ with {v} of {total} votes.	 mit {v} von {total} Stimmen.
+%-d %B %Y	%-d. %B %Y
+%-d %B %Y %H:%M	%-d. %B %Y, %H:%M
+%A, %-d %B %Y %H:%M	%A, %-d. %B %Y, %H:%M
+%A, %B %-d at %H:%M	%A, %-d. %B um %H:%M
+%B %-d, %Y	%-d. %B %Y
+%B %-d, %Y %H:%M	%-d. %B %Y, %H:%M
+'s poll has closed.	: Die Umfrage ist beendet.
+'s poll “{q}” has closed.	: Die Umfrage „{q}“ ist beendet.
+(no text)	(kein Text)
+1 day	1 Tag
+1 event	1 Event
+1 hidden message	1 verborgene Nachricht
+1 hour	1 Stunde
+1 message selected	1 Nachricht ausgewählt
+1 minute	1 Minute
+1 new message	1 neue Nachricht
+1 person	1 Person
+1 week	1 Woche
+10 minutes	10 Minuten
+10 people	10 Personen
+100 people	100 Personen
+15 minutes	15 Minuten
+2 weeks	2 Wochen
+3 days	3 Tage
+30 minutes	30 Minuten
+30 seconds	30 Sekunden
+4 hours	4 Stunden
+5 minutes	5 Minuten
+5 seconds	5 Sekunden
+6 hours	6 Stunden
+6-digit code	6-stelliger Code
+7 days	7 Tage
+8 hours	8 Stunden
+8-character code	8-stelliger Code
+A custom status has at most 128 characters.	Ein benutzerdefinierter Status hat höchstens 128 Zeichen.
+A password has 8 to 72 characters.	Ein Passwort hat 8 bis 72 Zeichen.
+A permission can't be both allowed and refused.	Eine Berechtigung kann nicht gleichzeitig erlaubt und verweigert sein.
+A server name has 2 to 100 characters.	Ein Servername hat 2 bis 100 Zeichen.
+A thread name has 1 to 100 characters.	Ein Thread-Name hat 1 bis 100 Zeichen.
+A voice channel	Ein Sprachkanal
+About me	Über mich
+About me has at most 190 characters.	„Über mich“ hat höchstens 190 Zeichen.
+About me in this server	Über mich auf diesem Server
+Accent colour	Akzentfarbe
+Accent {hex}	Akzent {hex}
+Accept	Annehmen
+Accept friend request	Freundschaftsanfrage annehmen
+Accept the rules	Regeln akzeptieren
+Accept this server's rules to talk here.	Akzeptiere die Regeln dieses Servers, um hier zu schreiben.
+Accept {name}'s friend request	Freundschaftsanfrage von {name} annehmen
+Add	Hinzufügen
+Add a description	Beschreibung hinzufügen
+Add a friend	Freund hinzufügen
+Add a message	Nachricht hinzufügen
+Add a message (optional)	Nachricht hinzufügen (optional)
+Add a message to start the post.	Füge eine Nachricht hinzu, um den Beitrag zu beginnen.
+Add a note	Notiz hinzufügen
+Add an account	Account hinzufügen
+Add at least one word.	Füge mindestens ein Wort hinzu.
+Add emoji	Emoji hinzufügen
+Add friend	Freund hinzufügen
+Add people	Personen hinzufügen
+Add reaction	Reaktion hinzufügen
+Add reactions	Reaktionen hinzufügen
+Add sticker	Sticker hinzufügen
+Add this key to your authenticator app, then enter the code it shows.	Füge diesen Schlüssel zu deiner Authentifizierungs-App hinzu und gib dann den angezeigten Code ein.
+Add to favorites	Zu Favoriten hinzufügen
+Add to group	Zur Gruppe hinzufügen
+Add to this thread	Zu diesem Thread hinzufügen
+Add {name} reaction	Reaktion {name} hinzufügen
+Add {name} to group DM selection	{name} zur Auswahl für die Gruppen-DM hinzufügen
+Added by {u}	Hinzugefügt von {u}
+Administrator	Administrator
+Administrator: everything, everywhere	Administrator: alles, überall
+Age-restricted channel	Kanal mit Altersbeschränkung
+All	Alle
+All messages	Alle Nachrichten
+Allow notifications from every server	Benachrichtigungen von allen Servern erlauben
+Allow several answers	Mehrere Antworten erlauben
+Always allow	Immer erlauben
+Always allowed words, separated by commas	Immer erlaubte Wörter, durch Kommas getrennt
+Always refuse	Immer verweigern
+An answer has at most {limit} characters.	Eine Antwort hat höchstens {limit} Zeichen.
+An answer needs at least {limit} characters.	Eine Antwort braucht mindestens {limit} Zeichen.
+Animated emoji need Discord Nitro.	Für animierte Emojis brauchst du Discord Nitro.
+Announcements	Ankündigungen
+Answer "{title}" to continue.	Beantworte „{title}“, um fortzufahren.
+Answer every required question to continue.	Beantworte alle Pflichtfragen, um fortzufahren.
+Answers, one per line	Antworten, eine pro Zeile
+App	App
+Appearance	Darstellung
+Apps	Apps
+Archive thread	Thread archivieren
+Archived	Archiviert
+Archived threads	Archivierte Threads
+Archived threads are read-only.	Archivierte Threads sind schreibgeschützt.
+Are you sure you want to delete this message?	Möchtest du diese Nachricht wirklich löschen?
+At most 100 messages at once	Höchstens 100 Nachrichten auf einmal
+Attach a file to fill in {name}	Hänge eine Datei an, um {name} auszufüllen
+Attach files	Dateien anhängen
+Attach files and more	Dateien und mehr anhängen
+Attach files and more (Ctrl+O uploads)	Dateien und mehr anhängen (Strg+O lädt hoch)
+Attach files to message	Dateien an die Nachricht anhängen
+Attach files to the post	Dateien an den Beitrag anhängen
+Attachment	Anhang
+Authenticator app code	Code der Authentifizierungs-App
+Authenticator code	Authentifizierungscode
+AutoMod blocked a message of	AutoMod blockierte eine Nachricht von
+AutoMod flagged a message of	AutoMod markierte eine Nachricht von
+AutoMod flagged a message.	AutoMod hat eine Nachricht markiert.
+AutoMod timed out	AutoMod verhängte ein Timeout gegen
+Back	Zurück
+Back / forward	Zurück / vor
+Back to login	Zurück zum Login
+Back to the message box	Zurück zum Nachrichtenfeld
+Back to voting	Zurück zur Abstimmung
+Back to your account	Zurück zu deinem Account
+Back to {title}	Zurück zu {title}
+Backspace	Rücktaste
+Backup code	Backup-Code
+Backup codes	Backup-Codes
+Backup codes copied	Backup-Codes kopiert
+Badges	Abzeichen
+Ban	Bannen
+Ban members	Mitglieder bannen
+Ban {name}?	{name} bannen?
+Banned	Gebannt
+Banner colour, like #5865f2	Bannerfarbe, z. B. #5865f2
+Bans	Bans
+Block	Blockieren
+Block notifications from every server	Benachrichtigungen von allen Servern blockieren
+Block the message	Nachricht blockieren
+Block {display}? They can't message you, and their messages in servers are hidden.	{display} blockieren? Die Person kann dir dann keine Nachrichten senden, und ihre Nachrichten auf Servern werden ausgeblendet.
+Blocked	Blockiert
+Bold / italic / underline selection	Auswahl fett / kursiv / unterstrichen
+Browse	Durchsuchen
+Browse archived threads	Archivierte Threads durchsuchen
+Buttons, selection and links.	Buttons, Auswahl und Links.
+Can't reach Discord	Discord ist nicht erreichbar
+Can't use {display}: {e}	{display} kann nicht verwendet werden: {e}
+Cancel	Abbrechen
+Cancel event	Event absagen
+Cancel forum post	Forumsbeitrag abbrechen
+Cancel friend request	Freundschaftsanfrage zurückziehen
+Cancel reply	Antwort abbrechen
+Cancel upload	Upload abbrechen
+Cancelled: Discord needs you to confirm this.	Abgebrochen: Discord verlangt, dass du das bestätigst.
+Category	Kategorie
+Change	Ändern
+Change avatar	Avatar ändern
+Change banner	Banner ändern
+Change email	E-Mail ändern
+Change group icon	Gruppensymbol ändern
+Change nickname	Nickname ändern
+Change own nickname	Eigenen Nickname ändern
+Change password	Passwort ändern
+Change roles	Rollen ändern
+Change server avatar	Server-Avatar ändern
+Change skin tone	Hautfarbe ändern
+Change username	Benutzernamen ändern
+Channel created	Kanal erstellt
+Channel followed	Du folgst dem Kanal jetzt
+Channel list width	Breite der Kanalliste
+Channel permissions	Kanalberechtigungen
+Channel saved	Kanal gespeichert
+Channels and roles for me	Kanäle und Rollen für mich
+Checking file…	Datei wird geprüft …
+Checking size…	Größe wird geprüft …
+Choose 1 to {room} people.	Wähle 1 bis {room} Personen aus.
+Choose a banner	Banner auswählen
+Choose a group icon	Gruppensymbol auswählen
+Choose a server and channel, or open a direct message.	Wähle einen Server und Kanal aus oder öffne eine Direktnachricht.
+Choose a server icon	Serversymbol auswählen
+Choose a sticker (320 × 320, up to 512 KB)	Sticker auswählen (320 × 320, bis zu 512 KB)
+Choose an avatar	Avatar auswählen
+Choose an avatar for this server	Avatar für diesen Server auswählen
+Choose an emoji picture (up to 256 KB)	Bild für das Emoji auswählen (bis zu 256 KB)
+Choose at least one answer	Wähle mindestens eine Antwort aus
+Choose at least one word list.	Wähle mindestens eine Wortliste aus.
+Choose at least {min}	Wähle mindestens {min} aus
+Choose at most 5 tags.	Wähle höchstens 5 Tags aus.
+Choose exactly one answer.	Wähle genau eine Antwort aus.
+Choose only one answer for "{title}".	Wähle für „{title}“ nur eine Antwort aus.
+Choose something first	Wähle zuerst etwas aus
+Choose what the rule does.	Wähle aus, was die Regel bewirkt.
+Choose {least} to {most} answers.	Wähle {least} bis {most} Antworten aus.
+Choose {least}.	Wähle {least} aus.
+Clear after	Löschen nach
+Clear the custom status	Benutzerdefinierten Status löschen
+Click to see attachment	Klicke, um den Anhang anzusehen
+Close	Schließen
+Close DM	DM schließen
+Close archived threads	Archivierte Threads schließen
+Close emoji picker	Emoji-Auswahl schließen
+Close pins	Angeheftete Nachrichten schließen
+Close profile	Profil schließen
+Close search	Suche schließen
+Close to tray	In den Infobereich schließen
+Close, cancel, or mark channel read	Schließen, abbrechen oder Kanal als gelesen markieren
+Closing the window keeps runecord running for notifications.	Wenn du das Fenster schließt, läuft runecord für Benachrichtigungen weiter.
+Code	Code
+Code, password, or your security key's PIN if it has one	Code, Passwort oder die PIN deines Sicherheitsschlüssels, falls er eine hat
+Collapse / expand categories	Kategorien ein- / ausklappen
+Command palette	Befehlspalette
+Command palette (> commands, ! mentions, @ DMs, # channels, * servers)	Befehlspalette (> Befehle, ! Erwähnungen, @ DMs, # Kanäle, * Server)
+Commands	Befehle
+Commands are still loading; send again in a moment.	Die Befehle werden noch geladen. Sende es gleich noch einmal.
+Compact messages	Kompakte Nachrichten
+Competing in {name}	Tritt an in {name}
+Config file: {display}	Konfigurationsdatei: {display}
+Confirm it's you	Bestätige, dass du es bist
+Confirm with	Bestätigen mit
+Connect a service	Dienst verknüpfen
+Connecting to Discord…	Verbindung zu Discord wird hergestellt …
+Connecting…	Wird verbunden …
+Connections	Verknüpfungen
+Continue	Weiter
+Copy	Kopieren
+Copy channel ID	Kanal-ID kopieren
+Copy channel link	Kanallink kopieren
+Copy link	Link kopieren
+Copy message ID	Nachrichten-ID kopieren
+Copy message link	Nachrichtenlink kopieren
+Copy server ID	Server-ID kopieren
+Copy text	Text kopieren
+Copy user ID	Benutzer-ID kopieren
+Could not add someone	Jemand konnte nicht hinzugefügt werden
+Could not add them	Hinzufügen nicht möglich
+Could not change the avatar	Der Avatar konnte nicht geändert werden
+Could not change the connection: {e}	Die Verknüpfung konnte nicht geändert werden: {e}
+Could not change the event: {e}	Das Event konnte nicht geändert werden: {e}
+Could not change the icon: {e}	Das Symbol konnte nicht geändert werden: {e}
+Could not change the owner	Der Inhaber konnte nicht geändert werden
+Could not change the thread: {e}	Der Thread konnte nicht geändert werden: {e}
+Could not change the timeout: {e}	Das Timeout konnte nicht geändert werden: {e}
+Could not change what starts at login: {e}	Der Autostart konnte nicht geändert werden: {e}
+Could not change your nickname: {e}	Dein Nickname konnte nicht geändert werden: {e}
+Could not clear history: {e}	Der Verlauf konnte nicht gelöscht werden: {e}
+Could not close it: {e}	Schließen nicht möglich: {e}
+Could not create forum post: {error}	Der Forumsbeitrag konnte nicht erstellt werden: {error}
+Could not create group DM: {error}	Die Gruppen-DM konnte nicht erstellt werden: {error}
+Could not delete the event	Das Event konnte nicht gelöscht werden
+Could not join the thread: {e}	Du konntest dem Thread nicht beitreten: {e}
+Could not join: {e}	Beitreten nicht möglich: {e}
+Could not leave the thread: {e}	Du konntest den Thread nicht verlassen: {e}
+Could not load forum posts: {error}	Die Forumsbeiträge konnten nicht geladen werden: {error}
+Could not load friends: {error}	Deine Freunde konnten nicht geladen werden: {error}
+Could not load mentions: {e}	Die Erwähnungen konnten nicht geladen werden: {e}
+Could not load the server's events: {e}	Die Events des Servers konnten nicht geladen werden: {e}
+Could not load the server's questions: {e}	Die Fragen des Servers konnten nicht geladen werden: {e}
+Could not load the server's rules: {e}	Die Regeln des Servers konnten nicht geladen werden: {e}
+Could not load this file: {e}	Diese Datei konnte nicht geladen werden: {e}
+Could not load this server's stickers: {e}	Die Sticker dieses Servers konnten nicht geladen werden: {e}
+Could not load this: {e}	Laden nicht möglich: {e}
+Could not load your favourites: {e}	Deine Favoriten konnten nicht geladen werden: {e}
+Could not load your privacy settings: {e}	Deine Privatsphäre-Einstellungen konnten nicht geladen werden: {e}
+Could not load your profile: {e}	Dein Profil konnte nicht geladen werden: {e}
+Could not log it out: {e}	Das Gerät konnte nicht ausgeloggt werden: {e}
+Could not mark channel as read: {error}	Der Kanal konnte nicht als gelesen markiert werden: {error}
+Could not open DM: {error}	Die DM konnte nicht geöffnet werden: {error}
+Could not open help: {e}	Die Hilfe konnte nicht geöffnet werden: {e}
+Could not open message: {error}	Die Nachricht konnte nicht geöffnet werden: {error}
+Could not publish: {e}	Veröffentlichen nicht möglich: {e}
+Could not remove them	Entfernen nicht möglich
+Could not save history: {e}	Der Verlauf konnte nicht gespeichert werden: {e}
+Could not save that: {e}	Speichern nicht möglich: {e}
+Could not save the account list: {e}	Die Accountliste konnte nicht gespeichert werden: {e}
+Could not save the notification settings: {e}	Die Benachrichtigungseinstellungen konnten nicht gespeichert werden: {e}
+Could not save token: {e}	Das Token konnte nicht gespeichert werden: {e}
+Could not save your profile: {e}	Dein Profil konnte nicht gespeichert werden: {e}
+Could not save your settings: {e}	Deine Einstellungen konnten nicht gespeichert werden: {e}
+Could not save {display}: {e}	{display} konnte nicht gespeichert werden: {e}
+Could not start a report: {e}	Die Meldung konnte nicht gestartet werden: {e}
+Could not start changing the email: {e}	Die Änderung der E-Mail konnte nicht gestartet werden: {e}
+Could not start connecting: {e}	Das Verknüpfen konnte nicht gestartet werden: {e}
+Could not update friend request: {error}	Die Freundschaftsanfrage konnte nicht aktualisiert werden: {error}
+Couldn't load commands: {e}	Die Befehle konnten nicht geladen werden: {e}
+Couldn't load roles: {e}	Die Rollen konnten nicht geladen werden: {e}
+Couldn't play this here. Open in browser	Hier nicht abspielbar. Im Browser öffnen
+Create	Erstellen
+Create a poll	Umfrage erstellen
+Create a server	Server erstellen
+Create an invite	Einladung erstellen
+Create and copy	Erstellen und kopieren
+Create channel	Kanal erstellen
+Create emoji and stickers	Emojis und Sticker erstellen
+Create event	Event erstellen
+Create events	Events erstellen
+Create forum post	Forumsbeitrag erstellen
+Create invite	Einladung erstellen
+Create invites	Einladungen erstellen
+Create polls	Umfragen erstellen
+Create post	Beitrag erstellen
+Create private threads	Private Threads erstellen
+Create public threads	Öffentliche Threads erstellen
+Create thread	Thread erstellen
+Creating forum post	Forumsbeitrag wird erstellt
+Creating…	Wird erstellt …
+Current password	Aktuelles Passwort
+Custom emoji unavailable: {error}	Eigenes Emoji nicht verfügbar: {error}
+Custom status	Benutzerdefinierter Status
+DMs and mentions only; unread badges stay on.	Nur DMs und Erwähnungen; Markierungen für Ungelesenes bleiben an.
+DMs, then servers 1–8	DMs, dann Server 1–8
+Dark	Dunkel
+Deafen	Ein- und Ausgabe deaktivieren
+Deafen members	Ein- und Ausgabe von Mitgliedern deaktivieren
+Decline	Ablehnen
+Decline {name}'s friend request	Freundschaftsanfrage von {name} ablehnen
+Delete	Löschen
+Delete (press twice)	Löschen (zweimal drücken)
+Delete channel	Kanal löschen
+Delete emoji	Emoji löschen
+Delete event	Event löschen
+Delete folder	Ordner löschen
+Delete message	Nachricht löschen
+Delete messages	Nachrichten löschen
+Delete role	Rolle löschen
+Delete rule	Regel löschen
+Delete sticker	Sticker löschen
+Delete the server	Server löschen
+Delete their messages from	Zu löschende Nachrichten der Person
+Delete thread	Thread löschen
+Delete webhook	Webhook löschen
+Delete {len} selected messages? This can't be undone.	{len} ausgewählte Nachrichten löschen? Das kann nicht rückgängig gemacht werden.
+Delete {name} and all its messages? This can't be undone.	{name} und alle Nachrichten darin löschen? Das kann nicht rückgängig gemacht werden.
+Delete {name}?	{name} löschen?
+Delete {name}? Everyone loses it.	{name} löschen? Alle verlieren den Zugriff darauf.
+Delete {name}? Its messages can't be brought back.	{name} löschen? Die Nachrichten darin lassen sich nicht wiederherstellen.
+Delete {name}? Whatever posts with it stops working.	{name} löschen? Alles, was darüber postet, funktioniert dann nicht mehr.
+Deleting	Löschen
+Describe this file	Beschreibe diese Datei
+Description	Beschreibung
+Descriptions can have up to 1024 characters.	Beschreibungen können bis zu 1024 Zeichen haben.
+Deselect	Auswahl aufheben
+Details	Details
+Devices	Geräte
+Direct Message	Direktnachricht
+Direct Messages	Direktnachrichten
+Direct message	Direktnachricht
+Direct message from {author}	Direktnachricht von {author}
+Direct messages	Direktnachrichten
+Direct messages from members	Direktnachrichten von Mitgliedern
+Disconnect from voice	Sprachverbindung trennen
+Discord returned a non-direct channel for this DM	Discord hat für diese DM einen Kanal geliefert, der keine Direktnachricht ist
+Discord sent a code to your current address.	Discord hat einen Code an deine aktuelle Adresse gesendet.
+Discord sent a key to your email.	Discord hat dir einen Schlüssel per E-Mail geschickt.
+Discord sent a report form runecord can't read.	Discord hat ein Meldeformular gesendet, das runecord nicht lesen kann.
+Discord sent no link for that service.	Discord hat keinen Link für diesen Dienst gesendet.
+Discord token	Discord-Token
+Discord wants a confirmation runecord can't give.	Discord verlangt eine Bestätigung, die runecord nicht geben kann.
+Discord wants to be sure it's you before making this change.	Discord möchte vor dieser Änderung sichergehen, dass du es bist.
+Discord's sticker packs are unavailable: {e}	Die Sticker-Pakete von Discord sind nicht verfügbar: {e}
+Dismiss	Verwerfen
+Dismiss message	Nachricht verwerfen
+Display name	Anzeigename
+Do not disturb	Bitte nicht stören
+Don't clear	Nicht löschen
+Done	Fertig
+Each code logs you in once without your phone. Keep them somewhere safe.	Mit jedem Code kannst du dich einmal ohne dein Handy einloggen. Bewahre sie sicher auf.
+Edit	Bearbeiten
+Edit AutoMod rule	AutoMod-Regel bearbeiten
+Edit channel	Kanal bearbeiten
+Edit event	Event bearbeiten
+Edit folder	Ordner bearbeiten
+Edit message	Nachricht bearbeiten
+Edit profile	Profil bearbeiten
+Edit server profile	Serverprofil bearbeiten
+Edit thread	Thread bearbeiten
+Edit webhook	Webhook bearbeiten
+Edit your last message (empty box)	Deine letzte Nachricht bearbeiten (leeres Feld)
+Edit {title}	{title} bearbeiten
+Email	E-Mail
+Email or phone number	E-Mail oder Telefonnummer
+Embed	Embed
+Embed links	Links einbetten
+Emoji (or :name: of a server emoji)	Emoji (oder :name: eines Server-Emojis)
+Emoji from other servers aren't allowed in this channel.	Emojis von anderen Servern sind in diesem Kanal nicht erlaubt.
+Emoji from other servers need Discord Nitro.	Für Emojis von anderen Servern brauchst du Discord Nitro.
+Emoji picker	Emoji-Auswahl
+End event	Event beenden
+End poll now	Umfrage jetzt beenden
+End timeout	Timeout beenden
+Ending the poll	Beenden der Umfrage
+Ends (YYYY-MM-DD HH:MM)	Ende (JJJJ-MM-TT HH:MM)
+Ends after	Endet nach
+Enter / Shift+Enter	Enter / Umschalt+Enter
+Enter a search term.	Gib einen Suchbegriff ein.
+Enter a username.	Gib einen Benutzernamen ein.
+Enter an email address.	Gib eine E-Mail-Adresse ein.
+Enter an invite like discord.gg/example.	Gib eine Einladung wie discord.gg/example ein.
+Enter one of the 8-character codes you saved.	Gib einen der 8-stelligen Codes ein, die du gespeichert hast.
+Enter the 6 digits your app shows.	Gib die 6 Ziffern ein, die deine App anzeigt.
+Enter the 6-digit code from your authenticator app.	Gib den 6-stelligen Code aus deiner Authentifizierungs-App ein.
+Enter the code or password.	Gib den Code oder das Passwort ein.
+Enter to save · Esc to cancel	Enter zum Speichern · Esc zum Abbrechen
+Event name	Name des Events
+Events	Events
+Ever	Unbegrenzt
+Everyone can send you friend requests	Alle können dir Freundschaftsanfragen senden
+False	Falsch
+Favorites	Favoriten
+File	Datei
+File picker failed: {e}	Dateiauswahl fehlgeschlagen: {e}
+Fill in every required answer.	Fülle alle Pflichtantworten aus.
+Finish in your browser, then open this page again	Schließe den Vorgang im Browser ab und öffne diese Seite dann erneut
+Folder	Ordner
+Folder name	Ordnername
+Folder {name}	Ordner {name}
+Follow	Folgen
+Follow channel	Kanal folgen
+For 1 hour	Für 1 Stunde
+For 15 minutes	Für 15 Minuten
+For 24 hours	Für 24 Stunden
+For 3 hours	Für 3 Stunden
+For 8 hours	Für 8 Stunden
+For a text message, continue with the code left empty to have one sent.	Für eine SMS lass den Code leer und fahre fort; dann wird dir einer gesendet.
+Forum	Forum
+Forward	Weiterleiten
+Forward to	Weiterleiten an
+Forward to at most 5 places at once	Leite an höchstens 5 Ziele gleichzeitig weiter
+Forward to {n}	An {n} weiterleiten
+Forwarded	Weitergeleitet
+Forwarded: {is_empty}	Weitergeleitet: {is_empty}
+Forwarding to {name} failed: {e}	Weiterleiten an {name} fehlgeschlagen: {e}
+Forwarding…	Wird weitergeleitet …
+Frequently used	Häufig verwendet
+Friend removed	Freund entfernt
+Friend request sent	Freundschaftsanfrage gesendet
+Friends	Freunde
+Friends of friends can send you friend requests	Freunde von Freunden können dir Freundschaftsanfragen senden
+GIF picker	GIF-Auswahl
+GIF search failed: {e}	GIF-Suche fehlgeschlagen: {e}
+GIFs are unavailable: {e}	GIFs sind nicht verfügbar: {e}
+Get a new code	Neuen Code anfordern
+Getting a code…	Code wird angefordert …
+Give it a name of 2 to 30 characters and a matching emoji.	Gib einen Namen mit 2 bis 30 Zeichen und ein passendes Emoji an.
+Go back	Zurück
+Go somewhere or run a command	Gehe zu einem Ort oder führe einen Befehl aus
+Go to	Gehe zu
+Go to the original message	Zur ursprünglichen Nachricht
+Go to the pinned message	Zur angehefteten Nachricht
+Go to {display}'s message	Zur Nachricht von {display}
+Group name	Gruppenname
+Happening now	Läuft gerade
+Have a token? Paste it instead	Du hast ein Token? Füge es stattdessen ein
+Help	Hilfe
+Hi {name}! Confirm the login on your phone.	Hi {name}! Bestätige den Login auf deinem Handy.
+Hide	Ausblenden
+Hide after no activity for	Ausblenden nach Inaktivität von
+Hide avatars and tighten spacing.	Avatare ausblenden und Abstände verringern.
+Hide from profile	Im Profil ausblenden
+Hide muted channels	Stummgeschaltete Kanäle ausblenden
+How many can use it	Wie viele sie nutzen können
+Idle	Abwesend
+Ignore	Ignorieren
+Ignore @everyone and @here	@everyone und @here ignorieren
+Ignore role mentions	Rollenerwähnungen ignorieren
+Ignored: their messages are hidden and silent	Ignoriert: Nachrichten dieser Person sind verborgen und stumm
+Images	Bilder
+Incoming alerts	Eingehende Hinweise
+Insert {name}	{name} einfügen
+Interested	Interessiert
+Interface scale	Skalierung der Oberfläche
+Invite copied	Einladung kopiert
+Invite link or code	Einladungslink oder -code
+Invite people	Leute einladen
+Invites	Einladungen
+It may contain adult content. Are you old enough to see it?	Er enthält möglicherweise Inhalte für Erwachsene. Bist du alt genug, um sie zu sehen?
+Join	Beitreten
+Join / leave the open DM call	Anruf der offenen DM beitreten / verlassen
+Join a server	Server beitreten
+Join call	Anruf beitreten
+Join or create a server	Server beitreten oder erstellen
+Join thread	Thread beitreten
+Join voice	Sprachkanal beitreten
+Join with an invite	Mit Einladung beitreten
+Join {name}?	{name} beitreten?
+Jump to present	Zu den neuesten Nachrichten
+Key	Schlüssel
+Keyboard shortcuts	Tastenkürzel
+Kick	Kicken
+Kick members	Mitglieder kicken
+Kick {name}?	{name} kicken?
+Kicked	Gekickt
+Language	Sprache
+Leave	Verlassen
+Leave call	Anruf verlassen
+Leave group	Gruppe verlassen
+Leave server	Server verlassen
+Leave thread	Thread verlassen
+Leave {name}? You need a new invite to come back.	{name} verlassen? Um zurückzukommen, brauchst du eine neue Einladung.
+Light	Hell
+Link copied	Link kopiert
+Listening to {name}	Hört {name}
+Listening to {song}	Hört {song}
+Listening to {song} by {replace}	Hört {song} von {replace}
+Load app commands	App-Befehle laden
+Load more	Mehr laden
+Loading GIFs…	GIFs werden geladen …
+Loading active posts…	Aktive Beiträge werden geladen …
+Loading app commands: open the menu again in a moment	App-Befehle werden geladen: Öffne das Menü gleich noch einmal
+Loading archived threads…	Archivierte Threads werden geladen …
+Loading commands…	Befehle werden geladen …
+Loading friends…	Freunde werden geladen …
+Loading invite…	Einladung wird geladen …
+Loading members…	Mitglieder werden geladen …
+Loading messages…	Nachrichten werden geladen …
+Messages didn't load: {e}	Nachrichten wurden nicht geladen: {e}
+Loading older messages…	Ältere Nachrichten werden geladen …
+Loading pinned messages…	Angeheftete Nachrichten werden geladen …
+Loading profile details…	Profildetails werden geladen …
+Loading stickers…	Sticker werden geladen …
+Loading suggestions…	Vorschläge werden geladen …
+Loading…	Wird geladen …
+Lock thread	Thread sperren
+Locked	Gesperrt
+Log in	Einloggen
+Log in to another account	In einen anderen Account einloggen
+Log in with a QR code	Mit QR-Code einloggen
+Log in with email instead	Stattdessen mit E-Mail einloggen
+Log in with your phone	Mit dem Handy einloggen
+Log out	Ausloggen
+Logging you in.	Du wirst eingeloggt.
+Log out everywhere	Überall ausloggen
+Logged in as {me}	Eingeloggt als {me}
+Logged out there	Gerät ausgeloggt
+Logging in…	Einloggen …
+Login code to scan	Login-Code zum Scannen
+Looking for that member: try again in a moment.	Das Mitglied wird gesucht. Versuche es gleich noch einmal.
+Make a choice	Triff eine Auswahl
+Make a selection	Triff eine Auswahl
+Make group owner	Zum Gruppeninhaber machen
+Make new codes; the old ones stop working	Neue Codes erstellen; die alten funktionieren dann nicht mehr
+Manage	Verwalten
+Manage channels	Kanäle verwalten
+Manage emoji and stickers	Emojis und Sticker verwalten
+Manage events	Events verwalten
+Manage messages	Nachrichten verwalten
+Manage nicknames	Nicknames verwalten
+Manage roles and permissions	Rollen und Berechtigungen verwalten
+Manage the server	Server verwalten
+Manage threads	Threads verwalten
+Manage webhooks	Webhooks verwalten
+Mark as read	Als gelesen markieren
+Mark as spoiler	Als Spoiler markieren
+Mark channel read	Kanal als gelesen markieren
+Mark server read	Server als gelesen markieren
+Mark unread	Als ungelesen markieren
+Matching emoji, like 😀	Passendes Emoji, z. B. 😀
+Member list	Mitgliederliste
+Members	Mitglieder
+Members of servers you join can message you	Mitglieder von Servern, denen du beitrittst, können dir Nachrichten senden
+Members panel	Mitgliederbereich
+Mention	Erwähnung
+Mention everyone and all roles	Alle Mitglieder und alle Rollen erwähnen
+Mention in {place}	Erwähnung in {place}
+Message	Nachricht
+Message #{t}	Nachricht an #{t}
+Message @{t}	Nachricht an @{t}
+Message box	Nachrichtenfeld
+Message pinned	Nachricht angeheftet
+Message text, in points.	Nachrichtentext, in Punkt.
+Message unpinned	Nachricht gelöst
+More	Mehr
+Most mentions in a message	Maximale Erwähnungen pro Nachricht
+Most people (0 for no limit)	Maximale Personenzahl (0 für unbegrenzt)
+Most relevant	Relevanteste
+Move down	Nach unten
+Move members	Mitglieder verschieben
+Move to folder	In Ordner verschieben
+Move up	Nach oben
+Moving the channel	Verschieben des Kanals
+Moving the role	Verschieben der Rolle
+Mute	Stummschalten
+Mute all servers	Alle Server stummschalten
+Mute members	Mitglieder stummschalten
+Mute microphone	Mikrofon stummschalten
+Mute notifications	Benachrichtigungen stummschalten
+Muted	Stummgeschaltet
+Muted 1 server	1 Server stummgeschaltet
+Muted {n} servers	{n} Server stummgeschaltet
+Mutual friends	Gemeinsame Freunde
+Mutual servers	Gemeinsame Server
+My account	Mein Account
+Name	Name
+Name the channel.	Gib dem Kanal einen Namen.
+Name the event.	Gib dem Event einen Namen.
+Name the rule.	Gib der Regel einen Namen.
+Name the webhook.	Gib dem Webhook einen Namen.
+Name, used as :name:	Name, verwendet als :name:
+Navigation	Navigation
+New AutoMod rule	Neue AutoMod-Regel
+New email	Neue E-Mail
+New folder	Neuer Ordner
+New forum post	Neuer Forumsbeitrag
+New group	Neue Gruppe
+New group DM	Neue Gruppen-DM
+New group DM ({len}/{MAX_GROUP_DM_RECIPIENTS})	Neue Gruppen-DM ({len}/{MAX_GROUP_DM_RECIPIENTS})
+New group with them	Neue Gruppe mit dieser Person
+New message	Neue Nachricht
+New message in {place}	Neue Nachricht in {place}
+New messages	Neue Nachrichten
+New password (8 to 72 characters)	Neues Passwort (8 bis 72 Zeichen)
+New password again	Neues Passwort wiederholen
+New post	Neuer Beitrag
+New thread	Neuer Thread
+New webhook	Neuer Webhook
+Newer messages didn't load: {e}	Neuere Nachrichten wurden nicht geladen: {e}
+Newest	Neueste
+Next	Weiter
+Next picture	Nächstes Bild
+Nickname	Nickname
+Nickname for {display}	Nickname für {display}
+Nickname for {name}	Nickname für {name}
+No GIFs found.	Keine GIFs gefunden.
+No active posts in this forum.	Keine aktiven Beiträge in diesem Forum.
+No browser could be opened.	Es konnte kein Browser geöffnet werden.
+No channel called “{value}”.	Es gibt keinen Kanal namens „{value}“.
+No emoji matches.	Kein passendes Emoji.
+No favorites yet. Press the star on a GIF to keep it here.	Noch keine Favoriten. Drücke auf den Stern eines GIFs, um es hier zu behalten.
+No friends are online.	Keine Freunde sind online.
+No friends yet.	Noch keine Freunde.
+No limit	Kein Limit
+No matches	Keine Treffer
+No messages found.	Keine Nachrichten gefunden.
+No messages yet. Say hi!	Noch keine Nachrichten. Sag Hallo!
+No one called “{value}” found. Pick a name from the list.	Niemand namens „{value}“ gefunden. Wähle einen Namen aus der Liste.
+No other friends to add	Keine weiteren Freunde zum Hinzufügen
+No pending requests.	Keine ausstehenden Anfragen.
+No pinned messages in this channel.	Keine angehefteten Nachrichten in diesem Kanal.
+No reactions left.	Keine Reaktionen mehr.
+No stickers found.	Keine Sticker gefunden.
+No upcoming events.	Keine anstehenden Events.
+No webhooks.	Keine Webhooks.
+None	Keine
+Note about {display}	Notiz zu {display}
+Note: {note}	Notiz: {note}
+Nothing	Nichts
+Nothing here yet.	Hier gibt es noch nichts.
+Notification settings	Benachrichtigungseinstellungen
+Notifications for {name}	Benachrichtigungen für {name}
+Notify everyone online here	Alle benachrichtigen, die hier online sind
+Notify everyone who can see this channel	Alle benachrichtigen, die diesen Kanal sehen können
+Notify me about	Benachrichtige mich über
+Notify the author of the message	Autor der Nachricht benachrichtigen
+Nowhere	Nirgends
+Of runecord's own text.	Für den Text von runecord selbst.
+Off	Aus
+Offline	Offline
+Older messages didn't load: {e}	Ältere Nachrichten wurden nicht geladen: {e}
+Oldest	Älteste
+Oldest unread / newest messages	Älteste ungelesene / neueste Nachrichten
+On	An
+On your phone, open Discord, go to your profile, then Settings and Scan QR code.	Öffne Discord auf deinem Handy, gehe zu deinem Profil, dann zu „Einstellungen“ und „QR-Code scannen“.
+Online	Online
+Only files on Discord's servers can be saved. Open it in the browser instead.	Nur Dateien auf den Servern von Discord können gespeichert werden. Öffne die Datei stattdessen im Browser.
+Only mentions	Nur Erwähnungen
+Only you can see this	Nur du kannst das sehen
+Only you can see this ·	Nur du kannst das sehen ·
+Only you see it	Nur du siehst es
+Open	Öffnen
+Open DM with {name}	DM mit {name} öffnen
+Open image	Bild öffnen
+Open in browser	Im Browser öffnen
+Open in store	Im Store öffnen
+Open runecord	runecord öffnen
+Open the link Discord sent to the new address	Öffne den Link, den Discord an die neue Adresse gesendet hat
+Open the thread	Thread öffnen
+Open thread	Thread öffnen
+Open video	Video öffnen
+Open {name}	{name} öffnen
+Opens hidden in the tray when "Close to tray" is on.	Startet verborgen im Infobereich, wenn „In den Infobereich schließen“ an ist.
+Or another member's username	Oder der Benutzername eines anderen Mitglieds
+Out of the folder	Aus dem Ordner entfernen
+Overview	Übersicht
+Password	Passwort
+Password changed: other devices are logged out	Passwort geändert: Andere Geräte wurden ausgeloggt
+Paste a token to continue.	Füge ein Token ein, um fortzufahren.
+Paste your token	Token einfügen
+Pause	Pausieren
+Pause video	Video pausieren
+Pending	Ausstehend
+People in this server can message you	Personen auf diesem Server können dir Nachrichten senden
+People using a screen reader hear this instead of seeing the picture.	Personen mit Screenreader hören das, statt das Bild zu sehen.
+Permissions	Berechtigungen
+Permissions saved	Berechtigungen gespeichert
+Pick a command suggestion	Befehlsvorschlag auswählen
+Pick a conversation	Unterhaltung auswählen
+Pick where to forward	Ziel zum Weiterleiten auswählen
+Picture	Bild
+Pin / unpin	Anheften / lösen
+Pin message	Nachricht anheften
+Pin messages	Nachrichten anheften
+Pin to the top	Oben anheften
+Pinned messages	Angeheftete Nachrichten
+Pixels, before scale.	Pixel, vor der Skalierung.
+Place or link, if somewhere else	Ort oder Link, falls woanders
+Play	Abspielen
+Play GIF	GIF abspielen
+Stop GIF	GIF anhalten
+Play video	Video abspielen
+Playing {name}	Spielt {name}
+Playing {name}: {d}	Spielt {name}: {d}
+Poll: {unwrap_or}	Umfrage: {unwrap_or}
+Position in {name}	Position in {name}
+Post message	Nachricht des Beitrags
+Post messages must be 2,000 characters or less.	Nachrichten in Beiträgen dürfen höchstens 2.000 Zeichen haben.
+Post poll	Umfrage posten
+Post this channel's announcements in	Ankündigungen dieses Kanals posten in
+Post title	Titel des Beitrags
+Post title (1–100 characters)	Titel des Beitrags (1–100 Zeichen)
+Post titles must be 1–100 characters.	Beitragstitel müssen 1–100 Zeichen haben.
+Posts have not been loaded yet.	Die Beiträge wurden noch nicht geladen.
+Posts in	Postet in
+Press again to delete	Zum Löschen noch einmal drücken
+Press Enter for your favorites, or type a search.	Drücke Enter für deine Favoriten oder gib einen Suchbegriff ein.
+Preview	Vorschau
+Previous	Zurück
+Previous / next channel	Vorheriger / nächster Kanal
+Previous / next mention	Vorherige / nächste Erwähnung
+Previous / next message	Vorherige / nächste Nachricht
+Previous / next server	Vorheriger / nächster Server
+Previous / next unread channel	Vorheriger / nächster ungelesener Kanal
+Previous channel (empty message box)	Vorheriger Kanal (leeres Nachrichtenfeld)
+Previous picture	Vorheriges Bild
+Priority	Wichtige
+Privacy	Privatsphäre
+Private: hidden from everyone but roles you allow	Privat: für alle verborgen, außer für Rollen, denen du es erlaubst
+Private: only people you add can see it	Privat: nur für Personen sichtbar, die du hinzufügst
+Profile	Profil
+Profile details unavailable: {error}	Profildetails nicht verfügbar: {error}
+Profile saved	Profil gespeichert
+Pronouns	Pronomen
+Publish	Veröffentlichen
+Published	Veröffentlicht
+Question	Frage
+Quit	Beenden
+React {label}	Mit {label} reagieren
+Reactions	Reaktionen
+Read message history	Nachrichtenverlauf lesen
+Read the rules	Regeln lesen
+Ready-made word lists	Vorgefertigte Wortlisten
+Reason (in the audit log)	Grund (im Audit-Log)
+Recent mentions	Letzte Erwähnungen
+Record a voice message	Sprachnachricht aufnehmen
+Recording failed: {e}	Aufnahme fehlgeschlagen: {e}
+Recording{unwrap_or_default} {seconds}	Aufnahme{unwrap_or_default} {seconds}
+Refresh posts	Beiträge aktualisieren
+Reload	Neu laden
+Remove	Entfernen
+Remove all reactions	Alle Reaktionen entfernen
+Remove avatar	Avatar entfernen
+Remove everyone's reactions from this message?	Die Reaktionen aller Personen von dieser Nachricht entfernen?
+Remove friend	Freund entfernen
+Remove from favorites	Aus Favoriten entfernen
+Remove from group	Aus der Gruppe entfernen
+Remove group icon	Gruppensymbol entfernen
+Remove people again unless they get a role	Personen wieder entfernen, wenn sie keine Rolle erhalten
+Remove the last file (cursor at the start)	Letzte Datei entfernen (Cursor am Anfang)
+Remove this reaction for everyone	Diese Reaktion für alle entfernen
+Remove vote	Stimme zurückziehen
+Remove {display} from your friends?	{display} aus deinen Freunden entfernen?
+Remove {name}	{name} entfernen
+Remove {name} from group DM selection	{name} aus der Auswahl für die Gruppen-DM entfernen
+Removes the saved login from the OS keyring.	Entfernt den gespeicherten Login aus dem Schlüsselbund des Betriebssystems.
+Removing the reaction	Entfernen der Reaktion
+Rename	Umbenennen
+Rename group	Gruppe umbenennen
+Reopen thread	Thread wieder öffnen
+Reply	Antworten
+Replying to {display}	Antwort an {display}
+Report	Melden
+Report message	Nachricht melden
+Report profile	Profil melden
+Report sent	Meldung gesendet
+Report server	Server melden
+Request a code to your phone.	Fordere einen Code auf dein Handy an.
+Request cancelled	Anfrage zurückgezogen
+Results	Ergebnisse
+Retry	Erneut versuchen
+Retry custom emoji load	Laden der eigenen Emojis erneut versuchen
+Revoke	Widerrufen
+Role	Rolle
+Role or member	Rolle oder Mitglied
+Roles of {display}	Rollen von {display}
+Running /{path}…	/{path} wird ausgeführt …
+Running {path}	{path} wird ausgeführt
+SMS code	SMS-Code
+Same as the server	Wie der Server
+Save	Speichern
+Save file	Datei speichern
+Save files	Dateien speichern
+Save {name}	{name} speichern
+Saved	Gespeichert
+Saved to {display}	Gespeichert unter {display}
+Saving failed: {e}	Speichern fehlgeschlagen: {e}
+Saving…	Wird gespeichert …
+Saving… {part}	Wird gespeichert … {part}
+Say where the event is.	Gib an, wo das Event stattfindet.
+Scales everything, text and spacing.	Skaliert alles, Text und Abstände.
+Scan this code with Discord's app.	Scanne diesen Code mit der Discord-App.
+Screen-share watch failed: {error}	Bildschirmübertragung konnte nicht angesehen werden: {error}
+Scroll messages	Nachrichten scrollen
+Search	Suchen
+Search #{title}	#{title} durchsuchen
+Search GIFs	GIFs suchen
+Search GIFs; arrows or Tab, then Enter sends	GIFs suchen; Pfeiltasten oder Tab, dann Enter zum Senden
+Search channels and people	Kanäle und Personen suchen
+Search emoji	Emojis suchen
+Search messages	Nachrichten suchen
+Search stickers	Sticker suchen
+Search the server	Server durchsuchen
+Search this channel	Diesen Kanal durchsuchen
+Search this conversation	Diese Unterhaltung durchsuchen
+Search this server	Diesen Server durchsuchen
+Searching…	Suche läuft …
+Security key	Sicherheitsschlüssel
+See who reacted	Anzeigen, wer reagiert hat
+Select	Auswählen
+Select a channel to chat	Wähle einen Kanal zum Chatten aus
+Select from here down	Ab hier nach unten auswählen
+Select messages	Nachrichten auswählen
+Select one answer	Wähle eine Antwort aus
+Select one or more answers	Wähle eine oder mehrere Antworten aus
+Select {label} theme	Design {label} auswählen
+Selected message	Ausgewählte Nachricht
+Send	Senden
+Send / new line	Senden / neue Zeile
+Send GIF {i1}	GIF {i1} senden
+Send an alert in	Warnung senden in
+Send failed: {error}	Senden fehlgeschlagen: {error}
+Send messages	Nachrichten senden
+Send messages in threads	Nachrichten in Threads senden
+Send request	Anfrage senden
+Send spoken messages	Text-zu-Sprache-Nachrichten senden
+Send voice messages	Sprachnachrichten senden
+Send without a notification	Ohne Benachrichtigung senden
+Send {name}	{name} senden
+Sending the GIF	Senden des GIFs
+Sending the comment	Senden des Kommentars
+Sending the sticker	Senden des Stickers
+Sending voice message…	Sprachnachricht wird gesendet …
+Sending…	Wird gesendet …
+Sent an attachment	Hat einen Anhang gesendet
+Sent to {unwrap_or}. Enter the code.	Gesendet an {unwrap_or}. Gib den Code ein.
+Sent: a moderator will review it	Gesendet: Ein Moderator wird es prüfen
+Server	Server
+Server default (all messages)	Server-Standard (alle Nachrichten)
+Server default (only mentions)	Server-Standard (nur Erwähnungen)
+Server members can send you friend requests	Servermitglieder können dir Freundschaftsanfragen senden
+Server name	Servername
+Server nickname	Server-Nickname
+Server pronouns	Server-Pronomen
+Server rules	Serverregeln
+Server settings	Servereinstellungen
+Server transferred	Server übertragen
+Set a custom status	Benutzerdefinierten Status festlegen
+Set a friend nickname	Nickname für Freund festlegen
+Set status to do not disturb	Status auf „Bitte nicht stören“ setzen
+Set status to idle	Status auf „Abwesend“ setzen
+Set status to invisible	Status auf „Unsichtbar“ setzen
+Set status to online	Status auf „Online“ setzen
+Set your status	Status festlegen
+Settings	Einstellungen
+Several people are typing…	Mehrere Personen schreiben …
+Sexual content	Sexuelle Inhalte
+Share video	Video teilen
+Shift+Esc	Umschalt+Esc
+Shift+PgUp / PgDn	Umschalt+Bild auf / Bild ab
+Shift+Tab	Umschalt+Tab
+Show	Anzeigen
+Show muted channels	Stummgeschaltete Kanäle anzeigen
+Show offline members	Offline-Mitglieder anzeigen
+Show on profile	Im Profil anzeigen
+Show online members of the current server.	Online-Mitglieder des aktuellen Servers anzeigen.
+Show results	Ergebnisse anzeigen
+Show spoiler	Spoiler anzeigen
+Show {label}	{label} anzeigen
+Slowmode	Slowmode
+Slowmode: wait {slow_left}	Slowmode: Warte noch {slow_left}
+Slurs	Diskriminierende Beleidigungen
+Somewhere else	Woanders
+Speak	Sprechen
+Stage	Stage
+Start / stop screen sharing	Bildschirmübertragung starten / beenden
+Start at login	Beim Anmelden starten
+Start event	Event starten
+Start the conversation	Beginne die Unterhaltung
+Started by {thread_author}	Gestartet von {thread_author}
+Starts (YYYY-MM-DD HH:MM)	Beginn (JJJJ-MM-TT HH:MM)
+Sticker picker	Sticker-Auswahl
+Stickers from other servers aren't allowed in this channel.	Sticker von anderen Servern sind in diesem Kanal nicht erlaubt.
+Stickers from other servers need Discord Nitro.	Für Sticker von anderen Servern brauchst du Discord Nitro.
+Still connecting to Discord	Verbindung zu Discord wird noch hergestellt
+Still connecting to Discord; send again in a moment.	Verbindung zu Discord wird noch hergestellt. Sende es gleich noch einmal.
+Stop ignoring	Nicht mehr ignorieren
+Stop sharing	Übertragung beenden
+Stop watching {name}	{name} nicht mehr ansehen
+Streaming {unwrap_or}	Streamt {unwrap_or}
+Strikethrough selection	Auswahl durchgestrichen
+Submit	Absenden
+Submit report	Meldung absenden
+Suggestions	Vorschläge
+Sure?	Sicher?
+Swearing	Schimpfwörter
+Switch account	Account wechseln
+Switch between your server and DMs	Zwischen deinem Server und DMs wechseln
+System	System
+Tags (up to 5)	Tags (bis zu 5)
+Text	Text
+Text me a code	Code per SMS senden
+Text message code	SMS-Code
+Text size	Textgröße
+That invite doesn't work: {e}	Diese Einladung funktioniert nicht: {e}
+That invite isn't for a server.	Diese Einladung ist nicht für einen Server.
+That isn't the server's name.	Das ist nicht der Name des Servers.
+That name can't be used.	Dieser Name kann nicht verwendet werden.
+That recording is too short to send.	Diese Aufnahme ist zu kurz zum Senden.
+The app couldn't be reached: {e}	Die App war nicht erreichbar: {e}
+The app didn't answer. Try again.	Die App hat nicht geantwortet. Versuche es erneut.
+The event must end after it starts.	Das Event muss nach seinem Beginn enden.
+The group is full	Die Gruppe ist voll
+The last day	Letzter Tag
+The last hour	Letzte Stunde
+The last week	Letzte Woche
+The limit is a number from 0 to 99.	Das Limit ist eine Zahl von 0 bis 99.
+The most mentions is a number from 1 to 50.	Die maximale Anzahl an Erwähnungen ist eine Zahl von 1 bis 50.
+The new passwords differ.	Die neuen Passwörter stimmen nicht überein.
+The original didn't load; this is its preview.	Das Original wurde nicht geladen; das ist die Vorschau.
+The report wasn't sent: {e}	Die Meldung wurde nicht gesendet: {e}
+The save dialog failed: {e}	Speicherdialog fehlgeschlagen: {e}
+Theme	Design
+There are no roles below yours	Es gibt keine Rollen unter deiner
+There's no emoji called {typed}.	Es gibt kein Emoji namens {typed}.
+They can come back with a new invite.	Mit einer neuen Einladung ist eine Rückkehr möglich.
+They can't talk or react for	Kein Schreiben, Sprechen oder Reagieren für
+This channel is read-only.	Dieser Kanal ist schreibgeschützt.
+This deletes {name} and everything in it, for everyone.	Das löscht {name} und alles darin, für alle.
+This form needs an answer that can't be given here yet.	Dieses Formular braucht eine Antwort, die hier noch nicht gegeben werden kann.
+This forum wants at least one tag.	Wähle für dieses Forum mindestens einen Tag aus.
+This invite doesn't work: {e}	Diese Einladung funktioniert nicht: {e}
+This is the start of the conversation.	Das ist der Anfang der Unterhaltung.
+This list	Diese Liste
+This logs out every device in the list, this one too if it's there.	Das loggt alle Geräte in der Liste aus, auch dieses, falls es dabei ist.
+This part of the message can't be shown here.	Dieser Teil der Nachricht kann hier nicht angezeigt werden.
+This poll has closed.	Diese Umfrage ist beendet.
+This server has no questions to answer	Auf diesem Server gibt es keine Fragen zu beantworten
+This server lost the boosts this sticker needs.	Dem Server fehlen inzwischen die Boosts, die dieser Sticker benötigt.
+This thread is locked and read-only.	Dieser Thread ist gesperrt und schreibgeschützt.
+Thread	Thread
+Thread name	Thread-Name
+Time out	Timeout verhängen
+Time out members	Timeouts für Mitglieder verhängen
+Time out {name}	Timeout für {name}
+Time them out (word and mention rules)	Timeout verhängen (Wort- und Erwähnungsregeln)
+Timed out	Timeout verhängt
+Timeout ended	Timeout beendet
+Toggle deafen	Ein- und Ausgabe ein-/ausschalten
+Toggle members	Mitglieder ein-/ausblenden
+Toggle mute	Stummschaltung ein-/ausschalten
+Toggle notifications for the open conversation	Benachrichtigungen der offenen Unterhaltung ein-/ausschalten
+Toggle notifications for this server	Benachrichtigungen dieses Servers ein-/ausschalten
+Too many mentions	Zu viele Erwähnungen
+Topic	Thema
+Touch your security key	Berühre deinen Sicherheitsschlüssel
+Trending GIFs	Angesagte GIFs
+True	Wahr
+Try again	Erneut versuchen
+Try now	Jetzt versuchen
+Turn off	Deaktivieren
+Turn off two-factor login	Zwei-Faktor-Authentifizierung deaktivieren
+Turn on	Aktivieren
+Turn on two-factor login	Zwei-Faktor-Authentifizierung aktivieren
+Two-factor authentication	Zwei-Faktor-Authentifizierung
+Two-factor login	Zwei-Faktor-Authentifizierung
+Type	Typ
+Type its name to confirm	Gib zur Bestätigung den Namen ein
+Unblock	Blockierung aufheben
+Unblocked	Blockierung aufgehoben
+Undeafen	Ein- und Ausgabe aktivieren
+Unknown	Unbekannt
+Unknown author	Unbekannter Autor
+Unlock thread	Thread entsperren
+Unmute	Stummschaltung aufheben
+Unmute all servers	Stummschaltung aller Server aufheben
+Unmute microphone	Mikrofon aktivieren
+Unmuted	Stummschaltung aufgehoben
+Unmuted 1 server	Stummschaltung von 1 Server aufgehoben
+Unmuted {n} servers	Stummschaltung von {n} Servern aufgehoben
+Unpin from the top	Von oben lösen
+Unpin message	Nachricht lösen
+Unread mentions	Ungelesene Erwähnungen
+Until I turn it back on	Bis ich sie wieder aktiviere
+Up to {room} more	Bis zu {room} weitere
+Upload a file	Datei hochladen
+Use 2 to 32 letters, digits or underscores.	Verwende 2 bis 32 Buchstaben, Ziffern oder Unterstriche.
+Use SMS instead	Stattdessen SMS verwenden
+Use a backup code	Backup-Code verwenden
+Use a code from your phone	Code von deinem Handy verwenden
+Use a security key (type its PIN above if it has one)	Sicherheitsschlüssel verwenden (gib oben seine PIN ein, falls er eine hat)
+Use app commands	App-Befehle verwenden
+Use authenticator app	Authentifizierungs-App verwenden
+Use emoji from other servers	Emojis von anderen Servern verwenden
+Use stickers from other servers	Sticker von anderen Servern verwenden
+Username	Benutzername
+Verify	Verifizieren
+Verifying…	Wird verifiziert …
+View channels	Kanäle anzeigen
+View reactions	Reaktionen ansehen
+View the audit log	Audit-Log anzeigen
+View {display}'s profile	Profil von {display} ansehen
+View {name}'s profile	Profil von {name} ansehen
+Voice	Sprache
+Voice and screen share	Sprache und Bildschirmübertragung
+Voice connected	Sprachchat verbunden
+Voice connecting…	Sprachchat wird verbunden …
+Voice failed: {why}	Sprachchat fehlgeschlagen: {why}
+Voice participant {name}{flags}	Teilnehmer im Sprachchat: {name}{flags}
+Voice reconnecting: {why}	Sprachchat wird neu verbunden: {why}
+Vote	Abstimmen
+Voting	Abstimmen
+Waiting for the app…	Warten auf die App …
+Watch / stop watching a live stream	Livestream ansehen / nicht mehr ansehen
+Watch for	Achten auf
+Watch {name}	{name} ansehen
+Watching {unwrap_or}	Schaut {unwrap_or}
+We texted you a code.	Wir haben dir einen Code per SMS geschickt.
+We're so excited to see you again!	Wir freuen uns so, dich wiederzusehen!
+Welcome	Willkommen
+Welcome back!	Willkommen zurück!
+What's happening?	Was passiert gerade?
+Where	Wo
+Words in profiles	Wörter in Profilen
+Words you choose	Wörter deiner Wahl
+Words, separated by commas (* matches anything)	Wörter, durch Kommas getrennt (* steht für beliebigen Text)
+Working…	Wird bearbeitet …
+Works for	Gültig für
+Write 2 to 10 answers, each on its own line.	Gib 2 bis 10 Antworten ein, jede in einer eigenen Zeile.
+Write a question of up to 300 characters.	Gib eine Frage mit bis zu 300 Zeichen ein.
+Write the colour as # and six hex digits.	Gib die Farbe als # und sechs Hexadezimalziffern an.
+Write the end like 2026-05-01 20:00.	Gib das Ende so an: 2026-05-01 20:00.
+Write the start like 2026-05-01 18:30.	Gib den Beginn so an: 2026-05-01 18:30.
+You can talk here now	Du kannst hier jetzt schreiben
+You can't open that channel.	Du kannst diesen Kanal nicht öffnen.
+You don't need to log in again. Runecord keeps trying.	Du musst dich nicht erneut einloggen. Runecord versucht es weiter.
+You don't have access to that channel.	Du hast keinen Zugriff auf diesen Kanal.
+You don't have permission to send messages here.	Du hast keine Berechtigung, hier Nachrichten zu senden.
+You haven't blocked anyone.	Du hast niemanden blockiert.
+You need a server where you can manage webhooks	Du brauchst einen Server, auf dem du Webhooks verwalten kannst
+You need to be added again to come back.	Um zurückzukommen, musst du wieder hinzugefügt werden.
+You're no longer in {name}	Du bist nicht mehr auf {name}
+You're timed out for another {span}.	Dein Timeout dauert noch {span}.
+Your account settings haven't loaded yet. Try again in a moment.	Deine Accounteinstellungen wurden noch nicht geladen. Versuche es gleich noch einmal.
+Your account will only need its password.	Dein Account benötigt dann nur noch sein Passwort.
+Your profile in {name}	Dein Profil auf {name}
+Your session ended. Log in again.	Deine Sitzung ist beendet. Logge dich erneut ein.
+Zoom in / out / reset	Vergrößern / verkleinern / zurücksetzen
+a message	eine Nachricht
+added permissions to	erstellte Berechtigungen für
+added the AutoMod rule	erstellte die AutoMod-Regel
+added the bot	hat hinzugefügt: Bot
+added the emoji	erstellte das Emoji
+added the sticker	erstellte den Sticker
+added {content} to this channel. Its updates will show up here.	hat {content} zu diesem Kanal hinzugefügt. Neuigkeiten von dort erscheinen hier.
+added {name} to the group.	hat {name} zur Gruppe hinzugefügt.
+bought something from this server's shop.	hat etwas im Shop dieses Servers gekauft.
+changed permissions of	änderte Berechtigungen von
+changed roles of	änderte Rollen von
+changed the AutoMod rule	änderte die AutoMod-Regel
+changed the channel	änderte den Kanal
+changed the emoji	änderte das Emoji
+changed the event	änderte das Event
+changed the group icon.	hat das Gruppensymbol geändert.
+changed the integration	änderte die Integration
+changed the invite	änderte die Einladung
+changed the member	änderte das Mitglied
+changed the name to {content}.	hat den Namen in {content} geändert.
+changed the role	änderte die Rolle
+changed the server	änderte den Server
+changed the stage topic to {content}.	hat das Stage-Thema in {content} geändert.
+changed the sticker	änderte den Sticker
+changed the thread	änderte den Thread
+changed the webhook	änderte den Webhook
+channel {id}	Kanal {id}
+created the channel	erstellte den Kanal
+created the event	erstellte das Event
+created the invite	erstellte die Einladung
+created the role	erstellte die Rolle
+created the thread	erstellte den Thread
+created the webhook	erstellte den Webhook
+deleted many messages in	löschte viele Nachrichten in
+deleted messages of	löschte Nachrichten von
+deleted the AutoMod rule	löschte die AutoMod-Regel
+deleted the channel	löschte den Kanal
+deleted the emoji	löschte das Emoji
+deleted the event	löschte das Event
+deleted the invite	löschte die Einladung
+deleted the role	löschte die Rolle
+deleted the sticker	löschte den Sticker
+deleted the thread	löschte den Thread
+deleted the webhook	löschte den Webhook
+did something runecord doesn't know yet (message type {kind}).	hat etwas getan, das runecord noch nicht kennt (Nachrichtentyp {kind}).
+disconnected members from voice	trennte Mitglieder vom Sprachchat
+ended the stage {content}.	hat die Stage {content} beendet.
+has: takes one of {join}.	has: akzeptiert einen dieser Werte: {join}.
+hopped into the server.	ist auf den Server gehüpft.
+in {n} day	in {n} Tag
+in {n} days	in {n} Tagen
+in {n} hour	in {n} Stunde
+in {n} hours	in {n} Stunden
+in {n} minute	in {n} Minute
+in {n} minutes	in {n} Minuten
+in {n} month	in {n} Monat
+in {n} months	in {n} Monaten
+in {n} second	in {n} Sekunde
+in {n} seconds	in {n} Sekunden
+in {n} year	in {n} Jahr
+in {n} years	in {n} Jahren
+in: works in servers only.	in: funktioniert nur auf Servern.
+is here.	ist hier.
+is now a speaker.	ist jetzt Redner.
+it isn't a PNG, JPEG, GIF or WebP image	es ist kein PNG-, JPEG-, GIF- oder WebP-Bild
+it's larger than 10 MB	es ist größer als 10 MB
+joined the server.	ist dem Server beigetreten.
+just boosted the server {n} times!	hat den Server gerade {n}-mal geboostet!
+just boosted the server!	hat den Server gerade geboostet!
+just landed.	ist gerade gelandet.
+just showed up.	ist gerade aufgetaucht.
+left the group.	hat die Gruppe verlassen.
+less than a minute left	weniger als eine Minute übrig
+made a change	nahm eine Änderung vor
+moved members to another voice channel	verschob Mitglieder in einen anderen Sprachkanal
+now	jetzt
+pinned a message of	hat angeheftet: Nachricht von
+pinned a message to this channel.	hat eine Nachricht in diesem Kanal angeheftet.
+pinned: takes true or false.	pinned: akzeptiert true oder false.
+pruned members	entfernte inaktive Mitglieder
+removed permissions from	entfernte Berechtigungen von
+removed {name} from the group.	hat {name} aus der Gruppe entfernt.
+reported a false alarm.	hat einen Fehlalarm gemeldet.
+reported a raid.	hat einen Raid gemeldet.
+started a call that lasted a minute.	hat einen Anruf gestartet, der eine Minute gedauert hat.
+started a call that lasted less than a minute.	hat einen Anruf gestartet, der weniger als eine Minute gedauert hat.
+started a call that lasted {minutes60} h {minutes602} min.	hat einen Anruf gestartet, der {minutes60} Std. {minutes602} Min. gedauert hat.
+started a call that lasted {minutes} minutes.	hat einen Anruf gestartet, der {minutes} Minuten gedauert hat.
+started a call.	hat einen Anruf gestartet.
+started a thread: {content}	hat einen Thread gestartet: {content}
+started the stage {content}.	hat die Stage {content} gestartet.
+subscribed to a server role.	hat eine Serverrolle abonniert.
+this server	dieser Server
+turned off security actions.	hat die Sicherheitsmaßnahmen deaktiviert.
+turned on security actions.	hat die Sicherheitsmaßnahmen aktiviert.
+unpinned a message of	hat gelöst: Nachricht von
+user {owner}	Nutzer {owner}
+voice message	Sprachnachricht
+was reminded to invite friends to this server.	wurde daran erinnert, Freunde auf diesen Server einzuladen.
+was told this server no longer qualifies for Server Discovery.	wurde informiert, dass dieser Server die Voraussetzungen für die Server-Entdeckung nicht mehr erfüllt.
+was told this server qualifies for Server Discovery again.	wurde informiert, dass dieser Server die Voraussetzungen für die Server-Entdeckung wieder erfüllt.
+was warned that this server is about to leave Server Discovery.	wurde gewarnt, dass dieser Server bald aus der Server-Entdeckung entfernt wird.
+your phone	dein Handy
+{a} and {b} are typing…	{a} und {b} schreiben …
+{a} is typing…	{a} schreibt …
+{count} events	{count} Events
+{count} hidden messages	{count} verborgene Nachrichten
+{count} messages	{count} Nachrichten
+{c} times	{c}-mal
+{display} is thinking…	{display} denkt nach …
+{display} used	{display} verwendete
+{display}'s server	Server von {display}
+{interested} interested	{interested} interessiert
+{join} and 1 other	{join} und 1 weitere Person
+{join} and {len}	{join} und {len}
+{join} and {n} others	{join} und {n} weitere
+{kind} · {author} in {place}{to}	{kind} · {author} in {place}{to}
+{label} · Show	{label} · Anzeigen
+{label} › message	{label} › Nachricht
+{label}, {count} votes, {percent}%	{label}, {count} Stimmen, {percent} %
+{label}: go to the first	{label}: zum Anfang
+{label}: this kind of answer can't be given here yet.	{label}: Diese Art von Antwort kann hier noch nicht gegeben werden.
+{members} members, {online} online	{members} Mitglieder, {online} online
+{name} (changed here)	{name} (hier geändert)
+{name} · {at1} of {len}	{name} · {at1} von {len}
+{now} seconds	{now} Sekunden
+{n}  (click to dismiss)	{n}  (zum Verwerfen klicken)
+{n} day ago	vor {n} Tag
+{n} days ago	vor {n} Tagen
+{n} hour ago	vor {n} Stunde
+{n} hours ago	vor {n} Stunden
+{n} messages selected	{n} Nachrichten ausgewählt
+{n} minute ago	vor {n} Minute
+{n} minutes ago	vor {n} Minuten
+{n} month ago	vor {n} Monat
+{n} months ago	vor {n} Monaten
+{n} new messages	{n} neue Nachrichten
+{n} second ago	vor {n} Sekunde
+{n} seconds ago	vor {n} Sekunden
+{n} year ago	vor {n} Jahr
+{n} years ago	vor {n} Jahren
+{n}+ new messages	{n}+ neue Nachrichten
+{online} online · {members} members	{online} online · {members} Mitglieder
+{part} on {part2}	{part} auf {part2}
+{seconds3600} h left	Noch {seconds3600} Std.
+{seconds60} min left	Noch {seconds60} Min.
+{seconds86_400} d left	Noch {seconds86_400} T.
+{what} failed: {e}	{what} fehlgeschlagen: {e}
+{who} reacted with {label}	Mit {label} reagiert: {who}
+“{long}” is longer than 55 characters.	„{long}“ ist länger als 55 Zeichen.
+“{value}” isn't a date. Write it like 2026-12-25.	„{value}“ ist kein Datum. Schreibe es so: 2026-12-25.
+↑ / ↓, Tab, Enter	↑ / ↓, Tab, Enter
+↪ Forwarded	↪ Weitergeleitet
+Unmute for me	Stummschaltung für mich aufheben
+Mute for me	Für mich stummschalten
+Volume: {percent}%	Lautstärke: {percent} %
+Could not use the microphone: {error}	Das Mikrofon konnte nicht verwendet werden: {error}
+Key, like F8 or ctrl+shift+t	Taste, z. B. F8 oder ctrl+shift+t
+Push-to-talk key	Push-to-Talk-Taste
+That isn't a key or a combination of keys.	Das ist keine Taste oder Tastenkombination.
+System default	Systemstandard
+Looking for devices…	Geräte werden gesucht …
+The chosen device isn't connected, so the default is used.	Das gewählte Gerät ist nicht verbunden, daher wird das Standardgerät verwendet.
+Microphone level	Mikrofonpegel
+Microphone	Mikrofon
+Speaker	Lautsprecher
+Microphone volume	Mikrofonlautstärke
+How loud you are for others.	Wie laut du für andere bist.
+Speaker volume	Lautsprecherlautstärke
+Calls and sounds.	Anrufe und Sounds.
+Test microphone	Mikrofon testen
+Only shows how loud you are; nothing is sent or recorded.	Zeigt nur, wie laut du bist; es wird nichts gesendet oder aufgenommen.
+Test	Testen
+Send my voice	Meine Stimme übertragen
+When the microphone is on in a call.	Wann das Mikrofon im Anruf an ist.
+When I speak	Wenn ich spreche
+Push to talk	Push-to-Talk
+Always	Immer
+Sensitivity	Empfindlichkeit
+Sound quieter than this isn't sent.	Leisere Geräusche werden nicht übertragen.
+The desktop refused this key: {error}	Der Desktop hat diese Taste abgelehnt: {error}
+Hold it to talk, in other windows too.	Zum Sprechen gedrückt halten, auch in anderen Fenstern.
+Noise suppression	Rauschunterdrückung
+Removes fans, traffic and typing.	Entfernt Lüfter-, Verkehrs- und Tippgeräusche.
+Echo cancellation	Echounterdrückung
+Keeps your speakers out of your microphone.	Verhindert, dass dein Mikrofon deine Lautsprecher aufnimmt.
+Automatic gain	Automatische Verstärkung
+Evens out how loud you are.	Gleicht deine Lautstärke aus.
+Message sound	Nachrichtensound
+With each alert for a new message.	Bei jedem Hinweis auf eine neue Nachricht.
+Call sound	Anrufsound
+While someone calls you, or you call them.	Während du angerufen wirst oder jemanden anrufst.
+Mute sound	Sound beim Stummschalten
+When you mute or unmute.	Wenn du dich stummschaltest oder die Stummschaltung aufhebst.
+Deafen sound	Sound beim Deaktivieren der Ein- und Ausgabe
+When you deafen or undeafen.	Wenn du deine Ein- und Ausgabe deaktivierst oder wieder aktivierst.
+Join and leave sounds	Sounds beim Beitreten und Verlassen
+When someone enters or leaves your call.	Wenn jemand deinem Anruf beitritt oder ihn verlässt.
+ · speaking	 · spricht
+Stop	Beenden
+Calling	Anrufen
+Incoming call	Eingehender Anruf
+You can't call this person.	Du kannst diese Person nicht anrufen.
+Declining	Ablehnen
+Changing the stage	Ändern der Stage
+Invite to speak	Zum Sprechen einladen
+Move to audience	Ins Publikum verschieben
+Remove server mute	Server-Stummschaltung aufheben
+Server mute	Server-Stummschaltung
+Muting	Stummschalten
+Remove server deafen	Ein- und Ausgabe auf dem Server aktivieren
+Server deafen	Ein- und Ausgabe auf dem Server deaktivieren
+Deafening	Deaktivieren der Ein- und Ausgabe
+Moving	Verschieben
+Move to	Verschieben nach
+Disconnect	Trennen
+Disconnecting	Trennen
+Edit stage	Stage bearbeiten
+Start stage	Stage starten
+Start	Starten
+Write a topic of up to 120 characters.	Gib ein Thema mit bis zu 120 Zeichen ein.
+Channel status	Kanalstatus
+What are you up to here?	Was macht ihr hier gerade?
+A status has at most 500 characters.	Ein Status hat höchstens 500 Zeichen.
+Set channel status	Kanalstatus festlegen
+End stage	Stage beenden
+Ending the stage	Beenden der Stage
+Expand	Ausklappen
+Collapse	Einklappen
+Collapse all categories	Alle Kategorien einklappen
+Soundboard	Soundboard
+You can't play this sound here.	Du kannst diesen Sound hier nicht abspielen.
+Playing the sound	Abspielen des Sounds
+Soundboard volume	Soundboard-Lautstärke
+For sounds anyone plays, on this computer.	Für Sounds, die irgendwer abspielt, auf diesem Computer.
+Discord's sounds	Sounds von Discord
+Loading sounds…	Sounds werden geladen …
+This server has no sounds of its own.	Dieser Server hat keine eigenen Sounds.
+Play {name}	{name} abspielen
+{name} is calling	{name} ruft an
+ · server deafened	 · Ein- und Ausgabe vom Server deaktiviert
+ · server muted	 · vom Server stummgeschaltet
+ · deafened	 · Ein- und Ausgabe deaktiviert
+ · muted	 · stummgeschaltet
+Speakers	Redner
+Audience	Publikum
+You're invited to speak.	Du wurdest zum Sprechen eingeladen.
+Stay in the audience	Im Publikum bleiben
+Lower hand	Hand senken
+Raise hand	Hand heben
+Call	Anrufen
+Could not use the camera: {why}	Die Kamera konnte nicht verwendet werden: {why}
+Resolution	Auflösung
+Frames per second	Bilder pro Sekunde
+Share the sound of other programs	Ton anderer Programme übertragen
+Higher quality needs Nitro or a boosted server.	Für höhere Qualität brauchst du Nitro oder einen geboosteten Server.
+Share your screen	Bildschirm übertragen
+Choose what to share	Wähle, was du übertragen möchtest
+{name}'s screen	Bildschirm von {name}
+Loading the picture…	Bild wird geladen …
+Watch	Ansehen
+Leave full screen	Vollbild verlassen
+Full screen	Vollbild
+Camera	Kamera
+Back to chat	Zurück zum Chat
+No camera is connected.	Es ist keine Kamera angeschlossen.
+Camera preview	Kameravorschau
+Stop preview	Vorschau beenden
+Show the call	Anruf anzeigen
+No archived threads in this channel.	Keine archivierten Threads in diesem Kanal.
+Combined attachments exceed the {total_mb} MiB limit.	Die Anhänge überschreiten zusammen das Limit von {total_mb} MiB.
+Larger than the {mb} MiB your account can send.	Größer als die {mb} MiB, die dein Account senden kann.
+Larger than the {mb} MiB this server allows.	Größer als die {mb} MiB, die dieser Server erlaubt.
+Larger than the {mb} MiB set in config.toml.	Größer als die {mb} MiB, die in config.toml festgelegt sind.
+Remove my super reaction	Meine Super-Reaktion entfernen
+Add a super reaction	Super-Reaktion hinzufügen
+Super reaction	Super-Reaktion
+{filename} is larger than the {mb} MiB allowed.	{filename} ist größer als die erlaubten {mb} MiB.
+Choose at least {least} files.	Wähle mindestens {least} Dateien aus.
+Choose files	Dateien auswählen
+Decorations	Dekorationen
+Show people's avatar decorations, nameplates and server tags.	Avatar-Dekorationen, Namensschilder und Server-Tags von Personen anzeigen.
+Animated stickers	Animierte Sticker
+Play them while they're on screen.	Abspielen, solange sie auf dem Bildschirm sind.
+Server tag {word}	Server-Tag {word}
+Hidden by streamer mode	Durch den Streamer-Modus verborgen
+Activity from local apps	Aktivität lokaler Apps
+Shows on your account what games and players on this computer report.	Zeigt in deinem Account an, was Spiele und Player auf diesem Computer melden.
+Streamer mode	Streamer-Modus
+Hides your email, connections, invite links and what notifications say.	Verbirgt deine E-Mail, Verknüpfungen, Einladungslinks und den Inhalt von Benachrichtigungen.
+While sharing	Beim Übertragen
+Marks misspelled words. No dictionaries are installed: add one with the system's package manager, like hunspell-en_us.	Markiert falsch geschriebene Wörter. Es sind keine Wörterbücher installiert: Füge eines über die Paketverwaltung des Systems hinzu, z. B. hunspell-en_us.
+Marks misspelled words, with suggestions in the menu.	Markiert falsch geschriebene Wörter, mit Vorschlägen im Menü.
+Spellcheck	Rechtschreibprüfung
+Toggle streamer mode	Streamer-Modus ein-/ausschalten
+Onboarding	Onboarding
+Discover servers	Server entdecken
+Create a server from a template	Server aus einer Vorlage erstellen
+Template link or code	Vorlagenlink oder -code
+Enter a template like discord.new/example.	Gib eine Vorlage wie discord.new/example ein.
+{channels} channels and {roles} roles, used {times} times	{channels} Kanäle und {roles} Rollen, {times}-mal verwendet
+Template: {name}	Vorlage: {name}
+Could not load the server: {e}	Der Server konnte nicht geladen werden: {e}
+Made on {day}	Erstellt am {day}
+Search public servers	Öffentliche Server suchen
+No public servers match.	Keine passenden öffentlichen Server.
+Emoji	Emojis
+Stickers	Sticker
+Default channels	Standardkanäle
+Everyone starts with these	Alle beginnen mit diesen
+People can choose several answers	Mehrere Antworten können ausgewählt werden
+An answer is required	Eine Antwort ist erforderlich
+Ask when people join, not only in Channels & Roles	Beim Beitreten fragen, nicht nur unter „Kanäle und Rollen“
+Show the answers as a list to open	Antworten als aufklappbare Liste anzeigen
+A question has 1 to 100 characters.	Eine Frage hat 1 bis 100 Zeichen.
+Answer	Antwort
+Description (optional)	Beschreibung (optional)
+Opens these channels	Öffnet diese Kanäle
+Gives these roles	Vergibt diese Rollen
+An answer has 1 to 50 characters, and its description up to 100.	Eine Antwort hat 1 bis 50 Zeichen, ihre Beschreibung bis zu 100.
+Choose a channel or a role this answer gives.	Wähle einen Kanal oder eine Rolle, die diese Antwort vergibt.
+New members answer questions, and get the channels and roles that fit.	Neue Mitglieder beantworten Fragen und erhalten die passenden Kanäle und Rollen.
+One answer	Eine Antwort
+Several answers	Mehrere Antworten
+Required	Erforderlich
+Only in Channels & Roles	Nur unter „Kanäle und Rollen“
+Edit {name}	{name} bearbeiten
+Add an answer	Antwort hinzufügen
+Enable Onboarding	Onboarding aktivieren
+Discord needs at least 7 default channels, 5 of them open to talk in, unless questions count too.	Discord verlangt mindestens 7 Standardkanäle, davon 5, in denen alle schreiben können, es sei denn, Fragen zählen mit.
+Count the channels questions give	Kanäle mitzählen, die durch Fragen vergeben werden
+Choose channels	Kanäle auswählen
+Questions	Fragen
+Add a question	Frage hinzufügen
+Name or ID	Name oder ID
+Write a name.	Gib einen Namen ein.
+No member has that name	Kein Mitglied hat diesen Namen
+Members found	Gefundene Mitglieder
+Choose somebody.	Wähle jemanden aus.
+A new picture	Ein neues Bild
+A picture	Ein Bild
+Choose a picture	Bild auswählen
+Choose a role icon	Rollensymbol auswählen
+Use an emoji	Emoji verwenden
+Role icon	Rollensymbol
+Write an emoji, or its name like :star:.	Gib ein Emoji oder seinen Namen ein, z. B. :star:.
+Shown next to the names of its members.	Wird neben den Namen ihrer Mitglieder angezeigt.
+Channels: {channels} · Roles: {roles}	Kanäle: {channels} · Rollen: {roles}
+General Server Permissions	Allgemeine Serverberechtigungen
+View Channels	Kanäle anzeigen
+Allows members to view channels by default (excluding private channels).	Erlaubt Mitgliedern, standardmäßig Kanäle anzusehen (private Kanäle ausgenommen).
+Manage Channels	Kanäle verwalten
+Allows members to create, edit, or delete channels.	Erlaubt Mitgliedern, Kanäle zu erstellen, zu bearbeiten oder zu löschen.
+Manage Roles	Rollen verwalten
+Allows members to create new roles and edit or delete roles lower than their highest role. Also allows members to change permissions of individual channels that they have access to.	Erlaubt Mitgliedern, neue Rollen zu erstellen und Rollen zu bearbeiten oder zu löschen, die unter ihrer höchsten Rolle stehen. Außerdem können Mitglieder Berechtigungen einzelner Kanäle ändern, auf die sie Zugriff haben.
+Create Expressions	Ausdrücke erstellen
+Allows members to add custom emoji, stickers, and sounds in this server.	Erlaubt Mitgliedern, eigene Emojis, Sticker und Sounds auf diesem Server hinzuzufügen.
+Manage Expressions	Ausdrücke verwalten
+Allows members to edit or remove custom emoji, stickers, and sounds in this server.	Erlaubt Mitgliedern, eigene Emojis, Sticker und Sounds auf diesem Server zu bearbeiten oder zu entfernen.
+View Audit Log	Audit-Log anzeigen
+Allows members to view a record of who made which changes in this server.	Erlaubt Mitgliedern, ein Protokoll darüber einzusehen, wer auf diesem Server welche Änderungen vorgenommen hat.
+View Server Insights	Server-Einblicke anzeigen
+Allows members to view Server Insights, which shows data on community growth, engagement, and more.	Erlaubt Mitgliedern, Server-Einblicke anzusehen, die Daten zu Community-Wachstum, Beteiligung und mehr zeigen.
+Manage Webhooks	Webhooks verwalten
+Allows members to create, edit, or delete webhooks, which can post messages from other apps or sites into this server.	Erlaubt Mitgliedern, Webhooks zu erstellen, zu bearbeiten oder zu löschen, die Nachrichten von anderen Apps oder Websites auf diesem Server posten können.
+Manage Server	Server verwalten
+Allow members to change this server's name, switch regions, view all invites, add apps to this server and create and update AutoMod rules.	Erlaubt Mitgliedern, den Namen dieses Servers zu ändern, Regionen zu wechseln, alle Einladungen anzusehen, Apps zu diesem Server hinzuzufügen sowie AutoMod-Regeln zu erstellen und zu aktualisieren.
+Membership Permissions	Mitgliedschaftsberechtigungen
+Create Invite	Einladung erstellen
+Allows members to invite new people to this server.	Erlaubt Mitgliedern, neue Personen auf diesen Server einzuladen.
+Change Nickname	Nickname ändern
+Allows members to change their own nickname, a custom name for just this server.	Erlaubt Mitgliedern, ihren eigenen Nickname zu ändern, einen eigenen Namen nur für diesen Server.
+Manage Nicknames	Nicknames verwalten
+Allows members to change the nicknames of other members.	Erlaubt Mitgliedern, die Nicknames anderer Mitglieder zu ändern.
+Kick, Approve, and Reject Members	Mitglieder kicken, annehmen und ablehnen
+Kick will remove other members from this server. Kicked members will be able to rejoin if they have another invite.	Kicken entfernt andere Mitglieder von diesem Server. Gekickte Mitglieder können wieder beitreten, wenn sie eine neue Einladung haben.
+Ban Members	Mitglieder bannen
+Allows members to permanently ban and delete the message history of other members from this server.	Erlaubt Mitgliedern, andere Mitglieder dauerhaft von diesem Server zu bannen und deren Nachrichtenverlauf zu löschen.
+Timeout Members	Timeouts für Mitglieder verhängen
+When you put a user in timeout they will not be able to send messages in chat, reply within threads, react to messages, or speak in voice or Stage channels.	Solange ein Nutzer ein Timeout hat, kann er keine Nachrichten im Chat senden, nicht in Threads antworten, nicht auf Nachrichten reagieren und nicht in Sprach- oder Stage-Kanälen sprechen.
+Text Channel Permissions	Textkanalberechtigungen
+Send Messages and Create Posts	Nachrichten senden und Beiträge erstellen
+Allow members to send messages in text channels and create posts in forum channels.	Erlaubt Mitgliedern, Nachrichten in Textkanälen zu senden und Beiträge in Forumskanälen zu erstellen.
+Send Messages in Threads and Posts	Nachrichten in Threads und Beiträgen senden
+Allow members to send messages in threads and in posts on forum channels.	Erlaubt Mitgliedern, Nachrichten in Threads und in Beiträgen in Forumskanälen zu senden.
+Create Public Threads	Öffentliche Threads erstellen
+Allow members to create threads that everyone in a channel can view.	Erlaubt Mitgliedern, Threads zu erstellen, die alle in einem Kanal ansehen können.
+Create Private Threads	Private Threads erstellen
+Allow members to create invite-only threads.	Erlaubt Mitgliedern, Threads nur für Eingeladene zu erstellen.
+Embed Links	Links einbetten
+Allows links that members share to show embedded content in text channels.	Erlaubt, dass Links, die Mitglieder teilen, in Textkanälen eingebettete Inhalte anzeigen.
+Attach Files	Dateien anhängen
+Allows members to upload files or media in text channels.	Erlaubt Mitgliedern, Dateien oder Medien in Textkanälen hochzuladen.
+Add Reactions	Reaktionen hinzufügen
+Allows members to add new emoji reactions to a message. If this permission is disabled, members can still react using any existing reactions on a message.	Erlaubt Mitgliedern, neue Emoji-Reaktionen zu einer Nachricht hinzuzufügen. Ist diese Berechtigung deaktiviert, können Mitglieder trotzdem mit bereits vorhandenen Reaktionen auf eine Nachricht reagieren.
+Use External Emoji	Externe Emojis verwenden
+Allows members to use emoji from other servers, if they're a Discord Nitro member.	Erlaubt Mitgliedern, Emojis von anderen Servern zu verwenden, wenn sie Discord Nitro haben.
+Use External Stickers	Externe Sticker verwenden
+Allows members to use stickers from other servers, if they're a Discord Nitro member.	Erlaubt Mitgliedern, Sticker von anderen Servern zu verwenden, wenn sie Discord Nitro haben.
+Mention @everyone, @here, and All Roles	@everyone, @here und alle Rollen erwähnen
+Allows members to use @everyone or @here. They can also @mention all roles, even if the role's "Allow anyone to mention this role" permission is disabled.	Erlaubt Mitgliedern, @everyone oder @here zu verwenden. Sie können auch alle Rollen mit @ erwähnen, selbst wenn die Berechtigung „Allen erlauben, diese Rolle mit @ zu erwähnen“ der Rolle deaktiviert ist.
+Manage Messages	Nachrichten verwalten
+Allows members to delete messages by other members.	Erlaubt Mitgliedern, Nachrichten anderer Mitglieder zu löschen.
+Pin Messages	Nachrichten anheften
+Allows members to pin or unpin any message.	Erlaubt Mitgliedern, beliebige Nachrichten anzuheften oder zu lösen.
+Bypass Slowmode	Slowmode umgehen
+Allows members to send messages without being affected by slowmode.	Erlaubt Mitgliedern, Nachrichten zu senden, ohne vom Slowmode betroffen zu sein.
+Manage Threads and Posts	Threads und Beiträge verwalten
+Allows members to rename, delete, close, and turn on slow mode for threads and posts. They can also view private threads.	Erlaubt Mitgliedern, Threads und Beiträge umzubenennen, zu löschen, zu schließen und den Slowmode dafür zu aktivieren. Sie können auch private Threads ansehen.
+Read Message History	Nachrichtenverlauf lesen
+Allows members to read previous messages sent in channels. If this permission is disabled, members only see messages sent when they are online.	Erlaubt Mitgliedern, frühere Nachrichten in Kanälen zu lesen. Ist diese Berechtigung deaktiviert, sehen Mitglieder nur Nachrichten, die gesendet werden, während sie online sind.
+Send Text-to-Speech Messages	Text-zu-Sprache-Nachrichten senden
+Allows members to send text-to-speech messages by starting a message with /tts. These messages can be heard by anyone focused on the channel.	Erlaubt Mitgliedern, Text-zu-Sprache-Nachrichten zu senden, indem sie eine Nachricht mit /tts beginnen. Diese Nachrichten können alle hören, die den Kanal gerade geöffnet haben.
+Send Voice Messages	Sprachnachrichten senden
+Allows members to send voice messages.	Erlaubt Mitgliedern, Sprachnachrichten zu senden.
+Create Polls	Umfragen erstellen
+Allows members to create polls.	Erlaubt Mitgliedern, Umfragen zu erstellen.
+Voice Channel Permissions	Sprachkanalberechtigungen
+Connect	Verbinden
+Allows members to join voice channels and hear others.	Erlaubt Mitgliedern, Sprachkanälen beizutreten und andere zu hören.
+Allows members to talk in voice channels. If this permission is disabled, members are default muted until somebody with the "Mute Members" permission un-mutes them.	Erlaubt Mitgliedern, in Sprachkanälen zu sprechen. Ist diese Berechtigung deaktiviert, sind Mitglieder standardmäßig stummgeschaltet, bis jemand mit der Berechtigung „Mitglieder stummschalten“ die Stummschaltung aufhebt.
+Video	Video
+Allows members to share their video, screen share, or stream a game in this server.	Erlaubt Mitgliedern, auf diesem Server ihr Video oder ihren Bildschirm zu teilen oder ein Spiel zu streamen.
+Use Soundboard	Soundboard verwenden
+Allows members to send sounds from server soundboard.	Erlaubt Mitgliedern, Sounds aus dem Soundboard des Servers zu senden.
+Use External Sounds	Externe Sounds verwenden
+Allows members to use sounds from other servers, if they're a Discord Nitro member.	Erlaubt Mitgliedern, Sounds von anderen Servern zu verwenden, wenn sie Discord Nitro haben.
+Use Voice Activity	Sprachaktivierung verwenden
+Allows members to speak in voice channels by simply talking. If this permission is disabled, members are required to use Push-to-talk.	Erlaubt Mitgliedern, in Sprachkanälen einfach durch Reden zu sprechen. Ist diese Berechtigung deaktiviert, müssen Mitglieder Push-to-Talk verwenden.
+Priority Speaker	Sprecher mit Priorität
+Allows members to be more easily heard in voice channels. When activated, the volume of others without this permission will be automatically lowered.	Sorgt dafür, dass Mitglieder in Sprachkanälen leichter zu hören sind. Ist dies aktiv, wird die Lautstärke anderer ohne diese Berechtigung automatisch gesenkt.
+Mute Members	Mitglieder stummschalten
+Allows members to mute other members in voice channels for everyone.	Erlaubt Mitgliedern, andere Mitglieder in Sprachkanälen für alle stummzuschalten.
+Deafen Members	Ein- und Ausgabe von Mitgliedern deaktivieren
+Allows members to deafen other members in voice channels, which means they won't be able to speak or hear others.	Erlaubt Mitgliedern, die Ein- und Ausgabe anderer Mitglieder in Sprachkanälen zu deaktivieren. Diese können dann weder sprechen noch andere hören.
+Move Members	Mitglieder verschieben
+Allows members to disconnect or move other members between voice channels that the member with this permission has access to.	Erlaubt Mitgliedern, andere Mitglieder zu trennen oder zwischen Sprachkanälen zu verschieben, auf die das Mitglied mit dieser Berechtigung Zugriff hat.
+Set Voice Channel Status	Sprachkanalstatus festlegen
+Allows members to create and edit voice channel status.	Erlaubt Mitgliedern, den Status von Sprachkanälen zu erstellen und zu bearbeiten.
+Apps Permissions	App-Berechtigungen
+Use Application Commands	App-Befehle verwenden
+Allows members to use commands from applications, including slash commands and context menu commands.	Erlaubt Mitgliedern, Befehle von Apps zu verwenden, einschließlich Slash-Befehlen und Kontextmenübefehlen.
+Use Activities	Aktivitäten verwenden
+Allows members to use Activities.	Erlaubt Mitgliedern, Aktivitäten zu verwenden.
+Use External Apps	Externe Apps verwenden
+Allows apps that members have added to their account to post messages. When disabled, the messages will be private.	Erlaubt Apps, die Mitglieder zu ihrem Account hinzugefügt haben, Nachrichten zu posten. Ist dies deaktiviert, sind die Nachrichten privat.
+Stage Channel Permissions	Stage-Kanalberechtigungen
+Request to Speak	Sprechanfrage
+Allow requests to speak in Stage channels. Stage moderators manually approve or deny each request.	Erlaubt Sprechanfragen in Stage-Kanälen. Stage-Moderatoren nehmen jede Anfrage manuell an oder lehnen sie ab.
+Events Permissions	Eventberechtigungen
+Create Events	Events erstellen
+Allows members to create events.	Erlaubt Mitgliedern, Events zu erstellen.
+Manage Events	Events verwalten
+Allows members to edit and cancel events.	Erlaubt Mitgliedern, Events zu bearbeiten und abzusagen.
+Advanced Permissions	Erweiterte Berechtigungen
+Members with this permission will have every permission and will also bypass all channel specific permissions or restrictions (for example, these members would get access to all private channels). This is a dangerous permission to grant.	Mitglieder mit dieser Berechtigung haben alle Berechtigungen und umgehen außerdem alle kanalspezifischen Berechtigungen oder Einschränkungen (diese Mitglieder hätten zum Beispiel Zugriff auf alle privaten Kanäle). Diese Berechtigung zu vergeben, ist gefährlich.
+Server Profile	Serverprofil
+Server Tag	Server-Tag
+Engagement	Beteiligung
+Boost Perks	Boost-Vorteile
+Expression	Ausdrücke
+People	Personen
+Roles	Rollen
+Access	Zugang
+Integrations	Integrationen
+Moderation	Moderation
+Safety Setup	Sicherheitseinstellungen
+AutoMod	AutoMod
+Audit Log	Audit-Log
+Community	Community
+Welcome Screen	Willkommensbildschirm
+Widget	Widget
+Server Template	Servervorlage
+Custom Invite Link	Personalisierter Einladungslink
+Spam	Spam
+Update Server	Server aktualisieren
+Create Channel	Kanal erstellen
+Update Channel	Kanal aktualisieren
+Delete Channel	Kanal löschen
+Create Channel Permissions	Kanalberechtigungen erstellen
+Update Channel Permissions	Kanalberechtigungen aktualisieren
+Delete Channel Permissions	Kanalberechtigungen löschen
+Kick Member	Mitglied kicken
+Prune Members	Inaktive Mitglieder entfernen
+Ban Member	Mitglied bannen
+Unban Member	Bann eines Mitglieds aufheben
+Update Member	Mitglied aktualisieren
+Update Member Roles	Mitgliederrollen aktualisieren
+Move Member	Mitglied verschieben
+Disconnect Member	Mitglied trennen
+Add Bot	Bot hinzufügen
+Create Thread	Thread erstellen
+Update Thread	Thread aktualisieren
+Delete Thread	Thread löschen
+Create Role	Rolle erstellen
+Update Role	Rolle aktualisieren
+Delete Role	Rolle löschen
+Delete Invite	Einladung löschen
+Create Webhook	Webhook erstellen
+Update Webhook	Webhook aktualisieren
+Delete Webhook	Webhook löschen
+Create Emoji	Emoji erstellen
+Delete Emoji	Emoji löschen
+Delete Messages	Nachrichten löschen
+Pin Message	Nachricht anheften
+Create AutoMod Rule	AutoMod-Regel erstellen
+Delete AutoMod Rule	AutoMod-Regel löschen
+Block Message with AutoMod	Nachricht mit AutoMod blockieren
+Sword	Schwert
+Water drop	Wassertropfen
+Skull	Totenkopf
+Toadstool	Fliegenpilz
+Moon	Mond
+Lightning	Blitz
+Leaf	Blatt
+Heart	Herz
+Fire	Feuer
+Compass	Kompass
+Invisible	Unsichtbar
+ by {who}	 von {who}
+# send alert	# Warnung senden
+({capped}) runecord	({capped}) runecord
++  Add a rule	+  Regel hinzufügen
++ Add trait	+ Merkmal hinzufügen
+1 day ago	vor 1 Tag
+1 month ago	vor 1 Monat
+1 year ago	vor 1 Jahr
+2 to 4 characters	2 bis 4 Zeichen
+30+ days ago	vor über 30 Tagen
+7+ days ago	vor über 7 Tagen
+@everyone • applies to all server members	@everyone • gilt für alle Servermitglieder
+A role's name has 1 to 100 characters.	Ein Rollenname hat 1 bis 100 Zeichen.
+A server template is an easy way to share your server setup and help anyone create a server instantly.	Mit einer Servervorlage kannst du den Aufbau deines Servers ganz einfach teilen und allen helfen, sofort einen Server zu erstellen.
+A short tag members can show next to their name everywhere on Discord.	Ein kurzer Tag, den Mitglieder überall auf Discord neben ihrem Namen anzeigen können.
+A sound's name has 2 to 32 characters.	Ein Soundname hat 2 bis 32 Zeichen.
+Add Members	Mitglieder hinzufügen
+Add a Channel	Kanal hinzufügen
+Add a trait	Merkmal hinzufügen
+Add custom emoji that anyone can use in this server. Animated GIF emoji may be used by members with Discord Nitro. Emoji names must be at least 2 characters long and can only contain alphanumeric characters and underscores. Emoji must be under 256 KB in size.	Füge eigene Emojis hinzu, die alle auf diesem Server verwenden können. Animierte GIF-Emojis können von Mitgliedern mit Discord Nitro verwendet werden. Emoji-Namen müssen mindestens 2 Zeichen lang sein und dürfen nur alphanumerische Zeichen und Unterstriche enthalten. Emojis müssen kleiner als 256 KB sein.
+Add up to 5 traits to show off your server's interests and personality.	Füge bis zu 5 Merkmale hinzu, um die Interessen und Persönlichkeit deines Servers zu zeigen.
+Added {what}	Hinzugefügt: {what}
+Agree to the guidelines first.	Stimme zuerst den Richtlinien zu.
+All Actions	Alle Aktionen
+All Messages	Alle Nachrichten
+All Users	Alle Nutzer
+All messages will be filtered for sensitive content.	Alle Nachrichten werden auf sensible Inhalte gefiltert.
+Allow anyone to @mention this role	Allen erlauben, diese Rolle mit @ zu erwähnen
+Animated Emoji	Animierte Emojis
+Anyone can join your server directly through Server Discovery	Alle können deinem Server direkt über die Server-Entdeckung beitreten
+App Directory	App-Verzeichnis
+Apply to Join	Bewerben, um beizutreten
+Are you building a Community?	Baust du eine Community auf?
+Automatically move members to this channel and mute them when they have been idle for longer than the inactive timeout.	Mitglieder automatisch in diesen Kanal verschieben und stummschalten, wenn sie länger als die Inaktivitätszeit abwesend waren.
+Badge	Abzeichen
+Ban reason: {reason}	Grund für den Bann: {reason}
+Banner	Banner
+Banner {hex}	Banner {hex}
+Bans by default are by account and IP. A user can circumvent an IP ban by using a proxy. Ban circumvention can be made very hard by enabling phone verification in Moderation.	Bans gelten standardmäßig für Account und IP. Ein Nutzer kann einen IP-Bann mit einem Proxy umgehen. Das Umgehen von Bans lässt sich sehr erschweren, indem du unter „Moderation“ die Telefonverifizierung aktivierst.
+Be civil and respectful	Sei höflich und respektvoll
+Before searching, we need to index this server. Give us a bit.	Vor der Suche müssen wir diesen Server indexieren. Gib uns einen Moment.
+Block Commonly Flagged Words	Häufig markierte Wörter blockieren
+Block Custom Words	Eigene Wörter blockieren
+Block Mention Spam	Erwähnungs-Spam blockieren
+Block Suspected Spam Content	Mutmaßlichen Spam blockieren
+Block Words in Member Profile Names	Wörter in Profilnamen von Mitgliedern blockieren
+Block messages that contain an excessive amount of role and user mentions.	Nachrichten blockieren, die übermäßig viele Rollen- und Nutzererwähnungen enthalten.
+Bot Invite	Bot-Einladung
+Bots and Apps	Bots und Apps
+Careful — you have unsaved changes!	Vorsicht – du hast nicht gespeicherte Änderungen!
+Change Server Icon	Serversymbol ändern
+Changed {what} from {old} to {new}	{what} geändert von {old} zu {new}
+Changing this opens Discord in your browser.	Zum Ändern wird Discord in deinem Browser geöffnet.
+Channel	Kanal
+Channel where Community servers display rules and/or guidelines.	Kanal, in dem Community-Server Regeln und/oder Richtlinien anzeigen.
+Channels and channel topics	Kanäle und Kanalthemen
+Choose a sound (MP3 or OGG, up to 512 KB)	Sound auswählen (MP3 oder OGG, bis zu 512 KB)
+Choose if server members can share image-based media detected by our sensitive content filters. This setting will apply to channels that are not age-restricted.	Lege fest, ob Servermitglieder Bildmedien teilen können, die von unseren Filtern für sensible Inhalte erkannt werden. Diese Einstellung gilt für Kanäle ohne Altersbeschränkung.
+Clear permissions	Berechtigungen zurücksetzen
+Colour {hex}	Farbe {hex}
+Community Overview	Community-Übersicht
+Community Updates Channel	Kanal für Community-Updates
+Convert to a Community Server to access additional administrative tools that can help you moderate, run, and grow your server.	Wandle deinen Server in einen Community-Server um, um zusätzliche Verwaltungstools zu erhalten, mit denen du ihn moderieren, betreiben und vergrößern kannst.
+Copied	Kopiert
+Copy Webhook URL	Webhook-URL kopieren
+Copy role ID	Rollen-ID kopieren
+Could not change the role's members: {e}	Die Mitglieder der Rolle konnten nicht geändert werden: {e}
+Could not create the role: {e}	Die Rolle konnte nicht erstellt werden: {e}
+Create Invite Link	Einladungslink erstellen
+Create one for me	Einen für mich erstellen
+Create your own filter to block specific language from your server.	Erstelle deinen eigenen Filter, um bestimmte Ausdrücke auf deinem Server zu blockieren.
+Created on {when}	Erstellt am {when}
+Custom color	Eigene Farbe
+Customize how your server appears in invite links and, if enabled, in Server Discovery and Announcement Channel messages	Passe an, wie dein Server in Einladungslinks und, falls aktiviert, in der Server-Entdeckung und in Nachrichten aus Ankündigungskanälen erscheint
+Customize your server with integrations. Manage webhooks, followed channels, and apps, as well as Twitch and YouTube settings for creators.	Passe deinen Server mit Integrationen an. Verwalte Webhooks, gefolgte Kanäle und Apps sowie Twitch- und YouTube-Einstellungen für Creator.
+Customize your server with perks unlocked by Server Boosts.	Passe deinen Server mit Vorteilen an, die durch Server-Boosts freigeschaltet werden.
+Default	Standard
+Default Notification Settings	Standard-Benachrichtigungseinstellungen
+Default Permissions	Standardberechtigungen
+Default server settings	Standard-Servereinstellungen
+Delete Server	Server löschen
+Delete Template	Vorlage löschen
+Delete sound	Sound löschen
+Describe the channel in up to 50 characters.	Beschreibe den Kanal in höchstens 50 Zeichen.
+Disable Community	Community deaktivieren
+Discord is still indexing this server. Try again in a minute.	Discord indexiert diesen Server noch. Versuche es in einer Minute erneut.
+Discoverable	Entdeckbar
+Discovery	Entdeckung
+Display	Anzeige
+Display role members separately from online members	Mitglieder dieser Rolle getrennt von Online-Mitgliedern anzeigen
+Do not filter	Nicht filtern
+Duration	Dauer
+Edit Sound	Sound bearbeiten
+Edit role — {name}	Rolle bearbeiten – {name}
+Embed the HTML widget on your website to show off your awesome Discord server!	Bette das HTML-Widget auf deiner Website ein, um deinen tollen Discord-Server zu zeigen!
+Enable Community	Community aktivieren
+Enable Invites	Einladungen aktivieren
+Enable Server Widget	Server-Widget aktivieren
+Enable Welcome Screen	Willkommensbildschirm aktivieren
+Enabling Community does not make your server publicly visible on Discord.	Durch das Aktivieren der Community wird dein Server auf Discord nicht öffentlich sichtbar.
+Enter a rule	Gib eine Regel ein
+Est. {when}	Gegründet: {when}
+Example rules	Beispielregeln
+Expires	Läuft ab
+Filter by Action	Nach Aktion filtern
+Filter by User	Nach Nutzer filtern
+Filter messages from all members	Nachrichten von allen Mitgliedern filtern
+Filter messages from server members without roles	Nachrichten von Servermitgliedern ohne Rollen filtern
+Finish Setup	Einrichtung abschließen
+Flag messages that contain profanity and more.	Nachrichten markieren, die Schimpfwörter und Ähnliches enthalten.
+Free Slots	Freie Plätze
+GIF {i1}	GIF {i1}
+Generate Template	Vorlage generieren
+Get Started	Los geht’s
+Get hyped for stickers! These custom stickers are available for everyone to use in your server. Nitro members can use them in any server.	Freu dich auf Sticker! Diese eigenen Sticker können alle auf deinem Server verwenden. Nitro-Mitglieder können sie auf jedem Server verwenden.
+Give your mods a break while keeping your server safe! Set up filters to moderate content and automate a custom response when they're found, and AutoMod will make it happen.	Gönn deinen Mods eine Pause und halte deinen Server trotzdem sicher! Richte Filter zum Moderieren von Inhalten ein und automatisiere eine eigene Reaktion auf Treffer – AutoMod erledigt den Rest.
+Help keep things safe	Hilf mit, für Sicherheit zu sorgen
+Here's a list of all active invite links. You can revoke any one of these.	Hier ist eine Liste aller aktiven Einladungslinks. Du kannst jeden davon widerrufen.
+High	Hoch
+Highest	Höchste
+How can people join your server?	Wie können Personen deinem Server beitreten?
+How did your server get started? Why should people join?	Wie ist dein Server entstanden? Warum sollte man beitreten?
+How you describe your server. This may be displayed in external views of your server.	So beschreibst du deinen Server. Das kann in externen Ansichten deines Servers angezeigt werden.
+I acknowledge that by transferring ownership of this server to {name}, it officially belongs to them.	Ich bestätige, dass dieser Server mit der Übertragung der Inhaberschaft an {name} offiziell dieser Person gehört.
+I agree to the Community Guidelines	Ich stimme den Community-Richtlinien zu
+Icon	Symbol
+Image	Bild
+Inactive Channel	Inaktivitätskanal
+Inactive Timeout	Inaktivitätszeit
+Integration	Integration
+Invite Channel	Einladungskanal
+Invite Code	Einladungscode
+Invite Only	Nur auf Einladung
+Inviter	Eingeladen von
+Invites are paused. Nobody can join with a link.	Einladungen sind pausiert. Niemand kann über einen Link beitreten.
+Join Method	Beitrittsart
+Joined Discord	Discord beigetreten
+Keep your server private, or open it up for more people to join.	Halte deinen Server privat oder öffne ihn, damit mehr Personen beitreten können.
+Kick {count} members who haven't been seen in {days} days?	{count} Mitglieder kicken, die seit {days} Tagen nicht gesehen wurden?
+Kicks members without a role who haven't been seen for a while. They can come back with a new invite.	Kickt Mitglieder ohne Rolle, die eine Weile nicht gesehen wurden. Mit einer neuen Einladung können sie zurückkommen.
+LVL {level}	LVL {level}
+Last seen	Zuletzt gesehen
+Level {level}	Level {level}
+Level {tier}	Level {tier}
+Load More	Mehr laden
+Low	Niedrig
+Make your server easily accessible with a custom link of your choosing. Keep in mind that this makes your server publicly available to anyone who uses this link.	Mach deinen Server über einen Link deiner Wahl leicht erreichbar. Beachte, dass dein Server dadurch für alle, die diesen Link verwenden, öffentlich zugänglich wird.
+Manage Members ({count})	Mitglieder verwalten ({count})
+Manage settings that help keep your server active.	Verwalte Einstellungen, die deinen Server aktiv halten.
+Manual Verification	Manuelle Verifizierung
+Medium	Mittel
+Member Since	Mitglied seit
+Members are being pruned	Inaktive Mitglieder werden entfernt
+Members are notified of every message.	Mitglieder werden über jede Nachricht benachrichtigt.
+Members are notified when they are mentioned.	Mitglieder werden benachrichtigt, wenn sie erwähnt werden.
+Members lose the features only Community servers have.	Mitglieder verlieren die Funktionen, die nur Community-Server haben.
+Members must agree to rules before they can chat or interact in the server.	Mitglieder müssen Regeln zustimmen, bevor sie auf dem Server chatten oder interagieren können.
+Members of the server must meet the following criteria before they can send messages in text channels or initiate a direct message conversation. If a member has an assigned role and server onboarding is not enabled, this does not apply.	Servermitglieder müssen die folgenden Kriterien erfüllen, bevor sie Nachrichten in Textkanälen senden oder eine Direktnachricht beginnen können. Das gilt nicht, wenn einem Mitglied eine Rolle zugewiesen ist und das Server-Onboarding nicht aktiviert ist.
+Members or bots	Mitglieder oder Bots
+Members use the color of the highest role they have on the roles list.	Mitglieder verwenden die Farbe ihrer höchsten Rolle in der Rollenliste.
+Members use the color of the highest role they have on this list.	Mitglieder verwenden die Farbe ihrer höchsten Rolle in dieser Liste.
+Members will need a verified email to talk, everyone's images will be filtered for sensitive content, and new members will be notified only of mentions.	Mitglieder brauchen eine verifizierte E-Mail, um zu schreiben, die Bilder aller werden auf sensible Inhalte gefiltert, und neue Mitglieder werden nur über Erwähnungen benachrichtigt.
+Messages from server members without a role will be filtered for sensitive content.	Nachrichten von Servermitgliedern ohne Rolle werden auf sensible Inhalte gefiltert.
+Messages or any content	Nachrichten oder jegliche Inhalte
+Messages will not be filtered for sensitive content.	Nachrichten werden nicht auf sensible Inhalte gefiltert.
+Moderators must have two-factor authentication enabled to ban, kick, time out, or delete messages.	Moderatoren müssen die Zwei-Faktor-Authentifizierung aktiviert haben, um zu bannen, zu kicken, Timeouts zu verhängen oder Nachrichten zu löschen.
+Monitor messages, Forum posts, and threads for potentially spammy content or activity.	Nachrichten, Forumsbeiträge und Threads auf möglichen Spam überwachen.
+More Options	Weitere Optionen
+More in Discord	Mehr in Discord
+Must also be a member of this server for longer than 10 minutes.	Muss außerdem seit mehr als 10 Minuten Mitglied dieses Servers sein.
+Must also be registered on Discord for longer than 5 minutes.	Muss außerdem seit mehr als 5 Minuten auf Discord registriert sein.
+Must have a verified email on their Discord account.	Muss eine verifizierte E-Mail im Discord-Account haben.
+Must have a verified phone on their Discord account.	Muss eine verifizierte Telefonnummer im Discord-Account haben.
+New Webhook	Neuer Webhook
+New picture chosen. Save to use it.	Neues Bild ausgewählt. Speichere, um es zu verwenden.
+No	Nein
+No Bans	Keine Bans
+No Inactive Channel	Kein Inaktivitätskanal
+No Invite	Keine Einladung
+No Logs Yet	Noch keine Einträge
+No System Messages	Keine Systemnachrichten
+No age-restricted or obscene content	Keine altersbeschränkten oder obszönen Inhalte
+No apps in this server yet.	Auf diesem Server gibt es noch keine Apps.
+No invites yet.	Noch keine Einladungen.
+No members match these search results.	Keine Mitglieder entsprechen diesen Suchergebnissen.
+No members were found.	Es wurden keine Mitglieder gefunden.
+No reason provided	Kein Grund angegeben
+No spam or self-promotion	Kein Spam und keine Eigenwerbung
+Nobody would be pruned	Niemand würde entfernt werden
+Note: Members with the "Mention @everyone, @here, and All Roles" permission will always be able to ping this role.	Hinweis: Mitglieder mit der Berechtigung „@everyone, @here und alle Rollen erwähnen“ können diese Rolle immer anpingen.
+Once moderators begin moderating, you can moderate the moderation here.	Sobald Moderatoren mit dem Moderieren beginnen, kannst du hier die Moderation moderieren.
+Only @mentions	Nur @Erwähnungen
+Open Server Boosts	Server-Boosts öffnen
+Pause DMs: temporarily stop new direct messages from being sent between members in your server.	DMs pausieren: Vorübergehend verhindern, dass neue Direktnachrichten zwischen Mitgliedern deines Servers gesendet werden.
+Pause Invites	Einladungen pausieren
+Pause Invites: temporarily stop new members from joining this server via invite or vanity links.	Einladungen pausieren: Vorübergehend verhindern, dass neue Mitglieder diesem Server über normale oder personalisierte Einladungslinks beitreten.
+People can join your server directly with an invite	Personen können deinem Server direkt mit einer Einladung beitreten
+People must submit an application and be approved to join	Personen müssen eine Bewerbung einreichen und angenommen werden, um beizutreten
+Posting to #{place}	Postet in #{place}
+Premade Widget	Vorgefertigtes Widget
+Prevent members from using inappropriate words in their display names.	Verhindert, dass Mitglieder unangemessene Wörter in ihren Anzeigenamen verwenden.
+Primary colour	Primärfarbe
+Private Profile	Privates Profil
+Prompt members to reply to welcome messages with a sticker.	Mitglieder auffordern, mit einem Sticker auf Willkommensnachrichten zu antworten.
+Prune	Inaktive entfernen
+Recent Members	Neueste Mitglieder
+Recommended Channels	Empfohlene Kanäle
+Related Emoji	Passendes Emoji
+Remove Icon	Symbol entfernen
+Remove the app	App entfernen
+Remove {name} from this server? Its webhooks go too, and its bot is kicked.	{name} von diesem Server entfernen? Die zugehörigen Webhooks werden auch entfernt, und der Bot wird gekickt.
+Removed {what}	Entfernt: {what}
+Require 2FA for moderator actions	2FA für Moderatorenaktionen verlangen
+Reset	Zurücksetzen
+Revoke Ban	Bann aufheben
+Role color	Rollenfarbe
+Role is locked because it is your highest ranked role or has a higher rank than it.	Die Rolle ist gesperrt, weil sie deine höchste Rolle ist oder über ihr steht.
+Role name	Rollenname
+Roles and permissions	Rollen und Berechtigungen
+Roles — {count}	Rollen – {count}
+Rules	Regeln
+Rules or Guidelines Channel	Regel- oder Richtlinienkanal
+Safety Notifications Channel	Kanal für Sicherheitsbenachrichtigungen
+Save Changes	Änderungen speichern
+Search Members	Mitglieder suchen
+Search Results	Suchergebnisse
+Search Roles	Rollen suchen
+Search bans by User ID or username	Bans nach Benutzer-ID oder Benutzername suchen
+Search by username or id	Nach Benutzername oder ID suchen
+Search permissions	Berechtigungen suchen
+Secondary colour	Sekundärfarbe
+Security Actions	Sicherheitsmaßnahmen
+Send a message when someone boosts this server.	Eine Nachricht senden, wenn jemand diesen Server boostet.
+Send a random welcome message when someone joins this server.	Eine zufällige Willkommensnachricht senden, wenn jemand diesem Server beitritt.
+Send helpful tips for server setup.	Hilfreiche Tipps zur Servereinrichtung senden.
+Sensitive content filters	Filter für sensible Inhalte
+Server Ban List	Bannliste des Servers
+Server Banner Background	Hintergrund des Serverbanners
+Server Boost Status	Server-Boost-Status
+Server Description	Serverbeschreibung
+Server Discovery	Server-Entdeckung
+Server ID	Server-ID
+Server Insights	Server-Einblicke
+Server Invite Background	Hintergrund der Servereinladung
+Server Members	Servermitglieder
+Server Primary Language	Hauptsprache des Servers
+Server Rules	Serverregeln
+Server Widget	Server-Widget
+Servers that are Discoverable will have this language set as their primary language.	Bei entdeckbaren Servern wird diese Sprache als Hauptsprache festgelegt.
+Set Up	Einrichten
+Set up a welcome screen for new members. Tell them what your server is about and which channels to visit first.	Richte einen Willkommensbildschirm für neue Mitglieder ein. Erzähle ihnen, worum es auf deinem Server geht und welche Kanäle sie zuerst besuchen sollten.
+Set up your Community Server	Richte deinen Community-Server ein
+Show Boost progress bar	Boost-Fortschrittsbalken anzeigen
+Showing {shown} members of {total}	{shown} von {total} Mitgliedern werden angezeigt
+Someone	Jemand
+Sort	Sortieren
+Sound Name	Soundname
+Sound Volume (0 to 100)	Soundlautstärke (0 bis 100)
+Sounds	Sounds
+Sounds must be under 512 KB.	Sounds müssen kleiner als 512 KB sein.
+Spoiler	Spoiler
+Sticker: {name}	Sticker: {name}
+Student Hub	Studenten-Hub
+Sync Template	Vorlage synchronisieren
+System Messages Channel	Kanal für Systemnachrichten
+Tag	Tag
+Template Description	Beschreibung der Vorlage
+Template Link	Vorlagenlink
+Template Title	Titel der Vorlage
+Templates will copy:	Vorlagen kopieren:
+Templates will not copy:	Vorlagen kopieren nicht:
+The channel where Discord sends safety updates and alerts for this server.	Der Kanal, in den Discord Sicherheitsupdates und Warnungen für diesen Server sendet.
+The template's link stops working.	Der Link der Vorlage funktioniert dann nicht mehr.
+The volume is a number from 0 to 100.	Die Lautstärke ist eine Zahl von 0 bis 100.
+These pages open in your browser.	Diese Seiten werden in deinem Browser geöffnet.
+This image will display at the top of your channels list. The recommended minimum size is 960x540.	Dieses Bild wird oben in deiner Kanalliste angezeigt. Die empfohlene Mindestgröße beträgt 960x540.
+This image will display when users receive an invite to your server. The recommended size is 1920x1080.	Dieses Bild wird angezeigt, wenn Nutzer eine Einladung zu deinem Server erhalten. Die empfohlene Größe beträgt 1920x1080.
+This is the channel we send system event messages to.	In diesen Kanal senden wir Nachrichten zu Systemereignissen.
+This is the channel where Discord sends announcements relevant for Community server admins and moderators.	In diesem Kanal sendet Discord Ankündigungen, die für Admins und Moderatoren von Community-Servern wichtig sind.
+This progress bar will display in your channel list.	Dieser Fortschrittsbalken wird in deiner Kanalliste angezeigt.
+This setting can only be changed by a server owner with 2FA enabled on their account.	Diese Einstellung kann nur ein Serverinhaber ändern, der 2FA für seinen Account aktiviert hat.
+This will determine whether members who have not explicitly set their notification settings receive a notification for every message sent in this server or not.	Damit wird festgelegt, ob Mitglieder, die ihre Benachrichtigungseinstellungen nicht ausdrücklich festgelegt haben, für jede auf diesem Server gesendete Nachricht eine Benachrichtigung erhalten oder nicht.
+This will remove specific features for Community servers, like Server Discovery and Server Insights.	Damit werden bestimmte Funktionen für Community-Server entfernt, z. B. Server-Entdeckung und Server-Einblicke.
+This will transfer ownership of {server} to {name}. This cannot be undone!	Damit überträgst du die Inhaberschaft von {server} an {name}. Das kann nicht rückgängig gemacht werden!
+Tick the box first.	Setze zuerst das Häkchen.
+Today	Heute
+Trait	Merkmal
+Traits	Merkmale
+Transfer Ownership	Inhaberschaft übertragen
+Unlock a Server Tag by using 3 Server Boosts.	Schalte mit 3 Server-Boosts einen Server-Tag frei.
+Unlocks at Level {level}	Wird bei Level {level} freigeschaltet
+Unrestricted	Uneingeschränkt
+Up to 5 channels everyone can see.	Bis zu 5 Kanäle, die alle sehen können.
+Upload	Hochladen
+Upload Background	Hintergrund hochladen
+Upload Emoji	Emoji hochladen
+Upload Sound	Sound hochladen
+Upload Sticker	Sticker hochladen
+Upload a Sound	Sound hochladen
+Upload custom sound reactions that anyone in this server can use. Nitro members will be able to access these sounds in any server on Discord.	Lade eigene Sound-Reaktionen hoch, die alle auf diesem Server verwenden können. Nitro-Mitglieder können auf jedem Server auf Discord auf diese Sounds zugreifen.
+Uploaded By	Hochgeladen von
+Use roles to group your server members and assign permissions.	Verwende Rollen, um deine Servermitglieder zu gruppieren und Berechtigungen zu vergeben.
+Uses	Verwendungen
+Verification Level	Verifizierungsstufe
+We recommend an image of at least 512x512.	Wir empfehlen ein Bild mit mindestens 512x512.
+Webhooks	Webhooks
+Webhooks are a simple way to post messages from other apps and websites into Discord using internet magic.	Webhooks sind eine einfache Möglichkeit, mit etwas Internetmagie Nachrichten von anderen Apps und Websites auf Discord zu posten.
+What do people do in this channel?	Was macht man in diesem Kanal?
+When enabled, only server members can view profile content. Non-members won't be able to see this content unless they have an invite.	Ist dies aktiviert, können nur Servermitglieder die Profilinhalte ansehen. Nicht-Mitglieder können diese Inhalte nur sehen, wenn sie eine Einladung haben.
+When someone uses your server template link, they create a new server pre-filled with the same channels, roles, permissions and settings as yours.	Wenn jemand deinen Servervorlagenlink verwendet, erstellt die Person einen neuen Server mit denselben Kanälen, Rollen, Berechtigungen und Einstellungen wie deiner.
+With reason {r}	Mit Grund {r}
+Write the trait.	Gib das Merkmal ein.
+You have unsynced changes. Update the channels, roles, and permissions in your template by syncing.	Du hast nicht synchronisierte Änderungen. Aktualisiere die Kanäle, Rollen und Berechtigungen in deiner Vorlage, indem du sie synchronisierst.
+Your server icon, Boosts or other perks	Dein Serversymbol, Boosts oder andere Vorteile
+Your widget will generate an instant invite link if a channel is selected.	Dein Widget generiert einen direkten Einladungslink, wenn ein Kanal ausgewählt ist.
+added the sound	erstellte den Sound
+changed the onboarding	änderte das Onboarding
+changed the server profile	änderte das Serverprofil
+changed the server rules	änderte die Serverregeln
+changed the sound	änderte den Sound
+changed the stage	änderte die Stage
+changed the voice status of	änderte den Kanalstatus von
+changed the welcome page	änderte den Willkommensbildschirm
+deleted the sound	löschte den Sound
+ended the stage	beendete die Stage
+nothing	nichts
+rocks are really old	Steine sind echt alt
+started the stage	startete die Stage
+{count} Boosts	{count} Boosts
+{days} days ago	vor {days} Tagen
+{free} Slots of {slots} available	{free} von {slots} Plätzen verfügbar
+{free} of {slots} slots available	{free} von {slots} Plätzen verfügbar
+{h} hours	{h} Stunden
+{months} months ago	vor {months} Monaten
+{name} — {free} slots available	{name} – {free} Plätze verfügbar
+{n} Members	{n} Mitglieder
+{n} Online	{n} online
+{n} webhooks	{n} Webhooks
+{uses} uses	{uses} Verwendungen
+{years} years ago	vor {years} Jahren
+⊗ block interactions	⊗ Interaktionen blockieren
+⊗ block message	⊗ Nachricht blockieren
+◷ timeout member	◷ Timeout für Mitglied
+🔒 {boosts} Boosts	🔒 {boosts} Boosts
+Auto follows the system.	„Mit System synchronisieren“ richtet sich nach dem System.
+The theme's own accent	Der eigene Akzent des Designs
+Choose a theme	Design auswählen
+config.toml: ignored settings this version doesn't know or can't read: {names}	config.toml: Ignorierte Einstellungen, die diese Version nicht kennt oder nicht lesen kann: {names}
+Not saved until you fix the file. {e}	Wird erst gespeichert, wenn du die Datei korrigierst. {e}
+‹ All settings	‹ Alle Einstellungen
+All skin tones	Alle Hautfarben
+Navigation density	Dichte der Navigation
+Spacing of the server, channel and DM lists.	Abstände in den Server-, Kanal- und DM-Listen.
+Compact	Kompakt
+Spacious	Geräumig
+Go forward	Vorwärts
+Resize channel list	Größe der Kanalliste ändern
+1 mutual friend	1 gemeinsamer Freund
+{count} mutual friends	{count} gemeinsame Freunde
+1 mutual server	1 gemeinsamer Server
+{count} mutual servers	{count} gemeinsame Server
+{count} members	{count} Mitglieder
+{name}'s profile	Profil von {name}
+Active now	Jetzt aktiv
+It's quiet for now…	Gerade ist es ruhig …
+When a friend starts a game or another activity, it shows here.	Wenn ein Freund ein Spiel oder eine andere Aktivität startet, wird das hier angezeigt.
+Incoming friend request	Eingehende Freundschaftsanfrage
+Outgoing friend request	Ausgehende Freundschaftsanfrage
+Search friends	Freunde suchen
+No one matches your search.	Niemand entspricht deiner Suche.
+Pick at least one more friend.	Wähle mindestens einen weiteren Freund aus.
+View full profile	Vollständiges Profil ansehen
+Member since	Mitglied seit
+Note (only visible to you)	Notiz (nur für dich sichtbar)
+A tag has 2 to 4 characters.	Ein Tag hat 2 bis 4 Zeichen.
+A template's title has 2 to 100 characters.	Der Titel einer Vorlage hat 2 bis 100 Zeichen.
+An app or Discord manages this role.	Eine App oder Discord verwaltet diese Rolle.
+An app or Discord manages this role. Nobody can be given it or lose it here.	Eine App oder Discord verwaltet diese Rolle. Sie kann hier niemandem gegeben oder entzogen werden.
+Choose a system messages channel first. They are sent there.	Wähle zuerst einen Kanal für Systemnachrichten aus. Sie werden dorthin gesendet.
+Community servers filter messages from everyone.	Community-Server filtern Nachrichten von allen.
+Community servers need at least the Low level.	Community-Server brauchen mindestens die Stufe „Niedrig“.
+Fix the marked field to save your changes.	Korrigiere das markierte Feld, um deine Änderungen zu speichern.
+No accounts are connected yet.	Es sind noch keine Accounts verknüpft.
+No other devices are logged in.	Keine anderen Geräte sind eingeloggt.
+No settings match your search.	Keine Einstellungen entsprechen deiner Suche.
+Search settings	Einstellungen durchsuchen
+Use at most {most} characters.	Verwende höchstens {most} Zeichen.
+Use letters, digits and dashes only.	Verwende nur Buchstaben, Ziffern und Bindestriche.
+Works once "Push to talk" is chosen in Voice and video.	Funktioniert, sobald „Push-to-Talk“ unter „Sprache und Video“ ausgewählt ist.
+You can change only what you added yourself.	Du kannst nur ändern, was du selbst hinzugefügt hast.
+You can change what is here, but your roles don't let you add more.	Du kannst ändern, was hier ist, aber deine Rollen erlauben dir nicht, mehr hinzuzufügen.
+You can't change the dimmed permissions, as you don't have them yourself.	Du kannst die ausgegrauten Berechtigungen nicht ändern, weil du sie selbst nicht hast.
+Your roles no longer let you see this page.	Deine Rollen erlauben dir nicht mehr, diese Seite anzusehen.
+Your roles no longer let you see this page. What you changed on it was not saved.	Deine Rollen erlauben dir nicht mehr, diese Seite anzusehen. Deine Änderungen darauf wurden nicht gespeichert.
+Generate the template to keep what you wrote, or reset it to leave.	Generiere die Vorlage, um deinen Text zu behalten, oder setze sie zurück, um die Seite zu verlassen.
+User settings	Benutzereinstellungen
+App settings	App-Einstellungen
+Voice and video	Sprache und Video
+Accessibility	Barrierefreiheit
+Notifications	Benachrichtigungen
+Keybinds	Tastenbelegung
+Advanced	Erweitert
+Message from someone you blocked or ignored	Nachricht von jemandem, den du blockiert hast oder ignorierst
+%b %-d, %Y %H:%M	%-d. %b %Y, %H:%M
+1 result	1 Ergebnis
+Back to channels	Zurück zu den Kanälen
+Back to pinned messages	Zurück zu den angehefteten Nachrichten
+Back to search results	Zurück zu den Suchergebnissen
+Channels and conversations with unread messages show here.	Kanäle und Unterhaltungen mit ungelesenen Nachrichten werden hier angezeigt.
+Clear filters	Filter zurücksetzen
+Filters	Filter
+From a specific user	Von einem bestimmten Nutzer
+Inbox	Posteingang
+Inbox, with unread mentions	Posteingang mit ungelesenen Erwähnungen
+Includes a specific type of data	Enthält eine bestimmte Art von Daten
+Jump	Anzeigen
+Loading mentions…	Erwähnungen werden geladen …
+Mark all as read	Alle als gelesen markieren
+Mentions	Erwähnungen
+Mentions a specific user	Erwähnt einen bestimmten Nutzer
+Messages that aren't pinned	Nachrichten, die nicht angeheftet sind
+Messages that mention you, your roles or everyone show here.	Nachrichten, die dich, deine Rollen oder alle erwähnen, werden hier angezeigt.
+No posts match these tags.	Keine Beiträge haben diese Tags.
+No recent mentions	Keine neuen Erwähnungen
+No results	Keine Ergebnisse
+Page {page} of {pages}	Seite {page} von {pages}
+Pinned	Angeheftet
+Press Enter to search.	Drücke Enter, um zu suchen.
+Sent after a date	Nach einem Datum gesendet
+Sent before a date	Vor einem Datum gesendet
+Sent in a specific channel	In einem bestimmten Kanal gesendet
+Sent on a day, month or year	An einem Tag, in einem Monat oder Jahr gesendet
+Sort and view	Sortierung und Ansicht
+Sort by date posted	Nach Veröffentlichungsdatum sortieren
+Sort by recent activity	Nach letzter Aktivität sortieren
+Sort: {order}	Sortierung: {order}
+The original message was deleted.	Die ursprüngliche Nachricht wurde gelöscht.
+Try other words or fewer filters.	Versuche es mit anderen Wörtern oder weniger Filtern.
+Unread	Ungelesen
+Unread mentions in {name}	Ungelesene Erwähnungen in {name}
+View as gallery	Als Galerie anzeigen
+View as list	Als Liste anzeigen
+You're all caught up	Du bist auf dem neuesten Stand
+after: yesterday	after: yesterday
+before: 2026-12-25	before: 2026-12-25
+during: 2026-12	during: 2026-12
+from: user	from: Nutzer
+has: link, embed or file	has: link, embed oder file
+in: channel	in: Kanal
+mentions: user	mentions: Nutzer
+pinned: false	pinned: false
+pinned: true	pinned: true
+{total} results	{total} Ergebnisse
+No one is speaking yet.	Noch spricht niemand.
+ · raised hand	 · Hand gehoben
+Expand the call	Anruf vergrößern
+Turn on camera	Kamera einschalten
+Turn off camera	Kamera ausschalten
+Calling…	Wird angerufen …
+Incoming group call	Eingehender Gruppenanruf
+LIVE	LIVE
+ · live	 · live
+1 in the audience	1 Person im Publikum
+{count} in the audience	{count} im Publikum
+Raised hands: {count}	Gehobene Hände: {count}
+Ash	Asche
+Onyx	Onyx
+Sync with system	Mit System synchronisieren
+Colour schemes	Farbschemata
+GIFs	GIFs
+Drop to attach files	Zum Anhängen Dateien hier ablegen
+Drop to attach 1 file	Zum Anhängen 1 Datei hier ablegen
+Drop to attach {files} files	Zum Anhängen {files} Dateien hier ablegen
+You can't attach files here.	Du kannst hier keine Dateien anhängen.
+Find running games	Laufende Spiele finden
+Looks for running games that don't report themselves, and shows the last one started. Nothing else that runs here is sent.	Sucht nach laufenden Spielen, die sich nicht selbst melden, und zeigt das zuletzt gestartete an. Sonst wird nichts gesendet, was hier läuft.
+No game found. Start one to choose whether it's shown.	Kein Spiel gefunden. Starte eines, um festzulegen, ob es angezeigt wird.
+Show {name} on your account	{name} in deinem Account anzeigen
+A game	Ein Spiel
+Asks to join: {game}	Beitrittsanfrage: {game}
+Invitation to watch: {game}	Einladung zum Zuschauen: {game}
+Invitation to play: {game}	Einladung zum Spielen: {game}
+Invite to {game}	Zu {game} einladen
+You're no longer in a party others can join	Du bist nicht mehr in einer Party, der andere beitreten können
+Sending the invitation	Senden der Einladung
+Could not send the invitation: {e}	Die Einladung konnte nicht gesendet werden: {e}
+{game} takes it from here	Ab hier übernimmt {game}
+{game} stopped running before you could join.	{game} wurde beendet, bevor du beitreten konntest.
+This invitation no longer works.	Diese Einladung funktioniert nicht mehr.
+Could not join {game}: {e}	Du konntest {game} nicht beitreten: {e}
+Discord gave no conversation	Discord hat keine Unterhaltung geliefert
+Could not ask {name}: {e}	{name} konnte nicht gefragt werden: {e}
+Asked {name} to let you in	Du hast {name} gefragt, ob du beitreten darfst
+{game} is running here, but it isn't taking invitations.	{game} läuft hier, nimmt aber keine Einladungen an.
+{game} isn't running here. Start it to join.	{game} läuft hier nicht. Starte es, um beizutreten.
+To join from here, turn on activity from local apps in the settings.	Um von hier aus beizutreten, aktiviere „Aktivität lokaler Apps“ in den Einstellungen.
+Join {game}	{game} beitreten
+Ask to join {game}	Beitritt zu {game} anfragen
+This invitation has expired.	Diese Einladung ist abgelaufen.
+This invitation has ended.	Diese Einladung ist beendet.
+Can't tell whether {name} is still playing.	Es ist nicht erkennbar, ob {name} noch spielt.
+The party is full.	Die Party ist voll.
+Joining…	Beitritt läuft …
+Spectate	Zuschauen
+You declined.	Du hast abgelehnt.
+You sent an invitation.	Du hast eine Einladung gesendet.
+You were invited.	Du wurdest eingeladen.
+This request has expired.	Diese Anfrage ist abgelaufen.
+Waiting for an invitation.	Warten auf eine Einladung.
+You aren't in a party of {game} that others can join.	Du bist in keiner Party von {game}, der andere beitreten können.
+Accept {name}'s request to join	Beitrittsanfrage von {name} annehmen
+Decline {name}'s request to join	Beitrittsanfrage von {name} ablehnen
+Your party is full.	Deine Party ist voll.
+You asked to join	Du hast angefragt beizutreten
+{name} asks to join your game	{name} möchte deinem Spiel beitreten
+Invitation to watch	Einladung zum Zuschauen
+Invitation to play	Einladung zum Spielen
+{now} of {most} in the party	{now} von {most} in der Party
+Game overlay	Spiel-Overlay
+Show over games	Über Spielen anzeigen
+Who is in your call and new messages, in a corner of the running game. It never takes the keyboard or the mouse.	Wer in deinem Anruf ist und neue Nachrichten, in einer Ecke des laufenden Spiels. Tastatur und Maus werden nie übernommen.
+The desktop refused the overlay: {e}	Der Desktop hat das Overlay abgelehnt: {e}
+Corner	Ecke
+Of the screen the desktop picks: the main one on X11.	Des Bildschirms, den der Desktop auswählt: unter X11 der Hauptbildschirm.
+Top left	Oben links
+Top right	Oben rechts
+Bottom left	Unten links
+Bottom right	Unten rechts
+People in the call	Personen im Anruf
+With who is speaking, muted or deafened.	Mit Anzeige, wer spricht, stummgeschaltet ist oder die Ein- und Ausgabe deaktiviert hat.
+The ones that alert you, for a few seconds.	Die, auf die du hingewiesen wirst, für ein paar Sekunden.
+Streamer mode hides names, pictures and messages here too. Recordings of the whole screen include the overlay.	Der Streamer-Modus verbirgt auch hier Namen, Bilder und Nachrichten. Aufnahmen des ganzen Bildschirms enthalten das Overlay.
+Games	Spiele
+Found on this computer, along with apps that report being played. The overlay doesn't show them on your account; "Find running games" does.	Auf diesem Computer gefunden, zusammen mit Apps, die melden, dass sie gespielt werden. Das Overlay zeigt sie nicht in deinem Account an; das macht „Laufende Spiele finden“.
+Show the overlay over {name}	Overlay über {name} anzeigen
+You	Du
+{n} more	{n} weitere
+App {id}	App {id}
+Works on this desktop, also above fullscreen games. A game that runs outside the desktop, like one in its own gamescope session, can't be drawn over.	Funktioniert auf diesem Desktop, auch über Vollbildspielen. Über ein Spiel, das außerhalb des Desktops läuft, etwa in einer eigenen gamescope-Sitzung, kann nichts gezeichnet werden.
+Works on this desktop above windowed and borderless games. One in exclusive fullscreen may cover it.	Funktioniert auf diesem Desktop über Spielen im Fenster und im randlosen Modus. Eines im exklusiven Vollbild kann es verdecken.
+This desktop, like GNOME, has no layer-shell, so the overlay goes through XWayland. Some fullscreen games may cover it; borderless ones work best.	Dieser Desktop hat, wie GNOME, keine layer-shell, daher läuft das Overlay über XWayland. Manche Vollbildspiele können es verdecken; randlose funktionieren am besten.
+Can't work here: gamescope, as in Steam's Game Mode, has no place for other programs' overlays.	Funktioniert hier nicht: gamescope, wie im Spielmodus von Steam, hat keinen Platz für Overlays anderer Programme.
+Can't work here: the desktop offers neither layer-shell nor XWayland, so nothing can be kept above other windows.	Funktioniert hier nicht: Der Desktop bietet weder layer-shell noch XWayland, daher kann nichts über anderen Fenstern gehalten werden.
+Album: {album}	Album: {album}
+Discord can no longer use your Spotify account. Link it again.	Discord kann deinen Spotify-Account nicht mehr verwenden. Verknüpfe ihn erneut.
+Finish in your browser, then try again	Schließe den Vorgang im Browser ab und versuche es dann erneut
+Joining {name}…	Beitritt zu {name} …
+Link Spotify	Spotify verknüpfen
+Listen along	Mithören
+Listening along	Du hörst mit
+Songs play on your own Spotify. Link your Spotify account first.	Songs laufen über dein eigenes Spotify. Verknüpfe zuerst deinen Spotify-Account.
+Open the song's page	Seite des Songs öffnen
+Listening along with {name}	Du hörst bei {name} mit
+Listening to Spotify	Hört Spotify
+No longer listening along, as you paused or changed your Spotify	Du hörst nicht mehr mit, weil du dein Spotify pausiert oder geändert hast
+Open Spotify	Spotify öffnen
+Play on Spotify	Auf Spotify abspielen
+Playing on your Spotify	Wird auf deinem Spotify abgespielt
+See Spotify Premium	Spotify Premium ansehen
+Song progress	Songfortschritt
+Spotify can't be reached: {e}	Spotify ist nicht erreichbar: {e}
+Spotify didn't allow it: {e}	Spotify hat es nicht erlaubt: {e}
+Spotify isn't open anywhere. Open it, play something for a moment, then try again.	Spotify ist nirgendwo geöffnet. Öffne es, spiele kurz etwas ab und versuche es dann erneut.
+Spotify lets other apps play music only for Premium accounts.	Spotify lässt andere Apps nur bei Premium-Accounts Musik abspielen.
+Spotify takes no more requests for now. Try again in a few minutes.	Spotify nimmt gerade keine weiteren Anfragen an. Versuche es in ein paar Minuten erneut.
+Spotify takes no requests for now. The music pauses in {seconds} s.	Spotify nimmt gerade keine Anfragen an. Die Musik pausiert in {seconds} s.
+Spotify takes no requests for now. The song plays to its end.	Spotify nimmt gerade keine Anfragen an. Der Song läuft bis zum Ende.
+Stop listening along	Nicht mehr mithören
+This song can't be listened to along.	Bei diesem Song kann man nicht mithören.
+Waiting for {name} to play on	Warten, bis {name} weiterhört
+You can only listen along with friends.	Du kannst nur bei Freunden mithören.
+Waiting for {name}'s next song	Warten auf den nächsten Song von {name}
+Your connections changed. Try again.	Deine Verknüpfungen haben sich geändert. Versuche es erneut.
+{name} is listening along with you.	{name} hört bei dir mit.
+{name} isn't listening to Spotify right now.	{name} hört gerade kein Spotify.
+{name} stopped listening to Spotify	{name} hört kein Spotify mehr
+Only its owner can add this app to a server.	Nur der Inhaber kann diese App zu einem Server hinzufügen.
+This app can only be added to an account, not to a server.	Diese App kann nur zu einem Account hinzugefügt werden, nicht zu einem Server.
+This app doesn't say how it is added to a server.	Diese App gibt nicht an, wie sie zu einem Server hinzugefügt wird.
+Could not check which apps are installed: {e}	Es konnte nicht geprüft werden, welche Apps installiert sind: {e}
+{name} was added	{name} wurde hinzugefügt
+Installed	Installiert
+Verified	Verifiziert
+In {n} servers	Auf {n} Servern
+Search apps	Apps suchen
+Find apps for your server and see what they ask for before you add them.	Finde Apps für deinen Server und sieh dir an, was sie verlangen, bevor du sie hinzufügst.
+No apps match.	Keine passenden Apps.
+{page} of {pages}	{page} von {pages}
+You need the Manage Server permission to add apps to this server.	Du brauchst die Berechtigung „Server verwalten“, um Apps zu diesem Server hinzuzufügen.
+This app is in your server.	Diese App ist auf deinem Server.
+Manage in Integrations	Unter „Integrationen“ verwalten
+Discord's page opens in your browser. Nothing is added until you agree there.	Die Seite von Discord wird in deinem Browser geöffnet. Es wird nichts hinzugefügt, bis du dort zustimmst.
+This app has its own page for being added. Choose this server there.	Diese App hat eine eigene Seite zum Hinzufügen. Wähle dort diesen Server aus.
+Discord doesn't list all of this server's apps, so this one may be in it already.	Discord listet nicht alle Apps dieses Servers auf, daher könnte diese schon dabei sein.
+Finish in your browser. Your apps are checked again when you come back.	Schließe den Vorgang im Browser ab. Deine Apps werden erneut geprüft, wenn du zurückkommst.
+Open the page again	Seite erneut öffnen
+Add to Server	Zum Server hinzufügen
+Check now	Jetzt prüfen
+Adds its bot to the server	Fügt ihren Bot zum Server hinzu
+Adds its commands to the server	Fügt ihre Befehle zum Server hinzu
+Sees your username and picture	Sieht deinen Benutzernamen und dein Bild
+Sees your email address	Sieht deine E-Mail-Adresse
+Sees which servers you are in	Sieht, auf welchen Servern du bist
+Can put you in servers	Kann dich zu Servern hinzufügen
+Sees your connected accounts	Sieht deine verknüpften Accounts
+Makes a webhook that posts in a channel	Erstellt einen Webhook, der in einem Kanal postet
+The app's own page says what it asks for.	Auf der eigenen Seite der App steht, was sie verlangt.
+Asks for no permissions in the server	Verlangt keine Berechtigungen auf dem Server
+In the server it may	Auf dem Server darf sie
+{n} newer permissions runecord can't name	{n} neuere Berechtigungen, die runecord nicht benennen kann
+Picture {n}	Bild {n}
+‹ App Directory	‹ App-Verzeichnis
+What it asks for	Was sie verlangt
+Popular commands	Beliebte Befehle
+Watch a video	Video ansehen
+Terms of Service	Nutzungsbedingungen
+Privacy Policy	Datenschutzerklärung
+Open on Discord's website	Auf der Website von Discord öffnen
+Links	Links
+View Server Subscription Insights	Einblicke in Serverabonnements anzeigen
+Use Clyde AI	Clyde AI verwenden
+Mark Messages as Official	Nachrichten als offiziell markieren
+In 1 server	Auf 1 Server
+Checking which apps are installed…	Es wird geprüft, welche Apps installiert sind …
+This app isn't in the server yet. If you didn't finish, open the page again.	Diese App ist noch nicht auf dem Server. Falls du noch nicht fertig bist, öffne die Seite erneut.
+Authorized apps	Autorisierte Apps
+Discord's answer made no sense.	Die Antwort von Discord war nicht verständlich.
+Unknown app	Unbekannte App
+{name} loses the access to your account shown here. What it already saved about you stays with it, and a bot or webhook it added to a server stays there. To use it again, you have to authorize it again.	{name} verliert den hier angezeigten Zugriff auf deinen Account. Was die App bereits über dich gespeichert hat, behält sie, und ein Bot oder Webhook, den sie zu einem Server hinzugefügt hat, bleibt dort. Um sie wieder zu verwenden, musst du sie erneut autorisieren.
+If you added its commands to your account, they go too.	Falls du ihre Befehle zu deinem Account hinzugefügt hast, werden sie ebenfalls entfernt.
+Deauthorize {name}?	Autorisierung von {name} aufheben?
+Deauthorize	Autorisierung aufheben
+Deauthorize {name}	Autorisierung von {name} aufheben
+{name} lost this access to your account	{name} hat diesen Zugriff auf deinen Account verloren
+Discord lists no permissions for it.	Discord listet keine Berechtigungen dafür auf.
+It can	Die App kann
+Apps and websites you gave access to your Discord account. Services you linked to show on your profile are under Connections.	Apps und Websites, denen du Zugriff auf deinen Discord-Account gegeben hast. Dienste, die du verknüpft hast, um sie in deinem Profil anzuzeigen, findest du unter „Verknüpfungen“.
+Open Connections	Verknüpfungen öffnen
+No apps can use your account.	Keine Apps können deinen Account verwenden.
+Another permission: {scope}	Eine weitere Berechtigung: {scope}
+Services you linked to your account, like Spotify or Steam, which you can show on your profile. Apps and websites you gave access to your account are under Authorized apps.	Dienste wie Spotify oder Steam, die du mit deinem Account verknüpft hast und in deinem Profil anzeigen kannst. Apps und Websites, denen du Zugriff auf deinen Account gegeben hast, findest du unter „Autorisierte Apps“.
+Open Authorized apps	Autorisierte Apps öffnen
+Change your display name	Deinen Anzeigenamen ändern
+Send people invites to what you're playing, as you	In deinem Namen Personen zu dem einladen, was du spielst
+See the online status, custom status and activities of you and your friends, and what your friends played recently	Den Online-Status, benutzerdefinierten Status und die Aktivitäten von dir und deinen Freunden sehen, außerdem die zuletzt gespielten Spiele deiner Freunde
+Change your online status, custom status, what you're shown as playing, and whether you get messages in games	Deinen Online-Status, benutzerdefinierten Status und dein angezeigtes Spiel ändern und festlegen, ob du in Spielen Nachrichten erhältst
+Read the builds of apps you develop	Die Builds von Apps lesen, die du entwickelst
+Upload builds to apps you develop	Builds für Apps hochladen, die du entwickelst
+Add its commands, and message you directly	Ihre Befehle hinzufügen und dir Direktnachrichten senden
+Change who may use its commands in servers you manage	Ändern, wer ihre Befehle auf Servern verwenden darf, die du verwaltest
+Change its own commands	Ihre eigenen Befehle ändern
+Manage purchases in apps you develop	Käufe in Apps verwalten, die du entwickelst
+Manage the products, store pages and achievements of apps you develop	Produkte, Store-Seiten und Erfolge von Apps verwalten, die du entwickelst
+Manage the identities that link your account to apps	Die Identitäten verwalten, die deinen Account mit Apps verknüpfen
+Add its bot to a server	Ihren Bot zu einem Server hinzufügen
+See the services linked to your account, hidden ones too	Die mit deinem Account verknüpften Dienste sehen, auch verborgene
+See who you have direct messages and groups with	Sehen, mit wem du Direktnachrichten und Gruppen hast
+Read your direct and group messages	Deine Direkt- und Gruppennachrichten lesen
+Send, edit and delete direct messages as you	In deinem Namen Direktnachrichten senden, bearbeiten und löschen
+See your email address and whether it's verified	Deine E-Mail-Adresse sehen und ob sie verifiziert ist
+Stay connected to Discord as you	In deinem Namen mit Discord verbunden bleiben
+Add you to group messages	Dich zu Gruppennachrichten hinzufügen
+See which servers you're in	Sehen, auf welchen Servern du bist
+See the channels of your servers	Die Kanäle deiner Server sehen
+Join servers for you	Für dich Servern beitreten
+See your nickname, roles and other details in your servers	Deinen Nickname, deine Rollen und andere Details auf deinen Servern sehen
+See your username, avatar, banner, language, Nitro plan and whether you use two-factor authentication	Deinen Benutzernamen, Avatar, Banner, deine Sprache und dein Nitro-Abo sehen und ob du die Zwei-Faktor-Authentifizierung verwendest
+Manage game lobbies for you, and read and send messages in them	Spiel-Lobbys für dich verwalten und Nachrichten darin lesen und senden
+Read messages in group chats it manages and, through Discord's own app on your computer, in every channel you see there	Nachrichten in Gruppenchats lesen, die sie verwaltet, und über Discords eigene App auf deinem Computer in jedem Kanal, den du dort siehst
+Confirm who you are and see basic details of your account	Bestätigen, wer du bist, und grundlegende Details deines Accounts sehen
+See the country of your payment method	Das Land deiner Zahlungsmethode sehen
+See the online status, custom status and activities of you and your friends	Den Online-Status, benutzerdefinierten Status und die Aktivitäten von dir und deinen Freunden sehen
+See your friends, requests, and blocked and ignored people	Deine Freunde, Anfragen sowie blockierte und ignorierte Personen sehen
+Add, remove and block people for you	Für dich Personen hinzufügen, entfernen und blockieren
+Update what servers check before giving you a role	Aktualisieren, was Server prüfen, bevor sie dir eine Rolle geben
+Control Discord's own app on your computer in every way it allows	Discords eigene App auf deinem Computer auf jede Art steuern, die sie zulässt
+Change what you're playing through Discord's own app	Über Discords eigene App ändern, was du spielst
+Use Discord as you	Discord in deinem Namen verwenden
+Read the notifications Discord's own app shows you	Die Benachrichtigungen lesen, die Discords eigene App dir anzeigt
+See whether you're sharing your screen	Sehen, ob du deinen Bildschirm überträgst
+Start and stop sharing your screen	Deine Bildschirmübertragung starten und beenden
+See whether your camera is on	Sehen, ob deine Kamera an ist
+Turn your camera on and off	Deine Kamera ein- und ausschalten
+See your voice settings, the voice channel you're in and who is talking	Deine Spracheinstellungen und deinen aktuellen Sprachkanal sehen und wer gerade spricht
+Change your voice settings and how loud others are for you	Deine Spracheinstellungen und die Lautstärke anderer für dich ändern
+Join voice channels as you, ring people in calls, and see everyone in your servers' voice channels	In deinem Namen Sprachkanälen beitreten, Personen anrufen und alle in den Sprachkanälen deiner Server sehen
+Post messages in a channel you picked, through a webhook of its own	Über einen eigenen Webhook Nachrichten in einem Kanal posten, den du ausgewählt hast
+Discord's answer left out some of what it may do, so it may be able to do more than is shown here.	In der Antwort von Discord fehlte ein Teil dessen, was die App tun darf. Sie kann also möglicherweise mehr, als hier angezeigt wird.
+Discord's answer left out what it takes to deauthorize this app here. Use Discord's own app or website for it.	In der Antwort von Discord fehlte, was nötig ist, um die Autorisierung dieser App hier aufzuheben. Verwende dafür Discords eigene App oder Website.
+Discord lists only the newest access you gave each app. An earlier one may have allowed more.	Discord listet nur den neuesten Zugriff auf, den du jeder App gegeben hast. Ein früherer hat möglicherweise mehr erlaubt.
+Payment settings	Zahlungseinstellungen
+Subscriptions	Abonnements
+Billing	Abrechnung
+Nitro	Nitro
+Card	Karte
+{brand} ending in {last}	{brand} mit den Endziffern {last}
+SEPA direct debit	SEPA-Lastschrift
+Payment method	Zahlungsmethode
+Payment	Zahlung
+Finish in your browser; this page updates when you come back	Schließe den Vorgang im Browser ab; diese Seite wird aktualisiert, wenn du zurückkommst
+Discord subscription	Discord-Abonnement
+Server subscription	Serverabonnement
+App subscription	App-Abonnement
+Subscription	Abonnement
+{what} may end at once, as its last payment failed. You won't be charged for it again.	{what} endet möglicherweise sofort, da die letzte Zahlung fehlgeschlagen ist. Dir wird dafür nichts mehr berechnet.
+You keep {what} until {day}. Then it ends, and you won't be charged for it again.	Du behältst {what} bis zum {day}. Dann endet es, und dir wird dafür nichts mehr berechnet.
+{what} ends when the time you paid for is over, and you won't be charged for it again.	{what} endet, wenn der bezahlte Zeitraum abgelaufen ist, und dir wird dafür nichts mehr berechnet.
+This ends everything in the subscription. To keep a part of it, change it on Discord's page instead.	Das beendet alles im Abonnement. Um einen Teil davon zu behalten, ändere es stattdessen auf der Seite von Discord.
+Cancel this subscription?	Dieses Abonnement kündigen?
+Cancel subscription	Abonnement kündigen
+Keep it	Behalten
+{what} goes on. You will be charged on {day}, and again at every renewal until you cancel.	{what} läuft weiter. Dir wird am {day} und danach bei jeder Verlängerung etwas berechnet, bis du kündigst.
+Paid with {method}.	Bezahlt mit {method}.
+The last invoice was {total}. The price may have changed since.	Die letzte Rechnung betrug {total}. Der Preis kann sich seitdem geändert haben.
+Resume this subscription?	Dieses Abonnement fortsetzen?
+Resume	Fortsetzen
+Subscription cancelled	Abonnement gekündigt
+Subscription resumed	Abonnement fortgesetzt
+Discord's answer doesn't confirm the change. Check the subscription on Discord's page, and change it there if needed.	Die Antwort von Discord bestätigt die Änderung nicht. Prüfe das Abonnement auf der Seite von Discord und ändere es dort, falls nötig.
+Could not get the invoice: {e}	Die Rechnung konnte nicht abgerufen werden: {e}
+Discord has no invoice for that payment.	Discord hat keine Rechnung für diese Zahlung.
+$	$
+{n} Orbs	{n} Orbs
+{symbol}{n}	{n} {symbol}
+{n} {code}	{n} {code}
+every month	jeden Monat
+every {n} months	alle {n} Monate
+every year	jedes Jahr
+every {n} years	alle {n} Jahre
+every day	jeden Tag
+every {n} days	alle {n} Tage
+Unpaid	Unbezahlt
+Its first payment hasn't gone through.	Die erste Zahlung ist noch nicht durchgegangen.
+Free trial	Kostenlose Testphase
+The trial lasts until {day}. Unless you cancel before, you will be charged then.	Die Testphase läuft bis zum {day}. Wenn du nicht vorher kündigst, wird dir dann etwas berechnet.
+Active	Aktiv
+Past due	Überfällig
+The last payment failed. Fix your payment method before {day} to keep it.	Die letzte Zahlung ist fehlgeschlagen. Korrigiere deine Zahlungsmethode vor dem {day}, um es zu behalten.
+The last payment failed. Fix your payment method to keep it.	Die letzte Zahlung ist fehlgeschlagen. Korrigiere deine Zahlungsmethode, um es zu behalten.
+Cancelled	Gekündigt
+You keep it until {day}, and won't be charged again.	Du behältst es bis zum {day}, und dir wird nichts mehr berechnet.
+It ended on {day}.	Es endete am {day}.
+You won't be charged again.	Dir wird nichts mehr berechnet.
+Ended	Beendet
+On hold	Ausgesetzt
+A payment failed. Fix your payment method to get it back.	Eine Zahlung ist fehlgeschlagen. Korrigiere deine Zahlungsmethode, um es zurückzubekommen.
+Payment failed	Zahlung fehlgeschlagen
+Discord will try the payment again. Fix your payment method to keep it.	Discord wird die Zahlung erneut versuchen. Korrigiere deine Zahlungsmethode, um es zu behalten.
+Paused	Pausiert
+Resume it on Discord's page.	Setze es auf der Seite von Discord fort.
+Pausing soon	Wird bald pausiert
+Change or undo the pause on Discord's page.	Ändere die Pause auf der Seite von Discord oder mach sie rückgängig.
+Discord gives it a status this version of runecord doesn't know.	Discord gibt einen Status an, den diese Version von runecord nicht kennt.
+{plan}: {price} each {every}	{plan}: je {price} {every}
+{plan}: {price} {every}	{plan}: {price} {every}
+{plan}: paid {every}	{plan}: Zahlung {every}
+Renews	Verlängert sich
+Could not load the price	Der Preis konnte nicht geladen werden
+Next payment	Nächste Zahlung
+Credit used	Verwendetes Guthaben
+Becomes	Wird zu
+Ends	Endet
+Paid with	Bezahlt mit
+Change on Discord	Auf Discord ändern
+You subscribed through {store}. Change or cancel it there.	Du hast über {store} abonniert. Ändere oder kündige es dort.
+Could not load your credit: {e}	Dein Guthaben konnte nicht geladen werden: {e}
+Remaining credit	Verbleibendes Guthaben
+You have no subscriptions.	Du hast keine Abonnements.
+Your account has {name}, but nothing that renews.	Dein Account hat {name}, aber nichts, das sich verlängert.
+See Nitro plans	Nitro-Abos ansehen
+Plans and payment methods are changed on Discord's own pages, in your browser.	Abos und Zahlungsmethoden werden auf Discords eigenen Seiten in deinem Browser geändert.
+No longer works	Funktioniert nicht mehr
+Paid	Bezahlt
+Failed	Fehlgeschlagen
+Refunded	Erstattet
+Includes {tax} of tax	Enthält {tax} Steuern
+Plus {tax} of tax	Zuzüglich {tax} Steuern
+Invoice	Rechnung
+Refund invoice	Erstattungsrechnung
+{amount} refunded	{amount} erstattet
+Change payment methods on Discord	Zahlungsmethoden auf Discord ändern
+Payment methods	Zahlungsmethoden
+No payment methods are saved.	Es sind keine Zahlungsmethoden gespeichert.
+Billing history	Zahlungsverlauf
+No payments yet.	Noch keine Zahlungen.
+Show older payments	Ältere Zahlungen anzeigen
+Could not load older payments: {e}	Ältere Zahlungen konnten nicht geladen werden: {e}
+The subscription may not have changed	Das Abonnement wurde möglicherweise nicht geändert
+You have no current subscription. This was the last one:	Du hast kein aktuelles Abonnement. Das war das letzte:
+Ended subscriptions not listed: {n}	Nicht aufgeführte beendete Abonnements: {n}
+Amount unavailable	Betrag nicht verfügbar
+1 Boost	1 Boost
+You have used all {limit} moves Discord allows for now. You can move boosts again on {when}.	Du hast alle {limit} Übertragungen genutzt, die Discord derzeit erlaubt. Du kannst Boosts am {when} wieder übertragen.
+A server you're not in	Ein Server, auf dem du nicht bist
+After this the boost can't be moved for 7 days.	Danach kann der Boost 7 Tage lang nicht übertragen werden.
+You have {left} of {limit} moves left.	Du hast noch {left} von {limit} Übertragungen übrig.
+Use your boosts on {server}?	Deine Boosts für {server} verwenden?
+How many	Wie viele
+Boost this server	Diesen Server boosten
+Boost	Boosten
+Thank you for boosting {server}	Danke, dass du {server} boostest
+You're in no other server to move it to	Du bist auf keinem anderen Server, auf den du ihn übertragen kannst
+The boost leaves {server} at once. That server may drop to a lower level and lose perks.	Der Boost verlässt {server} sofort. Dieser Server kann dadurch auf ein niedrigeres Level fallen und Vorteile verlieren.
+Move this boost	Diesen Boost übertragen
+Move	Übertragen
+Use this boost	Diesen Boost verwenden
+Your boost is now on {server}	Dein Boost ist jetzt auf {server}
+The boost left {old}, but couldn't be put on {new}: {e}. It is unused until you place it again.	Der Boost hat {old} verlassen, konnte aber nicht für {new} eingesetzt werden: {e}. Er ist unbenutzt, bis du ihn wieder einsetzt.
+It keeps boosting {server} until {when}. Then it ends and the server loses it.	Er boostet {server} weiter bis zum {when}. Dann endet er, und der Server verliert ihn.
+You can use it until {when}. Then it ends.	Du kannst ihn bis zum {when} verwenden. Dann endet er.
+It lasts until the time you already paid for runs out. Then it ends. Discord didn't say which day that is.	Er läuft, bis der bereits bezahlte Zeitraum abgelaufen ist. Dann endet er. Discord hat nicht angegeben, an welchem Tag das ist.
+Until then you can change your mind.	Bis dahin kannst du es dir anders überlegen.
+Cancel this boost	Diesen Boost kündigen
+Cancel boost	Boost kündigen
+Boost cancelled	Boost gekündigt
+The boost no longer ends on {when}. It renews then, and you pay for it as before.	Der Boost endet nicht mehr am {when}. Er verlängert sich dann, und du bezahlst dafür wie bisher.
+The boost no longer ends. It renews, and you pay for it as before.	Der Boost endet nicht mehr. Er verlängert sich, und du bezahlst dafür wie bisher.
+Keep this boost	Diesen Boost behalten
+Keep boost	Boost behalten
+Your boost will renew	Dein Boost wird verlängert
+No level yet	Noch kein Level
+This server has the boosts Level {level} takes.	Dieser Server hat die Boosts, die für Level {level} nötig sind.
+1 more boost reaches Level {level}.	Noch 1 Boost bis Level {level}.
+{n} more boosts reach Level {level}.	Noch {n} Boosts bis Level {level}.
+This server has the highest level.	Dieser Server hat das höchste Level.
+This server picks what its boosts unlock, so its level and perks may differ from the ones listed here.	Dieser Server wählt selbst, was seine Boosts freischalten. Sein Level und seine Vorteile können daher von den hier aufgeführten abweichen.
+{n} emoji, and as many animated ones	{n} Emojis und ebenso viele animierte
+{n} stickers	{n} Sticker
+{n} soundboard sounds	{n} Soundboard-Sounds
+Voice at up to {n} kbps	Sprachqualität bis zu {n} kbps
+Background for invites	Hintergrund für Einladungen
+Files of up to {n} MB for everyone	Dateien mit bis zu {n} MB für alle
+Video on stages for {n} people	Video in Stage-Kanälen für {n} Personen
+Banner over the channel list	Banner über der Kanalliste
+Unlocked	Freigeschaltet
+Moving…	Wird übertragen …
+On cooldown. It can move on {when}.	Abklingzeit läuft. Er kann am {when} übertragen werden.
+Paused until {when}.	Pausiert bis zum {when}.
+Cancelled. It ends on {when}.	Gekündigt. Er endet am {when}.
+Cancelled. It ends when its paid time runs out.	Gekündigt. Er endet, wenn der bezahlte Zeitraum abgelaufen ist.
+Renews on {when}.	Verlängert sich am {when}.
+Use	Verwenden
+Unused boost	Unbenutzter Boost
+Get boosts	Boosts holen
+Discord's page opens in your browser. New boosts show here when you come back.	Die Seite von Discord wird in deinem Browser geöffnet. Neue Boosts werden hier angezeigt, wenn du zurückkommst.
+You have no boosts.	Du hast keine Boosts.
+Nobody boosts this server yet.	Noch boostet niemand diesen Server.
+paid until {when}	bezahlt bis zum {when}
+the first is paid until {when}	der erste ist bis zum {when} bezahlt
+Show all {n}	Alle {n} anzeigen
+Your boosts	Deine Boosts
+Perks	Vorteile
+Boosters	Booster
+Paid until {when}.	Bezahlt bis zum {when}.
+Boosts used for other perks, like a Server Tag, don't count toward a level.	Boosts, die für andere Vorteile wie einen Server-Tag verwendet werden, zählen nicht für ein Level.
+Streams at up to {height}p and 60 fps	Streams mit bis zu {height}p und 60 fps
+Animated server icon	Animiertes Serversymbol
+Icons for roles	Symbole für Rollen
+Animated banner over the channel list	Animiertes Banner über der Kanalliste
+{price} a month	{price} pro Monat
+{price} a year	{price} pro Jahr
+{price} a day	{price} pro Tag
+{price} every {n} months	{price} alle {n} Monate
+{price} every {n} years	{price} alle {n} Jahre
+{price} every {n} days	{price} alle {n} Tage
+{price}, plus tax	{price}, zuzüglich Steuern
+Loading the price…	Preis wird geladen …
+Discord gave no price for this tier.	Discord hat keinen Preis für diese Stufe angegeben.
+Server Subscriptions	Serverabonnements
+Discord didn't confirm the change. This page shows what it says now.	Discord hat die Änderung nicht bestätigt. Diese Seite zeigt, was Discord jetzt angibt.
+You keep {tier} and its benefits until {when}. Then they end and you aren't charged again. Until that day you can resume.	Du behältst {tier} und die Vorteile bis zum {when}. Dann enden sie, und dir wird nichts mehr berechnet. Bis zu diesem Tag kannst du das Abonnement fortsetzen.
+You keep {tier} and its benefits until the time you already paid for runs out. Discord didn't say which day that is. You aren't charged again.	Du behältst {tier} und die Vorteile, bis der bereits bezahlte Zeitraum abgelaufen ist. Discord hat nicht angegeben, an welchem Tag das ist. Dir wird nichts mehr berechnet.
+{tier} was cancelled	{tier} wurde gekündigt
+{tier} no longer ends on {when}. It renews then and you pay for it as before: {price}	{tier} endet nicht mehr am {when}. Es verlängert sich dann, und du bezahlst dafür wie bisher: {price}
+{tier} no longer ends. It renews and you pay for it as before: {price}	{tier} endet nicht mehr. Es verlängert sich, und du bezahlst dafür wie bisher: {price}
+{tier} will renew	{tier} wird verlängert
+Resume subscription	Abonnement fortsetzen
+a channel you can't see	ein Kanal, den du nicht sehen kannst
+You pay for this through Apple. Change or cancel it in your Apple subscriptions.	Du bezahlst das über Apple. Ändere oder kündige es in deinen Apple-Abonnements.
+You pay for this through Google Play. Change or cancel it in your Google Play subscriptions.	Du bezahlst das über Google Play. Ändere oder kündige es in deinen Google-Play-Abonnements.
+Changes to {tier} on {when}.	Wechselt am {when} zu {tier}.
+Cancelled. You keep it until {when}.	Gekündigt. Du behältst es bis zum {when}.
+Cancelled. You keep it until its paid time runs out.	Gekündigt. Du behältst es, bis der bezahlte Zeitraum abgelaufen ist.
+Discord couldn't collect the payment. Check how you pay on Discord's page, or you may lose this tier.	Discord konnte die Zahlung nicht einziehen. Prüfe auf der Seite von Discord, wie du bezahlst, sonst verlierst du möglicherweise diese Stufe.
+Paused.	Pausiert.
+Pauses on {when}.	Wird am {when} pausiert.
+Free trial until {when}.	Kostenlose Testphase bis zum {when}.
+Open billing on Discord	Abrechnung auf Discord öffnen
+Subscribed	Abonniert
+Benefits	Vorteile
+Subscribe on Discord	Auf Discord abonnieren
+Support this server with a monthly subscription and get what its tiers offer.	Unterstütze diesen Server mit einem monatlichen Abonnement und erhalte, was seine Stufen bieten.
+This server sells no subscriptions.	Dieser Server verkauft keine Abonnements.
+Your subscriptions	Deine Abonnements
+This server isn't taking new subscriptions now.	Dieser Server nimmt derzeit keine neuen Abonnements an.
+Subscribing and changing tiers happen on Discord's page in your browser. What you have shows here when you come back.	Abonnieren und Stufenwechsel erfolgen auf der Seite von Discord in deinem Browser. Was du hast, wird hier angezeigt, wenn du zurückkommst.
+Write a YouTube link that starts with https://	Gib einen YouTube-Link ein, der mit https:// beginnt
+Describe these tiers	Diese Stufen beschreiben
+Edit tier	Stufe bearbeiten
+Choose a picture for the tier	Bild für die Stufe auswählen
+Could not load the prices: {e}	Die Preise konnten nicht geladen werden: {e}
+The price of each period, in US dollars. You see it in other currencies before it changes.	Der Preis für jeden Zeitraum in US-Dollar. Du siehst ihn in anderen Währungen, bevor er geändert wird.
+Price	Preis
+Price of {tier}	Preis von {tier}
+Discord offers no prices now.	Discord bietet derzeit keine Preise an.
+New subscribers to {tier} will pay:	Neue Abonnenten von {tier} zahlen:
+Change the price	Preis ändern
+Something else	Etwas anderes
+An emoji, like 🎁	Ein Emoji, z. B. 🎁
+Opens the channel	Öffnet den Kanal
+Add a benefit	Vorteil hinzufügen
+Name the benefit.	Gib dem Vorteil einen Namen.
+Take {benefit} out of {tier}? Its subscribers lose it.	{benefit} aus {tier} entfernen? Die Abonnenten verlieren diesen Vorteil.
+Remove the benefit	Vorteil entfernen
+Nobody new can subscribe to {tier} any more. runecord can't put it back on sale.	{tier} kann dann nicht mehr neu abonniert werden. runecord kann die Stufe nicht wieder zum Verkauf anbieten.
+Archive tier	Stufe archivieren
+Archive	Archivieren
+Tier archived	Stufe archiviert
+Delete {tier}? This can't be undone.	{tier} löschen? Das kann nicht rückgängig gemacht werden.
+Delete tier	Stufe löschen
+Tier deleted	Stufe gelöscht
+Subscribers can see every channel	Abonnenten können alle Kanäle sehen
+New tier	Neue Stufe
+Tier created as a draft	Stufe als Entwurf erstellt
+Discord made no group for the tier. Try again.	Discord hat keine Gruppe für die Stufe erstellt. Versuche es erneut.
+A tier's name has 1 to 100 characters.	Der Name einer Stufe hat 1 bis 100 Zeichen.
+A tier's description has 1 to 1500 characters.	Die Beschreibung einer Stufe hat 1 bis 1500 Zeichen.
+Discord turned monetization off for this server for good.	Discord hat die Monetarisierung für diesen Server endgültig deaktiviert.
+Waiting for the new owner to finish setting it up on Discord's page.	Warten, bis der neue Inhaber die Einrichtung auf der Seite von Discord abschließt.
+On, with restrictions from Discord.	An, mit Einschränkungen von Discord.
+On. This server can sell subscriptions.	An. Dieser Server kann Abonnements verkaufen.
+Off. This server can't sell anything yet.	Aus. Dieser Server kann noch nichts verkaufen.
+Nobody can buy anything new.	Niemand kann etwas Neues kaufen.
+You can't apply again.	Du kannst dich nicht erneut bewerben.
+These settings can't be changed.	Diese Einstellungen können nicht geändert werden.
+Subscriptions were ended and paid back in full.	Abonnements wurden beendet und vollständig erstattet.
+Subscriptions were ended and paid back in part.	Abonnements wurden beendet und teilweise erstattet.
+Manage on Discord	Auf Discord verwalten
+Set up on Discord	Auf Discord einrichten
+Payouts on Discord	Auszahlungen auf Discord
+Applying, agreeing to terms, publishing tiers and being paid happen on Discord's pages in your browser. What changed shows here when you come back.	Bewerbung, Zustimmung zu Bedingungen, Veröffentlichung von Stufen und Auszahlung erfolgen auf den Seiten von Discord in deinem Browser. Was sich geändert hat, wird hier angezeigt, wenn du zurückkommst.
+Only the owner can see whether this server is eligible.	Nur der Inhaber kann sehen, ob dieser Server berechtigt ist.
+Has at least {n} members	Hat mindestens {n} Mitglieder
+Has enough members	Hat genügend Mitglieder
+Is at least {n} days old	Ist mindestens {n} Tage alt
+Is old enough	Ist alt genug
+Its owner is at least {n} years old	Der Inhaber ist mindestens {n} Jahre alt
+Its owner is old enough	Der Inhaber ist alt genug
+Its owner is in a country where Discord pays creators	Der Inhaber ist in einem Land, in dem Discord Creator bezahlt
+Asks moderators for two-factor login	Verlangt von Moderatoren die Zwei-Faktor-Authentifizierung
+Has no safety problems	Hat keine Sicherheitsprobleme
+New members stay	Neue Mitglieder bleiben
+Members visit and talk every week	Mitglieder schauen jede Woche vorbei und reden mit
+yes	ja
+no	nein
+This server meets what Discord asks for.	Dieser Server erfüllt, was Discord verlangt.
+This server can apply.	Dieser Server kann sich bewerben.
+Discord didn't say whether this server can apply.	Discord hat nicht angegeben, ob sich dieser Server bewerben kann.
+This server doesn't meet what Discord asks for yet.	Dieser Server erfüllt noch nicht, was Discord verlangt.
+Discord is looking at your application.	Discord prüft deine Bewerbung.
+Discord turned your last application down.	Discord hat deine letzte Bewerbung abgelehnt.
+Discord approved your application.	Discord hat deine Bewerbung angenommen.
+Your application needs something from you on Discord's page.	Für deine Bewerbung musst du auf der Seite von Discord noch etwas tun.
+You can apply again on {when}.	Du kannst dich am {when} erneut bewerben.
+Discord is still measuring how active this server is.	Discord misst noch, wie aktiv dieser Server ist.
+Subscriptions first	Abonnements zuerst
+Products first	Produkte zuerst
+Cheapest first	Günstigste zuerst
+Most expensive first	Teuerste zuerst
+Newest first	Neueste zuerst
+Trailer	Trailer
+A YouTube link shown on the shop page.	Ein YouTube-Link, der auf der Shop-Seite angezeigt wird.
+Colour	Farbe
+Order of the shop	Reihenfolge im Shop
+Order of products	Reihenfolge der Produkte
+Show how many people subscribe	Anzahl der Abonnenten anzeigen
+Only subscribers can use the server	Nur Abonnenten können den Server nutzen
+Everyone else sees just the shop page.	Alle anderen sehen nur die Shop-Seite.
+Draft	Entwurf
+None yet.	Noch keine.
+About these tiers	Über diese Stufen
+No description yet.	Noch keine Beschreibung.
+Describe	Beschreiben
+Only administrators can change tiers and see drafts.	Nur Administratoren können Stufen ändern und Entwürfe sehen.
+No tiers yet.	Noch keine Stufen.
+Monetization	Monetarisierung
+Sell subscriptions to your server and choose what each tier brings.	Verkaufe Abonnements für deinen Server und lege fest, was jede Stufe bietet.
+Eligibility	Voraussetzungen
+Tiers	Stufen
+Shop page	Shop-Seite
+The price it renews at isn't known here, so resume it on Discord's page.	Der Preis, zu dem es sich verlängert, ist hier nicht bekannt. Setze es daher auf der Seite von Discord fort.
+Resume on Discord	Auf Discord fortsetzen
+New subscriptions	Neue Abonnements
+{tier} was changed by someone else meanwhile. Look at it again and repeat what you wanted to do.	{tier} wurde in der Zwischenzeit von jemand anderem geändert. Sieh dir die Stufe noch einmal an und wiederhole, was du tun wolltest.
+Camera and effects	Kamera und Effekte
+Could not keep the picture: {why}	Das Bild konnte nicht behalten werden: {why}
+Choose a background picture	Hintergrundbild auswählen
+Choose a PNG, JPEG or WebP picture of at most 20 MB and 50 megapixels.	Wähle ein PNG-, JPEG- oder WebP-Bild mit höchstens 20 MB und 50 Megapixeln aus.
+Light blur	Leichte Unschärfe
+Strong blur	Starke Unschärfe
+Studio	Studio
+Sunset	Sonnenuntergang
+Hills	Hügel
+Your picture	Dein Bild
+Black and white	Schwarz-weiß
+Sepia	Sepia
+Warm	Warm
+Cool	Kühl
+Brighter	Heller
+Apply	Anwenden
+Discard	Verwerfen
+Apply and turn on camera	Anwenden und Kamera einschalten
+Background	Hintergrund
+Colours	Farben
+Effects are made on this computer. Others see a change only once you apply it.	Effekte werden auf diesem Computer erzeugt. Andere sehen eine Änderung erst, wenn du sie anwendest.
+(edited)	(bearbeitet)
+1 vote	1 Stimme
+{n} votes	{n} Stimmen
+@ On	@ An
+@ Off	@ Aus
+Age-restricted	Altersbeschränkung
+Built-in	Integriert
+{language}: no native speaker has checked this yet.	{language}: Noch hat das niemand geprüft, dessen Muttersprache es ist.
+Report a mistake	Fehler melden
+Payment pending	Zahlung ausstehend
+Payment reversed	Zahlung zurückgebucht
+Payment cancelled	Zahlung storniert
+Smileys	Smileys
+Nature	Natur
+Food	Essen
+Travel	Reisen
+Activities	Aktivitäten
+Objects	Objekte
+Symbols	Symbole
+Flags	Flaggen
+Member Since (Newest First)	Mitglied seit (neueste zuerst)
+Member Since (Oldest First)	Mitglied seit (älteste zuerst)
+Joined Discord (Newest First)	Discord beigetreten (neueste zuerst)
+Joined Discord (Oldest First)	Discord beigetreten (älteste zuerst)
+Colour, like #5865f2	Farbe, z. B. #5865f2
+Unnamed folder	Ordner ohne Namen
+Search for a GIF and send it	Nach einem GIF suchen und es senden
+Displays text with emphasis	Zeigt Text mit Betonung an
+Appends {what} to your message	Hängt {what} an deine Nachricht an
+Marks your message as a spoiler	Markiert deine Nachricht als Spoiler
+{name}: nothing here is called "{text}"	{name}: Hier heißt nichts „{text}“
+{name}: several match "{text}", pick one from the list	{name}: Es gibt mehrere Treffer für „{text}“. Wähle einen aus der Liste
+{name} must be at least {min}	{name} muss mindestens {min} sein
+{name} must be at most {max}	{name} darf höchstens {max} sein
+{name} must be one of the listed choices	{name} muss eine der aufgelisteten Optionen sein
+{name} needs at least {min} characters	{name} braucht mindestens {min} Zeichen
+{name} allows at most {max} characters	{name} erlaubt höchstens {max} Zeichen
+{name} must be a whole number	{name} muss eine ganze Zahl sein
+{name} must be a number	{name} muss eine Zahl sein
+{name} must be {yes} or {no}	Wähle für {name} „{yes}“ oder „{no}“ aus
+{name} has a type runecord doesn't know	{name} hat einen Typ, den runecord nicht kennt
+don't know where "{lead}" goes	Es ist unklar, wozu „{lead}“ gehört
+{name} is required	{name} ist erforderlich
+{name}: attach a file called "{text}"	{name}: Hänge eine Datei namens „{text}“ an
+/{command} failed: {reason}	/{command} fehlgeschlagen: {reason}
+the application didn't respond	die App hat nicht geantwortet
+age-restricted commands aren't allowed here	altersbeschränkte Befehle sind hier nicht erlaubt
+your account doesn't meet the server's verification level	dein Account erfüllt die Verifizierungsstufe des Servers nicht
+you don't have permission to use it	du hast keine Berechtigung, den Befehl zu verwenden
+Discord reported a failure	Discord hat einen Fehler gemeldet
+rate limited	zu viele Anfragen in kurzer Zeit
+Login failed.	Login fehlgeschlagen.
+Discord rejected that token.	Discord hat dieses Token abgelehnt.
+Discord wants a captcha. Log in elsewhere and paste a token instead	Discord verlangt ein Captcha. Logge dich woanders ein und füge stattdessen ein Token ein
+Discord wants you to confirm who you are	Discord möchte, dass du deine Identität bestätigst
+Discord didn't confirm it.	Discord hat es nicht bestätigt.
+Discord is still indexing these threads. Try again in a minute.	Discord indexiert diese Threads noch. Versuche es in einer Minute erneut.
+Discord is still indexing these messages. Try again in a minute.	Discord indexiert diese Nachrichten noch. Versuche es in einer Minute erneut.
+Choose at least one file to upload.	Wähle mindestens eine Datei zum Hochladen aus.
+{name} is larger than the {mb} MiB per-file limit.	{name} überschreitet das Limit von {mb} MiB pro Datei.
+Attachments exceed the {mb} MiB combined limit.	Die Anhänge überschreiten zusammen das Limit von {mb} MiB.
+Discord gave no place to upload {name}	Discord hat kein Uploadziel für {name} angegeben
+{name} was not stored	{name} wurde nicht gespeichert
+Screen-share broadcast failed: {error}	Bildschirmübertragung fehlgeschlagen: {error}
+Could not inspect attachments: {e}	Die Anhänge konnten nicht geprüft werden: {e}
+Pin failed: {e}	Anheften fehlgeschlagen: {e}
+Unpin failed: {e}	Lösen fehlgeschlagen: {e}
+Edit failed: {e}	Bearbeiten fehlgeschlagen: {e}
+Delete failed: {e}	Löschen fehlgeschlagen: {e}
+Reaction failed: {e}	Reagieren fehlgeschlagen: {e}
+it couldn't be downloaded	Download nicht möglich
+Could not read file metadata: {e}	Die Dateiinformationen konnten nicht gelesen werden: {e}
+Only files can be attached, not folders.	Es können nur Dateien angehängt werden, keine Ordner.
+File is larger than the {mb} MiB limit.	Die Datei überschreitet das Limit von {mb} MiB.
+Could not read image preview: {e}	Die Bildvorschau konnte nicht gelesen werden: {e}
+{name} could not be read: {e}	{name} konnte nicht gelesen werden: {e}
+{name} could not be opened: {e}	{name} konnte nicht geöffnet werden: {e}
+{name} grew beyond the {mb} MiB per-file limit.	{name} ist über das Limit von {mb} MiB pro Datei hinausgewachsen.
+only files on Discord's servers can be saved	nur Dateien auf den Servern von Discord können gespeichert werden
+the server answered {status}	der Server hat mit {status} geantwortet
+could not save config: {e}	die Konfiguration konnte nicht gespeichert werden: {e}
+Discord's security key request can't be read	Die Sicherheitsschlüssel-Anfrage von Discord kann nicht gelesen werden
+Plug in one security key and try again.	Schließe genau einen Sicherheitsschlüssel an und versuche es erneut.
+The security key refused: {e}	Der Sicherheitsschlüssel hat abgelehnt: {e}
+The security key has nothing for this account.	Auf dem Sicherheitsschlüssel ist nichts für diesen Account gespeichert.
+The code expired.	Der Code ist abgelaufen.
+Discord answered for a different key.	Discord hat für einen anderen Schlüssel geantwortet.
+The login was cancelled on the phone.	Der Login wurde auf dem Handy abgebrochen.
+Nothing was recorded.	Es wurde nichts aufgenommen.
+it isn't a server invite	es ist keine Servereinladung
+poll has closed.	Die Umfrage ist beendet.
+poll “{q}” has closed.	Die Umfrage „{q}“ ist beendet.
+Mute conversation {name}	Unterhaltung {name} stummschalten
+Unmute conversation {name}	Stummschaltung der Unterhaltung {name} aufheben
+Mute channel {name}	Kanal {name} stummschalten
+Unmute channel {name}	Stummschaltung des Kanals {name} aufheben
+Mute server {name}	Server {name} stummschalten
+Unmute server {name}	Stummschaltung des Servers {name} aufheben
+kicked	kickte
+banned	bannte
+unbanned	entbannte
+1 mention	1 Erwähnung
+{count} mentions	{count} Erwähnungen
+unread	ungelesen
+muted	stummgeschaltet
+Answer an incoming call	Eingehenden Anruf annehmen
+Decline an incoming call	Eingehenden Anruf ablehnen
+Ctrl and +, − or 0 change it anywhere. A narrow window limits it.	Mit Strg und +, − oder 0 änderst du sie überall. Ein schmales Fenster begrenzt sie.
+Decrease {name}: {value}	{name} verringern: {value}
+Increase {name}: {value}	{name} erhöhen: {value}
+High contrast	Hoher Kontrast
+Readable text and outlined controls in every theme.	Lesbarer Text und umrandete Bedienelemente in jedem Design.
+Reduce motion	Bewegung reduzieren
+Nothing slides, and moving pictures play only under the pointer.	Keine gleitenden Übergänge, und bewegte Bilder laufen nur unter dem Mauszeiger.
+Its links and buttons	Links und Buttons darin
+Join {name}	{name} beitreten
+Show {name}	{name} anzeigen
+Mark {name} as read	{name} als gelesen markieren
+Menu	Menü
+Menu of the selected item	Menü des ausgewählten Elements
+Messages	Nachrichten
+Most votes	Meiste Stimmen
+Move through a list	Durch eine Liste bewegen
+Next / previous control	Nächstes / vorheriges Bedienelement
+Next / previous part of the window	Nächster / vorheriger Bereich des Fensters
+Servers	Server
+Pinned message from {display}, {time}: {text}	Angeheftete Nachricht von {display}, {time}: {text}
+{author} in {channel}: {preview}	{author} in {channel}: {preview}
+{author} in {place}, {time}: {text}	{author} in {place}, {time}: {text}
+{author}, {time}: {text}	{author}, {time}: {text}
+{label}: {name}	{label}: {name}
+{description} (required)	{description} (erforderlich)
+Categories	Kategorien
+Gift inventory	Geschenkinventar
+1 month	1 Monat
+{n} months	{n} Monate
+1 year	1 Jahr
+{n} years	{n} Jahre
+{n} days	{n} Tage
+Gift	Geschenk
+Free trial of {length}	Kostenlose Testphase: {length}
+Lasts {length}	Laufzeit: {length}
+For {app}	Für {app}
+From {name}	Von {name}
+Expired on {day}	Abgelaufen am {day}
+Claim it by {day}	Löse es bis zum {day} ein
+Doesn't expire	Läuft nicht ab
+{left} of {all} left	Noch {left} von {all} übrig
+Needs a payment method on your account	Dein Account braucht dafür eine Zahlungsmethode
+Only for accounts without a Nitro subscription	Nur für Accounts ohne Nitro-Abonnement
+You already claimed this gift.	Du hast dieses Geschenk bereits eingelöst.
+This gift was already claimed.	Dieses Geschenk wurde bereits eingelöst.
+This gift expired on {day}.	Dieses Geschenk ist am {day} abgelaufen.
+You can't claim your own gift.	Du kannst dein eigenes Geschenk nicht einlösen.
+This gift is only for accounts without a Nitro subscription.	Dieses Geschenk ist nur für Accounts ohne Nitro-Abonnement.
+This gift code doesn't work. It may be mistyped, taken back or expired.	Dieser Geschenkcode funktioniert nicht. Vielleicht ist er falsch geschrieben, wurde zurückgezogen oder ist abgelaufen.
+You already have what this gift gives.	Du hast bereits, was dieses Geschenk enthält.
+Discord wants a payment method on your account for this gift. Claim it on Discord's page.	Discord verlangt für dieses Geschenk eine Zahlungsmethode in deinem Account. Löse es auf der Seite von Discord ein.
+This gift only starts a new subscription, and you already have one.	Mit diesem Geschenk lässt sich nur ein neues Abonnement starten, und du hast bereits eines.
+The promotion this gift is from has ended.	Die Aktion, aus der dieses Geschenk stammt, ist beendet.
+This gift is for someone else.	Dieses Geschenk ist für jemand anderen.
+Discord gives this one only in its own app or on its page.	Dieses Geschenk gibt es nur in Discords eigener App oder auf der Seite von Discord.
+Your subscription is billed by an app store, so this gift can't be added to it.	Dein Abonnement wird über einen App-Store abgerechnet. Deshalb kann dieses Geschenk nicht zu deinem Abonnement hinzugefügt werden.
+This gift doesn't fit the subscription you have.	Dieses Geschenk passt nicht zu deinem Abonnement.
+Your subscription has an unpaid invoice. Pay it on Discord's page, then claim the gift.	Dein Abonnement hat eine unbezahlte Rechnung. Bezahle sie auf der Seite von Discord und löse dann das Geschenk ein.
+Confirm your email address or phone number with Discord first.	Bestätige zuerst deine E-Mail-Adresse oder Telefonnummer bei Discord.
+Discord wants you to wait before trying another code.	Discord möchte, dass du wartest, bevor du einen anderen Code ausprobierst.
+Discord wants to see a captcha first. Claim the gift on its page.	Discord verlangt zuerst ein Captcha. Löse das Geschenk auf der Seite von Discord ein.
+Discord didn't answer as expected: {e}	Discord hat nicht wie erwartet geantwortet: {e}
+You see what the gift is before you claim it.	Du siehst, was das Geschenk ist, bevor du es einlöst.
+Gift code or link	Geschenkcode oder -link
+Redeem a code	Code einlösen
+Enter a code, or a link like discord.gift/example.	Gib einen Code oder einen Link wie discord.gift/example ein.
+Claim {name}?	{name} einlösen?
+Claim	Einlösen
+You claim this one on Discord's page, in your browser.	Dieses löst du auf der Seite von Discord in deinem Browser ein.
+Open Discord	Discord öffnen
+Enter another code	Anderen Code eingeben
+Gift claimed	Geschenk eingelöst
+Loading gift…	Geschenk wird geladen …
+Valid until {day}	Gültig bis zum {day}
+Claimed	Eingelöst
+Not claimed yet, works until {day}	Noch nicht eingelöst, gültig bis zum {day}
+Not claimed yet	Noch nicht eingelöst
+Gift link copied. Whoever has it can claim the gift.	Geschenklink kopiert. Wer ihn hat, kann das Geschenk einlösen.
+Redeem a code someone gave you, or see the gifts you can give.	Löse einen Code ein, den dir jemand gegeben hat, oder sieh dir an, welche Geschenke du verschenken kannst.
+Could not load your gifts: {e}	Deine Geschenke konnten nicht geladen werden: {e}
+Gifts to give	Geschenke zum Verschenken
+You have no gifts to give.	Du hast keine Geschenke zum Verschenken.
+Give them on Discord	Auf Discord verschenken
+Gift links you made	Von dir erstellte Geschenklinks
+You haven't made any gift links.	Du hast keine Geschenklinks erstellt.
+sent a gift.	hat ein Geschenk gesendet.
+Refresh	Aktualisieren
+Avatar decoration	Avatar-Dekoration
+Profile effect	Profileffekt
+Nameplate	Namensschild
+Profile frame	Profilrahmen
+Bundle	Bundle
+Other item	Anderer Artikel
+Shop	Shop
+Could not load the shop: {e}	Der Shop konnte nicht geladen werden: {e}
+Could not load what you own: {e}	Deine Artikel konnten nicht geladen werden: {e}
+Continue in your browser. What you own is loaded again when you come back.	Mach in deinem Browser weiter. Deine Artikel werden neu geladen, wenn du zurückkommst.
+You're wearing it now	Du trägst es jetzt
+Taken off	Abgelegt
+Could not change what you wear: {e}	Was du trägst, konnte nicht geändert werden: {e}
+You aren't in any server.	Du bist auf keinem Server.
+Server tag	Server-Tag
+That server has no tag.	Dieser Server hat keinen Server-Tag.
+Owned	In deinem Besitz
+Open on Discord	Auf Discord öffnen
+What you own couldn't be loaded, so it isn't marked here.	Deine Artikel konnten nicht geladen werden und sind hier deshalb nicht markiert.
+The shop has nothing for your account right now.	Der Shop hat zurzeit nichts für deinen Account.
+1 item	1 Artikel
+{count} items	{count} Artikel
+{count} owned	{count} in deinem Besitz
+The shop no longer has this category.	Diese Kategorie gibt es im Shop nicht mehr.
+Leaves the shop {when}	Verschwindet {when} aus dem Shop
+No longer sold	Wird nicht mehr verkauft
+Wearing	Angelegt
+Expired	Abgelaufen
+Not for sale right now	Zurzeit nicht erhältlich
+{sale} on sale, usually {regular}	Im Angebot für {sale}, sonst {regular}
+{price} with Nitro	{price} mit Nitro
+Your profile with it on	Dein Profil mit diesem Artikel
+You in a list with it on	Dein Listeneintrag mit diesem Artikel
+On your profile	In deinem Profil
+In lists of people	In Personenlisten
+Yours until {day}	Gehört dir bis zum {day}
+It ran out on {day}	Abgelaufen am {day}
+Only people with Nitro can buy this.	Nur Personen mit Nitro können das kaufen.
+Buy on Discord	Auf Discord kaufen
+You pay on Discord's page, which opens in your browser.	Du bezahlst auf der Seite von Discord, die in deinem Browser geöffnet wird.
+Only you see this preview, as a still picture.	Nur du siehst diese Vorschau, als Standbild.
+This can't be shown here. Discord's page has a preview.	Das kann hier nicht angezeigt werden. Auf der Seite von Discord gibt es eine Vorschau.
+This can only be put on in Discord's own app.	Das lässt sich nur in Discords eigener App anlegen.
+Take off	Ablegen
+Wear	Anlegen
+You're wearing this.	Du trägst das.
+You're wearing one.	Du trägst eines davon.
+Choose	Auswählen
+Choose a server tag	Server-Tag auswählen
+The tag of a server you're in, beside your name.	Der Server-Tag eines Servers, auf dem du bist, neben deinem Namen.
+You don't own anything from the shop yet.	Du besitzt noch nichts aus dem Shop.
+Wearing now	Gerade angelegt
+ or 	 oder 
+Decorations, effects and nameplates	Dekorationen, Effekte und Namensschilder
+Save or cancel your changes first.	Speichere oder verwirf zuerst deine Änderungen.
+{price} on sale	{price} im Angebot
+Any platform	Jede Plattform
+Quests	Quests
+Could not load your quests: {e}	Deine Quests konnten nicht geladen werden: {e}
+Quest accepted	Quest angenommen
+Discord wants a captcha for this. Continue in your browser.	Discord verlangt dafür ein Captcha. Mach in deinem Browser weiter.
+Discord refused that: {e}	Discord hat das abgelehnt: {e}
+The reward only works where you choose it for.	Die Belohnung funktioniert nur auf der Plattform, die du auswählst.
+Platform	Plattform
+Claim reward	Belohnung beanspruchen
+It gave no reason.	Es wurde kein Grund angegeben.
+Reward claimed	Belohnung beansprucht
+Discord is still working on the reward	Discord bereitet die Belohnung noch vor
+Could not get the code: {e}	Der Code konnte nicht abgerufen werden: {e}
+Discord has no code for this reward.	Discord hat keinen Code für diese Belohnung.
+Your code	Dein Code
+Claimed rewards	Beanspruchte Belohnungen
+Discord has no quests for your account right now.	Discord hat zurzeit keine Quests für deinen Account.
+You haven't claimed any rewards yet.	Du hast noch keine Belohnungen beansprucht.
+Discord takes no new quests from you until {when}.	Discord lässt dich bis zum {when} keine neuen Quests annehmen.
+1 quest isn't offered to your account.	1 Quest wird deinem Account nicht angeboten.
+{count} quests aren't offered to your account.	{count} Quests werden deinem Account nicht angeboten.
+Accepting tells Discord that you take part. Progress is what Discord reports; runecord never sends any.	Mit dem Annehmen erfährt Discord, dass du teilnimmst. Angezeigt wird der Fortschritt, den Discord meldet; runecord sendet selbst nie welchen.
+Starts {when}	Beginnt {when}
+Ends {when}	Endet {when}
+Accepted	Angenommen
+Claim it by {when}	Bis zum {when} beanspruchen
+Completed	Abgeschlossen
+The time to claim this reward has run out	Die Frist zum Beanspruchen dieser Belohnung ist abgelaufen
+Claimed on {when}	Beansprucht am {when}
+A quest	Eine Quest
+Reward	Belohnung
+One of these rewards, while they last	Eine dieser Belohnungen, solange der Vorrat reicht
+Rewards	Belohnungen
+{count} Orbs, {more} with Nitro	{count} Orbs, {more} mit Nitro
+lasts until {when}	gültig bis zum {when}
+expired	abgelaufen
+the game	das Spiel
+Stream {game} to someone for {time}	Streame {game} für jemanden, Dauer: {time}
+Play {game} on a computer for {time}	Spiele {game} auf einem Computer, Dauer: {time}
+Play {game} on Xbox for {time}	Spiele {game} auf der Xbox, Dauer: {time}
+Play {game} on PlayStation for {time}	Spiele {game} auf der PlayStation, Dauer: {time}
+Watch a video for {time}	Sieh dir ein Video an, Dauer: {time}
+Watch a video on a phone for {time}	Sieh dir ein Video auf einem Handy an, Dauer: {time}
+Play the activity {game} for {time}	Spiele die Aktivität {game}, Dauer: {time}
+Earn an achievement in {game}	Schalte einen Erfolg in {game} frei
+Earn an achievement in the activity {game}	Schalte einen Erfolg in der Aktivität {game} frei
+A kind of task runecord doesn't know	Eine Art von Aufgabe, die runecord nicht kennt
+Task	Aufgabe
+Do all of these	Erledige alle davon
+Do any one of these	Erledige eine davon
+Not supported here	Hier nicht unterstützt
+The game reports this to Discord itself.	Das Spiel meldet das selbst an Discord.
+runecord can't play, stream or watch for a quest. Do it in Discord's own app.	runecord kann für eine Quest nicht spielen, streamen oder Videos ansehen. Erledige das in Discords eigener App.
+Open {name} on Discord	{name} auf Discord öffnen
+Discord reports {value}	Discord meldet {value}
+{done} of {all}	{done} von {all}
+Accept quest	Quest annehmen
+Accept {name}	{name} annehmen
+Claim the reward of {name}	Belohnung von {name} beanspruchen
+Show code	Code anzeigen
+Show the code of {name}	Code von {name} anzeigen
+Where to use it	Wo du ihn verwendest
+The activity reports this to Discord itself. It runs in Discord's own app.	Die Aktivität meldet das selbst an Discord. Sie läuft in Discords eigener App.
+Family Center	Familiencenter
+Friends added	Hinzugefügte Freunde
+Servers joined	Beigetretene Server
+People and groups called	Angerufene Personen und Gruppen
+Minutes in voice	Minuten in Sprachkanälen und Anrufen
+Purchases	Käufe
+Gifts	Geschenke
+This person	Diese Person
+Account {id}	Account {id}
+Discord sent no code.	Discord hat keinen Code gesendet.
+On your teen's device, open Family Center and show the code. Copy the link behind it and paste it here.	Öffne auf dem Gerät deines Teenagers das Familiencenter und zeige den Code an. Kopiere den Link dahinter und füge ihn hier ein.
+They have to accept before you see anything, and they see the same summary as you.	Die Person muss deine Anfrage annehmen, bevor du etwas siehst, und sie sieht dieselbe Zusammenfassung wie du.
+Link from their device	Link vom Gerät der Person
+Connect to a teen	Mit einem Teenager verbinden
+That isn't a Family Center link.	Das ist kein Link des Familiencenters.
+That link is your own.	Das ist dein eigener Link.
+Request sent	Anfrage gesendet
+They can't read what you write. Either of you can disconnect at any time.	Die Person kann nicht lesen, was du schreibst. Jeder von euch kann die Verbindung jederzeit trennen.
+Connect with {name}?	Mit {name} verbinden?
+Connected	Verbunden
+You will no longer see {name}'s activity. To connect again, they have to accept a new request.	Du siehst die Aktivität von {name} dann nicht mehr. Um euch wieder zu verbinden, muss die Person eine neue Anfrage annehmen.
+{name} will no longer see your activity. To connect again, you have to accept a new request.	{name} sieht deine Aktivität dann nicht mehr. Um euch wieder zu verbinden, musst du eine neue Anfrage annehmen.
+Disconnected	Getrennt
+This was cleared when you left the page.	Das wurde hier entfernt, als du die Seite verlassen hast.
+Show again	Erneut anzeigen
+Discord doesn't share Family Center with this account, or no longer does. Nothing of it is kept here.	Discord gibt das Familiencenter für diesen Account nicht oder nicht mehr frei. Hier wird nichts davon aufbewahrt.
+You're a parent or guardian	Du bist Elternteil oder erziehungsberechtigt
+You see who your teen is in touch with, never what they write.	Du siehst, mit wem dein Teenager Kontakt hat, aber nie, was er schreibt.
+You're a connected teen	Du bist ein verbundener Teenager
+Your family sees who you're in touch with, never what you write.	Deine Familie sieht, mit wem du Kontakt hast, aber nie, was du schreibst.
+No one is connected yet	Noch ist niemand verbunden
+You can connect to a teen with the code their device shows.	Du kannst dich mit einem Teenager über den Code verbinden, den sein Gerät anzeigt.
+You can connect to a parent or guardian by showing them your code.	Du kannst dich mit einem Elternteil oder Erziehungsberechtigten verbinden, indem du der Person deinen Code zeigst.
+Discord didn't say how old this account is, so linking isn't offered here. Discord's own app can set it up.	Discord hat nicht angegeben, wie alt dieser Account ist. Deshalb wird das Verbinden hier nicht angeboten. In Discords eigener App lässt es sich einrichten.
+Request declined	Anfrage abgelehnt
+Decline {name}	{name} ablehnen
+Waiting for them to accept	Warten auf Annahme
+Requests	Anfragen
+Disconnect {name}	Verbindung mit {name} trennen
+Your teen	Dein Teenager
+Your parent or guardian	Dein Elternteil oder Erziehungsberechtigter
+Request expired	Anfrage abgelaufen
+Earlier	Früher
+You're connected to {count} teens, the most Discord allows.	Du bist mit {count} Teenagern verbunden, mehr erlaubt Discord nicht.
+Connect someone	Jemanden verbinden
+Show my code	Meinen Code anzeigen
+Discord gave no code: {e}	Discord hat keinen Code ausgegeben: {e}
+Family Center code to scan	Code des Familiencenters zum Scannen
+Your parent or guardian scans this with Discord on their phone. You then get a request to accept.	Dein Elternteil oder Erziehungsberechtigter scannt das mit Discord auf dem Handy. Danach erhältst du eine Anfrage, die du annehmen musst.
+It expires {when}.	Er läuft {when} ab.
+Connect a parent or guardian	Elternteil oder Erziehungsberechtigten verbinden
+Activity	Aktivität
+Discord has no summary to share right now.	Discord hat zurzeit keine Zusammenfassung.
+Your activity, as your family sees it	Deine Aktivität, wie deine Familie sie sieht
+Activity of {name}	Aktivität von {name}
+The 7 days from {day}	Die 7 Tage ab dem {day}
+Nothing happened in this time.	In dieser Zeit ist nichts passiert.
+{count} more	{count} weitere
+Weekly summary by email	Wöchentliche Zusammenfassung per E-Mail
+Discord mails you the week's activity.	Discord schickt dir die Aktivität der Woche per E-Mail.
+More on Discord	Mehr auf Discord
+People and groups interacted with, by message or reaction	Personen und Gruppen, mit denen per Nachricht oder Reaktion interagiert wurde
+Servers interacted with	Server, auf denen interagiert wurde
+{name} will see this about your last 7 days:	{name} sieht dann Folgendes über deine letzten 7 Tage:
+Someone Discord didn't name	Jemand, den Discord nicht benannt hat
+Someone wants to connect with you	Jemand möchte sich mit dir verbinden
+They see nothing of yours unless you accept.	Die Person sieht nichts von dir, solange du nicht annimmst.
+Your request is waiting	Deine Anfrage steht noch aus
+You see nothing of theirs unless they accept.	Du siehst nichts von der Person, solange sie nicht annimmt.
+Wants to be your parent or guardian	Möchte sich als dein Elternteil oder Erziehungsberechtigter verbinden
+Copied. The link stays on your clipboard after it expires.	Kopiert. Der Link bleibt auch nach seinem Ablauf in deiner Zwischenablage.
+This page shows the one summary Discord sent, not those of your other teens.	Diese Seite zeigt die eine Zusammenfassung, die Discord gesendet hat, nicht die deiner anderen Teenager.
+This page shows no other settings.	Diese Seite zeigt keine anderen Einstellungen.
+Discord wants a captcha, which can't be shown here	Discord verlangt ein Captcha, das hier nicht angezeigt werden kann
+Quest expired	Quest abgelaufen
+Connected people	Verbundene Personen
+Discord no longer accepts this login. Log in again.	Discord akzeptiert diesen Login nicht mehr. Melde dich erneut an.
+Discord can't be reached ({e})	Discord ist nicht erreichbar ({e})
+Discord's answer can't be read ({e})	Die Antwort von Discord ist nicht lesbar ({e})
+Discord has a problem right now ({e})	Discord hat gerade ein Problem ({e})
+Discord refused this ({e})	Discord hat das abgelehnt ({e})
+A group needs 2 to {most} different people.	Eine Gruppe braucht 2 bis {most} verschiedene Personen.
+/{command} needs some text	/{command} braucht einen Text
+/{command}: Discord never said whether it ran	/{command}: Discord hat nicht gemeldet, ob der Befehl ausgeführt wurde
+no home directory	kein Home-Verzeichnis
+the camera stopped	die Kamera wurde beendet
+the camera stopped ({status})	die Kamera wurde beendet ({status})
+this call takes no video	dieser Anruf unterstützt kein Video
+no microphone or speaker is available	weder Mikrofon noch Lautsprecher verfügbar
+no microphone is available	kein Mikrofon verfügbar
+no speaker is available	kein Lautsprecher verfügbar
+the speaker went away	der Lautsprecher ist nicht mehr verfügbar
+GStreamer is needed for this: install gst-launch-1.0 with the good and ugly plugins	Dafür wird GStreamer benötigt: Installiere gst-launch-1.0 mit den Plugins good und ugly
+screen sharing requires a Wayland portal or X11 display	die Bildschirmübertragung braucht ein Wayland-Portal oder ein X11-Display

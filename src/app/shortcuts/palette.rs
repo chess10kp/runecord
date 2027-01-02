@@ -363,19 +363,22 @@ impl State {
         for (i, c) in COMMANDS.iter().enumerate().filter(|(_, c)| (c.offered)(self)) {
             offer(tr(c.name).to_owned(), c.words, c.keys, "›", Target::Command(i));
         }
-        let verb = |id: &str| if self.is_muted(id) { tr("Unmute") } else { tr("Mute") };
         if let Some(ch) = self.current_channel() {
-            let (what, name) = if ch.is_dm() {
-                ("conversation", format!("@{}", ch.title_ref()))
+            let muted = self.is_muted(&ch.id);
+            let label = if ch.is_dm() {
+                let name = format!("@{}", ch.title_ref());
+                if muted { tf!("Unmute conversation {name}", name = name) } else { tf!("Mute conversation {name}", name = name) }
             } else {
-                ("channel", format!("#{}", ch.title_ref()))
+                let name = format!("#{}", ch.title_ref());
+                if muted { tf!("Unmute channel {name}", name = name) } else { tf!("Mute channel {name}", name = name) }
             };
             let hint = tr("Toggle notifications for the open conversation");
-            offer(format!("{} {what} {name}", verb(&ch.id)), hint, hint, "⌀", Target::ToggleMute(ch.id.clone()));
+            offer(label, hint, hint, "⌀", Target::ToggleMute(ch.id.clone()));
         }
         if let Some(g) = self.location.guild.as_deref().and_then(|id| self.guilds.list().iter().find(|g| g.id == id)) {
+            let label = if self.is_muted(&g.id) { tf!("Unmute server {name}", name = g.name) } else { tf!("Mute server {name}", name = g.name) };
             let hint = tr("Toggle notifications for this server");
-            offer(tf!("{id} server {name}", id = verb(&g.id), name = g.name), hint, hint, "⌀", Target::ToggleMute(g.id.clone()));
+            offer(label, hint, hint, "⌀", Target::ToggleMute(g.id.clone()));
         }
         let hint = tr("Block notifications from every server");
         offer(tr("Mute all servers").to_owned(), hint, hint, "⌀", Target::MuteAllServers);

@@ -337,7 +337,7 @@ impl State {
             return;
         }
         let id = id.to_owned();
-        self.call(request, move |s, result, tx| {
+        self.call_typed(request, move |s, result, tx| {
             s.quests.busy.remove(&id);
             match result {
                 Ok(v) => {
@@ -350,12 +350,12 @@ impl State {
     }
 
     /// Discord's page can show the captcha that we can't.
-    fn quest_refused(&mut self, id: &str, error: String, tx: &mut Tx) {
-        if error.contains(crate::api::CAPTCHA) {
+    fn quest_refused(&mut self, id: &str, e: Failure, tx: &mut Tx) {
+        if e.captcha {
             self.open_quest_web(Some(id), tx);
             self.toast(tr("Discord wants a captcha for this. Continue in your browser."));
         } else {
-            self.overlays.notice = Some(tf!("Discord refused that: {e}", e = error));
+            self.overlays.notice = Some(tf!("Discord refused that: {e}", e = e.why));
         }
     }
 
@@ -371,7 +371,7 @@ impl State {
                 let options = known.iter().map(|(n, name)| (n.to_string(), *name));
                 let fields = vec![Field::note(tr("The reward only works where you choose it for.")), Field::choice("platform", tr("Platform"), options, "")];
                 let id = id.to_owned();
-                self.open_dialog(Dialog::new(tr("Claim reward"), tr("Claim"), fields, move |s, v, _| {
+                self.open_dialog(Dialog::new(tr("Claim reward"), tr("Claim reward"), fields, move |s, v, _| {
                     let Ok(platform) = v.text("platform").parse() else { return };
                     s.close_dialog();
                     s.claim_quest(&id, platform);
@@ -388,7 +388,7 @@ impl State {
             return;
         }
         let id = id.to_owned();
-        self.call(Request::post(format!("/quests/{id}/claim-reward"), body), move |s, result, tx| {
+        self.call_typed(Request::post(format!("/quests/{id}/claim-reward"), body), move |s, result, tx| {
             s.quests.busy.remove(&id);
             match result {
                 Ok(v) => {
@@ -398,7 +398,10 @@ impl State {
                         s.quests.note_claimed(&id, time(&v, "claimed_at"));
                     }
                     match list(&v, "errors").next() {
-                        Some(e) => s.quest_refused(&id, e["message"].as_str().unwrap_or(tr("It gave no reason.")).to_owned(), tx),
+                        Some(e) => {
+                            let why = e["message"].as_str().unwrap_or(tr("It gave no reason.")).to_owned();
+                            s.quest_refused(&id, Failure { why, ..Default::default() }, tx);
+                        }
                         None if claimed => s.toast(tr("Reward claimed")),
                         None => s.toast(tr("Discord is still working on the reward")),
                     }
@@ -648,7 +651,12 @@ mod tests {
         s.ask_claim("82", &mut tx);
         let (id, _) = testing::next_call(&mut rx).unwrap();
         let refused = crate::api::ApiError::Http(400, r#"{"captcha_sitekey":"x","captcha_key":["captcha-required"]}"#.into());
-        s.answer_call(id, Err(refused.to_string()), &mut tx);
+        s.finish_call(id, Err(refused.into()), &mut tx);
+        assert!(s.quests.away && s.overlays.notice.is_none());
+        s.quests.away = false;
+        s.quest_refused("82", Failure { why: "No captcha today".into(), ..Default::default() }, &mut tx);
+        assert!(!s.quests.away && s.overlays.notice.take().is_some(), "the words alone mean nothing");
+        s.quest_refused("82", Failure { why: "Nein".into(), captcha: true, ..Default::default() }, &mut tx);
         assert!(s.quests.away && s.overlays.notice.is_none());
         s.window_focus(true);
         assert_eq!(calls(&mut rx).len(), 2);

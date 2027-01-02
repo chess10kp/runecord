@@ -632,7 +632,7 @@ fn multipart_upload_preserves_payload_and_rejects_oversize_without_sending() {
             },
         ))
         .unwrap_err();
-    assert!(matches!(err, ApiError::UploadLimit(_)));
+    assert!(matches!(err, ApiError::Unsent(_)));
     assert_eq!(
         log.lock()
             .unwrap()
@@ -801,7 +801,7 @@ fn a_login_without_a_network_gets_through_once_there_is_one() {
     let h = worker::start(Arc::new(|| {}), real.replacen(&to, &format!("127.0.0.1:{port}"), 1), gw);
     h.cmds.send(Cmd::Login("good-token".into())).unwrap();
     let seen = recv_until(&h, |e| matches!(e, Event::Unreachable(_)));
-    assert!(!seen.iter().any(|e| matches!(e, Event::LoginFailed(_))));
+    assert!(!seen.iter().any(|e| matches!(e, Event::LoginFailed { .. })));
     rt.spawn(async move {
         let listener = TcpListener::bind(("127.0.0.1", port)).await.unwrap();
         while let Ok((mut from, _)) = listener.accept().await {
@@ -816,10 +816,10 @@ fn a_login_without_a_network_gets_through_once_there_is_one() {
 fn bad_token_fails_login() {
     let (h, _, _) = setup();
     h.cmds.send(Cmd::Login("nope".into())).unwrap();
-    let seen = recv_until(&h, |e| matches!(e, Event::LoginFailed(_)));
+    let seen = recv_until(&h, |e| matches!(e, Event::LoginFailed { .. }));
     assert_eq!(
         seen.last(),
-        Some(&Event::LoginFailed("Discord rejected that token.".into()))
+        Some(&Event::LoginFailed { why: "Discord rejected that token.".into(), rejected: true })
     );
 }
 
@@ -1128,7 +1128,7 @@ fn live_smoke() {
         };
         match ev {
             Event::LoggedIn { .. } => println!("login: ok"),
-            Event::LoginFailed(e) => panic!("login failed: {e}"),
+            Event::LoginFailed { why, .. } => panic!("login failed: {why}"),
             Event::Guilds(g) => {
                 println!("guilds: {}", g.len());
                 guild = g.first().map(|g| g.id.clone());
@@ -1210,7 +1210,7 @@ fn live_soak() {
                 errors += 1;
                 println!("error: {e}");
             }
-            Ok(Event::LoginFailed(e)) => panic!("login failed: {e}"),
+            Ok(Event::LoginFailed { why, .. }) => panic!("login failed: {why}"),
             Ok(Event::LoggedOut) => panic!("gateway rejected the token"),
             Ok(_) | Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
             Err(e) => panic!("worker died: {e}"),
@@ -1243,7 +1243,7 @@ fn email_login_covers_plain_mfa_captcha_and_errors() {
         }
         panic!("event not seen");
     };
-    let failed = |e: &Event| matches!(e, Event::LoginFailed(_));
+    let failed = |e: &Event| matches!(e, Event::LoginFailed { .. });
     let login = |email: &str| {
         h.cmds
             .send(Cmd::PasswordLogin {
@@ -1254,13 +1254,13 @@ fn email_login_covers_plain_mfa_captcha_and_errors() {
     };
 
     login("bad@x");
-    let Event::LoginFailed(m) = next(&failed) else {
+    let Event::LoginFailed { why: m, rejected: false } = next(&failed) else {
         unreachable!()
     };
     assert_eq!(m, "Login or password is invalid.");
 
     login("captcha@x");
-    let Event::LoginFailed(m) = next(&failed) else {
+    let Event::LoginFailed { why: m, rejected: false } = next(&failed) else {
         unreachable!()
     };
     assert!(m.contains("captcha"), "{m}");
@@ -1285,7 +1285,7 @@ fn email_login_covers_plain_mfa_captcha_and_errors() {
             code: "000000".into(),
         })
         .unwrap();
-    let Event::LoginFailed(m) = next(&failed) else {
+    let Event::LoginFailed { why: m, rejected: false } = next(&failed) else {
         unreachable!()
     };
     assert_eq!(m, "Invalid two-factor code");
@@ -1470,7 +1470,7 @@ fn invalid_group_dm_recipient_lists_are_rejected_without_http() {
         .unwrap();
     assert!(matches!(
         recv_until(&h, |e| matches!(e, Event::GroupDmFailed(_))).last(),
-        Some(Event::GroupDmFailed(error)) if error.contains("distinct recipients")
+        Some(Event::GroupDmFailed(error)) if error.contains("different people")
     ));
 
     let log = http_log.lock().unwrap().clone();

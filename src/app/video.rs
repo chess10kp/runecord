@@ -403,7 +403,7 @@ impl State {
             std::thread::spawn(move || {
                 let taken = match effects::directory() {
                     Some(dir) => effects::import(&file, &dir),
-                    None => Err(Refused::Disk("no home directory".into())),
+                    None => Err(Refused::Disk(tr("no home directory").into())),
                 };
                 app.update(move |s: &mut State, _| {
                     if s.background_taken(taken) {

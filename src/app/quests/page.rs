@@ -73,11 +73,11 @@ fn stage_words(stage: Stage, q: &Quest) -> Vec<String> {
             let by = q.claim_by.map(|t| tf!("Claim it by {when}", when = moment(t)));
             std::iter::once(tr("Completed").to_owned()).chain(by).collect()
         }
-        Stage::Ended => vec![tr("Expired").to_owned()],
+        Stage::Ended => vec![tr("Quest expired").to_owned()],
         Stage::TooLate => vec![tr("The time to claim this reward has run out").to_owned()],
         Stage::Claimed => {
             let day = q.status.claimed_at.map(|t| tf!("Claimed on {when}", when = moment(t)));
-            vec![day.unwrap_or_else(|| tr("Claimed").to_owned())]
+            vec![day.unwrap_or_else(|| tr("Reward claimed").to_owned())]
         }
     }
 }

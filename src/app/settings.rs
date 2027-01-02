@@ -383,16 +383,32 @@ fn part_of(name: &str, rows: El, p: &Pal) -> El {
     col().w_full().gap(sc(4.0)).child(strong(name, p)).child(rows)
 }
 
+/// Where mistakes in a translation are reported.
+const ISSUES: &str = concat!(env!("CARGO_PKG_REPOSITORY"), "/issues");
+
 fn language(p: &Pal) -> El {
-    let now = crate::config::get().language.clone();
-    let own = i18n::LANGUAGES.iter().map(|l| segment(&format!("language-{}", l.code), l.name, now == l.code, p, |s| set_language(s, l.code)));
+    let now = i18n::named(&crate::config::get().language).map(|l| l.code);
+    let own = i18n::LANGUAGES.iter().map(|l| segment(&format!("language-{}", l.code), l.name, now == Some(l.code), p, |s| set_language(s, l.code)));
+    let unread = i18n::LANGUAGES.iter().filter(|l| !l.reviewed()).map(|l| {
+        let report = tr("Report a mistake");
+        row()
+            .w_full()
+            .flex_wrap()
+            .gaps(0.0, sc(8.0))
+            .center_y()
+            .child(text(tf!("{language}: no native speaker has checked this yet.", language = l.name)).font(style(13.0, 400.0)).color(p.muted).max_w_full().wrap())
+            .child(screen::link(format!("language-report-{}", l.code), report, p.link, |s, tx| s.follow_link(ISSUES, tx)).label(tf!("{label}: {name}", label = report, name = l.name)).h(sc(24.0)).px(0.0))
+    });
     let rows = [
-        setting_row(
-            tr("Language"),
-            tr("Of runecord's own text."),
-            p,
-            choices().child(segment("language-system", tr("System"), now.is_empty(), p, |s| set_language(s, ""))).children(own),
-        ),
+        col()
+            .w_full()
+            .child(setting_row(
+                tr("Language"),
+                tr("Of runecord's own text."),
+                p,
+                choices().child(segment("language-system", tr("System"), now.is_none(), p, |s| set_language(s, ""))).children(own),
+            ))
+            .children(unread),
         composing::spelling::setting(p),
     ];
     setting_list(rows, p)

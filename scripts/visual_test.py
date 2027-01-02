@@ -197,7 +197,7 @@ class Manifest(unittest.TestCase):
     def used(self, setting):
         return {getattr(v, setting) for v in self.views.values()}
 
-    def test_it_covers_every_theme_density_and_width(self):
+    def test_it_covers_every_theme_density_width_and_language(self):
         config = (visual.ROOT / 'src/config.rs').read_text()
         names = re.findall(r'^    (\w+),$', re.search(r'pub enum Mode \{(.*?)\n\}', config, re.S)[1], re.M)
         themes = {re.sub(r'(?<!^)(?=[A-Z])', '-', name).lower() for name in names}
@@ -205,7 +205,8 @@ class Manifest(unittest.TestCase):
         self.assertEqual(self.used('density'), {'compact', 'default', 'spacious'})
         self.assertEqual(self.used('compact_messages'), {False, True})
         self.assertEqual(self.used('size'), {'1280x800', '360x700'})
-        self.assertEqual(self.used('language'), {'en', 'es'})
+        languages = re.findall(r'Language \{ code: "([\w-]+)"', (visual.ROOT / 'src/i18n.rs').read_text())
+        self.assertEqual(self.used('language'), set(languages))
 
     def test_its_scenes_exist(self):
         listed = re.findall(r'^    \("([\w-]+)", ', (visual.ROOT / 'src/app/scenes.rs').read_text(), re.M)

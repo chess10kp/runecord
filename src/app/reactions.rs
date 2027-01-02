@@ -300,9 +300,10 @@ fn page(s: &State, p: &Pal) -> El {
                         .label(tf!("View {display}'s profile", display = u.display()))
                         .focusable(true)
                         .grow(1.0)
+                        .min_w(0.0)
                         .radius(sc(4.0))
                         .reacts(p.hover)
-                        .child(text(u.display().to_owned()).font(style(15.0, 500.0)).color(p.text))
+                        .child(text(u.display().to_owned()).font(style(15.0, 500.0)).color(p.text).truncate())
                         .on_press(move |s: &mut State| {
                             s.close_page();
                             s.show_profile(user.clone());

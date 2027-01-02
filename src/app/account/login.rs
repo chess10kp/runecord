@@ -91,7 +91,7 @@ pub(in crate::app) fn connecting_view(link: &Connecting, p: &Pal) -> El {
 
 pub(in crate::app) fn scene_offline(s: &mut State) {
     s.location.screen = Screen::Login;
-    s.account.connecting = Some(Connecting { error: Some("network error: error sending request for url (https://discord.com/api/v9/users/@me)".into()) });
+    s.account.connecting = Some(Connecting { error: Some(crate::api::ApiError::Net("error sending request for url (https://discord.com/api/v9/users/@me)".into()).to_string()) });
 }
 
 /// The code to scan and what comes after.

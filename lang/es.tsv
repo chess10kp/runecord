@@ -111,7 +111,6 @@ Attach files to the post	Adjuntar archivos a la publicación
 Attachment	Archivo adjunto
 Authenticator app code	Código de la aplicación de autenticación
 Authenticator code	Código de autenticación
-Auto	Automático
 AutoMod blocked a message of	AutoMod bloqueó un mensaje de
 AutoMod flagged a message of	AutoMod marcó un mensaje de
 AutoMod flagged a message.	AutoMod marcó un mensaje.
@@ -403,7 +402,6 @@ Enter to save · Esc to cancel	Intro para guardar · Esc para cancelar
 Event name	Nombre del evento
 Events	Eventos
 Ever	Siempre
-Everyone	Todos
 Everyone can send you friend requests	Cualquiera puede enviarte solicitudes de amistad
 False	Falso
 Favorites	Favoritos
@@ -995,7 +993,6 @@ Unmute microphone	Activar micrófono
 Unmuted	Silencio quitado
 Unmuted 1 server	Silencio quitado en 1 servidor
 Unmuted {n} servers	Silencio quitado en {n} servidores
-Unpin	Desfijar
 Unpin from the top	Desfijar de arriba
 Unpin message	Desfijar mensaje
 Unread mentions	Menciones sin leer
@@ -1176,7 +1173,6 @@ your phone	tu teléfono
 {display} is thinking…	{display} está pensando…
 {display} used	{display} usó
 {display}'s server	Servidor de {display}
-{id} server {name}	{id} servidor {name}
 {interested} interested	{interested} interesados
 {join} and 1 other	{join} y 1 más
 {join} and {len}	{join} y {len}
@@ -1194,9 +1190,9 @@ your phone	tu teléfono
 {n}  (click to dismiss)	{n}  (haz clic para descartar)
 {n} day ago	hace {n} día
 {n} days ago	hace {n} días
-{n} hour ago	{n} mensajes seleccionados
-{n} hours ago	hace {n} hora
-{n} messages selected	hace {n} horas
+{n} hour ago	hace {n} hora
+{n} hours ago	hace {n} horas
+{n} messages selected	{n} mensajes seleccionados
 {n} minute ago	hace {n} minuto
 {n} minutes ago	hace {n} minutos
 {n} month ago	hace {n} mes
@@ -2358,7 +2354,6 @@ Plans and payment methods are changed on Discord's own pages, in your browser.	L
 No longer works	Ya no funciona
 Paid	Pagado
 Failed	Fallido
-Reversed	Revertido
 Refunded	Reembolsado
 Includes {tax} of tax	Incluye {tax} de impuestos
 Plus {tax} of tax	Más {tax} de impuestos
@@ -2600,6 +2595,107 @@ Apply and turn on camera	Aplicar y activar cámara
 Background	Fondo
 Colours	Colores
 Effects are made on this computer. Others see a change only once you apply it.	Los efectos se crean en este ordenador. Los demás solo ven un cambio cuando lo aplicas.
+(edited)	(editado)
+1 vote	1 voto
+{n} votes	{n} votos
+@ On	@ Sí
+@ Off	@ No
+Age-restricted	Con restricción de edad
+Built-in	Integrado
+{language}: no native speaker has checked this yet.	{language}: ningún hablante nativo lo ha revisado todavía.
+Report a mistake	Avisar de un error
+Payment pending	Pago pendiente
+Payment reversed	Pago revertido
+Payment cancelled	Pago cancelado
+Smileys	Caritas
+Nature	Naturaleza
+Food	Comida
+Travel	Viajes
+Activities	Actividades
+Objects	Objetos
+Symbols	Símbolos
+Flags	Banderas
+Member Since (Newest First)	Miembro desde (más recientes primero)
+Member Since (Oldest First)	Miembro desde (más antiguos primero)
+Joined Discord (Newest First)	En Discord desde (más recientes primero)
+Joined Discord (Oldest First)	En Discord desde (más antiguos primero)
+Colour, like #5865f2	Color, como #5865f2
+Unnamed folder	Carpeta sin nombre
+Search for a GIF and send it	Busca un GIF y envíalo
+Displays text with emphasis	Muestra el texto con énfasis
+Appends {what} to your message	Añade {what} a tu mensaje
+Marks your message as a spoiler	Marca tu mensaje como spoiler
+{name}: nothing here is called "{text}"	{name}: aquí no hay nada llamado "{text}"
+{name}: several match "{text}", pick one from the list	{name}: hay varias coincidencias con "{text}"; elige una de la lista
+{name} must be at least {min}	{name} debe ser como mínimo {min}
+{name} must be at most {max}	{name} debe ser como máximo {max}
+{name} must be one of the listed choices	{name} debe ser una de las opciones de la lista
+{name} needs at least {min} characters	{name} necesita al menos {min} caracteres
+{name} allows at most {max} characters	{name} admite como máximo {max} caracteres
+{name} must be a whole number	{name} debe ser un número entero
+{name} must be a number	{name} debe ser un número
+{name} must be {yes} or {no}	{name} debe ser {yes} o {no}
+{name} has a type runecord doesn't know	{name} es de un tipo que runecord no conoce
+don't know where "{lead}" goes	no se sabe dónde va "{lead}"
+{name} is required	{name} es obligatorio
+{name}: attach a file called "{text}"	{name}: adjunta un archivo llamado "{text}"
+/{command} failed: {reason}	/{command} ha fallado: {reason}
+the application didn't respond	la aplicación no respondió
+age-restricted commands aren't allowed here	aquí no se permiten comandos con restricción de edad
+your account doesn't meet the server's verification level	tu cuenta no cumple el nivel de verificación del servidor
+you don't have permission to use it	no tienes permiso para usarlo
+Discord reported a failure	Discord informó de un fallo
+rate limited	demasiadas solicitudes seguidas
+Login failed.	No se pudo iniciar sesión.
+Discord rejected that token.	Discord rechazó ese token.
+Discord wants a captcha. Log in elsewhere and paste a token instead	Discord pide un captcha. Inicia sesión en otro sitio y pega un token
+Discord wants you to confirm who you are	Discord quiere que confirmes quién eres
+Discord didn't confirm it.	Discord no lo confirmó.
+Discord is still indexing these threads. Try again in a minute.	Discord aún está indexando estos hilos. Inténtalo de nuevo en un minuto.
+Discord is still indexing these messages. Try again in a minute.	Discord aún está indexando estos mensajes. Inténtalo de nuevo en un minuto.
+Choose at least one file to upload.	Elige al menos un archivo para subir.
+{name} is larger than the {mb} MiB per-file limit.	{name} supera el límite de {mb} MiB por archivo.
+Attachments exceed the {mb} MiB combined limit.	Los archivos adjuntos superan el límite conjunto de {mb} MiB.
+Discord gave no place to upload {name}	Discord no indicó dónde subir {name}
+{name} was not stored	{name} no se guardó
+Screen-share broadcast failed: {error}	No se pudo compartir la pantalla: {error}
+Could not inspect attachments: {e}	No se pudieron examinar los archivos adjuntos: {e}
+Pin failed: {e}	No se pudo fijar: {e}
+Unpin failed: {e}	No se pudo dejar de fijar: {e}
+Edit failed: {e}	No se pudo editar: {e}
+Delete failed: {e}	No se pudo eliminar: {e}
+Reaction failed: {e}	No se pudo reaccionar: {e}
+it couldn't be downloaded	no se pudo descargar
+Could not read file metadata: {e}	No se pudieron leer los datos del archivo: {e}
+Only files can be attached, not folders.	Solo se pueden adjuntar archivos, no carpetas.
+File is larger than the {mb} MiB limit.	El archivo supera el límite de {mb} MiB.
+Could not read image preview: {e}	No se pudo leer la vista previa de la imagen: {e}
+{name} could not be read: {e}	No se pudo leer {name}: {e}
+{name} could not be opened: {e}	No se pudo abrir {name}: {e}
+{name} grew beyond the {mb} MiB per-file limit.	{name} creció por encima del límite de {mb} MiB por archivo.
+only files on Discord's servers can be saved	solo se pueden guardar archivos de los servidores de Discord
+the server answered {status}	el servidor respondió {status}
+could not save config: {e}	no se pudo guardar la configuración: {e}
+Discord's security key request can't be read	No se puede leer la solicitud de llave de seguridad de Discord
+Plug in one security key and try again.	Conecta una sola llave de seguridad e inténtalo de nuevo.
+The security key refused: {e}	La llave de seguridad lo rechazó: {e}
+The security key has nothing for this account.	La llave de seguridad no tiene nada para esta cuenta.
+The code expired.	El código caducó.
+Discord answered for a different key.	Discord respondió para otra clave.
+The login was cancelled on the phone.	Se canceló el inicio de sesión en el teléfono.
+Nothing was recorded.	No se grabó nada.
+it isn't a server invite	no es una invitación a un servidor
+poll has closed.	La encuesta ha terminado.
+poll “{q}” has closed.	La encuesta «{q}» ha terminado.
+Mute conversation {name}	Silenciar la conversación {name}
+Unmute conversation {name}	Quitar silencio a la conversación {name}
+Mute channel {name}	Silenciar el canal {name}
+Unmute channel {name}	Quitar silencio al canal {name}
+Mute server {name}	Silenciar el servidor {name}
+Unmute server {name}	Quitar silencio al servidor {name}
+kicked	expulsó a
+banned	baneó a
+unbanned	desbaneó a
 1 mention	1 mención
 {count} mentions	{count} menciones
 unread	sin leer
@@ -2858,7 +2954,6 @@ Earlier	Anteriores
 You're connected to {count} teens, the most Discord allows.	Estás conectado con {count} adolescentes, el máximo que permite Discord.
 Connect someone	Conectar a alguien
 Show my code	Mostrar mi código
-The code expired.	El código caducó.
 Discord gave no code: {e}	Discord no dio ningún código: {e}
 Family Center code to scan	Código del Centro familiar para escanear
 Your parent or guardian scans this with Discord on their phone. You then get a request to accept.	Tu madre, padre o tutor lo escanea con Discord en su teléfono. Después recibes una solicitud para aceptar.
@@ -2886,3 +2981,24 @@ Wants to be your parent or guardian	Quiere ser tu madre, padre o tutor
 Copied. The link stays on your clipboard after it expires.	Copiado. El enlace sigue en tu portapapeles después de caducar.
 This page shows the one summary Discord sent, not those of your other teens.	Esta página muestra el único resumen que envió Discord, no los de tus otros adolescentes.
 This page shows no other settings.	Esta página no muestra más ajustes.
+Discord wants a captcha, which can't be shown here	Discord pide un captcha, que no se puede mostrar aquí
+Quest expired	Misión caducada
+Connected people	Personas conectadas
+Discord no longer accepts this login. Log in again.	Discord ya no acepta esta sesión. Vuelve a iniciar sesión.
+Discord can't be reached ({e})	No se puede conectar con Discord ({e})
+Discord's answer can't be read ({e})	No se puede leer la respuesta de Discord ({e})
+Discord has a problem right now ({e})	Discord tiene un problema en este momento ({e})
+Discord refused this ({e})	Discord lo rechazó ({e})
+A group needs 2 to {most} different people.	Un grupo necesita entre 2 y {most} personas distintas.
+/{command} needs some text	/{command} necesita algo de texto
+/{command}: Discord never said whether it ran	/{command}: Discord no dijo si se ejecutó
+no home directory	no hay carpeta personal
+the camera stopped	la cámara se detuvo
+the camera stopped ({status})	la cámara se detuvo ({status})
+this call takes no video	esta llamada no admite vídeo
+no microphone or speaker is available	no hay ningún micrófono ni altavoz disponible
+no microphone is available	no hay ningún micrófono disponible
+no speaker is available	no hay ningún altavoz disponible
+the speaker went away	el altavoz ya no está disponible
+GStreamer is needed for this: install gst-launch-1.0 with the good and ugly plugins	Hace falta GStreamer: instala gst-launch-1.0 con los complementos good y ugly
+screen sharing requires a Wayland portal or X11 display	compartir pantalla requiere un portal de Wayland o una pantalla X11

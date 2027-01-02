@@ -98,11 +98,11 @@ impl State {
 
     pub(super) fn load_tiers(&mut self) {
         let path = self.tiers_path(&self.admin.guild);
-        self.call(Request::get(path.clone()), move |s, result, _| {
+        self.call_typed(Request::get(path.clone()), move |s, result, _| {
             let result = match result {
                 // A server that never sold anything has no list.
-                Err(e) if e.starts_with("HTTP 404") => Ok(json!([])),
-                r => r,
+                Err(e) if e.status == Some(404) => Ok(json!([])),
+                r => r.map_err(|e| e.why),
             };
             s.admin.lists.insert(path.clone(), result);
             let bare: Vec<String> = tiers(s, &path).iter().filter(|t| !array(&t.listing["subscription_plans"]).iter().any(|p| plan_price(p, None).is_some())).map(|t| plans_path(t.listing)).collect();

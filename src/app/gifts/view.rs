@@ -187,7 +187,7 @@ pub(in crate::app) fn scene_redeem(s: &mut State) {
 
 pub(in crate::app) fn scene_redeem_unknown(s: &mut State) {
     scene_redeem(s);
-    let why = refused(Failure { why: "HTTP 404: Unknown Gift Code".into(), invalid: false, code: Some(10038) }).why;
+    let why = refused(Failure { code: Some(10038), ..Default::default() }).why;
     s.dialog_error(why);
 }
 
@@ -202,7 +202,7 @@ pub(in crate::app) fn scene_claim(s: &mut State) {
 
 pub(in crate::app) fn scene_claim_late(s: &mut State) {
     scene_claim(s);
-    let why = refused(Failure { why: "This gift has been redeemed already.".into(), invalid: true, code: Some(50050) }).why;
+    let why = refused(Failure { code: Some(50050), ..Default::default() }).why;
     s.dialog_error(why);
 }
 

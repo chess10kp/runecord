@@ -181,12 +181,12 @@ fn method_view(m: &Method, p: &Pal) -> El {
 
 fn payment_status(status: Option<u64>) -> (&'static str, bool) {
     match status {
-        Some(0) => (tr("Pending"), false),
+        Some(0) => (tr("Payment pending"), false),
         Some(1) => (tr("Paid"), false),
         Some(2) => (tr("Failed"), true),
-        Some(3) => (tr("Reversed"), false),
+        Some(3) => (tr("Payment reversed"), false),
         Some(4) => (tr("Refunded"), false),
-        Some(5) => (tr("Cancelled"), false),
+        Some(5) => (tr("Payment cancelled"), false),
         _ => (tr("Unknown"), false),
     }
 }

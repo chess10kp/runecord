@@ -32,7 +32,7 @@ impl State {
                     .find(|u| u.id == user)
                     .map(|u| u.display().to_owned())
             })
-            .unwrap_or_else(|| "Someone".into());
+            .unwrap_or_else(|| tr("Someone").into());
         let until = self.now + 8.0;
         let me = self.session.me.as_ref().map(|u| u.id.as_str());
         self.typing.start(me, channel, user, name, until);

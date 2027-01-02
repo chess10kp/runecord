@@ -113,7 +113,7 @@ impl State {
         }
         picker.categories_asked = true;
         self.call(
-            Request::get("/gifs/trending?media_format=tinygif&provider=tenor&locale=en-US"),
+            Request::get(format!("/gifs/trending?media_format=tinygif&provider=tenor&locale={}", i18n::locale())),
             |s, result, _| {
                 let Some(picker) = &mut s.composing.gifs else {
                     return;
@@ -141,12 +141,10 @@ impl State {
         picker.due = None;
         picker.results = Some(Results::Loading);
         picker.searched = query.clone().unwrap_or_default();
+        let locale = i18n::locale();
         let path = match &query {
-            Some(q) => format!(
-                "/gifs/search?q={}&media_format=tinygif&provider=tenor&locale=en-US&limit=50",
-                percent_encode(q)
-            ),
-            None => "/gifs/trending-gifs?media_format=tinygif&provider=tenor&locale=en-US&limit=50".into(),
+            Some(q) => format!("/gifs/search?q={}&media_format=tinygif&provider=tenor&locale={locale}&limit=50", percent_encode(q)),
+            None => format!("/gifs/trending-gifs?media_format=tinygif&provider=tenor&locale={locale}&limit=50"),
         };
         self.call(Request::get(path), move |s, result, _| {
             let Some(picker) = &mut s.composing.gifs else {
@@ -433,9 +431,10 @@ pub(in crate::app) fn picker_view(s: &State, p: &Pal) -> Option<El> {
                     .child(
                         el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
                             .center()
+                            .px(sc(4.0))
                             .radius(sc(6.0))
                             .fill(Color::BLACK.alpha(0.45))
-                            .child(text(label.to_owned()).font(style(14.0, 700.0)).color(Color::WHITE)),
+                            .child(text(label.to_owned()).font(style(14.0, 700.0)).color(Color::WHITE).align(rune::Align::Center).wrap().shrink()),
                     )
                     .framed(p)
                     .on_press(move |s: &mut State, tx: &mut Tx| {

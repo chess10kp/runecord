@@ -261,7 +261,7 @@ impl State {
         }
         for (i, (title, _)) in GROUPS.iter().enumerate() {
             let group = emoji::all().iter().filter(|e| e.group == i);
-            section((*title).into(), group.flat_map(|e| self.unicode_choices(e)).collect());
+            section(tr(*title).into(), group.flat_map(|e| self.unicode_choices(e)).collect());
         }
         rows
     }
@@ -420,13 +420,16 @@ pub(in crate::app) fn picker_view(s: &State, p: &Pal) -> El {
     {
         panel = panel.child(
             row()
+                .w_full()
                 .gap(sc(8.0))
                 .center_y()
                 .child(
                     text(tf!("Custom emoji unavailable: {error}", error = error))
                         .font(style(12.0, 400.0))
                         .color(p.muted)
-                        .grow(1.0),
+                        .grow(1.0)
+                        .shrink()
+                        .wrap(),
                 )
                 .child(
                     el().key("emoji-picker-retry")
@@ -459,7 +462,7 @@ pub(in crate::app) fn picker_view(s: &State, p: &Pal) -> El {
                 Row::Emoji(_) => None,
             })
             .map(|(at, title)| {
-                let glyph = match GROUPS.iter().find(|(t, _)| *t == title) {
+                let glyph = match GROUPS.iter().find(|(t, _)| tr(*t) == title) {
                     Some((_, glyph)) => (*glyph).to_owned(),
                     None if title == frequent => "🕘".to_owned(),
                     None => title.chars().next().map_or_else(String::new, |c| c.to_uppercase().collect()),

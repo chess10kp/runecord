@@ -19,6 +19,7 @@ use super::{
     effects::{self, Effects, FRAME, HEIGHT, Look, WIDTH},
     picture::Canvas,
 };
+use crate::i18n::{tf, tr};
 
 /// Takes each drawn picture, or why there are no more.
 type Sink = Box<dyn FnMut(Result<&[u8], &str>) + Send>;
@@ -110,8 +111,8 @@ impl Shared {
         drop(pictures);
         let child = lock(&self.running).child.take();
         match child.map(|mut child| child.wait()) {
-            Some(Ok(status)) => format!("the camera stopped ({status})"),
-            _ => "the camera stopped".into(),
+            Some(Ok(status)) => tf!("the camera stopped ({status})", status = status),
+            _ => tr("the camera stopped").into(),
         }
     }
 
@@ -208,7 +209,7 @@ impl Drop for Feed {
             // The reading thread sees the end and waits for it.
             Some(child) => _ = child.kill(),
             // Not started, or ended already.
-            None => self.0.end("the camera stopped".into()),
+            None => self.0.end(tr("the camera stopped").into()),
         }
     }
 }

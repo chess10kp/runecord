@@ -115,7 +115,7 @@ impl State {
         let color = now.color.map(|c| format!("#{c:06x}")).unwrap_or_default();
         let fields = vec![
             Field::text("name", tr("Folder name"), now.name.as_deref().unwrap_or_default()),
-            Field::text("color", "Colour, like #5865f2", &color),
+            Field::text("color", tr("Colour, like #5865f2"), &color),
         ];
         let title = if id.is_some() { tr("Edit folder") } else { tr("New folder") };
         self.open_dialog(Dialog::new(title, tr("Save"), fields, move |s, v, _| {
@@ -148,7 +148,7 @@ impl State {
         let mut sub = vec![MenuItem::new(tr("New folder"), move |s, tx| s.edit_folder(None, Some(g.clone()), tx))];
         for f in self.guilds.folders().iter().filter(|f| f.id.is_some() && inside.is_none_or(|i| i.id != f.id)) {
             let (g, id) = (guild.to_owned(), f.id);
-            let name = f.name.clone().unwrap_or_else(|| "Unnamed folder".into());
+            let name = f.name.clone().unwrap_or_else(|| tr("Unnamed folder").into());
             sub.push(MenuItem::new(name, move |s, _| s.move_to_folder(&g, id)));
         }
         if inside.is_some() {

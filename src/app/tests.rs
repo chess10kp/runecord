@@ -1949,6 +1949,11 @@ fn the_upload_limit_follows_the_account_and_the_boosts_of_the_server() {
     assert!(says(&s, "100 MiB this server"));
     s.session.me.as_mut().unwrap().premium_type = 2;
     assert_eq!(s.attachment_error(&file), None);
+    let waiting = PendingAttachment { size: None, loading: true, ..file };
+    i18n::in_language("de", || {
+        assert!(s.attachment_error(&waiting).is_some(), "it can't be sent yet");
+        assert_eq!(s.attachment_fault(&waiting), None, "but nothing is wrong with it");
+    });
 }
 
 #[test]
@@ -4604,6 +4609,168 @@ fn look(rt: &rune::Runtime<State>, path: &str) -> Option<(f64, Vec<String>)> {
         format!("{:.1?} {:?} {:?} {:?} {:.2}", e.rect, fill.map(Color::hex), e.border_color.map(Color::hex), e.text_color.map(Color::hex), e.opacity)
     });
     Some((0.2126 * r + 0.7152 * g + 0.0722 * b, rest.collect()))
+}
+
+/// The controls past the window's edges that no scrolling brings in, and what meets that shouldn't:
+/// controls over each other, cut off ones, and words that don't fit their control. The latter are
+/// by their place in the tree, as some of it is meant: a menu lies over what is under it. What is
+/// transparent until pointed at, like a message's toolbar, meets nothing, nor does what scrolls
+/// clear of a bar floating over it.
+fn misplaced(rt: &rune::Runtime<State>, (width, height): (f32, f32)) -> (Vec<String>, HashMap<String, String>) {
+    const CONTROLS: [&str; 11] = ["button", "tab", "menuitem", "option", "switch", "checkbox", "radio", "combobox", "textbox", "searchbox", "slider"];
+    let all = rt.elements();
+    let what = |i: usize| {
+        let e = &all[i];
+        format!("{} {:?} at {:?}", e.key.as_deref().unwrap_or(&e.path), e.label.as_deref().or(e.text.as_deref()).unwrap_or_default(), e.rect)
+    };
+    // Each control with everything that holds it, from the window down to itself.
+    let controls: Vec<(usize, Vec<usize>)> = (0..all.len())
+        .filter(|&i| CONTROLS.contains(&all[i].role) && !all[i].exiting && all[i].rect[2] >= 1.0 && all[i].rect[3] >= 1.0)
+        .map(|i| {
+            let mut line: Vec<usize> = std::iter::successors(Some(i), |&i| all[i].parent).collect();
+            line.reverse();
+            (i, line)
+        })
+        .collect();
+    // Whether what scrolls in `line`, below the first `shared` holders, can leave the place of `over`.
+    let clears = |line: &[usize], shared: usize, over: usize| {
+        let (one, holders) = line.split_last().unwrap();
+        let Some(&port) = holders[shared..].iter().find(|&&i| all[i].scroll_axes[1]) else { return false };
+        let span = |i: usize| (all[i].rect[1], all[i].rect[1] + all[i].rect[3]);
+        let inside = (0..all.len()).filter(|&i| std::iter::successors(all[i].parent, |&up| all[up].parent).any(|up| up == port));
+        let (first, last) = inside.map(span).fold(span(port), |(top, bottom), (y, end)| (top.min(y), bottom.max(end)));
+        let ((top, bottom), (y, end), (over_top, over_bottom)) = (span(port), span(*one), span(over));
+        let up = end - over_top <= last - bottom + 0.5 && over_top - (end - y) >= top - 0.5;
+        let down = over_bottom - y <= top - first + 0.5 && over_bottom + (end - y) <= bottom + 0.5;
+        up || down
+    };
+    let (mut outside, mut meeting) = (Vec::new(), HashMap::new());
+    for (n, (a, line)) in controls.iter().enumerate() {
+        let (e, holders) = (&all[*a], &line[..line.len() - 1]);
+        let [x, y, w, h] = e.rect;
+        let scrolls = |axis: usize| holders.iter().any(|&up| all[up].scroll_axes[axis]);
+        let (fixed_x, fixed_y) = (!scrolls(0), !scrolls(1));
+        if fixed_x && (x < -0.5 || x + w > width + 0.5) || fixed_y && (y < -0.5 || y + h > height + 0.5) {
+            outside.push(format!("outside the window: {}", what(*a)));
+        } else if fixed_x && fixed_y && (e.visible[2] < w - 1.0 || e.visible[3] < h - 1.0) {
+            meeting.insert(format!("cut {}", e.path), format!("cut off: {}", what(*a)));
+        }
+        if e.inert || e.opacity < 0.01 {
+            continue;
+        }
+        let [ax, ay, aw, ah] = e.visible;
+        for (b, other) in &controls[n + 1..] {
+            let [bx, by, bw, bh] = all[*b].visible;
+            let apart = (ax + aw).min(bx + bw) - ax.max(bx) <= 1.0 || (ay + ah).min(by + bh) - ay.max(by) <= 1.0;
+            if apart || all[*b].inert || all[*b].opacity < 0.01 {
+                continue;
+            }
+            let shared = line.iter().zip(other).take_while(|(one, two)| one == two).count();
+            // Otherwise one is inside the other.
+            if let (Some(&one), Some(&two)) = (line.get(shared), other.get(shared)) {
+                if clears(line, shared, *b) || clears(other, shared, *a) {
+                    continue;
+                }
+                meeting.entry(format!("{} over {}", all[one].path, all[two].path)).or_insert_with(|| format!("over each other: {} and {}", what(*a), what(*b)));
+            }
+        }
+    }
+    for e in all.iter().filter(|e| e.text.is_some() && !e.exiting && !CONTROLS.contains(&e.role)) {
+        let Some(holder) = std::iter::successors(e.parent, |&i| all[i].parent).find(|&i| CONTROLS.contains(&all[i].role)) else { continue };
+        let ([x, _, w, _], [hx, _, hw, _]) = (e.rect, all[holder].rect);
+        let spills = !e.wrap && !e.truncate && e.text_size.is_some_and(|size| size[0] > w + 1.0);
+        if spills || x < hx - 1.0 || x + w > hx + hw + 1.0 {
+            meeting.insert(format!("words in {}", all[holder].path), format!("words past their control: {:?} in {}", e.text.as_deref().unwrap_or_default(), what(holder)));
+        }
+    }
+    (outside, meeting)
+}
+
+#[test]
+fn every_scene_fits_its_window_in_the_longest_language() {
+    const SIZES: [(f32, f32); 2] = [(1280.0, 800.0), (360.0, 700.0)];
+    let language = i18n::longest();
+    assert_ne!(language, "en");
+    let look = |scene: fn(&mut State), size: (f32, f32)| {
+        crate::config::set(Config::default());
+        misplaced(&window(scene, size.0, size.1), size)
+    };
+    // What meets in the chat does so in most scenes, so these needn't be drawn in English too.
+    let chat = SIZES.map(|size| look(scene_main, size).1);
+    // Those zoomed in choose a language themselves.
+    let scenes: Vec<_> = SCENES.iter().filter(|(name, _)| !name.starts_with("zoomed")).collect();
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let work = || {
+        let mut faults = Vec::new();
+        while let Some((name, scene)) = scenes.get(next.fetch_add(1, std::sync::atomic::Ordering::Relaxed)) {
+            for (size, chat) in SIZES.into_iter().zip(&chat) {
+                let (outside, mut meeting) = i18n::in_language(language, || look(*scene, size));
+                meeting.retain(|place, _| !chat.contains_key(place));
+                if !meeting.is_empty() {
+                    let usual = look(*scene, size).1;
+                    meeting.retain(|place, _| !usual.contains_key(place));
+                }
+                faults.extend(outside.into_iter().chain(meeting.into_values()).map(|what| (format!("{}x{}: {what}", size.0, size.1), *name)));
+            }
+        }
+        faults
+    };
+    let mut faults = std::collections::BTreeMap::<String, Vec<&str>>::new();
+    std::thread::scope(|scope| {
+        let workers: Vec<_> = (0..std::thread::available_parallelism().map_or(1, |n| n.get())).map(|_| scope.spawn(work)).collect();
+        for (what, name) in workers.into_iter().flat_map(|w| w.join().unwrap()) {
+            faults.entry(what).or_default().push(name);
+        }
+    });
+    let faults: Vec<String> = faults.iter().map(|(what, names)| format!("{what} in {} and {} more", names[0], names.len() - 1)).collect();
+    assert!(faults.is_empty(), "{} faults in {language}:\n{}", faults.len(), faults.join("\n"));
+}
+
+#[test]
+fn the_layout_check_finds_controls_outside_over_each_other_and_too_small() {
+    fn boxes(_: &State, _: &mut rune::Cx<State>) -> El {
+        let sized = |key: &'static str| el().key(key).role("button").w(50.0).h(20.0);
+        let button = |key: &'static str, x: f32, y: f32| sized(key).pin(Some(x), Some(y), None, None);
+        // A list with a control at its end, and `room` to scroll that up.
+        let list = |key: &'static str, x: f32, room: f32| {
+            let lines = col().w_full().child(el().h(80.0)).child(sized(key)).child(el().h(room));
+            col().pin(Some(x), Some(300.0), None, None).w(100.0).h(100.0).scroll(rune::ScrollSpec::default()).child(lines)
+        };
+        el().w_full()
+            .h_full()
+            .child(button("apart", 200.0, 10.0))
+            .child(button("one", 10.0, 10.0))
+            .child(button("two", 40.0, 10.0))
+            .child(button("small", 10.0, 100.0).child(text("Benachrichtigungseinstellungen")))
+            .child(button("past", 340.0, 200.0))
+            .child(button("unseen", 210.0, 10.0).opacity(0.0))
+            .child(list("free", 10.0, 40.0))
+            .child(button("bar", 10.0, 385.0))
+            .child(list("stuck", 150.0, 0.0))
+            .child(button("lid", 150.0, 385.0))
+    }
+    let mut rt = rune::Runtime::new(State::default(), boxes, (360.0, 700.0), rune::Env::new(true, 1.0));
+    settle(&mut rt);
+    let (outside, meeting) = misplaced(&rt, (360.0, 700.0));
+    assert!(outside.len() == 1 && outside[0].contains("past"), "{outside:?}");
+    let found: Vec<&String> = meeting.values().collect();
+    assert!(found.len() == 3, "{found:?}");
+    assert!(found.iter().any(|f| f.starts_with("over each other: one") && f.contains("two")), "{found:?}");
+    assert!(found.iter().any(|f| f.starts_with("over each other: stuck") && f.contains("lid")), "{found:?}");
+    assert!(found.iter().any(|f| f.starts_with("words past their control") && f.contains("small")), "{found:?}");
+}
+
+#[test]
+fn languages_no_native_speaker_has_checked_say_so_and_where_to_report() {
+    let open = |s: &mut State| {
+        scene_main(s);
+        s.open_settings_page(SettingsPage::Language);
+    };
+    let rt = window(open, 360.0, 700.0);
+    for l in &i18n::LANGUAGES {
+        assert!(shows(&rt, &format!("language-{}", l.code)), "{}", l.code);
+        assert_eq!(shows(&rt, &format!("language-report-{}", l.code)), !l.reviewed(), "{}", l.code);
+    }
 }
 
 #[test]

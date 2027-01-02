@@ -440,7 +440,7 @@ fn scene_chat_empty(s: &mut State) {
 
 fn scene_chat_error(s: &mut State) {
     scene_chat_loading(s);
-    s.history_failed("network error: connection refused".into());
+    s.history_failed(crate::api::ApiError::Net("connection refused".into()).to_string());
 }
 
 fn scene_profile_loading(s: &mut State) {
@@ -992,13 +992,13 @@ fn scene_dialog(s: &mut State) {
     use dialog::{Dialog, Field};
     scene_main(s);
     s.overlays.dialog = Some(Dialog::new(
-        "Edit channel",
-        "Save",
+        tr("Edit channel"),
+        tr("Save"),
         vec![
-            Field::text("name", "Channel name", "general"),
-            Field::area("topic", "Topic", "Anything goes"),
-            Field::toggle("nsfw", "Age-restricted", true),
-            Field::choice("slow", "Slowmode", [("0", "Off"), ("5", "5 seconds")], "5"),
+            Field::text("name", tr("Name"), "general"),
+            Field::area("topic", tr("Topic"), "Anything goes"),
+            Field::toggle("nsfw", tr("Age-restricted"), true),
+            Field::choice("slow", tr("Slowmode"), [("0", tr("Off")), ("5", tr("5 seconds"))], "5"),
         ],
         |s, _, _| s.close_dialog(),
     ));

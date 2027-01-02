@@ -362,7 +362,7 @@ pub(super) fn message_body_led(s: &State, m: &Message, p: &Pal, lead: Option<&Le
         body = body.child(chips);
     }
     if m.edited_timestamp.is_some() {
-        body = body.child(text("(edited)").font(style(11.0, 400.0)).color(p.muted));
+        body = body.child(text(tr("(edited)")).font(style(11.0, 400.0)).color(p.muted));
     }
     body = body.children(m.attachments.iter().map(|a| media::attachment_view(s, m, a, p)));
     if s.composing.emoji_picker

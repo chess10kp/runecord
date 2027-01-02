@@ -11,6 +11,7 @@ use crate::folders::GuildFolder;
 use crate::guild::GuildUpdate;
 use crate::gateway::{self, GatewayEvent, GwCmd};
 use crate::gif::{self, Gif};
+use crate::i18n::{tf, tr};
 use crate::model::{
     Attachment, Channel, Embed, Emoji, Guild, GuildRole, MemberItem, Message, ReadState,
     Relationship, Sealed, User,
@@ -301,7 +302,11 @@ pub enum Event {
         user: User,
         token: String,
     },
-    LoginFailed(String),
+    LoginFailed {
+        why: String,
+        /// The token is no good, as opposed to a login that may work when tried again.
+        rejected: bool,
+    },
     /// Discord couldn't be asked about the login; the worker keeps trying.
     Unreachable(String),
     /// Email/password were right but a second factor is needed.
@@ -712,7 +717,7 @@ pub fn start(wake: Waker, api_base: String, gateway_url: String) -> Handle {
                                     Ok(LoginStep::Mfa { ticket, totp, sms, backup, webauthn }) => {
                                         out.send(Event::MfaRequired { ticket, totp, sms, backup, webauthn })
                                     }
-                                    Err(e) => out.send(Event::LoginFailed(e.to_string())),
+                                    Err(e) => out.send(login_failed(&e)),
                                 }
                             });
                         }
@@ -724,7 +729,7 @@ pub fn start(wake: Waker, api_base: String, gateway_url: String) -> Handle {
                                     Ok(t) => {
                                         send_back(&back, Cmd::Login(t));
                                     }
-                                    Err(e) => out.send(Event::LoginFailed(e.to_string())),
+                                    Err(e) => out.send(login_failed(&e)),
                                 }
                             });
                         }
@@ -752,7 +757,7 @@ pub fn start(wake: Waker, api_base: String, gateway_url: String) -> Handle {
                             tokio::spawn(async move {
                                 match a.mfa_send_sms(&ticket).await {
                                     Ok(()) => out.send(Event::SmsSent),
-                                    Err(e) => out.send(Event::LoginFailed(e.to_string())),
+                                    Err(e) => out.send(login_failed(&e)),
                                 }
                             });
                         }
@@ -908,7 +913,7 @@ async fn login(
         }
         match answer {
             Ok(u) => break u,
-            Err(ApiError::Unauthorized) => return out.send(Event::LoginFailed("Discord rejected that token.".into())),
+            Err(ApiError::Unauthorized) => return out.send(Event::LoginFailed { why: tr("Discord rejected that token.").into(), rejected: true }),
             Err(e) => {
                 gateway_debug("login has no answer yet");
                 out.send(Event::Unreachable(e.to_string()));
@@ -1278,7 +1283,7 @@ fn replace_stream_broadcast(
         let quality = voice::Quality { height: cfg.share_height, fps: cfg.share_fps };
         let result = voice::broadcast::broadcast(parent, create, server, api, cleanup_key.clone(), notify, quality, cfg.share_sound).await;
         if let Err(error) = &result {
-            out.send(Event::Error(format!("Screen-share broadcast failed: {error}")));
+            out.send(Event::Error(tf!("Screen-share broadcast failed: {error}", error = error)));
             if let Some(gateway) = gateway.upgrade() {
                 let _ = gateway.send(GwCmd::StreamDelete { stream_key: cleanup_key.clone() });
             }
@@ -1490,7 +1495,7 @@ async fn handle(api: Api, cmd: Cmd, out: Out) {
             .await;
             match inspected {
                 Ok(files) => out.send(Event::FilesInspected(files)),
-                Err(e) => out.send(Event::Error(format!("Could not inspect attachments: {e}"))),
+                Err(e) => out.send(Event::Error(tf!("Could not inspect attachments: {e}", e = e))),
             }
         }
         Cmd::Search {
@@ -1535,10 +1540,8 @@ async fn handle(api: Api, cmd: Cmd, out: Out) {
                 message,
                 pinned,
             }),
-            Err(e) => out.send(Event::Error(format!(
-                "{} failed: {e}",
-                if pinned { "Pin" } else { "Unpin" }
-            ))),
+            Err(e) if pinned => out.send(Event::Error(tf!("Pin failed: {e}", e = e))),
+            Err(e) => out.send(Event::Error(tf!("Unpin failed: {e}", e = e))),
         },
         Cmd::OpenAround {
             channel,
@@ -1575,7 +1578,7 @@ async fn handle(api: Api, cmd: Cmd, out: Out) {
                 flags: None,
                 attachments: keep.is_some().then_some(m.attachments),
             }),
-            Err(e) => out.send(Event::Error(format!("Edit failed: {e}"))),
+            Err(e) => out.send(Event::Error(tf!("Edit failed: {e}", e = e))),
         },
         Cmd::CommandIndex(source) => {
             let result = api
@@ -1615,7 +1618,7 @@ async fn handle(api: Api, cmd: Cmd, out: Out) {
         }
         Cmd::DeleteMessage { channel, id } => match api.delete_message(&channel, &id).await {
             Ok(()) => out.send(Event::MessageDelete { channel, id }),
-            Err(e) => out.send(Event::Error(format!("Delete failed: {e}"))),
+            Err(e) => out.send(Event::Error(tf!("Delete failed: {e}", e = e))),
         },
         Cmd::Typing { channel } => {
             let _ = api.typing(&channel).await;
@@ -1628,7 +1631,7 @@ async fn handle(api: Api, cmd: Cmd, out: Out) {
             burst,
         } => {
             if let Err(e) = api.set_reaction(&channel, &message, &emoji_key, add, burst).await {
-                out.send(Event::Error(format!("Reaction failed: {e}")))
+                out.send(Event::Error(tf!("Reaction failed: {e}", e = e)))
             }
         }
         Cmd::Download { id, url, path } => {
@@ -1643,7 +1646,7 @@ async fn handle(api: Api, cmd: Cmd, out: Out) {
             let bytes = if is_cdn(&url) { fetch_bytes(&url).await } else { None };
             let result = match bytes {
                 Some(b) => Ok(String::from_utf8_lossy(&b).into_owned()),
-                None => Err("it couldn't be downloaded".to_owned()),
+                None => Err(tr("it couldn't be downloaded").to_owned()),
             };
             out.send(Event::Text { url, result });
         }
@@ -1651,8 +1654,8 @@ async fn handle(api: Api, cmd: Cmd, out: Out) {
             let encoded = tokio::task::spawn_blocking(move || recorder::encode(&pcm)).await;
             let result = match encoded {
                 Ok(Ok(message)) => api.send_voice_message(&channel, message, reply_to.as_deref(), &nonce).await,
-                Ok(Err(e)) => Err(ApiError::UploadLimit(e)),
-                Err(e) => Err(ApiError::UploadLimit(e.to_string())),
+                Ok(Err(e)) => Err(ApiError::Unsent(e)),
+                Err(e) => Err(ApiError::Unsent(e.to_string())),
             };
             match result {
                 Ok(message) => out.send(Event::Sent { nonce, message }),
@@ -1801,21 +1804,18 @@ fn inspect_file(file: FileRequest, max_file_bytes: u64) -> InspectedFile {
     let metadata = match std::fs::metadata(&path) {
         Ok(meta) => meta,
         Err(e) => {
-            info.error = Some(format!("Could not read file metadata: {e}"));
+            info.error = Some(tf!("Could not read file metadata: {e}", e = e));
             return info;
         }
     };
     info.size = Some(metadata.len());
     // Pastes and drops can carry folders, and reading a pipe would never finish.
     if !metadata.is_file() {
-        info.error = Some("Only files can be attached, not folders.".into());
+        info.error = Some(tr("Only files can be attached, not folders.").into());
         return info;
     }
     if metadata.len() > max_file_bytes {
-        info.error = Some(format!(
-            "File is larger than the {} MiB limit.",
-            max_file_bytes.div_ceil(1024 * 1024)
-        ));
+        info.error = Some(tf!("File is larger than the {mb} MiB limit.", mb = max_file_bytes.div_ceil(1024 * 1024)));
         return info;
     }
     if info.content_type.starts_with("image/") {
@@ -1827,15 +1827,17 @@ fn inspect_file(file: FileRequest, max_file_bytes: u64) -> InspectedFile {
         }) {
             Ok(bytes) if bytes.len() as u64 <= max_file_bytes => info.preview = Some(bytes.into()),
             Ok(_) => {
-                info.error = Some(format!(
-                    "File is larger than the {} MiB limit.",
-                    max_file_bytes.div_ceil(1024 * 1024)
-                ))
+                info.error = Some(tf!("File is larger than the {mb} MiB limit.", mb = max_file_bytes.div_ceil(1024 * 1024)))
             }
-            Err(e) => info.error = Some(format!("Could not read image preview: {e}")),
+            Err(e) => info.error = Some(tf!("Could not read image preview: {e}", e = e)),
         }
     }
     info
+}
+
+/// A login step that Discord refused, or that didn't reach it.
+fn login_failed(e: &ApiError) -> Event {
+    Event::LoginFailed { why: e.to_string(), rejected: false }
 }
 
 async fn read_upload_files(
@@ -1851,25 +1853,23 @@ async fn read_upload_files(
             let size = match &file.source {
                 FileSource::Path(path) => std::fs::metadata(path)
                     .map_err(|e| {
-                        ApiError::UploadLimit(format!("{} could not be read: {e}", file.filename))
+                        ApiError::Unsent(tf!("{name} could not be read: {e}", name = file.filename, e = e))
                     })?
                     .len(),
                 FileSource::Memory(data) => data.len() as u64,
             };
             if size > max_file_bytes {
-                return Err(ApiError::UploadLimit(format!(
-                    "{} is larger than the {} MiB per-file limit.",
-                    file.filename,
-                    max_file_bytes.div_ceil(1024 * 1024)
+                return Err(ApiError::Unsent(tf!(
+                    "{name} is larger than the {mb} MiB per-file limit.",
+                    name = file.filename,
+                    mb = max_file_bytes.div_ceil(1024 * 1024)
                 )));
             }
-            total = total.checked_add(size).ok_or_else(|| {
-                ApiError::UploadLimit("Combined attachment size overflowed.".into())
-            })?;
+            total = total.saturating_add(size);
             if total > max_total_bytes {
-                return Err(ApiError::UploadLimit(format!(
-                    "Attachments exceed the {} MiB combined limit.",
-                    max_total_bytes.div_ceil(1024 * 1024)
+                return Err(ApiError::Unsent(tf!(
+                    "Attachments exceed the {mb} MiB combined limit.",
+                    mb = max_total_bytes.div_ceil(1024 * 1024)
                 )));
             }
             let bytes = match &file.source {
@@ -1878,24 +1878,18 @@ async fn read_upload_files(
                     let mut bytes = Vec::new();
                     std::fs::File::open(path)
                         .map_err(|e| {
-                            ApiError::UploadLimit(format!(
-                                "{} could not be opened: {e}",
-                                file.filename
-                            ))
+                            ApiError::Unsent(tf!("{name} could not be opened: {e}", name = file.filename, e = e))
                         })?
                         .take(max_file_bytes.saturating_add(1))
                         .read_to_end(&mut bytes)
                         .map_err(|e| {
-                            ApiError::UploadLimit(format!(
-                                "{} could not be read: {e}",
-                                file.filename
-                            ))
+                            ApiError::Unsent(tf!("{name} could not be read: {e}", name = file.filename, e = e))
                         })?;
                     if bytes.len() as u64 > max_file_bytes {
-                        return Err(ApiError::UploadLimit(format!(
-                            "{} grew beyond the {} MiB per-file limit.",
-                            file.filename,
-                            max_file_bytes.div_ceil(1024 * 1024)
+                        return Err(ApiError::Unsent(tf!(
+                            "{name} grew beyond the {mb} MiB per-file limit.",
+                            name = file.filename,
+                            mb = max_file_bytes.div_ceil(1024 * 1024)
                         )));
                     }
                     bytes
@@ -1910,7 +1904,7 @@ async fn read_upload_files(
         Ok(parts)
     })
     .await
-    .map_err(|e| ApiError::Net(format!("file reader failed: {e}")))?
+    .map_err(|e| ApiError::Unsent(e.to_string()))?
 }
 
 /// Discord's CDN, and the album pictures Spotify activities name.
@@ -1942,7 +1936,7 @@ const MAX_IMAGE_BYTES: usize = 12 * 1024 * 1024;
 async fn download(url: &str, path: &std::path::Path, progress: impl Fn(u64, Option<u64>)) -> Result<(), String> {
     use std::io::Write;
     if !is_cdn(url) {
-        return Err("only files on Discord's servers can be saved".into());
+        return Err(tr("only files on Discord's servers can be saved").into());
     }
     let http = reqwest::Client::builder()
         .connect_timeout(std::time::Duration::from_secs(20))
@@ -1952,7 +1946,7 @@ async fn download(url: &str, path: &std::path::Path, progress: impl Fn(u64, Opti
         .map_err(|e| e.to_string())?;
     let mut response = http.get(url).send().await.map_err(|e| e.without_url().to_string())?;
     if !response.status().is_success() {
-        return Err(format!("the server answered {}", response.status()));
+        return Err(tf!("the server answered {status}", status = response.status()));
     }
     let total = response.content_length();
     let mut name = path.file_name().unwrap_or_default().to_owned();

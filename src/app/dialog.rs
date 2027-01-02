@@ -37,7 +37,7 @@ pub(super) fn button(
         .center()
         .radius(control_radius())
         .fill(fill)
-        .child(text(label.to_owned()).font(style(13.0, 500.0)).color(color).wrap())
+        .child(text(label.to_owned()).font(style(13.0, 500.0)).color(color).wrap().shrink())
         .on_press(on);
     if tone == Tone::Plain { frame.reacts(hover) } else { frame.reacts_deep(hover) }
 }
@@ -643,6 +643,7 @@ pub(super) fn dialog_view(d: &Dialog, p: &Pal, viewport_height: f32) -> El {
         .child(
             row()
                 .w_full()
+                .flex_wrap()
                 .justify_end()
                 .gap(sc(8.0))
                 .padding(sc(16.0))
@@ -692,12 +693,14 @@ pub(super) fn page_view(s: &State, page: &Page, p: &Pal, width: f32) -> El {
                 .w_full()
                 .h(sc(56.0))
                 .px(sc(20.0))
+                .gap(sc(12.0))
                 .center_y()
                 .child(
                     text(page.title.clone())
                         .font(style(18.0, 700.0))
                         .color(p.text)
-                        .grow(1.0),
+                        .grow(1.0)
+                        .truncate(),
                 )
                 .child(button("page-close", tr("Close"), Tone::Plain, p, |s, _| s.close_page())),
         )

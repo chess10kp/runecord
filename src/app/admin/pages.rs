@@ -828,12 +828,13 @@ pub(super) fn access(s: &State, guild: &str, p: &Pal) -> El {
             .role("button")
             .label(e)
             .focusable(true)
+            .max_w_full()
             .px(sc(12.0))
             .py(sc(8.0))
             .radius(sc(16.0))
             .fill(p.panel)
             .reacts(p.hover)
-            .child(text(e).font(style(14.0, 500.0)).color(p.muted))
+            .child(text(e).font(style(14.0, 500.0)).color(p.muted).wrap().shrink())
             .on_press(move |s: &mut State| s.add_rule(e))
     });
     let mut body = card(p).padding(sc(16.0)).gap(sc(10.0)).child(field_label(tr("Rules"), p)).children(listed);

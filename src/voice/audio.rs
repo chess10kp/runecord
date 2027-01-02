@@ -30,6 +30,7 @@ use super::{
     transport::log,
 };
 use crate::config::{Config, Talk};
+use crate::i18n::tr;
 
 pub(super) const RATE: u32 = 48_000;
 pub(super) const CHANNELS: usize = 2;
@@ -158,7 +159,7 @@ impl Drop for Camera {
 
 async fn camera_frame(camera: &mut Option<Camera>) -> Result<Vec<u8>, String> {
     match camera {
-        Some(camera) => camera.frames.recv().await.unwrap_or_else(|| Err("the camera stopped".into())),
+        Some(camera) => camera.frames.recv().await.unwrap_or_else(|| Err(tr("the camera stopped").into())),
         None => std::future::pending().await,
     }
 }
@@ -353,7 +354,7 @@ pub(crate) async fn run(
                             let _ = events.send(AudioEvent::Camera(true));
                             camera = Some(Camera::start(&video.me));
                         }
-                        (true, None) => _ = events.send(AudioEvent::CameraFailed("this call takes no video".into())),
+                        (true, None) => _ = events.send(AudioEvent::CameraFailed(tr("this call takes no video").into())),
                         (false, _) => {
                             camera = None;
                             let _ = events.send(AudioEvent::Camera(false));
@@ -576,7 +577,7 @@ fn open_devices(
         None
     });
     if speaker.is_none() && input.is_none() {
-        return Err("no microphone or speaker is available".into());
+        return Err(tr("no microphone or speaker is available").into());
     }
     let (output, output_rate) = speaker.map_or((None, RATE), |(stream, rate)| (Some(stream), rate));
     Ok(Devices { _input: input, _output: output, output_rate })
@@ -605,13 +606,13 @@ fn open_speaker(device: &cpal::Device, mixer: &Arc<Mutex<Mixer>>, enabled: &Arc<
 
 /// The chosen microphone as 48 kHz stereo, until the stream is dropped.
 pub(super) fn open_microphone(tx: mpsc::Sender<Vec<f32>>) -> Result<Stream, String> {
-    let device = find_device(&chosen_devices().0, true).ok_or("no microphone is available")?;
+    let device = find_device(&chosen_devices().0, true).ok_or(tr("no microphone is available"))?;
     open_input(&device, tx, Arc::new(AtomicBool::new(true)), mpsc::channel(1).0)
 }
 
 /// Plays interleaved stereo on the chosen speaker until `more` returns `None`. Blocks.
 pub(super) fn play_blocking(mut more: impl FnMut(u32) -> Option<Vec<f32>>) -> Result<(), String> {
-    let device = find_device(&chosen_devices().1, false).ok_or("no speaker is available")?;
+    let device = find_device(&chosen_devices().1, false).ok_or(tr("no speaker is available"))?;
     let mixer = Arc::new(Mutex::new(Mixer::default()));
     let (broken_tx, mut broken) = mpsc::channel(1);
     let (_stream, rate) = open_speaker(&device, &mixer, &Arc::new(AtomicBool::new(true)), &broken_tx)?;
@@ -638,7 +639,7 @@ pub(super) fn play_blocking(mut more: impl FnMut(u32) -> Option<Vec<f32>>) -> Re
         }
         std::thread::sleep(Duration::from_millis(10));
     }
-    Err("the speaker went away".into())
+    Err(tr("the speaker went away").into())
 }
 
 /// Runs the microphone through the same cleaning as a call, for its level only, until dropped.

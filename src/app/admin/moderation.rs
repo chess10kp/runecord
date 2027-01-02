@@ -217,9 +217,9 @@ impl State {
     /// that try. Stops at the first refusal.
     fn delete_each(&mut self, channel: String, mut ids: Vec<String>) {
         let Some(id) = ids.pop() else { return };
-        self.call(Request::delete(format!("/channels/{channel}/messages/{id}")), move |s, result, _| match result {
+        self.call_typed(Request::delete(format!("/channels/{channel}/messages/{id}")), move |s, result, _| match result {
             // Someone else may have deleted it already.
-            Err(e) if !e.starts_with("HTTP 404") => s.overlays.notice = Some(tf!("{what} failed: {e}", what = tr("Deleting"), e = e)),
+            Err(e) if e.status != Some(404) => s.overlays.notice = Some(tf!("{what} failed: {e}", what = tr("Deleting"), e = e.why)),
             _ => s.delete_each(channel, ids),
         });
     }
@@ -303,11 +303,12 @@ mod tests {
         s.admin.selected_in = "20".into();
         s.admin.selected = vec!["1".into(), "2".into(), "3".into(), "4".into()];
         s.delete_selected();
-        for (id, answer) in [("4", Ok(Value::Null)), ("3", Err("HTTP 404: Unknown Message")), ("2", Err("HTTP 403: Missing Access"))] {
+        let no = |status| Err(Failure { why: "Nein".into(), status: Some(status), ..Default::default() });
+        for (id, answer) in [("4", Ok(Value::Null)), ("3", no(404)), ("2", no(403))] {
             let (call, r) = calls::next_call(&mut rx).unwrap();
             assert_eq!(r.path, format!("/channels/20/messages/{id}"));
             assert!(calls::next_call(&mut rx).is_none(), "the next waits for this one");
-            s.answer_call(call, answer.map_err(str::to_owned), &mut tx);
+            s.finish_call(call, answer, &mut tx);
         }
         assert!(calls::next_call(&mut rx).is_none() && s.overlays.notice.is_some());
     }

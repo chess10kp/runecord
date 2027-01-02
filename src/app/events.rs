@@ -16,9 +16,9 @@ impl State {
         }
         match ev {
             Event::LoggedIn { user, token } => self.logged_in(user, token),
-            Event::LoginFailed(msg) => {
-                self.login_refused(&msg);
-                self.login.failed(msg);
+            Event::LoginFailed { why, rejected } => {
+                self.login_refused(rejected);
+                self.login.failed(why);
                 self.location.screen = Screen::Login;
             }
             Event::Unreachable(why) => self.login_unreachable(why),
