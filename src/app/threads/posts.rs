@@ -246,7 +246,6 @@ pub(in crate::app) fn forum_view(s: &State, p: &Pal, room: f32) -> El {
             .placeholder(tr("Post title (1–100 characters)"), p.muted)
             .color(p.text)
             .w_full()
-            .h(sc(40.0))
             .padding(sc(10.0))
             .on_edit(|s: &mut State| s.thread_tools.post_title_mut());
         let body_input = text_input(s.thread_tools.post_body(), body_style())
@@ -255,7 +254,6 @@ pub(in crate::app) fn forum_view(s: &State, p: &Pal, room: f32) -> El {
             .placeholder(tr("Start the conversation"), p.muted)
             .color(p.text)
             .w_full()
-            .h(sc(42.0))
             .padding(sc(10.0))
             .on_edit(|s: &mut State| s.thread_tools.post_body_mut())
             .on_submit(|s: &mut State, _: &mut Tx| s.submit_forum_post());
@@ -270,8 +268,8 @@ pub(in crate::app) fn forum_view(s: &State, p: &Pal, room: f32) -> El {
             .padding(sc(12.0))
             .radius(sc(6.0))
             .fill(p.panel)
-            .child(title_input)
-            .child(body_input)
+            .child(auto_grow(title_input, 2, 4))
+            .child(auto_grow(body_input, 3, 8))
             .children(threads::forum::post_extras(s, forum, p));
         if let Some(error) = s.thread_tools.post_error() {
             form = form.child(

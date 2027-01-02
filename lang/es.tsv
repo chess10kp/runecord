@@ -569,6 +569,7 @@ Message	Mensaje
 Message #{t}	Enviar mensaje a #{t}
 Message @{t}	Enviar mensaje a @{t}
 Message box	Cuadro de mensaje
+Message from someone you blocked or ignored	Mensaje de alguien a quien bloqueaste o ignoraste
 Message pinned	Mensaje fijado
 Message text, in points.	Texto de los mensajes, en puntos.
 Message unpinned	Mensaje desfijado

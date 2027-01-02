@@ -56,6 +56,15 @@ impl State {
         self.panel_place() == Some(PanelPlace::Cover)
     }
 
+    /// Nothing of the open channel shows: a panel, a call, a page or a question is in its place.
+    pub(super) fn chat_hidden(&self) -> bool {
+        self.chat_covered()
+            || self.call_shown()
+            || self.location.screen == Screen::Settings
+            || !self.overlays.pages.is_empty()
+            || self.age_gate().is_some()
+    }
+
     /// Opens a panel, returns to it from a message opened there, or closes it.
     pub(super) fn toggle_panel(&mut self, panel: ChannelPanel, open: fn(&mut State, &mut Tx), tx: &mut Tx) {
         if self.location.panel != Some(panel) {
@@ -191,6 +200,29 @@ struct Pane {
     alone: bool,
     /// The pane's width, before scale.
     room: f32,
+}
+
+/// The latest alert and error, which also show under a panel in the chat's place.
+fn alerts_view(s: &State, p: &Pal) -> Vec<El> {
+    let notice = s.overlays.notice.as_ref().map(|n| {
+        el().key("notice")
+            .role("button")
+            .label(tr("Dismiss"))
+            .w_full()
+            .padding(sc(12.0))
+            .radius(sc(4.0))
+            .fill(p.danger.alpha(0.14))
+            .hover(p.danger.alpha(0.22))
+            .child(
+                text(tf!("{n}  (click to dismiss)", n = n))
+                    .font(style(14.0, 500.0))
+                    .color(p.danger)
+                    .w_full()
+                    .wrap(),
+            )
+            .on_press(|s: &mut State| s.overlays.notice = None)
+    });
+    notification_banner(s, p).into_iter().chain(notice).collect()
 }
 
 /// The channel's header, its content and the message box.
@@ -389,30 +421,12 @@ fn chat_view(s: &State, p: &Pal, layout: ResponsiveLayout, pane: Pane) -> El {
     } else {
         main.child(messages_view(s, p))
     };
-    let mut footer = col().w_full().px(sc(16.0)).gap(sc(8.0)).children(admin::moderation::selection_bar(s, p));
-    if let Some(banner) = notification_banner(s, p) {
-        footer = footer.child(banner);
-    }
-    if let Some(n) = &s.overlays.notice {
-        footer = footer.child(
-            el().key("notice")
-                .role("button")
-                .label(tr("Dismiss"))
-                .w_full()
-                .padding(sc(12.0))
-                .radius(sc(4.0))
-                .fill(p.danger.alpha(0.14))
-                .hover(p.danger.alpha(0.22))
-                .child(
-                    text(tf!("{n}  (click to dismiss)", n = n))
-                        .font(style(14.0, 500.0))
-                        .color(p.danger)
-                        .w_full()
-                        .wrap(),
-                )
-                .on_press(|s: &mut State| s.overlays.notice = None),
-        );
-    }
+    let mut footer = col()
+        .w_full()
+        .px(sc(16.0))
+        .gap(sc(8.0))
+        .children(admin::moderation::selection_bar(s, p))
+        .children(alerts_view(s, p));
     let can_send = s.can_send() && !read_only;
     let placeholder = match (&title, is_dm) {
         _ if s.slow_left() > 0 => tf!("Slowmode: wait {slow_left}", slow_left = servers::access::span(s.slow_left())),
@@ -646,7 +660,13 @@ fn main_view(s: &State, dark: bool, layout: ResponsiveLayout) -> El {
     };
     let main = match panel {
         _ if calling => video::call_view(s, &p),
-        Some(panel) if place == Some(PanelPlace::Cover) => panel_view(s, panel, &p).w(0.0).grow(1.0).min_w(0.0),
+        Some(panel) if place == Some(PanelPlace::Cover) => col()
+            .w(0.0)
+            .grow(1.0)
+            .min_w(0.0)
+            .h_full()
+            .child(panel_view(s, panel, &p).h(0.0).grow(1.0).min_h(0.0))
+            .child(col().w_full().px(sc(16.0)).gap(sc(8.0)).children(alerts_view(s, &p))),
         _ => {
             let beside = aside.as_ref().map_or(0.0, |a| a.1) + if alone { 0.0 } else { navigation };
             chat_view(s, &p, layout, Pane { friends, panel: place, alone, room: width - beside })

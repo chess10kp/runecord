@@ -34,7 +34,7 @@ impl Notify {
 impl State {
     /// How many unread mentions a channel has; every message counts in a DM.
     pub(super) fn badge(&self, channel: &str) -> u64 {
-        if self.location.channel.as_deref() == Some(channel) && !self.unread.is_manual(channel) {
+        if self.in_view(channel) && !self.unread.is_manual(channel) {
             return 0;
         }
         self.unread.mention_count(channel)
@@ -223,6 +223,13 @@ mod tests {
         s.notify_dispatch("MESSAGE_ACK", &manual, &mut tx);
         assert!(s.channel_unread("22"));
         assert_eq!(s.badge("22"), 1);
+    }
+
+    #[test]
+    fn an_alert_keeps_spoilers_covered() {
+        let (mut s, _rx) = testing::state();
+        live(&mut s, "22", "5000", json!({"content": "it was ||the cat||"}));
+        assert_eq!(s.notify.current.as_ref().unwrap().preview, "it was ███ ███");
     }
 
     #[test]

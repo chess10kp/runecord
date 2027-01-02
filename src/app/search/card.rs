@@ -80,18 +80,31 @@ pub(in crate::app) fn message_card(s: &State, card: MessageCard<'_>, p: &Pal) ->
                         .child(text(stamp(m)).font(style(11.0, 400.0)).color(p.muted)),
                 )
                 .child(rich(words, marks).font(style(14.0, 400.0)).color(p.body).w_full().wrap_anywhere().max_lines(6))
-                .children(message_picture(m).map(|url| wanted_picture(s, url, p).w(sc(132.0)).h(sc(84.0)))),
+                .children(message_picture(s, m).map(|url| wanted_picture(s, url, p).w(sc(132.0)).h(sc(84.0)))),
         )
         .child(tools)
 }
 
-/// The first picture of a message, as a still.
-pub(in crate::app) fn message_picture(m: &Message) -> Option<String> {
+/// Why the chat wouldn't show a message, if so.
+fn withheld(s: &State, m: &Message) -> Option<&'static str> {
+    if s.is_hidden(&m.author.id) {
+        Some(tr("Message from someone you blocked or ignored"))
+    } else {
+        s.channel(&m.channel_id).and_then(|c| s.unconfirmed(c)).map(|_| tr("Age-restricted channel"))
+    }
+}
+
+/// The first picture of a message that isn't covered in the chat, as a still.
+pub(in crate::app) fn message_picture(s: &State, m: &Message) -> Option<String> {
+    if withheld(s, m).is_some() {
+        return None;
+    }
+    let spoilered = |url: &str| s.spoilered_link(&m.id, &m.content, url).is_some();
     m.attachments
         .iter()
-        .find(|a| a.has_still())
+        .find(|a| a.has_still() && !s.is_spoilered(&m.id, a))
         .map(|a| a.still_url())
-        .or_else(|| m.embeds.iter().find_map(|e| e.image_preview_url()))
+        .or_else(|| m.embeds.iter().filter(|e| !e.url.as_deref().is_some_and(spoilered)).find_map(|e| e.image_preview_url()))
 }
 
 /// A picture that is fetched once it comes into view, filling the element it returns.
@@ -112,27 +125,43 @@ fn stamp(m: &Message) -> String {
     i18n::date(&at, if today { "%H:%M" } else { "%b %-d, %Y %H:%M" })
 }
 
-/// A message as plain words on one line: no markdown, and spoilers stay covered.
+/// A message's text on one line: no markdown, and what the chat covers stays covered. None
+/// when it has no text.
+pub(in crate::app) fn message_words(s: &State, m: &Message) -> Option<String> {
+    let known = withheld(s, m).map(str::to_owned).or_else(|| content::summary(m));
+    known.or_else(|| Some(covered_words(&m.content, &|kind, id| s.mention_name(kind, id, &m.mentions))).filter(|w| !w.is_empty()))
+}
+
+/// [`message_words`] for a card, or what the message has instead of text.
 pub(in crate::app) fn plain_text(s: &State, m: &Message) -> String {
-    if let Some(summary) = content::summary(m) {
-        return summary;
+    if let Some(words) = message_words(s, m) {
+        return shorten(words, LENGTH);
     }
-    let mut words = String::new();
-    flatten(&m.content, &|kind, id| s.mention_name(kind, id, &m.mentions), &mut words);
-    if words.is_empty() {
-        let what = if !m.attachments.is_empty() {
-            tr("Attachment")
-        } else if !m.embeds.is_empty() {
-            tr("Embed")
-        } else {
-            tr("(no text)")
-        };
-        return what.to_owned();
-    }
-    if let Some((end, _)) = words.char_indices().nth(LENGTH) {
+    let what = if !m.attachments.is_empty() {
+        tr("Attachment")
+    } else if !m.embeds.is_empty() {
+        tr("Embed")
+    } else {
+        tr("(no text)")
+    };
+    what.to_owned()
+}
+
+/// At most `most` characters, the last one telling that there was more.
+pub(in crate::app) fn shorten(mut words: String, most: usize) -> String {
+    if words.chars().nth(most).is_some()
+        && let Some((end, _)) = words.char_indices().nth(most - 1)
+    {
         words.truncate(end);
         words.push('…');
     }
+    words
+}
+
+/// Markdown as plain words on one line, with spoilers covered.
+pub(in crate::app) fn covered_words(src: &str, resolve: markdown::Resolve) -> String {
+    let mut words = String::new();
+    flatten(src, resolve, &mut words);
     words
 }
 
@@ -207,6 +236,7 @@ fn matches(text: &str, terms: &[String]) -> Vec<Range<usize>> {
 mod tests {
     use super::super::super::rest::testing;
     use super::*;
+    use serde_json::json;
 
     #[test]
     fn matches_start_words_in_any_case_and_keep_their_bytes() {
@@ -230,6 +260,46 @@ mod tests {
         assert_eq!(said("**Hi** <@9>,\n> see `code`"), "Hi @Bob, see code");
         assert_eq!(said("it was ||the cat||"), "it was ███ ███");
         assert_eq!(said("look:\n```rust\nfn main() {}\n```"), "look: fn main() {}");
-        assert_eq!(said(&"word ".repeat(200)).chars().count(), LENGTH + 1);
+        assert_eq!(said(&"word ".repeat(200)).chars().count(), LENGTH);
+        let forwarded = json!({"id": "1", "channel_id": "22", "author": {"id": "9", "username": "bob"},
+            "message_snapshots": [{"message": {"content": "so ||the cat||"}}]});
+        assert_eq!(plain_text(&s, &serde_json::from_value(forwarded).unwrap()), "Forwarded: so ███ ███");
+    }
+
+    #[test]
+    fn what_the_chat_covers_stays_off_the_cards() {
+        let (mut s, _rx) = testing::state();
+        let message = |extra: serde_json::Value| -> Message {
+            let mut v = json!({"id": "1", "channel_id": "22", "content": "look", "author": {"id": "9", "username": "bob"}});
+            for (k, x) in extra.as_object().unwrap() {
+                v[k] = x.clone();
+            }
+            serde_json::from_value(v).unwrap()
+        };
+        let file = "https://cdn.discordapp.com/attachments/1/SPOILER_a.png";
+        let spoiler = message(json!({"attachments": [{"id": "1", "filename": "SPOILER_a.png", "url": file,
+            "content_type": "image/png", "width": 10, "height": 10}]}));
+        assert_eq!(message_picture(&s, &spoiler), None);
+        s.uncover(State::cover_key("1", file));
+        assert!(message_picture(&s, &spoiler).is_some(), "opened in the chat");
+
+        let link = |content: &str| {
+            message(json!({"content": content, "embeds": [{"url": "https://x.io/a", "image": {"url": "https://x.io/a.png",
+                "proxy_url": "https://images-ext-1.discordapp.net/external/a/https/x.io/a.png", "width": 10, "height": 10}}]}))
+        };
+        assert!(message_picture(&s, &link("https://x.io/a")).is_some());
+        assert_eq!(message_picture(&s, &link("||https://x.io/a||")), None);
+
+        let mut channel = s.channel("22").unwrap().clone();
+        channel.nsfw = true;
+        s.channels.upsert("100", channel);
+        assert_eq!(message_picture(&s, &spoiler), None);
+        assert_eq!(plain_text(&s, &spoiler), "Age-restricted channel");
+        s.local.adult.insert("22".into());
+        assert_eq!(plain_text(&s, &spoiler), "look");
+
+        s.people.apply_relationship(Relationship { id: "9".into(), kind: 2, user: Some(demo_user("9", "Bob")), nickname: None });
+        assert_eq!(message_picture(&s, &spoiler), None);
+        assert_eq!(plain_text(&s, &spoiler), "Message from someone you blocked or ignored");
     }
 }

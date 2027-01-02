@@ -135,7 +135,7 @@ impl State {
     }
 
     fn post_picture(&self, post: &str) -> Option<String> {
-        message_picture(self.starter(post)?)
+        message_picture(self, self.starter(post)?)
     }
 
     pub(in crate::app) fn pick_post_files(&mut self, tx: &mut Tx) {
@@ -240,15 +240,7 @@ pub(in crate::app) fn empty_view(s: &State, forum: &Channel, p: &Pal) -> El {
         };
         (words, button("forum-refresh", tr("Refresh posts"), Tone::Plain, p, move |s, _| s.fetch_forum(&id)))
     };
-    col()
-        .w_full()
-        .items_center()
-        .gap(sc(12.0))
-        .px(sc(24.0))
-        .py(sc(48.0))
-        .child(rune::icon(&icons::THREADS, sc(40.0)).color(p.muted))
-        .child(text(words).font(style(16.0, 600.0)).color(p.text).w_full().align(rune::Align::Center).wrap())
-        .child(action)
+    empty_state(&icons::THREADS, words, None, Some(action), p)
 }
 
 /// Tags to put on the post being written, and its files.

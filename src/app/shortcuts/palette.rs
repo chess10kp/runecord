@@ -246,7 +246,7 @@ impl State {
             };
             seen.insert(&m.channel_id);
             listed.push((&m.id, Entry {
-                label: format!("{}: {}", m.author.display(), notification_preview(m)),
+                label: format!("{}: {}", m.author.display(), notification_preview(self, m)),
                 hint: place(&guild, &m.channel_id),
                 glyph: "@",
                 section: Section::Mentions,

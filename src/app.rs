@@ -69,7 +69,7 @@ use people::card::profile_view;
 use people::members::{status_color, members_view};
 use pins::panel::pins_panel;
 use playback::{embed_media, playback_failed, video_player};
-use search::card::{message_card, message_picture, plain_text, wanted_picture};
+use search::card::{covered_words, message_card, message_picture, message_words, plain_text, shorten, wanted_picture};
 use search::panel::{channel_label, search_panel};
 use settings::*;
 use shortcuts::matching::{starts_with_lower, contains_lower, match_rank};

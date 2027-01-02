@@ -139,6 +139,11 @@ impl State {
         self.want_original();
     }
 
+    /// Whether a file of a message is a spoiler nobody opened yet.
+    pub(super) fn is_spoilered(&self, message: &str, a: &Attachment) -> bool {
+        a.is_spoiler() && self.is_covered(Self::cover_key(message, &a.url))
+    }
+
     /// Opens the picture of a message whose preview is `preview`, with its others to page to.
     fn view_picture(&mut self, message: &str, preview: &str) {
         let Some(m) = self.current_messages().iter().find(|m| m.id == message) else {
@@ -149,7 +154,7 @@ impl State {
         let embeds = m.embeds.iter().chain(forwarded.flat_map(|f| f.embeds.iter()));
         let pictures: Vec<Picture> = files
             .filter(|a| a.is_image())
-            .filter(|a| !a.is_spoiler() || !self.is_covered(Self::cover_key(&m.id, &a.url)))
+            .filter(|a| !self.is_spoilered(&m.id, a))
             .map(Attachment::picture)
             .chain(embeds.filter(|e| e.video.is_none()).filter_map(Embed::picture))
             .collect();
@@ -602,7 +607,7 @@ fn text_file_view(s: &State, a: &Attachment, p: &Pal) -> El {
 /// One attachment of a message, covered while it's an unopened spoiler.
 pub(super) fn attachment_view(s: &State, m: &Message, a: &Attachment, p: &Pal) -> El {
     let key = State::cover_key(&m.id, &a.url);
-    let covered = a.is_spoiler() && s.is_covered(key);
+    let covered = s.is_spoilered(&m.id, a);
     if a.is_image() || a.has_type("video/") && a.width.is_some() {
         let [w, h] = a.fit(400.0, 300.0);
         // As large as fits, in the picture's own shape.
@@ -665,7 +670,7 @@ pub(super) fn attachment_view(s: &State, m: &Message, a: &Attachment, p: &Pal) -
 
 /// An attachment in the edit box: a small still of a picture or video, else its usual view.
 pub(super) fn edit_preview(s: &State, m: &Message, a: &Attachment, p: &Pal) -> El {
-    let covered = a.is_spoiler() && s.is_covered(State::cover_key(&m.id, &a.url));
+    let covered = s.is_spoilered(&m.id, a);
     let Some(pixels) = s.assets.images.pixels(&a.still_url()).filter(|_| a.width.is_some() && !covered) else {
         return attachment_view(s, m, a, p);
     };

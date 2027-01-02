@@ -405,7 +405,8 @@ impl State {
     /// Per-frame work: events, typing expiry, and announcing our own typing.
     pub fn tick(&mut self, now: f64, tx: &mut Tx) -> bool {
         self.now = now;
-        let mut changed = self.drain(tx);
+        let mut changed = self.follow_cover();
+        changed |= self.drain(tx);
         self.ack_tick(tx);
         self.refresh_stream_previews(now, tx);
         let (typing_changed, next) = self.typing.expire(now, self.location.channel.as_deref());

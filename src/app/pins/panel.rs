@@ -69,15 +69,7 @@ pub(in crate::app) fn pins_panel(s: &State, p: &Pal) -> El {
     } else if let Some(error) = s.pins.error() {
         body = body.child(note(error, p.danger));
     } else if s.pins.loaded() && s.pins.list().is_empty() {
-        body = body.child(
-            col()
-                .w_full()
-                .items_center()
-                .gap(sc(8.0))
-                .py(sc(32.0))
-                .child(rune::icon(&icons::PIN, sc(32.0)).color(p.muted))
-                .child(note(tr("No pinned messages in this channel."), p.text).align(rune::Align::Center)),
-        );
+        body = body.child(empty_state(&icons::PIN, tr("No pinned messages in this channel."), None, None, p));
     }
     body = body.children(s.pins.list().iter().map(|m| {
         let (channel, id) = (m.channel_id.clone(), m.id.clone());

@@ -16,6 +16,8 @@ pub struct Unread {
     pub(super) ack_due: Option<f64>,
     /// Another window has the focus, or ours is closed: nothing counts as read.
     pub(super) window_unfocused: bool,
+    /// The chat was hidden at the last tick.
+    pub(super) covered: bool,
     /// Channels with messages past their read marker.
     unread: HashSet<String>,
     /// Unread channels where at least one pending message mentions this account.

@@ -134,16 +134,8 @@ pub(in crate::app) fn search_panel(s: &State, p: &Pal) -> El {
         body = body.child(words(tr("Searching…"), p.muted));
     } else if let Some(results) = s.search.results() {
         body = if results.is_empty() {
-            body.child(
-                col()
-                    .w_full()
-                    .items_center()
-                    .gap(sc(8.0))
-                    .py(sc(32.0))
-                    .child(rune::icon(&icons::SEARCH, sc(32.0)).color(p.muted))
-                    .child(words(tr("No messages found."), p.text).align(rune::Align::Center))
-                    .child(words(tr("Try other words or fewer filters."), p.muted).align(rune::Align::Center)),
-            )
+            let hint = tr("Try other words or fewer filters.");
+            body.child(empty_state(&icons::SEARCH, tr("No messages found."), Some(hint), None, p))
         } else {
             body.children(results_view(s, results, p)).children(search::pages_view(s, p))
         };

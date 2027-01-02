@@ -1097,6 +1097,79 @@ fn forum_posts_become_a_gallery_and_filters_that_match_nothing_can_be_cleared() 
 }
 
 #[test]
+fn a_post_being_written_keeps_its_text_clear_of_the_tags() {
+    let rt = window(scene_forum_create, 360.0, 700.0);
+    let (title, body, tag) = (rect_of(&rt, "forum-post-title"), rect_of(&rt, "forum-post-body"), rect_of(&rt, "post-tag-tag-q"));
+    assert!(title[1] + title[3] <= body[1], "{title:?} {body:?}");
+    assert!(body[1] + body[3] <= tag[1], "{body:?} {tag:?}");
+}
+
+#[test]
+fn messages_behind_a_full_width_panel_stay_unread_until_the_chat_shows() {
+    let opens: [fn(&mut State, &mut Tx); 2] = [State::open_pins, State::open_search];
+    for open in opens {
+        let (mut s, mut rx) = reading();
+        let mut tx = Tx::default();
+        s.admin.width.set(360.0);
+        s.apply(Event::Message(numbered(140)), &mut tx);
+        open(&mut s, &mut tx);
+        s.tick(s.now, &mut tx);
+        assert_eq!(acks(&mut rx), ["140"], "seen before the panel opened");
+        s.apply(Event::Acked { channel: "20".into(), message: "140".into() }, &mut tx);
+
+        let me = s.session.me.clone().unwrap();
+        s.apply(Event::Message(Message { mentions: vec![me], ..numbered(141) }), &mut tx);
+        assert!(s.channel_unread("20") && s.badge("20") == 1);
+        assert_eq!(s.notify.current.as_ref().map(|n| n.message_id.as_str()), Some("141"));
+        s.tick(s.now + 2.0, &mut tx);
+        s.window_focus(true);
+        assert!(acks(&mut rx).is_empty());
+
+        s.close_panel();
+        s.tick(s.now, &mut tx);
+        assert_eq!(acks(&mut rx), ["141"]);
+        assert!(!s.channel_unread("20") && s.badge("20") == 0 && s.notify.current.is_none());
+        s.apply(Event::Acked { channel: "20".into(), message: "141".into() }, &mut tx);
+        assert!(!s.unread.is_unread("20") && !s.unread.is_mentioned("20"));
+    }
+}
+
+#[test]
+fn a_chat_beside_its_panel_or_opened_from_it_is_read() {
+    let (mut s, mut rx) = reading();
+    let mut tx = Tx::default();
+    s.admin.width.set(1280.0);
+    s.open_pins(&mut tx);
+    s.apply(Event::Message(numbered(140)), &mut tx);
+    s.tick(s.now + 2.0, &mut tx);
+    assert_eq!(acks(&mut rx), ["140"]);
+    s.apply(Event::Acked { channel: "20".into(), message: "140".into() }, &mut tx);
+
+    s.admin.width.set(360.0);
+    s.tick(s.now, &mut tx);
+    s.apply(Event::Message(numbered(141)), &mut tx);
+    s.jump_from_panel("20", "120", &mut tx);
+    s.tick(s.now, &mut tx);
+    assert_eq!(acks(&mut rx), ["141"]);
+}
+
+#[test]
+fn an_age_restricted_channel_is_unread_until_it_is_confirmed() {
+    let (mut s, mut rx) = reading();
+    let mut tx = Tx::default();
+    let mut channel = s.channel("20").unwrap().clone();
+    channel.nsfw = true;
+    s.channels.upsert("100", channel);
+    s.tick(s.now, &mut tx);
+    s.apply(Event::Message(numbered(140)), &mut tx);
+    s.tick(s.now + 2.0, &mut tx);
+    assert!(acks(&mut rx).is_empty() && s.channel_unread("20"));
+    s.local.adult.insert("20".into());
+    s.tick(s.now, &mut tx);
+    assert_eq!(acks(&mut rx), ["140"]);
+}
+
+#[test]
 fn friend_dm_opens_existing_or_creates_and_selects_a_channel() {
     let (cmds, mut rx) = tokio::sync::mpsc::unbounded_channel();
     let (_ev_tx, events) = std::sync::mpsc::channel();

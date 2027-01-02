@@ -112,7 +112,7 @@ pub(super) fn view(s: &State, p: &Pal, [width, height]: [f32; 2]) -> El {
         Tab::Mentions => mentions_view(s, p),
         Tab::Unread => unread_view(places, p),
     };
-    let card = col()
+    col()
         .key("inbox")
         .role("dialog")
         .label(tr("Inbox"))
@@ -124,29 +124,9 @@ pub(super) fn view(s: &State, p: &Pal, [width, height]: [f32; 2]) -> El {
         .child(head)
         .child(divider(p.edge))
         .child(body)
-        // A press on the card itself doesn't close it.
-        .on_press(|_: &mut State| {})
-        .anchored("inbox-open", rune::Side::Bottom, rune::Align::End, sc(4.0));
-    el().key("inbox-overlay")
-        .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-        .child(card)
-        .on_press(|s: &mut State| s.palette.inbox = None)
-}
-
-/// An icon over a line that says why the list is empty, and one that says what will be here.
-fn empty_view(title: &str, hint: &str, p: &Pal) -> El {
-    let line = |words: &str, size, weight, color| {
-        text(words.to_owned()).font(style(size, weight)).color(color).w_full().align(rune::Align::Center).wrap()
-    };
-    col()
-        .w_full()
-        .grow(1.0)
-        .center()
-        .gap(sc(8.0))
-        .padding(sc(24.0))
-        .child(rune::icon(&icons::INBOX, sc(40.0)).color(p.muted))
-        .child(line(title, 16.0, 600.0, p.text))
-        .child(line(hint, 13.0, 400.0, p.muted))
+        .anchored("inbox-open", rune::Side::Bottom, rune::Align::End, sc(4.0))
+        // Keeps Tab inside; a press beside it closes it.
+        .modal(true, |s: &mut State| s.palette.inbox = None)
 }
 
 fn mentions_view(s: &State, p: &Pal) -> El {
@@ -156,7 +136,8 @@ fn mentions_view(s: &State, p: &Pal) -> El {
         return if s.palette.mentions_loading {
             text(tr("Loading mentions…")).font(style(14.0, 500.0)).color(p.muted).w_full().wrap().padding(sc(16.0))
         } else {
-            empty_view(tr("No recent mentions"), tr("Messages that mention you, your roles or everyone show here."), p)
+            let hint = tr("Messages that mention you, your roles or everyone show here.");
+            empty_state(&icons::INBOX, tr("No recent mentions"), Some(hint), None, p).grow(1.0).center()
         };
     }
     let mut list = col()
@@ -236,7 +217,8 @@ fn read_button(channel: &str, p: &Pal) -> El {
 
 fn unread_view(places: Vec<(&str, &Channel)>, p: &Pal) -> El {
     if places.is_empty() {
-        return empty_view(tr("You're all caught up"), tr("Channels and conversations with unread messages show here."), p);
+        let hint = tr("Channels and conversations with unread messages show here.");
+        return empty_state(&icons::INBOX, tr("You're all caught up"), Some(hint), None, p).grow(1.0).center();
     }
     // Only rows near the viewport are built.
     let places: Rc<[(String, String)]> = places.into_iter().map(|(guild, c)| (guild.to_owned(), c.id.clone())).collect();
@@ -406,6 +388,26 @@ mod tests {
                 let [x, _, w, _] = rect(&rt, key).unwrap_or_else(|| panic!("no {key} at {size:?}"));
                 assert!(w > 0.0 && x >= 0.0 && x + w <= size.0, "{key} at {size:?}");
             }
+        }
+    }
+
+    #[test]
+    fn mentions_read_aloud_keep_their_spoilers() {
+        let rt = open(scene_mentions, (1280.0, 800.0));
+        let all = rt.elements();
+        let label = all.iter().find(|e| e.key.as_deref() == Some("inbox-mention-901")).and_then(|e| e.label.as_deref()).unwrap();
+        assert!(label.contains("the borrow ends") && !label.contains("Spoiler"), "{label}");
+    }
+
+    #[test]
+    fn tab_stays_in_the_inbox() {
+        let mut rt = open(scene_mentions, (1280.0, 800.0));
+        for _ in 0..12 {
+            rt.key(KeyEvent { key: Key::Tab, mods: Default::default() });
+            settle(&mut rt);
+            let all = rt.elements();
+            let at = all.iter().find(|e| e.focused).and_then(|e| e.key.as_deref());
+            assert!(at.is_some_and(|key| key.starts_with("inbox-") && key != "inbox-open"), "{at:?}");
         }
     }
 
