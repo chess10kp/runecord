@@ -361,7 +361,7 @@ pub(in crate::app) fn hidden_run(first: &str, count: usize, p: &Pal) -> El {
             .h(sc(26.0))
             .center()
             .radius(sc(4.0))
-            .hover(p.hover)
+            .reacts(p.hover)
             .child(text(tf!("{label} · Show", label = label)).font(style(13.0, 500.0)).color(p.muted))
             .on_press(move |s: &mut State| _ = s.people.shown_blocked.insert(open.clone())),
     )

@@ -537,8 +537,7 @@ pub(in crate::app) fn view(s: &State, dark: bool, viewport_height: f32) -> El {
                 .gap(sc(10.0))
                 .center_y()
                 .radius(sc(4.0))
-                .fill(if i == sel { p.selected } else { Color::TRANSPARENT })
-                .hover(p.hover)
+                .chosen(i == sel, &p)
                 .child(text(e.glyph).font(style(16.0, 500.0)).color(p.muted).w(sc(18.0)))
                 .child(
                     text(e.label.clone())
@@ -575,9 +574,10 @@ pub(in crate::app) fn view(s: &State, dark: bool, viewport_height: f32) -> El {
                 .w_full()
                 .max_h((viewport_height - sc(200.0)).clamp(sc(120.0), sc(480.0)))
                 .scroll(ScrollSpec::default())
-                .child(list),
+                .child(list)
+                .slim_bar(&p),
         );
-    col()
+    layer(col())
         .key("switcher")
         .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
         .fill(Color::BLACK.alpha(0.55))

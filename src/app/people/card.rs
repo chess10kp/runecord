@@ -54,7 +54,8 @@ pub(in crate::app) fn profile_view(s: &State, dark: bool, [width, height]: [f32;
                 .min_h(0.0)
                 .scroll(ScrollSpec::default())
                 .child(header(s, user, &look, at.is_some(), &p))
-                .child(details(s, user, at.is_some(), &p)),
+                .child(details(s, user, at.is_some(), &p))
+                .slim_bar(&p),
         )
         .on_press(|_: &mut State| {});
     let overlay = col()
@@ -62,8 +63,8 @@ pub(in crate::app) fn profile_view(s: &State, dark: bool, [width, height]: [f32;
         .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
         .on_press(|s: &mut State| s.close_profile());
     match at {
-        Some(at) => overlay.child(card.anchored_rect_fit([at.x, at.y, 0.0, 0.0], rune::Side::Right, rune::Align::Start, sc(EDGE))),
-        None => overlay.center().fill(Color::BLACK.alpha(0.58)).child(card),
+        Some(at) => popup(overlay).child(card.anchored_rect_fit([at.x, at.y, 0.0, 0.0], rune::Side::Right, rune::Align::Start, sc(EDGE))),
+        None => fading(overlay).center().fill(Color::BLACK.alpha(0.58)).child(dialog_card(card)),
     }
 }
 
@@ -84,6 +85,7 @@ fn header(s: &State, user: &User, look: &Look, popout: bool, p: &Pal) -> El {
         .child(status::face(s, user, look.face, p));
     let face = if popout {
         face.key("profile-expand")
+            .press_scale(0.97)
             .role("button")
             .label(tr("View full profile"))
             .help(tr("View full profile"))
@@ -102,7 +104,7 @@ fn header(s: &State, user: &User, look: &Look, popout: bool, p: &Pal) -> El {
             .center()
             .radius(sc(16.0))
             .fill(Color::BLACK.alpha(0.5))
-            .hover(Color::BLACK.alpha(0.7))
+            .reacts_deep(Color::BLACK.alpha(0.5))
             .child(rune::icon(glyph, sc(18.0)).color(Color::WHITE))
     };
     let more = user.clone();
@@ -139,6 +141,8 @@ fn details(s: &State, user: &User, popout: bool, p: &Pal) -> El {
     if let Some(shared) = profile.and_then(shared_line) {
         out = out.child(if popout {
             small(shared)
+                .radius(sc(3.0))
+                .reacts(p.hover)
                 .key("profile-mutual")
                 .role("button")
                 .label(tr("View full profile"))
@@ -155,9 +159,14 @@ fn details(s: &State, user: &User, popout: bool, p: &Pal) -> El {
         out = out.child(text(bio.to_owned()).font(style(14.0, 400.0)).color(p.body).w_full().wrap());
     }
     if s.people.profile_loading() {
-        out = out.child(small(tr("Loading profile details…").to_owned()));
+        out = out.child(ghost_section(tr("Loading profile details…"), p));
     } else if let Some(error) = s.people.profile_error() {
-        out = out.child(small(tf!("Profile details unavailable: {error}", error = error)).color(p.danger));
+        let user = user.clone();
+        out = out.child(failed("profile-retry", tf!("Profile details unavailable: {error}", error = error), p, move |s, _| {
+            let at = s.people.profile_at;
+            s.show_profile(user.clone());
+            s.people.profile_at = at;
+        }));
     }
     if let Some(presence) = s.presence(&user.id).filter(|presence| !presence.lines.is_empty()) {
         out = out.child(

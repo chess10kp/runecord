@@ -176,7 +176,7 @@ fn theme_choice(mode: Mode, label: &str, selected: bool, p: &Pal) -> El {
         .a11y_selected(selected)
         .focusable(true)
         .label(tf!("Select {label} theme", label = label))
-        .hover(p.hover)
+        .reacts(p.hover)
         .on_press(move |s: &mut State| s.set_theme(mode))
 }
 
@@ -262,6 +262,7 @@ pub(super) fn settings(p: &Pal, dark: bool) -> El {
                 .radius(sc(14.0))
                 .fill(hex.map_or(plain, c))
                 .border(if on { 3.0 } else { 0.0 }, p.text)
+                .swells()
                 .on_press(move |s: &mut State| {
                     tweak(s, |cfg| {
                         // Light and dark share their accent, as "Auto" goes between them.
@@ -332,6 +333,30 @@ mod tests {
             assert_eq!(toml::from_str::<Config>(&format!("theme = \"{name}\"")).unwrap().theme, mode);
         }
         assert_eq!(all().count(), SCHEMES.len() + 6);
+    }
+
+    #[test]
+    fn controls_answer_the_pointer_visibly_in_every_theme() {
+        let plain = [("light", LIGHT), ("ash", ASH), ("dark", DARK), ("onyx", ONYX), ("amoled", AMOLED)];
+        let apart = |a: Color, b: Color| {
+            let (a, b) = (a.luminance(), b.luminance());
+            (a.max(b) + 0.05) / (a.min(b) + 0.05)
+        };
+        for (name, colors) in plain.into_iter().chain(SCHEMES.iter().map(|s| (s.name, s.colors))) {
+            let [rail, side, chat, panel, input, composer, hover, selected, text, _, _, _, _, accent_hover, _, _, _] = colors.map(rgb_of);
+            for back in [side, chat, panel] {
+                assert!(apart(hover, back) >= 1.05, "{name}: a row under the pointer {}", apart(hover, back));
+            }
+            // Buttons stand on these too, where the colour of a row would be lost.
+            for back in [rail, input, composer] {
+                assert!(apart(selected, back) >= 1.08, "{name}: a button under the pointer {}", apart(selected, back));
+            }
+            for under in [hover, selected] {
+                assert!(apart(held(under), under) >= 1.12, "{name}: held {}", apart(held(under), under));
+                assert!(apart(text, held(under)) >= 4.5, "{name}: words on what is held {}", apart(text, held(under)));
+            }
+            assert!(apart(Color::WHITE, accent_hover.brightness(0.8)) >= 4.5, "{name}: words on a held button");
+        }
     }
 
     #[test]

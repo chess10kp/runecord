@@ -195,7 +195,8 @@ impl State {
 }
 
 pub(super) fn toast_view(message: &str, p: &Pal) -> El {
-    col()
+    layer(col())
+        .key("toast-area")
         .pin(Some(0.0), None, Some(0.0), Some(sc(72.0)))
         .items_center()
         .child(

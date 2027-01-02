@@ -265,8 +265,7 @@ fn page(s: &State, p: &Pal) -> El {
                 .gap(sc(8.0))
                 .center_y()
                 .radius(sc(4.0))
-                .fill(if on { p.selected } else { Color::TRANSPARENT })
-                .hover(p.hover)
+                .chosen(on, p)
                 .child(glyph)
                 .child(text(r.count.to_string()).font(style(14.0, 600.0)).color(p.muted))
                 .on_press(move |s: &mut State| {
@@ -297,6 +296,8 @@ fn page(s: &State, p: &Pal) -> El {
                         .role("button")
                         .label(tf!("View {display}'s profile", display = u.display()))
                         .grow(1.0)
+                        .radius(sc(4.0))
+                        .reacts(p.hover)
                         .child(text(u.display().to_owned()).font(style(15.0, 500.0)).color(p.text))
                         .on_press(move |s: &mut State| {
                             s.close_page();

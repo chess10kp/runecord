@@ -736,7 +736,7 @@ fn menu_view(s: &State, p: &Pal) -> Option<El> {
             .gap(sc(10.0))
             .center_y()
             .radius(control_radius())
-            .hover(p.hover)
+            .reacts(p.hover)
             .child(lead)
             .child(
                 col()

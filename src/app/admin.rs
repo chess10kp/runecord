@@ -139,12 +139,30 @@ fn str_of<'a>(v: &'a Value, key: &str) -> &'a str {
     v[key].as_str().unwrap_or_default()
 }
 
+/// Why `path` didn't load, and a way to ask again.
+fn list_failed(path: &str, error: &str, p: &Pal) -> El {
+    let path = path.to_owned();
+    failed(format!("retry-{path}"), tf!("Could not load this: {e}", e = error), p, move |s, _| {
+        s.admin.lists.remove(&path);
+        // These are kept by a name of their own, as they are searches.
+        if path == log::log_path(&s.admin.guild) {
+            s.load_log(false);
+        } else if path == members::list_key(&s.admin.guild) {
+            s.search_members();
+        } else if path == s.members_key() {
+            s.load_role_members();
+        } else {
+            s.load_list(path.clone());
+        }
+    })
+}
+
 /// A list's rows, or what stands in for them.
 fn rows<'a>(s: &'a State, path: &str, empty: &str, p: &Pal) -> Result<Vec<&'a Value>, El> {
     let note = |t: String| text(t).font(style(14.0, 400.0)).color(p.muted).w_full().wrap();
     match s.admin.lists.get(path) {
         None => Err(note(tr("Loading…").into())),
-        Some(Err(e)) => Err(note(tf!("Could not load this: {e}", e = e))),
+        Some(Err(e)) => Err(list_failed(path, e, p)),
         Some(Ok(v)) => {
             let list: Vec<&Value> = v.as_array().into_iter().flatten().collect();
             if list.is_empty() { Err(note(empty.to_owned())) } else { Ok(list) }

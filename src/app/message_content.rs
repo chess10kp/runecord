@@ -254,7 +254,7 @@ pub(super) fn message_body_led(s: &State, m: &Message, p: &Pal, lead: Option<&Le
                             .center()
                             .radius(sc(4.0))
                             .fill(p.hover)
-                            .hover(p.selected)
+                            .reacts(p.selected)
                             .child(text("✕").font(style(13.0, 600.0)).color(p.text))
                             .on_press(move |s: &mut State| {
                                 s.composing.drop_edit_file(id.clone());
@@ -280,7 +280,7 @@ pub(super) fn message_body_led(s: &State, m: &Message, p: &Pal, lead: Option<&Le
                     .focusable(true)
                     .px(sc(4.0))
                     .radius(sc(3.0))
-                    .hover(p.danger.alpha(0.2))
+                    .reacts(p.danger.alpha(0.2))
                     .child(text(tr("Delete message")).font(style(12.0, 600.0)).color(p.danger))
                     .on_press(move |s: &mut State, tx: &mut Tx| s.ask_delete_message(&id, tx)),
             );
@@ -340,7 +340,7 @@ pub(super) fn message_body_led(s: &State, m: &Message, p: &Pal, lead: Option<&Le
                 .radius(sc(6.0))
                 .fill(if r.me || r.me_burst { p.blurple.alpha(0.25) } else { p.hover })
                 .border(1.0, reactions::burst_color(r).unwrap_or(if r.me || r.me_burst { p.blurple } else { Color::TRANSPARENT }))
-                .hover(p.selected)
+                .reacts(p.selected)
                 .child(glyph)
                 .children((r.count_details.burst > 0).then(|| text("✦").font(style(12.0, 700.0)).color(reactions::burst_color(r).unwrap_or(p.link))))
                 .child(

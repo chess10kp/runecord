@@ -1094,8 +1094,9 @@ pub(super) fn help_view(dark: bool, viewport_height: f32) -> El {
         .fill(p.side)
         .border(1.0, p.hover)
         .scroll(ScrollSpec::default())
-        .child(list);
-    col()
+        .child(list)
+        .slim_bar(&p);
+    layer(col())
         .key("shortcuts")
         .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
         .fill(Color::BLACK.alpha(0.55))

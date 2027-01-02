@@ -41,7 +41,7 @@ pub(in crate::app) fn frame(s: &State, parts: Parts, p: &Pal) -> El {
         .center()
         .radius(sc(18.0))
         .border(sc(2.0), p.muted)
-        .hover(p.hover)
+        .reacts(p.hover)
         .child(text("✕").font(style(14.0, 700.0)).color(p.muted))
         .on_press(|s: &mut State| s.leave_page());
     if narrow(s) {
@@ -59,7 +59,7 @@ pub(in crate::app) fn frame(s: &State, parts: Parts, p: &Pal) -> El {
             .child(row().w_full().px(sc(16.0)).py(sc(12.0)).center_y().child(top).child(el().grow(1.0)).child(cross))
             .children(search.filter(|_| open).map(|e| col().w_full().px(sc(16.0)).pb(sc(12.0)).child(e)))
             .children(alerts.map(|e| e.px(sc(16.0)).pt(0.0).pb(sc(12.0))))
-            .child(col().key(key).w_full().h(0.0).grow(1.0).min_h(0.0).scroll(ScrollSpec::default()).child(shown))
+            .child(col().key(key).w_full().h(0.0).grow(1.0).min_h(0.0).scroll(ScrollSpec::default()).child(shown).wide_bar(p))
             .children(bar.filter(|_| !open));
     }
     let top = if search.is_some() { 12.0 } else { 60.0 };
@@ -76,7 +76,8 @@ pub(in crate::app) fn frame(s: &State, parts: Parts, p: &Pal) -> El {
                 .grow(1.0)
                 .min_h(0.0)
                 .scroll(ScrollSpec::default())
-                .child(col().w_full().pt(sc(top)).pb(sc(40.0)).pl(sc(20.0)).pr(sc(6.0)).gap(sc(2.0)).children(list)),
+                .child(col().w_full().pt(sc(top)).pb(sc(40.0)).pl(sc(20.0)).pr(sc(6.0)).gap(sc(2.0)).children(list))
+                .slim_bar(p),
         );
     let close = col()
         .items_center()
@@ -101,7 +102,8 @@ pub(in crate::app) fn frame(s: &State, parts: Parts, p: &Pal) -> El {
                     .grow(1.0)
                     .min_h(0.0)
                     .scroll(ScrollSpec::default())
-                    .child(col().w_full().pt(sc(60.0)).pb(sc(100.0)).px(sc(40.0)).child(body)),
+                    .child(col().w_full().pt(sc(60.0)).pb(sc(100.0)).px(sc(40.0)).child(body))
+                    .wide_bar(p),
             ),
         )
         .child(close)
@@ -143,8 +145,7 @@ pub(in crate::app) fn item(key: impl Into<String>, label: &str, on: bool, color:
         .px(sc(10.0))
         .center_y()
         .radius(control_radius())
-        .fill(if on { p.selected } else { Color::TRANSPARENT })
-        .hover(if on { p.selected } else { p.hover })
+        .chosen(on, p)
         .child(text(label.to_owned()).font(style(16.0, 500.0)).color(color).w(0.0).grow(1.0).min_w(0.0).max_lines(1))
 }
 
@@ -186,7 +187,10 @@ pub(in crate::app) fn link(key: impl Into<String>, label: &str, color: Color, on
         .h(sc(36.0))
         .px(sc(12.0))
         .center()
-        .child(text(label.to_owned()).font(style(14.0, 500.0)).color(color))
+        // It has no surface of its own and stands on light and dark alike, so its words answer.
+        .hover_group()
+        .press_scale(0.97)
+        .child(text(label.to_owned()).font(style(14.0, 500.0)).color(color).group_opacity(1.0, 0.8))
         .on_press(on)
 }
 
@@ -209,6 +213,7 @@ pub(in crate::app) fn switch(key: impl Into<String>, label: &str, on: bool, pres
         .center_y()
         .radius(sc(12.0))
         .fill(if on { c("#23a55a") } else { c("#80848e") })
+        .reacts_deep(if on { c("#1f9350") } else { c("#72767f") })
         .on_press(press);
     if on { track.justify_end().child(knob) } else { track.child(knob) }
 }

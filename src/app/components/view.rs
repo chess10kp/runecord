@@ -195,28 +195,27 @@ fn button_view(s: &State, m: &Message, c: &Value, at: &str, p: &Pal) -> El {
         words.push(tr("Open in store").into());
     }
     let label = words.join(" ");
-    let fill = match style_id {
-        1 => p.blurple,
-        3 => p.green,
-        4 => c_red(),
-        _ => p.hover,
+    let (fill, hover) = match style_id {
+        1 => (p.blurple, p.blurple_hover),
+        3 => (p.green, p.green.brightness(0.85)),
+        4 => (c_red(), c_red().brightness(0.85)),
+        _ => (p.hover, p.selected),
     };
     let mut b = el()
         .key(format!("component-{at}"))
         .role("button")
         .label(label.clone())
-        .disabled(off)
         .focusable(true)
         .h(sc(32.0))
         .px(sc(14.0))
         .center()
         .radius(sc(6.0))
-        .fill(if off { fill.alpha(0.45) } else { fill })
+        .fill(fill)
         .child(text(label).font(style(14.0, 500.0)).color(if matches!(style_id, 1 | 3 | 4) { Color::WHITE } else { p.text }));
     if off {
-        return b;
+        return b.usable(false);
     }
-    b = b.hover(fill.alpha(0.8));
+    b = if style_id == 2 || style_id > 4 { b.reacts(hover) } else { b.reacts_deep(hover) };
     let store = c["sku_id"].as_str().map(|sku| {
         let app = m.application_id.as_deref().unwrap_or(&m.author.id);
         format!("https://discord.com/application-directory/{app}/store/{sku}")
@@ -256,7 +255,6 @@ fn select_view(s: &State, m: &Message, c: &Value, at: &str, p: &Pal) -> El {
         .key(format!("component-{at}"))
         .role("button")
         .label(label.clone())
-        .disabled(off)
         .focusable(true)
         .w_full()
         .max_w(sc(400.0))
@@ -267,13 +265,10 @@ fn select_view(s: &State, m: &Message, c: &Value, at: &str, p: &Pal) -> El {
         .radius(sc(6.0))
         .fill(p.panel)
         .border(1.0, p.edge)
-        .hover(p.hover)
-        .child(text(label).font(style(14.0, 400.0)).color(if chosen.is_empty() || off { p.muted } else { p.text }).grow(1.0))
+        .reacts(p.hover)
+        .child(text(label).font(style(14.0, 400.0)).color(if chosen.is_empty() { p.muted } else { p.text }).grow(1.0))
         .child(text("▾").font(style(12.0, 600.0)).color(p.muted))
         .on_press(move |s: &mut State, tx: &mut Tx| {
-            if off {
-                return;
-            }
             if !single {
                 return s.open_picker(&id, &component);
             }
@@ -284,6 +279,7 @@ fn select_view(s: &State, m: &Message, c: &Value, at: &str, p: &Pal) -> El {
             let at = tx.press_point().map_or(rune::PointerPress { x: 400.0, y: 300.0 }, |p| p.window());
             s.open_menu(at, items.collect())
         })
+        .usable(!off)
 }
 
 fn picture(s: &State, media: &Value, about: Option<&str>, width: f32, height: f32, at: &str, p: &Pal) -> Option<El> {

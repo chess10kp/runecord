@@ -293,7 +293,7 @@ fn tile_action(key: String, label: &str, glyph: &'static rune::Icon, press: impl
         .center()
         .radius(sc(12.0))
         .fill(Color::BLACK.alpha(0.65))
-        .hover(Color::BLACK.alpha(0.85))
+        .reacts_deep(Color::BLACK.alpha(0.5))
         .child(rune::icon(glyph, sc(14.0)).color(Color::WHITE))
         .on_press(press)
 }
@@ -410,6 +410,7 @@ fn grid_view(s: &State, tiles: Vec<Tile>, room: [f32; 2], p: &Pal) -> El {
             )
             .virtual_grid_cols(grid.columns),
     )
+    .slim_bar(p)
 }
 
 /// One tile large, and the others in a strip where there is height for it.
@@ -430,7 +431,8 @@ fn focus_view(s: &State, large: &Tile, tiles: Vec<Tile>, [width, height]: [f32; 
                 move |_: &State, i| format!("tile-{}", keys[i].key).into(),
                 move |s: &State, i| tile_view(s, &tiles[i], STRIP, &colors),
             ),
-        ),
+        )
+        .slim_bar_x(p),
     )
 }
 
@@ -455,7 +457,7 @@ fn stage_view(s: &State, tiles: Vec<Tile>, [width, height]: [f32; 2], p: &Pal) -
         view.children(tile_lines(s, &tiles, &fit_tiles(tiles.len(), room), p))
     };
     if audience.is_empty() {
-        return view;
+        return view.slim_bar(p);
     }
     let (keys, colors) = (audience.clone(), p.clone());
     view.child(heading(&icons::PEOPLE, tr("Audience"), audience.len())).child(
@@ -466,6 +468,7 @@ fn stage_view(s: &State, tiles: Vec<Tile>, [width, height]: [f32; 2], p: &Pal) -
             move |s: &State, i| listener_view(s, &audience[i], &colors),
         ),
     )
+    .slim_bar(p)
 }
 
 fn listener_view(s: &State, user: &str, p: &Pal) -> El {
@@ -490,7 +493,7 @@ fn listener_view(s: &State, user: &str, p: &Pal) -> El {
         .center()
         .gap(sc(6.0))
         .radius(control_radius())
-        .hover(p.hover)
+        .reacts(p.hover)
         .child(face)
         .child(text(name).font(style(12.0, 500.0)).color(p.body).w_full().px(sc(4.0)).align(rune::Align::Center).max_lines(1))
         .on_press(move |s: &mut State, tx: &mut Tx| {
@@ -631,7 +634,7 @@ pub(super) fn full_view(s: &State, p: &Pal) -> Option<El> {
     if !s.fills_screen() {
         return None;
     }
-    let mut over = col().key("full-picture").role("dialog").label(tr("Full screen")).pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0));
+    let mut over = popup(col()).key("full-picture").role("dialog").label(tr("Full screen")).pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0));
     // These open over it without being modal themselves.
     if s.people.profile().is_none() && s.palette.switcher.is_none() && !s.palette.shortcuts_open {
         over = over.modal_trap();
@@ -663,7 +666,7 @@ pub(super) fn camera_settings(s: &State, p: &Pal) -> El {
         let picked = id == cfg.camera_device;
         list = list.child(
             el().key(format!("camera-{id}")).role("radio").label(name.clone()).checked(picked).w_full().min_h(sc(32.0)).px(sc(10.0)).center_y().radius(sc(4.0))
-                .fill(if picked { p.selected } else { Color::TRANSPARENT }).hover(p.hover)
+                .chosen(picked, p)
                 .child(text(name).font(style(14.0, 500.0)).color(if picked { p.text } else { p.body }).w_full().max_lines(1))
                 .on_press(move |s: &mut State| {
                     let id = id.clone();
