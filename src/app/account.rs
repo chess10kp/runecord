@@ -1,5 +1,6 @@
 //! Login methods, switching accounts, and account and privacy settings.
 
+pub(super) mod billing;
 pub(super) mod session;
 
 pub(super) mod login;
@@ -31,10 +32,12 @@ pub struct AccountState {
     spawn: Option<switch::Spawn>,
     pub(super) qr: Option<login::Qr>,
     data: settings::Data,
+    billing: billing::Billing,
 }
 
 impl State {
-    pub(super) fn account_dispatch(&mut self, _kind: &str, _data: &Value, _tx: &mut Tx) -> bool {
+    pub(super) fn account_dispatch(&mut self, kind: &str, _data: &Value, _tx: &mut Tx) -> bool {
+        self.billing_dispatch(kind);
         false
     }
 

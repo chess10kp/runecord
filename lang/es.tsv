@@ -2011,3 +2011,102 @@ Accessibility	Accesibilidad
 Notifications	Notificaciones
 Keybinds	Atajos
 Advanced	Avanzado
+Payment settings	Ajustes de pago
+Subscriptions	Suscripciones
+Billing	Facturación
+Nitro	Nitro
+Discord's answer made no sense.	La respuesta de Discord no se entiende.
+Card	Tarjeta
+{brand} ending in {last}	{brand} terminada en {last}
+SEPA direct debit	Domiciliación SEPA
+Payment method	Método de pago
+Payment	Pago
+Finish in your browser; this page updates when you come back	Termina en tu navegador; esta página se actualiza cuando vuelvas
+Discord subscription	Suscripción de Discord
+Server subscription	Suscripción a un servidor
+App subscription	Suscripción a una aplicación
+Subscription	Suscripción
+{what} may end at once, as its last payment failed. You won't be charged for it again.	{what} puede terminar de inmediato, porque su último pago falló. No se te volverá a cobrar.
+You keep {what} until {day}. Then it ends, and you won't be charged for it again.	Conservas {what} hasta el {day}. Después termina y no se te volverá a cobrar.
+{what} ends when the time you paid for is over, and you won't be charged for it again.	{what} termina cuando se acabe el tiempo que pagaste, y no se te volverá a cobrar.
+This ends everything in the subscription. To keep a part of it, change it on Discord's page instead.	Esto termina todo lo que incluye la suscripción. Para conservar una parte, cámbiala en la página de Discord.
+Cancel this subscription?	¿Cancelar esta suscripción?
+Cancel subscription	Cancelar suscripción
+Keep it	Conservarla
+{what} goes on. You will be charged on {day}, and again at every renewal until you cancel.	{what} continúa. Se te cobrará el {day}, y de nuevo en cada renovación hasta que canceles.
+Paid with {method}.	Se paga con {method}.
+The last invoice was {total}. The price may have changed since.	La última factura fue de {total}. El precio puede haber cambiado desde entonces.
+Resume this subscription?	¿Reanudar esta suscripción?
+Resume	Reanudar
+Subscription cancelled	Suscripción cancelada
+Subscription resumed	Suscripción reanudada
+Discord didn't change the subscription. Change it on Discord's page instead.	Discord no cambió la suscripción. Cámbiala en la página de Discord.
+Could not get the invoice: {e}	No se pudo obtener la factura: {e}
+Discord has no invoice for that payment.	Discord no tiene factura de ese pago.
+$	US$
+{n} Orbs	{n} Orbes
+{symbol}{n}	{n} {symbol}
+{n} {code}	{n} {code}
+every month	cada mes
+every {n} months	cada {n} meses
+every year	cada año
+every {n} years	cada {n} años
+every day	cada día
+every {n} days	cada {n} días
+Unpaid	Sin pagar
+Its first payment hasn't gone through.	Su primer pago no se ha completado.
+Free trial	Prueba gratuita
+The trial lasts until {day}. Unless you cancel before, you will be charged then.	La prueba dura hasta el {day}. Si no cancelas antes, se te cobrará entonces.
+Active	Activa
+Past due	Pago atrasado
+The last payment failed. Fix your payment method before {day} to keep it.	El último pago falló. Arregla tu método de pago antes del {day} para conservarla.
+The last payment failed. Fix your payment method to keep it.	El último pago falló. Arregla tu método de pago para conservarla.
+Cancelled	Cancelado
+You keep it until {day}, and won't be charged again.	La conservas hasta el {day} y no se te volverá a cobrar.
+It ended on {day}.	Terminó el {day}.
+You won't be charged again.	No se te volverá a cobrar.
+Ended	Terminada
+On hold	En espera
+A payment failed. Fix your payment method to get it back.	Un pago falló. Arregla tu método de pago para recuperarla.
+Payment failed	Pago fallido
+Discord will try the payment again. Fix your payment method to keep it.	Discord volverá a intentar el pago. Arregla tu método de pago para conservarla.
+Paused	En pausa
+Resume it on Discord's page.	Reanúdala en la página de Discord.
+Pausing soon	Pausa pendiente
+Change or undo the pause on Discord's page.	Cambia o anula la pausa en la página de Discord.
+Discord gives it a status this version of runecord doesn't know.	Discord le da un estado que esta versión de runecord no conoce.
+{plan}: {price} each {every}	{plan}: {price} cada uno {every}
+{plan}: {price} {every}	{plan}: {price} {every}
+{plan}: paid {every}	{plan}: se paga {every}
+Renews	Se renueva
+Could not load the price	No se pudo cargar el precio
+Next payment	Próximo pago
+Credit used	Crédito usado
+Becomes	Pasa a ser
+Ends	Termina
+Paid with	Se paga con
+Change on Discord	Cambiar en Discord
+You subscribed through {store}. Change or cancel it there.	Te suscribiste a través de {store}. Cámbiala o cancélala allí.
+Could not load your credit: {e}	No se pudo cargar tu crédito: {e}
+Remaining credit	Crédito restante
+You have no subscriptions.	No tienes suscripciones.
+Your account has {name}, but nothing that renews.	Tu cuenta tiene {name}, pero nada que se renueve.
+See Nitro plans	Ver los planes de Nitro
+Plans and payment methods are changed on Discord's own pages, in your browser.	Los planes y métodos de pago se cambian en las páginas de Discord, en tu navegador.
+No longer works	Ya no funciona
+Paid	Pagado
+Failed	Fallido
+Reversed	Revertido
+Refunded	Reembolsado
+Includes {tax} of tax	Incluye {tax} de impuestos
+Plus {tax} of tax	Más {tax} de impuestos
+Invoice	Factura
+Refund invoice	Factura de reembolso
+{amount} refunded	{amount} reembolsados
+Change payment methods on Discord	Cambiar métodos de pago en Discord
+Payment methods	Métodos de pago
+No payment methods are saved.	No hay métodos de pago guardados.
+Billing history	Historial de pagos
+No payments yet.	Aún no hay pagos.
+Show older payments	Mostrar pagos anteriores
+Could not load older payments: {e}	No se pudieron cargar los pagos anteriores: {e}

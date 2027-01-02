@@ -11,12 +11,15 @@ pub struct Language {
     /// In the language itself.
     pub name: &'static str,
     dates: chrono::Locale,
+    /// Before decimals, and between thousands.
+    point: char,
+    group: char,
     source: &'static str,
 }
 
 pub static LANGUAGES: [Language; 2] = [
-    Language { code: "en", name: "English", dates: chrono::Locale::en_US, source: "" },
-    Language { code: "es", name: "Español", dates: chrono::Locale::es_ES, source: include_str!("../lang/es.tsv") },
+    Language { code: "en", name: "English", dates: chrono::Locale::en_US, point: '.', group: ',', source: "" },
+    Language { code: "es", name: "Español", dates: chrono::Locale::es_ES, point: ',', group: '.', source: include_str!("../lang/es.tsv") },
 ];
 
 /// The language in use, in [`LANGUAGES`].
@@ -94,9 +97,44 @@ where
     at.format_localized(tr(format), dates).to_string()
 }
 
+/// An amount counted in units of its last decimal, as the current language writes numbers.
+pub fn decimal(amount: i64, places: u32) -> String {
+    let l = &LANGUAGES[CURRENT.load(Ordering::Relaxed)];
+    grouped(amount, places, l.point, l.group)
+}
+
+fn grouped(amount: i64, places: u32, point: char, group: char) -> String {
+    // No currency has more; a bigger number is a mistake and would only add zeros.
+    let places = places.min(8) as usize;
+    let digits = format!("{:0>width$}", amount.unsigned_abs(), width = places + 1);
+    let (whole, part) = digits.split_at(digits.len() - places);
+    let mut out = String::new();
+    if amount < 0 {
+        out.push('-');
+    }
+    for (i, c) in whole.chars().enumerate() {
+        if i > 0 && (whole.len() - i) % 3 == 0 {
+            out.push(group);
+        }
+        out.push(c);
+    }
+    if places > 0 {
+        out.push(point);
+        out.push_str(part);
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn numbers_follow_the_language() {
+        assert_eq!(grouped(1_234_567, 2, '.', ','), "12,345.67");
+        assert_eq!(grouped(1_234_567, 2, ',', '.'), "12.345,67");
+        assert_eq!((grouped(7, 2, ',', '.').as_str(), grouped(1000, 0, '.', ',').as_str()), ("0,07", "1,000"));
+    }
 
     #[test]
     fn the_first_known_system_language_wins() {

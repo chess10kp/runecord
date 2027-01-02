@@ -78,6 +78,8 @@ pub(super) enum SettingsPage {
     Privacy,
     Devices,
     Connections,
+    Subscriptions,
+    Billing,
     Appearance,
     Accessibility,
     Voice,
@@ -89,7 +91,7 @@ pub(super) enum SettingsPage {
 }
 
 /// The sections with their names, and the settings in them that searching finds too.
-static GROUPS: [(&str, &[(SettingsPage, &str, &[&str])]); 2] = [
+static GROUPS: [(&str, &[(SettingsPage, &str, &[&str])]); 3] = [
     ("User settings", &[
         (SettingsPage::Account, "My account", &["Username", "Email", "Password", "Two-factor login", "Backup codes", "Edit profile"]),
         (SettingsPage::Privacy, "Privacy", &[
@@ -101,6 +103,10 @@ static GROUPS: [(&str, &[(SettingsPage, &str, &[&str])]); 2] = [
         ]),
         (SettingsPage::Devices, "Devices", &["Log out everywhere"]),
         (SettingsPage::Connections, "Connections", &["Connect a service"]),
+    ]),
+    ("Payment settings", &[
+        (SettingsPage::Subscriptions, "Subscriptions", &["Nitro", "Cancel subscription", "Remaining credit"]),
+        (SettingsPage::Billing, "Billing", &["Payment methods", "Billing history", "Refund invoice"]),
     ]),
     ("App settings", &[
         (SettingsPage::Appearance, "Appearance", &[
@@ -412,6 +418,8 @@ fn view(s: &State, p: &Pal) -> El {
         SettingsPage::Privacy => account::settings::privacy_page(s, p),
         SettingsPage::Devices => account::settings::devices_page(s, p),
         SettingsPage::Connections => account::settings::connections_page(s, p),
+        SettingsPage::Subscriptions => account::billing::subscriptions_page(s, p),
+        SettingsPage::Billing => account::billing::billing_page(s, p),
         SettingsPage::Appearance => appearance(s, p),
         SettingsPage::Accessibility => accessibility(p),
         SettingsPage::Voice => voice::page(s, p),
@@ -439,5 +447,5 @@ pub(super) fn scene_search(s: &mut State) {
 
 pub(super) fn scene_search_empty(s: &mut State) {
     account::settings::scene_account(s);
-    s.settings.find = TextEdit::new("nitro".to_owned());
+    s.settings.find = TextEdit::new("printer".to_owned());
 }

@@ -68,6 +68,8 @@ impl State {
             SettingsPage::Privacy => self.load_account("/users/@me/settings", |d| &mut d.privacy),
             SettingsPage::Devices => self.load_account("/auth/sessions", |d| &mut d.sessions),
             SettingsPage::Connections => self.load_account("/users/@me/connections", |d| &mut d.connections),
+            SettingsPage::Subscriptions => self.load_subscriptions(),
+            SettingsPage::Billing => self.load_billing(),
             _ => {}
         }
     }
@@ -355,7 +357,7 @@ fn entry(key: &str, label: &str, value: &str, p: &Pal, actions: Vec<El>) -> El {
         .children(actions)
 }
 
-fn failed(page: SettingsPage, error: &str, p: &Pal) -> El {
+pub(super) fn failed(page: SettingsPage, error: &str, p: &Pal) -> El {
     col()
         .w_full()
         .gap(sc(12.0))
@@ -364,7 +366,7 @@ fn failed(page: SettingsPage, error: &str, p: &Pal) -> El {
 }
 
 /// What a section has fetched, or what stands in for it.
-fn fetched<'a>(slot: &'a Option<Result<Value, String>>, page: SettingsPage, p: &Pal) -> Result<&'a Value, El> {
+pub(super) fn fetched<'a, T>(slot: &'a Option<Result<T, String>>, page: SettingsPage, p: &Pal) -> Result<&'a T, El> {
     match slot {
         None => Err(para(tr("Loading…"), p)),
         Some(Err(e)) => Err(failed(page, e, p)),

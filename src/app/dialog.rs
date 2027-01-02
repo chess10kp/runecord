@@ -147,6 +147,8 @@ pub struct Dialog {
     pub(super) fields: Vec<Field>,
     action: String,
     tone: Tone,
+    /// What the button that gives up says, where "Cancel" could be misread.
+    way_out: Option<&'static str>,
     submit: Submit,
     pub error: Option<String>,
     pub busy: bool,
@@ -166,6 +168,7 @@ impl Dialog {
             fields,
             action: action.into(),
             tone: Tone::Primary,
+            way_out: None,
             submit: Rc::new(submit),
             error: None,
             busy: false,
@@ -186,6 +189,11 @@ impl Dialog {
 
     pub fn danger(mut self) -> Self {
         self.tone = Tone::Danger;
+        self
+    }
+
+    pub fn way_out(mut self, label: &'static str) -> Self {
+        self.way_out = Some(label);
         self
     }
 
@@ -532,7 +540,7 @@ pub(super) fn dialog_view(d: &Dialog, p: &Pal, viewport_height: f32) -> El {
                 .justify_end()
                 .gap(sc(8.0))
                 .padding(sc(16.0))
-                .child(button("dialog-cancel", tr("Cancel"), Tone::Plain, p, |s, tx| {
+                .child(button("dialog-cancel", d.way_out.unwrap_or_else(|| tr("Cancel")), Tone::Plain, p, |s, tx| {
                     s.dismiss_dialog(tx)
                 }))
                 .child(
