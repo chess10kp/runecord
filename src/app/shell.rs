@@ -479,7 +479,7 @@ fn main_view(s: &State, dark: bool, layout: ResponsiveLayout) -> El {
         .child(s.sidebar_divider(&p, layout))
         .child(if s.call_shown() { video::call_view(s, &p) } else { main });
     if layout.members_visible
-        && let Some(members) = members_view(s, &p, sc(240.0))
+        && let Some(members) = members_view(s, &p, sc(resize::MEMBERS_WIDTH))
     {
         body = body.child(divider_v(p.edge)).child(members);
     }
@@ -522,7 +522,7 @@ fn top_bar(s: &State, p: &Pal) -> El {
             .focusable(true)
             .size(sc(24.0), sc(24.0))
             .center()
-            .radius(sc(4.0))
+            .radius(control_radius())
             .hover(p.hover)
             .child(text(glyph.to_owned()).font(style(16.0, 600.0)).color(p.muted))
             .on_press(move |s: &mut State, tx: &mut Tx| s.travel(forward, tx))

@@ -95,7 +95,7 @@ pub(super) fn boxed(e: El, p: &Pal) -> El {
     e.w_full()
         .h(sc(42.0))
         .padding(sc(12.0))
-        .radius(sc(crate::config::get().radius))
+        .radius(control_radius())
         .fill(p.input)
 }
 
@@ -125,7 +125,7 @@ pub(super) fn primary_button(
         .w_full()
         .h(sc(44.0))
         .center()
-        .radius(sc(crate::config::get().radius))
+        .radius(control_radius())
         .fill(fill)
         .hover(if disabled { fill } else { p.blurple_hover })
         .child(
@@ -141,11 +141,15 @@ pub(super) fn link_button(key: &str, label: &str, p: &Pal, on: impl Fn(&mut Stat
         .role("button")
         .h(sc(28.0))
         .center()
-        .radius(sc(4.0))
+        .radius(control_radius())
         .child(
             text(label.to_owned())
                 .font(style(14.0, 500.0))
                 .color(p.link),
         )
         .on_press(on)
+}
+
+pub(super) fn control_radius() -> f32 {
+    sc(crate::config::get().radius)
 }

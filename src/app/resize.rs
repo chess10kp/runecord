@@ -1,12 +1,14 @@
 use super::*;
 use super::shell::ResponsiveLayout;
 
+pub(super) const MEMBERS_WIDTH: f32 = 240.0;
+
 impl State {
     // Leave room for the conversation even when a wide saved layout moves to a smaller screen.
     fn sidebar_limit(&self, layout: ResponsiveLayout, width: f32, scale: f32) -> f32 {
         let members = layout.members_visible && self.location.channel.is_some()
             && self.location.guild.as_deref().is_some_and(|g| g != DMS && g != FRIENDS);
-        let reserved = if members { 240.0 } else { 0.0 };
+        let reserved = if members { MEMBERS_WIDTH } else { 0.0 };
         ((width - layout.rail_width) / scale - reserved - 320.0).clamp(Config::SIDEBAR_MIN, Config::SIDEBAR_MAX)
     }
 

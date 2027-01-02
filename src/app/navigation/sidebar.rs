@@ -27,7 +27,7 @@ fn nav_item(
         .px(sc(8.0))
         .gap(sc(8.0))
         .center_y()
-        .radius(sc(8.0))
+        .radius(control_radius())
         .fill(if selected {
             p.selected
         } else {
@@ -125,7 +125,7 @@ pub(in crate::app) fn sidebar_view(s: &State, p: &Pal, width: f32) -> El {
             .h(sc(34.0))
             .px(sc(10.0))
             .center()
-            .radius(sc(4.0))
+            .radius(control_radius())
             .fill(p.blurple)
             .hover(p.blurple_hover)
             .child(
@@ -174,7 +174,7 @@ pub(in crate::app) fn sidebar_view(s: &State, p: &Pal, width: f32) -> El {
                             .h(sc(30.0))
                             .px(sc(8.0))
                             .center()
-                            .radius(sc(4.0))
+                            .radius(control_radius())
                             .hover(p.hover)
                             .child(
                                 text(if pending { tr("Working…") } else { tr("Accept") })
@@ -195,7 +195,7 @@ pub(in crate::app) fn sidebar_view(s: &State, p: &Pal, width: f32) -> El {
                             .h(sc(30.0))
                             .px(sc(8.0))
                             .center()
-                            .radius(sc(4.0))
+                            .radius(control_radius())
                             .hover(p.hover)
                             .child(
                                 text(if pending { tr("Working…") } else { tr("Decline") })
@@ -223,7 +223,7 @@ pub(in crate::app) fn sidebar_view(s: &State, p: &Pal, width: f32) -> El {
                 .h(sc(32.0))
                 .px(sc(10.0))
                 .center()
-                .radius(sc(4.0))
+                .radius(control_radius())
                 .fill(p.hover)
                 .hover(p.selected)
                 .child(text(tr("Retry")).font(style(13.0, 600.0)).color(p.link))
@@ -287,7 +287,7 @@ pub(in crate::app) fn sidebar_view(s: &State, p: &Pal, width: f32) -> El {
                                 .px(sc(8.0))
                                 .gap(sc(8.0))
                                 .center_y()
-                                .radius(sc(4.0))
+                                .radius(control_radius())
                                 .hover(p.hover)
                                 .child(people::status::face(s, &user, 30.0, p))
                                 .child(people::status::name_and_doing(&name, s.doing(&user.id), p.text, p))
@@ -306,7 +306,7 @@ pub(in crate::app) fn sidebar_view(s: &State, p: &Pal, width: f32) -> El {
                                 .h(sc(30.0))
                                 .px(sc(7.0))
                                 .center()
-                                .radius(sc(4.0))
+                                .radius(control_radius())
                                 .hover(p.hover)
                                 .child(
                                     text(if selected { tr("Selected") } else { tr("Group") })
@@ -325,7 +325,7 @@ pub(in crate::app) fn sidebar_view(s: &State, p: &Pal, width: f32) -> El {
                                 .h(sc(30.0))
                                 .px(sc(8.0))
                                 .center()
-                                .radius(sc(4.0))
+                                .radius(control_radius())
                                 .hover(p.hover)
                                 .child(text(tr("Profile")).font(style(12.0, 600.0)).color(p.link))
                                 .on_press(move |s: &mut State| s.show_profile(profile.clone()))
@@ -402,7 +402,7 @@ pub(in crate::app) fn sidebar_view(s: &State, p: &Pal, width: f32) -> El {
                     .gap(sc(4.0))
                     .center_y()
                     .hover(p.hover)
-                    .radius(sc(4.0))
+                    .radius(control_radius())
                     .child(
                         text(if shut { "▸" } else { "▾" })
                             .font(style(11.0, 600.0))
@@ -485,7 +485,7 @@ fn voice_toggle(key: &str, on: bool, label: &str, caption: &str, p: &Pal, press:
         .grow(1.0)
         .h(sc(28.0))
         .center()
-        .radius(sc(4.0))
+        .radius(control_radius())
         .fill(if on { p.danger.alpha(0.18) } else { Color::TRANSPARENT })
         .hover(if on { p.danger.alpha(0.3) } else { p.hover })
         .child(text(caption.to_owned()).font(style(12.0, 600.0)).color(if on { p.danger } else { p.text }))
@@ -522,7 +522,7 @@ pub(in crate::app) fn account_panel(s: &State, p: &Pal) -> El {
                 .grow(1.0)
                 .min_w(0.0)
                 .gap(sc(1.0))
-                .radius(sc(4.0))
+                .radius(control_radius())
                 .hover(p.hover)
                 .child(text(me).font(style(14.0, 600.0)).color(p.text).w_full().max_lines(1))
                 .child(
@@ -605,7 +605,7 @@ pub(in crate::app) fn account_panel(s: &State, p: &Pal) -> El {
                             .w_full()
                             .gap(sc(8.0))
                             .center_y()
-                            .radius(sc(4.0))
+                            .radius(control_radius())
                             .hover(p.hover)
                             .child(el().size(sc(8.0), sc(8.0)).radius(sc(4.0)).fill(tone))
                             .child(text(status).font(style(13.0, 600.0)).color(tone).w(0.0).grow(1.0).min_w(0.0).wrap())
