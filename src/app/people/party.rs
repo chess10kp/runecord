@@ -179,11 +179,16 @@ impl State {
     }
 
     /// Takes in what the local apps say, and notices invitations running out.
-    pub(super) fn party_tick(&mut self, tx: &mut Tx) -> bool {
+    pub(in crate::app) fn party_tick(&mut self, tx: &mut Tx) -> bool {
         let mut changed = false;
         // Only the account in front plays.
         let revision = (!self.is_behind()).then(presence::revision);
         if self.people.party.heard != revision {
+            if self.people.party.heard.is_none() {
+                // This account has just come to the front.
+                presence::forget_asking();
+                self.people.party.requests.clear();
+            }
             self.people.party.heard = revision;
             self.people.party.apps = if revision.is_some() { presence::current() } else { Vec::new() };
             if revision.is_some() {
@@ -225,7 +230,7 @@ impl State {
     /// Our parties that people can be invited to, full ones included.
     fn our_parties(&self) -> Vec<Playing> {
         // Whoever gets the invitation has to see us playing.
-        if self.own_status() == "invisible" {
+        if self.own_status() == "invisible" || self.hides_activity() {
             return Vec::new();
         }
         let joinable = |g: &Playing| {
@@ -236,6 +241,10 @@ impl State {
         self.our_games().filter(joinable).collect()
     }
 
+    fn our_party(&self, app: &str) -> Option<Playing> {
+        self.our_parties().into_iter().find(|g| g.app == app)
+    }
+
     /// Entries of the message box's menu, one for each game with room in its party.
     pub(in crate::app) fn game_invite_items(&self) -> Vec<MenuItem> {
         let open = self.our_parties().into_iter().filter(|g| !g.is_full());
@@ -244,7 +253,7 @@ impl State {
 
     /// Invites the open channel to our party.
     fn invite_here(&mut self, app: &str, tx: &mut Tx) {
-        let Some(game) = self.our_parties().into_iter().find(|g| g.app == app) else {
+        let Some(game) = self.our_party(app) else {
             return self.toast(tr("You're no longer in a party others can join"));
         };
         let Some(session) = self.slash.session.clone() else {
@@ -264,7 +273,7 @@ impl State {
         else {
             return;
         };
-        if self.is_behind() || self.is_me(&user) || self.is_hidden(&user) || !self.our_parties().iter().any(|g| g.app == app) {
+        if self.is_behind() || self.is_me(&user) || self.is_hidden(&user) || self.our_party(&app).is_none() {
             return;
         }
         let mut activity = self.shared_activities().iter().find(|a| a["application_id"] == app.as_str()).cloned().unwrap_or_default();
@@ -309,7 +318,7 @@ impl State {
         if !accept {
             return self.request_answered(&asked, false);
         }
-        let Some(game) = self.our_parties().into_iter().find(|g| g.app == asked.app) else {
+        let Some(game) = self.our_party(&asked.app) else {
             return self.toast(tr("You're no longer in a party others can join"));
         };
         let Some(session) = self.slash.session.clone() else {
@@ -419,10 +428,11 @@ impl State {
         if !self.people.party.busy.insert(key.clone()) {
             return;
         }
-        let session = crate::model::percent_encode(&game.session);
-        let mut path = format!("/users/{host}/sessions/{session}/activities/{}/{kind}", game.app);
+        // All of these come from someone else's message or presence.
+        let part = crate::model::percent_encode;
+        let mut path = format!("/users/{}/sessions/{}/activities/{}/{kind}", part(host), part(&game.session), part(&game.app));
         if let Some((channel, message)) = invite {
-            path.push_str(&format!("?channel_id={channel}&message_id={message}"));
+            path.push_str(&format!("?channel_id={}&message_id={}", part(&channel), part(&message)));
         }
         let (app, name) = (game.app.clone(), game.name.clone());
         self.call(Request::get(path), move |s, result, _| {
@@ -575,7 +585,7 @@ fn request(s: &State, m: &Message, app: &str, name: &str, p: &Pal) -> Offer {
     if mine {
         return closed(tr("Waiting for an invitation.").into());
     }
-    let Some(game) = s.our_parties().into_iter().find(|g| g.app == app) else {
+    let Some(game) = s.our_party(app) else {
         return closed(tf!("You aren't in a party of {game} that others can join.", game = name));
     };
     let asked = Asked {
@@ -613,7 +623,20 @@ pub(in crate::app) fn card(s: &State, m: &Message, p: &Pal) -> Option<El> {
     };
     let offer = if kind == JOIN_REQUEST { request(s, m, app, &name, p) } else { invitation(s, m, app, &name, kind, p) };
     let line = |t: String, size: f32, weight: f32, color: Color| text(t).font(style(size, weight)).color(color).w_full().wrap();
-    let icon = m.application.as_deref().and_then(|a| a.icon_url());
+    // A small window leaves little beside the channel list: first the picture goes, then the frame.
+    let width = s.admin.width.get();
+    let (pictured, framed) = (width >= 520.0, width >= 440.0);
+    let picture = pictured.then(|| {
+        let icon = m.application.as_deref().and_then(|a| a.icon_url());
+        avatar(s, &name, app, 44.0, icon, p)
+    });
+    let buttons = (!offer.buttons.is_empty()).then(|| {
+        if framed {
+            row().w_full().flex_wrap().gap(sc(8.0)).pt(sc(6.0)).children(offer.buttons)
+        } else {
+            col().w_full().gap(sc(6.0)).pt(sc(6.0)).children(offer.buttons.into_iter().map(|b| b.w_full().px(0.0)))
+        }
+    });
     let words = col()
         .w(0.0)
         .grow(1.0)
@@ -623,20 +646,9 @@ pub(in crate::app) fn card(s: &State, m: &Message, p: &Pal) -> Option<El> {
         .child(line(name.clone(), 15.0, 700.0, p.text))
         .children(offer.size.filter(|s| s.1 > 0).map(|(now, most)| line(tf!("{now} of {most} in the party", now = now, most = most), 12.0, 400.0, p.muted)))
         .children(offer.line.map(|t| line(t, 13.0, 400.0, p.body)))
-        .children((!offer.buttons.is_empty()).then(|| row().w_full().flex_wrap().gap(sc(8.0)).pt(sc(6.0)).children(offer.buttons)));
-    Some(
-        row()
-            .key(format!("game-{}", m.id))
-            .max_w(sc(420.0))
-            .w_full()
-            .padding(sc(12.0))
-            .gap(sc(12.0))
-            .radius(sc(8.0))
-            .fill(p.side)
-            .border(1.0, p.edge)
-            .child(avatar(s, &name, app, 44.0, icon, p))
-            .child(words),
-    )
+        .children(buttons);
+    let card = row().key(format!("game-{}", m.id)).max_w(sc(420.0)).w_full().gap(sc(12.0)).children(picture).child(words);
+    Some(if framed { card.padding(sc(12.0)).radius(sc(8.0)).fill(p.side).border(1.0, p.edge) } else { card })
 }
 
 /// Buttons on a friend's profile for the games they can be joined in.
@@ -657,7 +669,7 @@ pub(super) fn profile_actions(s: &State, user: &User, p: &Pal) -> Vec<El> {
 const RIFT: &str = "400000000000000077";
 
 /// A game on this computer with a party of `size`, as far as Discord and we know.
-fn scene_our_game(s: &mut State, size: [u64; 2]) {
+pub(in crate::app) fn scene_our_game(s: &mut State, size: [u64; 2]) {
     let activity = json!({"application_id": RIFT, "name": "Deep Rift", "type": 0, "party": {"id": "ours", "size": size}, "flags": flag::JOIN});
     s.people.activities.sent = vec![activity.clone()];
     s.people.party.apps = vec![Reported {
@@ -801,6 +813,20 @@ mod tests {
         assert_eq!(buttons(scene_spectate), ["game-join-13"], "a full party can still be watched");
         assert_eq!(buttons(scene_request), ["game-accept-13", "game-decline-13"]);
         assert_eq!(buttons(scene_request_full), ["game-decline-13"]);
+        let deaf = |s: &mut State| {
+            scene_request(s);
+            s.people.party.apps[0].events.clear();
+        };
+        assert_eq!(buttons(deaf), ["game-accept-13", "game-decline-13"], "the invitation is Discord's; the game needn't hear of the request");
+        let invisible = |s: &mut State| {
+            scene_request(s);
+            s.people.own.status = "invisible".into();
+        };
+        let private = |s: &mut State| {
+            scene_request(s);
+            s.people.own.private = true;
+        };
+        assert!(buttons(invisible).is_empty() && buttons(private).is_empty(), "nobody sees the party");
         let closed: [fn(&mut State); 7] = [
             scene_invite_not_running, scene_invite_full, scene_invite_ended, scene_invite_expired, scene_invite_unseen,
             scene_request_declined, scene_request_expired,
@@ -808,6 +834,55 @@ mod tests {
         for (at, scene) in closed.into_iter().enumerate() {
             assert!(buttons(scene).is_empty(), "closed scene {at}");
         }
+    }
+
+    #[test]
+    fn a_card_keeps_its_buttons_in_a_small_window() {
+        for width in [360.0, 450.0, 560.0] {
+            let scenes: [(fn(&mut State), &[&str]); 2] = [(scene_invite, &["game-join-13"]), (scene_request, &["game-accept-13", "game-decline-13"])];
+            for (scene, keys) in scenes {
+                let mut s = State::default();
+                scene(&mut s);
+                let mut rt = rune::Runtime::new(s, view, (width, 700.0), rune::Env::new(true, 1.0));
+                for _ in 0..3 {
+                    rt.settle_all();
+                    rt.frame(1.0 / 60.0);
+                }
+                for key in keys {
+                    let [x, y, w, h] = rt.elements().into_iter().find(|e| e.key.as_deref() == Some(*key)).unwrap_or_else(|| panic!("no {key} at {width}")).rect;
+                    assert!(w >= 40.0 && x >= 0.0 && x + w <= width && y >= 48.0 && y + h <= 700.0, "{key} at {width}: {x} {y} {w} {h}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_hidden_player_invites_nobody() {
+        let hide: [fn(&mut State); 2] = [|s| s.people.own.status = "invisible".into(), |s| s.people.own.private = true];
+        for hide in hide {
+            let (mut s, mut rx) = testing::state();
+            scene_our_game(&mut s, [1, 4]);
+            assert_eq!(s.game_invite_items().len(), 1);
+            hide(&mut s);
+            assert!(s.game_invite_items().is_empty(), "at once, whatever was sent last");
+            s.party_dispatch("MESSAGE_CREATE", &json!({"id": "900", "channel_id": "70", "author": {"id": "8", "username": "cleo"},
+                "activity": {"type": 5, "party_id": "ours"}, "application": {"id": RIFT, "name": "Deep Rift"}}));
+            assert!(s.people.party.requests.is_empty(), "the game isn't told");
+            // Asked before, and accepted from a card still on screen.
+            let asked = Asked { app: RIFT.into(), user: "8".into(), channel: "70".into(), message: "899".into(), at: now() };
+            s.answer_request(asked, true);
+            assert!(calls(&mut rx).is_empty() && s.overlays.toast.is_some());
+        }
+    }
+
+    #[test]
+    fn ids_from_a_message_stay_inside_their_part_of_the_request() {
+        let (mut s, mut rx) = testing::state();
+        scene_our_game(&mut s, [1, 4]);
+        s.people.party.apps[0].app = "a/b".into();
+        let game = Playing { app: "a/b".into(), session: "c d".into(), ..Default::default() };
+        s.enter("8?x", &game, JOIN, Some(("2&0".into(), "1#3".into())));
+        assert_eq!(calls(&mut rx).remove(0).1.path, "/users/8%3Fx/sessions/c%20d/activities/a%2Fb/1?channel_id=2%260&message_id=1%233");
     }
 
     #[test]

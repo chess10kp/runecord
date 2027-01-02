@@ -102,6 +102,13 @@ struct App {
     asking: Vec<String>,
 }
 
+impl App {
+    /// An app that has stopped reading misses the event rather than holding us up.
+    fn hears(&self, event: &str, data: &Value) -> bool {
+        self.out.try_send((FRAME, json!({"cmd": "DISPATCH", "evt": event, "nonce": null, "data": data}))).is_ok()
+    }
+}
+
 #[derive(Default)]
 struct Board {
     /// By connection.
@@ -149,20 +156,33 @@ pub fn answers() -> Vec<Answer> {
     std::mem::take(&mut board().answers)
 }
 
-/// Lets `app`'s player join or watch someone. False when no such app is listening.
+/// Lets `app`'s player join or watch someone. False when no such app is listening. A game still
+/// in its menus has no activity, so every connection that listens is told.
 pub fn let_in(app: &str, event: &'static str, secret: &Secret) -> bool {
-    tell(&board(), app, event, &json!({"secret": secret.expose()}))
+    let data = json!({"secret": secret.expose()});
+    let b = board();
+    let listening = b.apps.values().filter(|a| a.told.app == app && a.told.events.contains(&event));
+    listening.filter(|a| a.hears(event, &data)).count() > 0
 }
 
-/// Tells `app` that `user` asks to join, and takes its answer from then on.
+/// Tells `app` that `user` asks to join, and takes its answer from then on. Only connections
+/// that can answer are told: those that gave a join secret and have room for one more.
 pub fn ask(app: &str, user: &str, request: &Value) {
     let mut b = board();
-    for a in b.apps.values_mut().filter(|a| a.told.app == app) {
-        if a.asking.len() < MAX_ASKING && !a.asking.iter().any(|u| u == user) {
+    let can_answer = |a: &&mut App| a.told.app == app && a.told.secrets.join.is_some() && a.told.events.contains(&JOIN_REQUEST);
+    for a in b.apps.values_mut().filter(can_answer) {
+        let waits = a.asking.iter().any(|u| u == user);
+        if (waits || a.asking.len() < MAX_ASKING) && a.hears(JOIN_REQUEST, request) && !waits {
             a.asking.push(user.to_owned());
         }
     }
-    tell(&b, app, JOIN_REQUEST, request);
+}
+
+/// Another account plays now: requests and answers meant for the last one are void.
+pub fn forget_asking() {
+    let mut b = board();
+    b.answers.clear();
+    b.apps.values_mut().for_each(|a| a.asking.clear());
 }
 
 /// `user`'s request to join `app` is over.
@@ -170,14 +190,6 @@ pub fn settle(app: &str, user: &str) {
     for a in board().apps.values_mut().filter(|a| a.told.app == app) {
         a.asking.retain(|u| u != user);
     }
-}
-
-/// Sends an event to every connection of `app` that asked for it. One that has stopped reading
-/// misses it rather than holding us up.
-fn tell(b: &Board, app: &str, event: &'static str, data: &Value) -> bool {
-    let listening = b.apps.values().filter(|a| a.told.app == app && a.told.events.contains(&event));
-    let frame = || json!({"cmd": "DISPATCH", "evt": event, "nonce": null, "data": data});
-    listening.filter(|a| a.out.try_send((FRAME, frame())).is_ok()).count() > 0
 }
 
 pub fn set_user(user: Value) {
@@ -253,10 +265,13 @@ fn accept(listener: &UnixListener, path: &Path) {
         drop(b);
         let _ = std::thread::Builder::new().name("presence app".into()).spawn(move || {
             serve(stream, &out, id);
-            let gone = board().apps.remove(&id);
-            if gone.is_some_and(|a| !a.told.app.is_empty()) {
-                changed();
-            }
+            let mut b = board();
+            // One turned away at the handshake still gets to read why.
+            let Some(gone) = b.apps.remove(&id).filter(|a| !a.told.app.is_empty()) else { return };
+            // Frees the writer if the app left without reading.
+            let _ = gone.stream.shutdown(std::net::Shutdown::Both);
+            drop(b);
+            changed();
         });
     }
 }
@@ -420,7 +435,7 @@ pub mod testing {
     }
 
     /// A game on the other end.
-    pub struct Client(UnixStream);
+    pub struct Client(pub(super) UnixStream);
 
     impl Client {
         /// The next frame for the app.
@@ -551,5 +566,48 @@ mod tests {
         let answer = |user: &str, accept| Answer { app: GAME.into(), user: user.into(), accept };
         assert_eq!(answers(), [answer("9", true), answer("8", false)]);
         assert!(answers().is_empty(), "each is acted on once");
+    }
+
+    #[test]
+    fn a_request_goes_only_to_a_connection_that_can_answer_it() {
+        let socket = testing::open();
+        let (mut game, mut helper) = (socket.connect(GAME), socket.connect(GAME));
+        game.command("SET_ACTIVITY", json!({"activity": {"party": {"id": "p"}, "secrets": {"join": "s"}}}));
+        game.subscribe("SUBSCRIBE", JOIN_REQUEST);
+        helper.subscribe("SUBSCRIBE", JOIN_REQUEST);
+        let request = |user: &str| ask(GAME, user, &json!({"user": {"id": user}}));
+        for n in 0..MAX_ASKING {
+            request(&n.to_string());
+            assert_eq!(game.hear()["data"]["user"]["id"], n.to_string());
+        }
+        // The next thing each hears is the reply to its own command.
+        assert_eq!(helper.command("CLOSE_ACTIVITY_REQUEST", json!({"user_id": "0"}))["data"]["code"], 4012, "it has no party");
+        request("late");
+        assert_eq!(game.command("CLOSE_ACTIVITY_REQUEST", json!({"user_id": "late"}))["data"]["code"], 4012, "too many wait");
+        settle(GAME, "0");
+        request("late");
+        assert_eq!(game.hear()["data"]["user"]["id"], "late");
+        assert!(game.command("CLOSE_ACTIVITY_REQUEST", json!({"user_id": "late"}))["evt"].is_null());
+    }
+
+    #[test]
+    fn an_app_that_leaves_without_reading_is_cut_off() {
+        let socket = testing::open();
+        let mut game = socket.connect(GAME);
+        // More than the socket holds, and fewer frames than may wait.
+        const SENT: usize = 30;
+        for _ in 0..SENT {
+            write_frame(&mut game.0, PING, &json!("x".repeat(60_000))).unwrap();
+        }
+        game.0.shutdown(std::net::Shutdown::Write).unwrap();
+        for _ in 0..1000 {
+            if current().is_empty() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert!(current().is_empty());
+        let heard = std::iter::from_fn(|| read_frame(&mut game.0)).count();
+        assert!(heard < SENT, "the writer waited for a reader that had left");
     }
 }
