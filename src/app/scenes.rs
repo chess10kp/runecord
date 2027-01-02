@@ -1373,4 +1373,11 @@ pub(super) const SCENES: &[(&str, fn(&mut State))] = &[
     ("shop-tag", shop::scene_tag),
     ("shop-owned", shop::scene_owned),
     ("shop-owned-empty", shop::scene_owned_empty),
+    ("quests", quests::scene_quests),
+    ("quests-claimed", quests::scene_claimed),
+    ("quests-claimed-empty", quests::scene_claimed_empty),
+    ("quests-blocked", quests::scene_blocked),
+    ("quests-empty", quests::scene_empty),
+    ("quests-loading", quests::scene_loading),
+    ("quests-error", quests::scene_error),
 ];

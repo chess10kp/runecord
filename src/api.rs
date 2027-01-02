@@ -142,9 +142,16 @@ pub enum LoginStep {
     },
 }
 
+/// Said where Discord asks for a captcha to go on.
+pub const CAPTCHA: &str = "Discord wants a captcha, which can't be shown here";
+
 /// What a Discord error body says: its first field error, however deeply nested, else its
 /// message. Bodies of another shape are shown as they are, shortened.
 fn readable(body: &str) -> String {
+    // The body may have been cut short, so it isn't parsed for this.
+    if body.contains("\"captcha_key\"") {
+        return CAPTCHA.to_owned();
+    }
     fn field_error(v: &serde_json::Value) -> Option<&str> {
         let fields = v.as_object()?;
         fields

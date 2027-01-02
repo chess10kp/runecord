@@ -256,6 +256,7 @@ pub struct State {
     pub(super) account: account::AccountState,
     pub(super) search: search::Search,
     pub(super) shop: shop::Shop,
+    pub(super) quests: quests::Quests,
     pub(super) reactions: reactions::Reactions,
     pub(super) gifts: gifts::Gifts,
     pub(super) calls: rest::Calls,

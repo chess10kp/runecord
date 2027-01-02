@@ -350,6 +350,15 @@
       "client": "",
       "shows": "Shop in the list above the conversations; collections as banners and things as cards with picture, name and price; one thing as a dialog with a preview on a profile and in a message.",
       "differs": "Collections are a list of cards without banners. Previews are still pictures. Buying happens on Discord's page."
+    },
+    "quests": {
+      "title": "Discord Quests FAQ",
+      "url": "https://support.discord.com/hc/en-us/articles/22225719947543-Discord-Quests-FAQ",
+      "edited": "2026-08-31",
+      "read": "2027-01-02",
+      "client": "",
+      "shows": "Quests as cards under each other, each with a picture, who it is from, when it ends, the reward with what to do for it, and one wide button: start, accept or claim.",
+      "differs": "Opened from the list above the conversations, not from Discover. No banner or trailer. Cards also say how far along each task is and what runecord can't do."
     }
   },
   "views": [
@@ -471,6 +480,10 @@
     {"name": "shop-collections-spanish", "scene": "shop", "size": "1280x800", "language": "es", "reference": "shop"},
     {"name": "shop-try-on", "scene": "shop-bundle", "size": "1280x800", "reference": "shop"},
     {"name": "shop-try-on-spanish-narrow", "scene": "shop-bundle", "size": "360x700", "language": "es", "reference": "shop"},
-    {"name": "shop-owned", "scene": "shop-owned", "size": "1280x800", "reference": "shop"}
+    {"name": "shop-owned", "scene": "shop-owned", "size": "1280x800", "reference": "shop"},
+    {"name": "quests", "scene": "quests", "size": "1280x800", "reference": "quests"},
+    {"name": "quests-narrow", "scene": "quests", "size": "360x700", "theme": "light", "reference": "quests"},
+    {"name": "quests-spanish-narrow", "scene": "quests", "size": "360x700", "language": "es", "reference": "quests"},
+    {"name": "quests-claimed", "scene": "quests-claimed", "size": "1280x800", "reference": "quests"}
   ]
 }

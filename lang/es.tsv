@@ -2749,3 +2749,66 @@ Wearing now	Lo que llevas ahora
 Decorations, effects and nameplates	Decoraciones, efectos y placas
 Save or cancel your changes first.	Primero guarda o cancela tus cambios.
 {price} on sale	{price} en oferta
+Any platform	Cualquier plataforma
+Quests	Misiones
+Could not load your quests: {e}	No se pudieron cargar tus misiones: {e}
+Quest accepted	Misión aceptada
+Discord wants a captcha for this. Continue in your browser.	Discord pide un captcha para esto. Continúa en tu navegador.
+Discord refused that: {e}	Discord lo rechazó: {e}
+The reward only works where you choose it for.	La recompensa solo sirve en la plataforma que elijas.
+Platform	Plataforma
+Claim reward	Reclamar recompensa
+It gave no reason.	No dio ningún motivo.
+Reward claimed	Recompensa reclamada
+Discord is still working on the reward	Discord aún está preparando la recompensa
+Could not get the code: {e}	No se pudo obtener el código: {e}
+Discord has no code for this reward.	Discord no tiene ningún código para esta recompensa.
+Your code	Tu código
+Claimed rewards	Recompensas reclamadas
+Discord has no quests for your account right now.	Discord no tiene misiones para tu cuenta ahora mismo.
+You haven't claimed any rewards yet.	Todavía no has reclamado ninguna recompensa.
+Discord takes no new quests from you until {when}.	Discord no te deja aceptar más misiones hasta el {when}.
+1 quest isn't offered to your account.	1 misión no está disponible para tu cuenta.
+{count} quests aren't offered to your account.	{count} misiones no están disponibles para tu cuenta.
+Accepting tells Discord that you take part. Progress is what Discord reports; runecord never sends any.	Al aceptar, Discord sabe que participas. El progreso es el que indica Discord; runecord nunca envía ninguno.
+Starts {when}	Empieza {when}
+Ends {when}	Termina {when}
+Accepted	Aceptada
+Claim it by {when}	Reclámala antes del {when}
+Completed	Completada
+The time to claim this reward has run out	Se acabó el plazo para reclamar esta recompensa
+Claimed on {when}	Reclamada el {when}
+A quest	Una misión
+Reward	Recompensa
+One of these rewards, while they last	Una de estas recompensas, mientras queden
+Rewards	Recompensas
+{count} Orbs, {more} with Nitro	{count} Orbes, {more} con Nitro
+lasts until {when}	dura hasta el {when}
+expired	caducada
+the game	el juego
+Stream {game} to someone for {time}	Transmite {game} a alguien durante {time}
+Play {game} on a computer for {time}	Juega a {game} en un ordenador durante {time}
+Play {game} on Xbox for {time}	Juega a {game} en Xbox durante {time}
+Play {game} on PlayStation for {time}	Juega a {game} en PlayStation durante {time}
+Watch a video for {time}	Mira un vídeo durante {time}
+Watch a video on a phone for {time}	Mira un vídeo en un teléfono durante {time}
+Play the activity {game} for {time}	Juega a la actividad {game} durante {time}
+Earn an achievement in {game}	Consigue un logro en {game}
+Earn an achievement in the activity {game}	Consigue un logro en la actividad {game}
+A kind of task runecord doesn't know	Un tipo de tarea que runecord no conoce
+Task	Tarea
+Do all of these	Haz todas estas
+Do any one of these	Haz cualquiera de estas
+Not supported here	No disponible aquí
+The game reports this to Discord itself.	El propio juego se lo comunica a Discord.
+runecord can't play, stream or watch for a quest. Do it in Discord's own app.	runecord no puede jugar, transmitir ni ver vídeos para una misión. Hazlo en la aplicación de Discord.
+Open {name} on Discord	Abrir {name} en Discord
+Discord reports {value}	Discord indica {value}
+{done} of {all}	{done} de {all}
+Accept quest	Aceptar misión
+Accept {name}	Aceptar {name}
+Claim the reward of {name}	Reclamar la recompensa de {name}
+Show code	Mostrar código
+Show the code of {name}	Mostrar el código de {name}
+Where to use it	Dónde usarlo
+The activity reports this to Discord itself. It runs in Discord's own app.	La propia actividad se lo comunica a Discord. Funciona en la aplicación de Discord.

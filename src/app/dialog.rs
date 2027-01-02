@@ -274,6 +274,8 @@ pub(super) enum PageKind {
     Titled,
     /// The start of the shop, titled too; told apart to load it again while it is open.
     Shop,
+    /// The quests, titled too; told apart to load it again while it is open.
+    Quests,
     /// These draw their own title and way out.
     UserSettings,
     ServerSettings,
@@ -281,7 +283,7 @@ pub(super) enum PageKind {
 
 impl PageKind {
     pub(super) fn titled(self) -> bool {
-        matches!(self, Self::Titled | Self::Shop)
+        matches!(self, Self::Titled | Self::Shop | Self::Quests)
     }
 }
 
