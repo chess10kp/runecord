@@ -437,7 +437,8 @@ pub(super) fn link_button(key: &str, label: &str, p: &Pal, on: impl Fn(&mut Stat
             text(label.to_owned())
                 .font(style(14.0, 500.0))
                 .color(p.link)
-                .wrap(),
+                .wrap()
+                .shrink(),
         )
         .on_press(on)
 }

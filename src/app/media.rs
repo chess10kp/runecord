@@ -770,7 +770,9 @@ pub(super) fn viewer_view(s: &State, p: &Pal, window: [f32; 2]) -> Option<El> {
         Some(i) => Some(i.pixels().clone()),
         None => s.assets.images.pixels(&picture.preview),
     };
-    let room = [(window[0] - sc(160.0)).max(200.0), (window[1] - sc(130.0)).max(150.0)];
+    // In a narrow window the buttons take several lines.
+    let under = if window[0] < sc(700.0) { 190.0 } else { 130.0 };
+    let room = [(window[0] - sc(160.0)).max(200.0), (window[1] - sc(under)).max(150.0)];
     let [w, h] = picture.size;
     let k = if v.actual { 1.0 } else { (room[0] / w).min(room[1] / h).min(1.0) };
     let mut frame = el()
@@ -825,14 +827,18 @@ pub(super) fn viewer_view(s: &State, p: &Pal, window: [f32; 2]) -> Option<El> {
     };
     let (open, copy) = (picture.url.clone(), picture.url.clone());
     let bar = row()
+        .w_full()
+        .px(sc(16.0))
+        .flex_wrap()
         .gap(sc(8.0))
-        .center_y()
+        .center()
         .child(
             text(caption)
                 .font(style(14.0, 500.0))
                 .color(Color::WHITE)
                 .max_w(sc(420.0))
-                .wrap(),
+                .wrap()
+                .shrink(),
         )
         .child(button("viewer-open", tr("Open in browser"), Tone::Plain, p, move |_, tx| {
             let _ = tx.open_url(&open);

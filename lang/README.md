@@ -14,12 +14,12 @@ say that nobody has.
 left and `--write` updates this table.
 
 <!-- table -->
-2985 strings:
+2987 strings:
 
 | Language | Translated | Missing | Same as English | Covered | Read by a native speaker |
 | --- | ---: | ---: | ---: | ---: | --- |
-| de | 2909 | 0 | 76 | 100.0 % | not yet |
-| es | 2960 | 0 | 25 | 100.0 % | not yet |
-| fr | 2924 | 0 | 61 | 100.0 % | not yet |
-| pt-BR | 2945 | 0 | 40 | 100.0 % | not yet |
+| de | 2910 | 0 | 77 | 100.0 % | not yet |
+| es | 2962 | 0 | 25 | 100.0 % | not yet |
+| fr | 2926 | 0 | 61 | 100.0 % | not yet |
+| pt-BR | 2947 | 0 | 40 | 100.0 % | not yet |
 <!-- /table -->

@@ -431,9 +431,10 @@ pub(in crate::app) fn picker_view(s: &State, p: &Pal) -> Option<El> {
                     .child(
                         el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
                             .center()
+                            .px(sc(4.0))
                             .radius(sc(6.0))
                             .fill(Color::BLACK.alpha(0.45))
-                            .child(text(label.to_owned()).font(style(14.0, 700.0)).color(Color::WHITE)),
+                            .child(text(label.to_owned()).font(style(14.0, 700.0)).color(Color::WHITE).align(rune::Align::Center).wrap().shrink()),
                     )
                     .framed(p)
                     .on_press(move |s: &mut State, tx: &mut Tx| {

@@ -2710,7 +2710,7 @@ High contrast	Alto contraste
 Readable text and outlined controls in every theme.	Texto legível e controles com contorno em todos os temas.
 Reduce motion	Reduzir movimento
 Nothing slides, and moving pictures play only under the pointer.	Nada desliza, e as imagens animadas só se movem sob o ponteiro.
-Its links and buttons	Seus links e botões
+Its links and buttons	Links e botões da mensagem
 Join {name}	Entrar em {name}
 Show {name}	Mostrar {name}
 Mark {name} as read	Marcar {name} como lido
@@ -2719,8 +2719,8 @@ Menu of the selected item	Menu do item selecionado
 Messages	Mensagens
 Most votes	Mais votada
 Move through a list	Percorrer uma lista
-Next / previous control	Próximo controle / anterior
-Next / previous part of the window	Próxima parte da janela / anterior
+Next / previous control	Controle seguinte / anterior
+Next / previous part of the window	Parte seguinte / anterior da janela
 Servers	Servidores
 Pinned message from {display}, {time}: {text}	Mensagem fixada de {display}, {time}: {text}
 {author} in {channel}: {preview}	{author} em {channel}: {preview}
@@ -2743,7 +2743,7 @@ From {name}	De {name}
 Expired on {day}	Expirou em {day}
 Claim it by {day}	Resgate até {day}
 Doesn't expire	Não expira
-{left} of {all} left	Restam {left} de {all}
+{left} of {all} left	Restantes: {left} de {all}
 Needs a payment method on your account	Exige uma forma de pagamento na sua conta
 Only for accounts without a Nitro subscription	Somente para contas sem assinatura do Nitro
 You already claimed this gift.	Você já resgatou este presente.
@@ -2754,10 +2754,10 @@ This gift is only for accounts without a Nitro subscription.	Este presente é so
 This gift code doesn't work. It may be mistyped, taken back or expired.	Este código de presente não funciona. Ele pode ter sido digitado errado, cancelado ou ter expirado.
 You already have what this gift gives.	Você já tem o que este presente dá.
 Discord wants a payment method on your account for this gift. Claim it on Discord's page.	O Discord exige uma forma de pagamento na sua conta para este presente. Resgate-o na página do Discord.
-This gift only starts a new subscription, and you already have one.	Este presente só inicia uma assinatura nova, e você já tem uma.
+This gift only starts a new subscription, and you already have one.	Este presente só serve para iniciar uma assinatura nova, e você já tem uma.
 The promotion this gift is from has ended.	A promoção deste presente terminou.
 This gift is for someone else.	Este presente é para outra pessoa.
-Discord gives this one only in its own app or on its page.	O Discord só entrega este no próprio app ou na própria página.
+Discord gives this one only in its own app or on its page.	O Discord só entrega este presente no próprio app ou na própria página.
 Your subscription is billed by an app store, so this gift can't be added to it.	Sua assinatura é cobrada por uma loja de apps, então este presente não pode ser adicionado a ela.
 This gift doesn't fit the subscription you have.	Este presente não é compatível com a sua assinatura.
 Your subscription has an unpaid invoice. Pay it on Discord's page, then claim the gift.	Sua assinatura tem uma fatura não paga. Pague-a na página do Discord e depois resgate o presente.
@@ -2771,7 +2771,7 @@ Redeem a code	Resgatar um código
 Enter a code, or a link like discord.gift/example.	Digite um código ou um link como discord.gift/exemplo.
 Claim {name}?	Resgatar {name}?
 Claim	Resgatar
-You claim this one on Discord's page, in your browser.	Este é resgatado na página do Discord, no seu navegador.
+You claim this one on Discord's page, in your browser.	Você resgata este presente na página do Discord, no seu navegador.
 Open Discord	Abrir o Discord
 Enter another code	Digitar outro código
 Gift claimed	Presente resgatado
@@ -2785,7 +2785,7 @@ Redeem a code someone gave you, or see the gifts you can give.	Resgate um códig
 Could not load your gifts: {e}	Não foi possível carregar seus presentes: {e}
 Gifts to give	Presentes para dar
 You have no gifts to give.	Você não tem presentes para dar.
-Give them on Discord	Dar no Discord
+Give them on Discord	Presentear no Discord
 Gift links you made	Links de presente que você criou
 You haven't made any gift links.	Você não criou nenhum link de presente.
 sent a gift.	enviou um presente.
@@ -2799,20 +2799,20 @@ Other item	Outro item
 Shop	Loja
 Could not load the shop: {e}	Não foi possível carregar a loja: {e}
 Could not load what you own: {e}	Não foi possível carregar o que você tem: {e}
-Continue in your browser. What you own is loaded again when you come back.	Continue no navegador. O que você tem é carregado de novo quando você voltar.
+Continue in your browser. What you own is loaded again when you come back.	Continue no navegador. O que você tem será carregado de novo quando você voltar.
 You're wearing it now	Você está usando agora
-Taken off	Removido
+Taken off	Você não está mais usando
 Could not change what you wear: {e}	Não foi possível alterar o que você usa: {e}
 You aren't in any server.	Você não está em nenhum servidor.
 Server tag	Tag do servidor
 That server has no tag.	Esse servidor não tem tag.
-Owned	Seu
+Owned	Adquirido
 Open on Discord	Abrir no Discord
 What you own couldn't be loaded, so it isn't marked here.	Não foi possível carregar o que você tem, por isso não está marcado aqui.
 The shop has nothing for your account right now.	A loja não tem nada para a sua conta no momento.
 1 item	1 item
 {count} items	{count} itens
-{count} owned	{count} com você
+{count} owned	Adquiridos: {count}
 The shop no longer has this category.	A loja não tem mais esta categoria.
 Leaves the shop {when}	Sai da loja {when}
 No longer sold	Não é mais vendido
@@ -2832,8 +2832,8 @@ Buy on Discord	Comprar no Discord
 You pay on Discord's page, which opens in your browser.	Você paga na página do Discord, que abre no seu navegador.
 Only you see this preview, as a still picture.	Só você vê esta prévia, como imagem estática.
 This can't be shown here. Discord's page has a preview.	Não é possível mostrar isto aqui. A página do Discord tem uma prévia.
-This can only be put on in Discord's own app.	Isto só pode ser colocado no app do próprio Discord.
-Take off	Remover
+This can only be put on in Discord's own app.	Só é possível começar a usar isto no app do próprio Discord.
+Take off	Parar de usar
 Wear	Usar
 You're wearing this.	Você está usando isto.
 You're wearing one.	Você está usando um item.
@@ -2867,7 +2867,7 @@ You haven't claimed any rewards yet.	Você ainda não resgatou nenhuma recompens
 Discord takes no new quests from you until {when}.	O Discord não deixa você aceitar novas missões até {when}.
 1 quest isn't offered to your account.	1 missão não está disponível para a sua conta.
 {count} quests aren't offered to your account.	{count} missões não estão disponíveis para a sua conta.
-Accepting tells Discord that you take part. Progress is what Discord reports; runecord never sends any.	Ao aceitar, o Discord fica sabendo que você participa. O progresso é o que o Discord informa; o runecord nunca envia nenhum.
+Accepting tells Discord that you take part. Progress is what Discord reports; runecord never sends any.	Ao aceitar, você informa ao Discord que está participando. O progresso é o que o Discord informa; o runecord nunca envia progresso.
 Starts {when}	Começa {when}
 Ends {when}	Termina {when}
 Accepted	Aceita
@@ -2894,8 +2894,8 @@ Earn an achievement in {game}	Ganhe uma conquista em {game}
 Earn an achievement in the activity {game}	Ganhe uma conquista na atividade {game}
 A kind of task runecord doesn't know	Um tipo de tarefa que o runecord não conhece
 Task	Tarefa
-Do all of these	Faça todas estas
-Do any one of these	Faça qualquer uma destas
+Do all of these	Faça todas estas tarefas
+Do any one of these	Faça qualquer uma destas tarefas
 Not supported here	Não disponível aqui
 The game reports this to Discord itself.	O próprio jogo informa isto ao Discord.
 runecord can't play, stream or watch for a quest. Do it in Discord's own app.	O runecord não consegue jogar, transmitir nem assistir para uma missão. Faça isso no app do próprio Discord.
@@ -2912,8 +2912,8 @@ The activity reports this to Discord itself. It runs in Discord's own app.	A pr�
 Family Center	Central da Família
 Friends added	Amigos adicionados
 Servers joined	Servidores em que entrou
-People and groups called	Pessoas e grupos em chamadas
-Minutes in voice	Minutos em voz
+People and groups called	Pessoas e grupos com quem fez chamadas
+Minutes in voice	Minutos em conversas de voz
 Purchases	Compras
 Gifts	Presentes
 This person	Esta pessoa
@@ -2942,7 +2942,7 @@ Your family sees who you're in touch with, never what you write.	Sua família v�
 No one is connected yet	Ninguém está conectado ainda
 You can connect to a teen with the code their device shows.	Você pode se conectar a um adolescente com o código que o dispositivo dele mostra.
 You can connect to a parent or guardian by showing them your code.	Você pode se conectar a seu pai, mãe ou responsável mostrando seu código.
-Discord didn't say how old this account is, so linking isn't offered here. Discord's own app can set it up.	O Discord não informou a idade desta conta, então a conexão não é oferecida aqui. Ela pode ser configurada no app do próprio Discord.
+Discord didn't say how old this account is, so linking isn't offered here. Discord's own app can set it up.	O Discord não informou a idade do titular desta conta, então a conexão não é oferecida aqui. Ela pode ser configurada no app do próprio Discord.
 Request declined	Pedido recusado
 Decline {name}	Recusar {name}
 Waiting for them to accept	Aguardando a pessoa aceitar
@@ -2957,7 +2957,7 @@ Connect someone	Conectar alguém
 Show my code	Mostrar meu código
 Discord gave no code: {e}	O Discord não forneceu nenhum código: {e}
 Family Center code to scan	Código da Central da Família para escanear
-Your parent or guardian scans this with Discord on their phone. You then get a request to accept.	Seu pai, mãe ou responsável escaneia isto com o Discord no celular. Depois você recebe um pedido para aceitar.
+Your parent or guardian scans this with Discord on their phone. You then get a request to accept.	Seu pai, mãe ou responsável escaneia isto com o Discord no celular. Depois você recebe um pedido, que só vale se você aceitar.
 It expires {when}.	Ele expira {when}.
 Connect a parent or guardian	Conectar pai, mãe ou responsável
 Activity	Atividade
@@ -2971,8 +2971,8 @@ Weekly summary by email	Resumo semanal por e-mail
 Discord mails you the week's activity.	O Discord envia a atividade da semana por e-mail.
 More on Discord	Mais no Discord
 People and groups interacted with, by message or reaction	Pessoas e grupos com quem interagiu, por mensagem ou reação
-Servers interacted with	Servidores com que interagiu
-{name} will see this about your last 7 days:	{name} verá isto sobre os seus últimos 7 dias:
+Servers interacted with	Servidores com os quais interagiu
+{name} will see this about your last 7 days:	{name} verá estes dados sobre você, referentes aos últimos 7 dias:
 Someone Discord didn't name	Alguém que o Discord não identificou
 Someone wants to connect with you	Alguém quer se conectar com você
 They see nothing of yours unless you accept.	A pessoa não vê nada seu, a menos que você aceite.
@@ -2983,3 +2983,5 @@ Copied. The link stays on your clipboard after it expires.	Copiado. O link conti
 This page shows the one summary Discord sent, not those of your other teens.	Esta página mostra o único resumo que o Discord enviou, não os dos seus outros adolescentes.
 This page shows no other settings.	Esta página não mostra outras configurações.
 Discord wants a captcha, which can't be shown here	O Discord exige um captcha, que não pode ser mostrado aqui
+Quest expired	Missão expirada
+Connected people	Pessoas conectadas

@@ -1092,7 +1092,7 @@ pub(super) fn answer(key: impl Into<String>, name: &str, hint: &str, mark: Optio
                         .grow(1.0)
                         .shrink()
                         .gap(sc(2.0))
-                        .child(text(name.to_owned()).font(style(16.0, 500.0)).color(p.text))
+                        .child(text(name.to_owned()).font(style(16.0, 500.0)).color(p.text).w_full().wrap())
                         .child(para(hint, p)),
                 )
                 .child(if on { ring.child(el().size(sc(10.0), sc(10.0)).radius(sc(5.0)).fill(p.text)) } else { ring }),

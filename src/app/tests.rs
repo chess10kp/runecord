@@ -4608,7 +4608,9 @@ fn look(rt: &rune::Runtime<State>, path: &str) -> Option<(f64, Vec<String>)> {
 
 /// The controls past the window's edges that no scrolling brings in, and what meets that shouldn't:
 /// controls over each other, cut off ones, and words that don't fit their control. The latter are
-/// by their place in the tree, as some of it is meant: a menu lies over what is under it.
+/// by their place in the tree, as some of it is meant: a menu lies over what is under it. What is
+/// transparent until pointed at, like a message's toolbar, meets nothing, nor does what scrolls
+/// clear of a bar floating over it.
 fn misplaced(rt: &rune::Runtime<State>, (width, height): (f32, f32)) -> (Vec<String>, HashMap<String, String>) {
     const CONTROLS: [&str; 11] = ["button", "tab", "menuitem", "option", "switch", "checkbox", "radio", "combobox", "textbox", "searchbox", "slider"];
     let all = rt.elements();
@@ -4625,6 +4627,18 @@ fn misplaced(rt: &rune::Runtime<State>, (width, height): (f32, f32)) -> (Vec<Str
             (i, line)
         })
         .collect();
+    // Whether what scrolls in `line`, below the first `shared` holders, can leave the place of `over`.
+    let clears = |line: &[usize], shared: usize, over: usize| {
+        let (one, holders) = line.split_last().unwrap();
+        let Some(&port) = holders[shared..].iter().find(|&&i| all[i].scroll_axes[1]) else { return false };
+        let span = |i: usize| (all[i].rect[1], all[i].rect[1] + all[i].rect[3]);
+        let inside = (0..all.len()).filter(|&i| std::iter::successors(all[i].parent, |&up| all[up].parent).any(|up| up == port));
+        let (first, last) = inside.map(span).fold(span(port), |(top, bottom), (y, end)| (top.min(y), bottom.max(end)));
+        let ((top, bottom), (y, end), (over_top, over_bottom)) = (span(port), span(*one), span(over));
+        let up = end - over_top <= last - bottom + 0.5 && over_top - (end - y) >= top - 0.5;
+        let down = over_bottom - y <= top - first + 0.5 && over_bottom + (end - y) <= bottom + 0.5;
+        up || down
+    };
     let (mut outside, mut meeting) = (Vec::new(), HashMap::new());
     for (n, (a, line)) in controls.iter().enumerate() {
         let (e, holders) = (&all[*a], &line[..line.len() - 1]);
@@ -4636,19 +4650,22 @@ fn misplaced(rt: &rune::Runtime<State>, (width, height): (f32, f32)) -> (Vec<Str
         } else if fixed_x && fixed_y && (e.visible[2] < w - 1.0 || e.visible[3] < h - 1.0) {
             meeting.insert(format!("cut {}", e.path), format!("cut off: {}", what(*a)));
         }
-        if e.inert {
+        if e.inert || e.opacity < 0.01 {
             continue;
         }
         let [ax, ay, aw, ah] = e.visible;
         for (b, other) in &controls[n + 1..] {
             let [bx, by, bw, bh] = all[*b].visible;
             let apart = (ax + aw).min(bx + bw) - ax.max(bx) <= 1.0 || (ay + ah).min(by + bh) - ay.max(by) <= 1.0;
-            if apart || all[*b].inert {
+            if apart || all[*b].inert || all[*b].opacity < 0.01 {
                 continue;
             }
             let shared = line.iter().zip(other).take_while(|(one, two)| one == two).count();
             // Otherwise one is inside the other.
             if let (Some(&one), Some(&two)) = (line.get(shared), other.get(shared)) {
+                if clears(line, shared, *b) || clears(other, shared, *a) {
+                    continue;
+                }
                 meeting.entry(format!("{} over {}", all[one].path, all[two].path)).or_insert_with(|| format!("over each other: {} and {}", what(*a), what(*b)));
             }
         }
@@ -4707,7 +4724,13 @@ fn every_scene_fits_its_window_in_the_longest_language() {
 #[test]
 fn the_layout_check_finds_controls_outside_over_each_other_and_too_small() {
     fn boxes(_: &State, _: &mut rune::Cx<State>) -> El {
-        let button = |key: &'static str, x: f32, y: f32| el().pin(Some(x), Some(y), None, None).key(key).role("button").w(50.0).h(20.0);
+        let sized = |key: &'static str| el().key(key).role("button").w(50.0).h(20.0);
+        let button = |key: &'static str, x: f32, y: f32| sized(key).pin(Some(x), Some(y), None, None);
+        // A list with a control at its end, and `room` to scroll that up.
+        let list = |key: &'static str, x: f32, room: f32| {
+            let lines = col().w_full().child(el().h(80.0)).child(sized(key)).child(el().h(room));
+            col().pin(Some(x), Some(300.0), None, None).w(100.0).h(100.0).scroll(rune::ScrollSpec::default()).child(lines)
+        };
         el().w_full()
             .h_full()
             .child(button("apart", 200.0, 10.0))
@@ -4715,14 +4738,20 @@ fn the_layout_check_finds_controls_outside_over_each_other_and_too_small() {
             .child(button("two", 40.0, 10.0))
             .child(button("small", 10.0, 100.0).child(text("Benachrichtigungseinstellungen")))
             .child(button("past", 340.0, 200.0))
+            .child(button("unseen", 210.0, 10.0).opacity(0.0))
+            .child(list("free", 10.0, 40.0))
+            .child(button("bar", 10.0, 385.0))
+            .child(list("stuck", 150.0, 0.0))
+            .child(button("lid", 150.0, 385.0))
     }
     let mut rt = rune::Runtime::new(State::default(), boxes, (360.0, 700.0), rune::Env::new(true, 1.0));
     settle(&mut rt);
     let (outside, meeting) = misplaced(&rt, (360.0, 700.0));
     assert!(outside.len() == 1 && outside[0].contains("past"), "{outside:?}");
     let found: Vec<&String> = meeting.values().collect();
-    assert!(found.len() == 2, "{found:?}");
+    assert!(found.len() == 3, "{found:?}");
     assert!(found.iter().any(|f| f.starts_with("over each other: one") && f.contains("two")), "{found:?}");
+    assert!(found.iter().any(|f| f.starts_with("over each other: stuck") && f.contains("lid")), "{found:?}");
     assert!(found.iter().any(|f| f.starts_with("words past their control") && f.contains("small")), "{found:?}");
 }
 

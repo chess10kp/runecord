@@ -371,7 +371,7 @@ impl State {
                 let options = known.iter().map(|(n, name)| (n.to_string(), *name));
                 let fields = vec![Field::note(tr("The reward only works where you choose it for.")), Field::choice("platform", tr("Platform"), options, "")];
                 let id = id.to_owned();
-                self.open_dialog(Dialog::new(tr("Claim reward"), tr("Claim"), fields, move |s, v, _| {
+                self.open_dialog(Dialog::new(tr("Claim reward"), tr("Claim reward"), fields, move |s, v, _| {
                     let Ok(platform) = v.text("platform").parse() else { return };
                     s.close_dialog();
                     s.claim_quest(&id, platform);

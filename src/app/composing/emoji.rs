@@ -420,13 +420,16 @@ pub(in crate::app) fn picker_view(s: &State, p: &Pal) -> El {
     {
         panel = panel.child(
             row()
+                .w_full()
                 .gap(sc(8.0))
                 .center_y()
                 .child(
                     text(tf!("Custom emoji unavailable: {error}", error = error))
                         .font(style(12.0, 400.0))
                         .color(p.muted)
-                        .grow(1.0),
+                        .grow(1.0)
+                        .shrink()
+                        .wrap(),
                 )
                 .child(
                     el().key("emoji-picker-retry")

@@ -2700,7 +2700,7 @@ unbanned	a débanni
 1 mention	1 mention
 {count} mentions	{count} mentions
 unread	non lu
-muted	notifications coupées
+muted	muet
 Answer an incoming call	Répondre à un appel entrant
 Decline an incoming call	Refuser un appel entrant
 Ctrl and +, − or 0 change it anywhere. A narrow window limits it.	Ctrl et +, − ou 0 la modifient partout. Une fenêtre étroite la limite.
@@ -2741,47 +2741,47 @@ Lasts {length}	Dure {length}
 For {app}	Pour {app}
 From {name}	De {name}
 Expired on {day}	Expiré le {day}
-Claim it by {day}	À récupérer au plus tard le {day}
+Claim it by {day}	À réclamer au plus tard le {day}
 Doesn't expire	N’expire pas
 {left} of {all} left	Il en reste {left} sur {all}
 Needs a payment method on your account	Nécessite un moyen de paiement sur ton compte
 Only for accounts without a Nitro subscription	Réservé aux comptes sans abonnement Nitro
-You already claimed this gift.	Tu as déjà récupéré ce cadeau.
-This gift was already claimed.	Ce cadeau a déjà été récupéré.
+You already claimed this gift.	Tu as déjà réclamé ce cadeau.
+This gift was already claimed.	Ce cadeau a déjà été réclamé.
 This gift expired on {day}.	Ce cadeau a expiré le {day}.
-You can't claim your own gift.	Tu ne peux pas récupérer ton propre cadeau.
+You can't claim your own gift.	Tu ne peux pas réclamer ton propre cadeau.
 This gift is only for accounts without a Nitro subscription.	Ce cadeau est réservé aux comptes sans abonnement Nitro.
-This gift code doesn't work. It may be mistyped, taken back or expired.	Ce code cadeau ne fonctionne pas. Il est peut-être mal saisi, annulé ou expiré.
+This gift code doesn't work. It may be mistyped, taken back or expired.	Ce code cadeau ne fonctionne pas. Il est peut-être mal saisi, révoqué ou expiré.
 You already have what this gift gives.	Tu as déjà ce que ce cadeau offre.
-Discord wants a payment method on your account for this gift. Claim it on Discord's page.	Discord demande un moyen de paiement sur ton compte pour ce cadeau. Récupère-le sur la page de Discord.
+Discord wants a payment method on your account for this gift. Claim it on Discord's page.	Discord demande un moyen de paiement sur ton compte pour ce cadeau. Réclame-le sur la page de Discord.
 This gift only starts a new subscription, and you already have one.	Ce cadeau sert uniquement à démarrer un nouvel abonnement, et tu en as déjà un.
 The promotion this gift is from has ended.	La promotion dont vient ce cadeau est terminée.
 This gift is for someone else.	Ce cadeau est destiné à quelqu’un d’autre.
 Discord gives this one only in its own app or on its page.	Discord ne remet celui-ci que dans son application officielle ou sur sa page.
 Your subscription is billed by an app store, so this gift can't be added to it.	Ton abonnement est facturé par une boutique d’applications, ce cadeau ne peut donc pas y être ajouté.
 This gift doesn't fit the subscription you have.	Ce cadeau n’est pas compatible avec ton abonnement.
-Your subscription has an unpaid invoice. Pay it on Discord's page, then claim the gift.	Ton abonnement a une facture impayée. Règle-la sur la page de Discord, puis récupère le cadeau.
+Your subscription has an unpaid invoice. Pay it on Discord's page, then claim the gift.	Ton abonnement a une facture impayée. Règle-la sur la page de Discord, puis réclame le cadeau.
 Confirm your email address or phone number with Discord first.	Confirme d’abord ton adresse e-mail ou ton numéro de téléphone auprès de Discord.
 Discord wants you to wait before trying another code.	Discord te demande d’attendre avant d’essayer un autre code.
-Discord wants to see a captcha first. Claim the gift on its page.	Discord demande d’abord un captcha. Récupère le cadeau sur sa page.
+Discord wants to see a captcha first. Claim the gift on its page.	Discord demande d’abord un captcha. Réclame le cadeau sur sa page.
 Discord didn't answer as expected: {e}	Discord n’a pas répondu comme prévu : {e}
-You see what the gift is before you claim it.	Tu vois ce qu’est le cadeau avant de le récupérer.
+You see what the gift is before you claim it.	Tu vois ce qu’est le cadeau avant de le réclamer.
 Gift code or link	Code ou lien cadeau
 Redeem a code	Utiliser un code
-Enter a code, or a link like discord.gift/example.	Saisis un code ou un lien comme discord.gift/exemple.
-Claim {name}?	Récupérer {name} ?
-Claim	Récupérer
-You claim this one on Discord's page, in your browser.	Celui-ci se récupère sur la page de Discord, dans ton navigateur.
+Enter a code, or a link like discord.gift/example.	Saisis un code ou un lien, par ex. discord.gift/example.
+Claim {name}?	Réclamer {name} ?
+Claim	Réclamer
+You claim this one on Discord's page, in your browser.	Celui-ci se réclame sur la page de Discord, dans ton navigateur.
 Open Discord	Ouvrir Discord
 Enter another code	Saisir un autre code
-Gift claimed	Cadeau récupéré
+Gift claimed	Cadeau réclamé
 Loading gift…	Chargement du cadeau…
 Valid until {day}	Valable jusqu’au {day}
-Claimed	Récupéré
-Not claimed yet, works until {day}	Pas encore récupéré, valable jusqu’au {day}
-Not claimed yet	Pas encore récupéré
-Gift link copied. Whoever has it can claim the gift.	Lien cadeau copié. Quiconque l’a peut récupérer le cadeau.
-Redeem a code someone gave you, or see the gifts you can give.	Utilise un code qu’on t’a donné, ou vois les cadeaux que tu peux offrir.
+Claimed	Réclamé
+Not claimed yet, works until {day}	Pas encore réclamé, valable jusqu’au {day}
+Not claimed yet	Pas encore réclamé
+Gift link copied. Whoever has it can claim the gift.	Lien cadeau copié. Quiconque l’a peut réclamer le cadeau.
+Redeem a code someone gave you, or see the gifts you can give.	Utilise un code qu’on t’a donné, ou consulte les cadeaux que tu peux offrir.
 Could not load your gifts: {e}	Impossible de charger tes cadeaux : {e}
 Gifts to give	Cadeaux à offrir
 You have no gifts to give.	Tu n’as aucun cadeau à offrir.
@@ -2819,24 +2819,24 @@ No longer sold	N’est plus vendu
 Wearing	Porté
 Expired	Expiré
 Not for sale right now	Pas en vente en ce moment
-{sale} on sale, usually {regular}	En promotion à {sale}, habituellement {regular}
+{sale} on sale, usually {regular}	En promotion à {sale}, prix habituel {regular}
 {price} with Nitro	{price} avec Nitro
 Your profile with it on	Ton profil avec cet article
 You in a list with it on	Toi dans une liste avec cet article
 On your profile	Sur ton profil
 In lists of people	Dans les listes de personnes
 Yours until {day}	À toi jusqu’au {day}
-It ran out on {day}	Expiré depuis le {day}
+It ran out on {day}	A expiré le {day}
 Only people with Nitro can buy this.	Seules les personnes ayant Nitro peuvent acheter ceci.
 Buy on Discord	Acheter sur Discord
 You pay on Discord's page, which opens in your browser.	Tu paies sur la page de Discord, qui s’ouvre dans ton navigateur.
-Only you see this preview, as a still picture.	Toi seul vois cet aperçu, sous forme d’image fixe.
+Only you see this preview, as a still picture.	Aperçu visible par toi uniquement, sous forme d’image fixe.
 This can't be shown here. Discord's page has a preview.	Ceci ne peut pas être affiché ici. La page de Discord propose un aperçu.
-This can only be put on in Discord's own app.	Ceci ne peut être mis que dans l’application officielle de Discord.
+This can only be put on in Discord's own app.	Ceci ne peut être mis sur ton profil que dans l’application officielle de Discord.
 Take off	Retirer
 Wear	Porter
 You're wearing this.	Tu portes ceci.
-You're wearing one.	Tu en portes un exemplaire.
+You're wearing one.	Porté actuellement.
 Choose	Choisir
 Choose a server tag	Choisir un tag de serveur
 The tag of a server you're in, beside your name.	Le tag d’un serveur dont tu es membre, à côté de ton nom.
@@ -2854,16 +2854,16 @@ Discord wants a captcha for this. Continue in your browser.	Discord demande un c
 Discord refused that: {e}	Discord a refusé : {e}
 The reward only works where you choose it for.	La récompense ne fonctionne que sur la plateforme que tu choisis.
 Platform	Plateforme
-Claim reward	Récupérer la récompense
+Claim reward	Réclamer la récompense
 It gave no reason.	Aucune raison n’a été donnée.
-Reward claimed	Récompense récupérée
+Reward claimed	Récompense réclamée
 Discord is still working on the reward	Discord prépare encore la récompense
 Could not get the code: {e}	Impossible d’obtenir le code : {e}
 Discord has no code for this reward.	Discord n’a pas de code pour cette récompense.
 Your code	Ton code
-Claimed rewards	Récompenses récupérées
+Claimed rewards	Récompenses réclamées
 Discord has no quests for your account right now.	Discord n’a pas de quête pour ton compte en ce moment.
-You haven't claimed any rewards yet.	Tu n’as encore récupéré aucune récompense.
+You haven't claimed any rewards yet.	Tu n’as encore réclamé aucune récompense.
 Discord takes no new quests from you until {when}.	Discord ne te laisse accepter aucune nouvelle quête jusqu’au {when}.
 1 quest isn't offered to your account.	1 quête n’est pas proposée à ton compte.
 {count} quests aren't offered to your account.	{count} quêtes ne sont pas proposées à ton compte.
@@ -2871,10 +2871,10 @@ Accepting tells Discord that you take part. Progress is what Discord reports; ru
 Starts {when}	Commence {when}
 Ends {when}	Se termine {when}
 Accepted	Acceptée
-Claim it by {when}	À récupérer au plus tard le {when}
+Claim it by {when}	À réclamer au plus tard le {when}
 Completed	Terminée
-The time to claim this reward has run out	Le délai pour récupérer cette récompense est écoulé
-Claimed on {when}	Récupérée le {when}
+The time to claim this reward has run out	Le délai pour réclamer cette récompense est écoulé
+Claimed on {when}	Réclamée le {when}
 A quest	Une quête
 Reward	Récompense
 One of these rewards, while they last	Une de ces récompenses, dans la limite des stocks disponibles
@@ -2882,7 +2882,7 @@ Rewards	Récompenses
 {count} Orbs, {more} with Nitro	{count} Orbs, {more} avec Nitro
 lasts until {when}	valable jusqu’au {when}
 expired	expirée
-the game	le jeu
+the game	ce jeu
 Stream {game} to someone for {time}	Streame {game} à quelqu’un pendant {time}
 Play {game} on a computer for {time}	Joue à {game} sur un ordinateur pendant {time}
 Play {game} on Xbox for {time}	Joue à {game} sur Xbox pendant {time}
@@ -2904,7 +2904,7 @@ Discord reports {value}	Discord indique {value}
 {done} of {all}	{done} sur {all}
 Accept quest	Accepter la quête
 Accept {name}	Accepter {name}
-Claim the reward of {name}	Récupérer la récompense de {name}
+Claim the reward of {name}	Réclamer la récompense de {name}
 Show code	Afficher le code
 Show the code of {name}	Afficher le code de {name}
 Where to use it	Où l’utiliser
@@ -2970,9 +2970,9 @@ Nothing happened in this time.	Il ne s’est rien passé pendant cette période.
 Weekly summary by email	Résumé hebdomadaire par e-mail
 Discord mails you the week's activity.	Discord t’envoie l’activité de la semaine par e-mail.
 More on Discord	Voir plus sur Discord
-People and groups interacted with, by message or reaction	Personnes et groupes avec qui il y a eu une interaction, par message ou réaction
-Servers interacted with	Serveurs avec une interaction
-{name} will see this about your last 7 days:	{name} verra ceci sur tes 7 derniers jours :
+People and groups interacted with, by message or reaction	Personnes et groupes avec qui il y a eu des interactions, par message ou réaction
+Servers interacted with	Serveurs où il y a eu des interactions
+{name} will see this about your last 7 days:	{name} verra ceci concernant tes 7 derniers jours :
 Someone Discord didn't name	Quelqu’un que Discord n’a pas nommé
 Someone wants to connect with you	Quelqu’un souhaite se connecter avec toi
 They see nothing of yours unless you accept.	Cette personne ne voit rien de toi, sauf si tu acceptes.
@@ -2983,3 +2983,5 @@ Copied. The link stays on your clipboard after it expires.	Copié. Le lien reste
 This page shows the one summary Discord sent, not those of your other teens.	Cette page affiche le seul résumé envoyé par Discord, pas ceux de tes autres ados.
 This page shows no other settings.	Cette page n’affiche aucun autre réglage.
 Discord wants a captcha, which can't be shown here	Discord demande un captcha, qui ne peut pas être affiché ici
+Quest expired	Quête expirée
+Connected people	Personnes connectées

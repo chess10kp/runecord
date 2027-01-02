@@ -527,7 +527,7 @@ fn people_view(s: &State, overview: &Overview, p: &Pal) -> Vec<El> {
         })
         .collect();
     if !connected.is_empty() {
-        out.push(part(tr("Connected"), connected, p));
+        out.push(part(tr("Connected people"), connected, p));
     }
     let past: Vec<El> = overview
         .links
