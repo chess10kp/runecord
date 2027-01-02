@@ -13,7 +13,7 @@ const ENDED: u64 = 4;
 pub(super) struct Selling {
     /// Discord's page was opened from here, so what we show may be out of date.
     away: bool,
-    /// When to load again, after Discord said our subscriptions changed.
+    /// When to load again. It waits while another page is on top.
     again_at: Option<f64>,
 }
 
@@ -121,11 +121,19 @@ impl State {
     }
 
     fn selling_open(&self) -> bool {
-        matches!(self.admin.tab, Tab::Subscriptions | Tab::Monetization) && self.overlays.pages.last().is_some_and(|p| p.kind == dialog::PageKind::ServerSettings)
+        self.selling_under() && self.overlays.pages.last().is_some_and(|p| p.kind == dialog::PageKind::ServerSettings)
     }
 
+    /// One of the pages is open, maybe with another one over it.
+    fn selling_under(&self) -> bool {
+        matches!(self.admin.tab, Tab::Subscriptions | Tab::Monetization) && self.overlays.pages.iter().any(|p| p.kind == dialog::PageKind::ServerSettings)
+    }
+
+    /// Loads the page again, now or once it is on top.
     fn reload_selling(&mut self) {
-        if self.selling_open() {
+        let open = self.selling_open();
+        self.admin.selling.again_at = (!open && self.selling_under()).then_some(self.now);
+        if open {
             match self.admin.tab {
                 Tab::Monetization => self.load_monetization(),
                 _ => self.load_subscriptions(),
@@ -135,13 +143,13 @@ impl State {
 
     /// The window is in front again, maybe after paying or setting something up in the browser.
     pub(in crate::app) fn selling_returned(&mut self) {
-        if self.admin.selling.away {
+        if std::mem::take(&mut self.admin.selling.away) {
             self.reload_selling();
         }
     }
 
     pub(super) fn selling_dispatch(&mut self, kind: &str, tx: &mut Tx) {
-        if kind == "USER_SUBSCRIPTIONS_UPDATE" && self.selling_open() {
+        if kind == "USER_SUBSCRIPTIONS_UPDATE" && self.selling_under() {
             // Paying for something sends a few of these.
             self.admin.selling.again_at = Some(self.now + 1.0);
             tx.wake_after(std::time::Duration::from_secs(1));
@@ -150,11 +158,14 @@ impl State {
 
     pub(super) fn selling_tick(&mut self, tx: &mut Tx) {
         let Some(at) = self.admin.selling.again_at else { return };
-        if self.now < at {
-            return tx.wake_after(std::time::Duration::from_secs_f64(at - self.now));
+        if !self.selling_under() {
+            self.admin.selling.again_at = None;
+        } else if self.selling_open() {
+            if self.now < at {
+                return tx.wake_after(std::time::Duration::from_secs_f64(at - self.now));
+            }
+            self.reload_selling();
         }
-        self.admin.selling.again_at = None;
-        self.reload_selling();
     }
 
     /// Paying and setting up happen on Discord's own pages.
@@ -614,6 +625,8 @@ mod tests {
         rt.update(|s, _| s.window_focus(true));
         let all = asked(&mut rx);
         assert!(all.iter().any(|p| p == OWN) && all.iter().any(|p| p.ends_with("/group-listings")), "{all:?}");
+        rt.update(|s, _| s.window_focus(true));
+        assert!(asked(&mut rx).is_empty(), "it was taken in already");
     }
 
     #[test]
@@ -640,6 +653,24 @@ mod tests {
             s.admin_dispatch("USER_SUBSCRIPTIONS_UPDATE", &Value::Null, &mut tx);
         }
         s.now += 2.0;
+        s.admin_tick(&mut tx);
+        s.admin_tick(&mut tx);
+        assert_eq!(asked(&mut rx).iter().filter(|p| *p == OWN).count(), 1);
+    }
+
+    #[test]
+    fn a_change_under_another_page_is_taken_in_once_that_one_closes() {
+        let (mut s, mut rx) = calls::state();
+        let mut tx = Tx::default();
+        scene_available(&mut s);
+        s.admin.selling.away = true;
+        s.open_page("Over it", |_, _| el());
+        s.window_focus(true);
+        s.admin_dispatch("USER_SUBSCRIPTIONS_UPDATE", &Value::Null, &mut tx);
+        s.now += 2.0;
+        s.admin_tick(&mut tx);
+        assert!(asked(&mut rx).is_empty());
+        s.close_page();
         s.admin_tick(&mut tx);
         s.admin_tick(&mut tx);
         assert_eq!(asked(&mut rx).iter().filter(|p| *p == OWN).count(), 1);
