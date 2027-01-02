@@ -10,5 +10,19 @@ Building needs the libudev headers (`libudev-dev` on Debian and Ubuntu), for sec
 The interface follows the system language or the one chosen in Settings. To add a language, copy
 `lang/es.tsv` (English, a tab, the translation) and list it in `src/i18n.rs`.
 
+Settings > Game overlay draws who is in your call and new messages in a corner of the game you play.
+It is off by default, can be kept off single games, and never takes the keyboard or the mouse. In
+streamer mode it hides names, pictures and messages. Linux has no way to leave it out of recordings
+of the whole screen. It looks for running games by itself; only "Find running games" shows them on
+your account. Where it works depends on the desktop:
+
+- Wayland with layer-shell (KDE Plasma, Sway, Hyprland and others): also above fullscreen games.
+- Wayland without layer-shell (GNOME): through XWayland, which has to be installed. Some fullscreen
+  games may cover it.
+- X11: above windowed and borderless games. One in exclusive fullscreen may cover it.
+- Not inside gamescope (Steam's Game Mode), nor on Wayland with neither layer-shell nor XWayland.
+
+With several screens the desktop picks one: the main one on X11, usually the one in use on Wayland.
+
 To release, run `scripts/release.sh VERSION [NOTES.md]`. It tests, builds, tags, publishes on GitHub
 and updates the AUR packages in `packaging/aur`. If it stops partway, run it again.

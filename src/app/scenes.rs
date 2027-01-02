@@ -1050,5 +1050,9 @@ pub(super) const SCENES: &[(&str, fn(&mut State))] = &[
     ("poll", content::scene_poll),
     ("search-filters", search::scene_search_filters),
     ("reaction-users", reactions::scene_reaction_users),
+    ("overlay", game_overlay::scene_overlay),
+    ("overlay-streamer", game_overlay::scene_overlay_streamer),
+    ("overlay-settings", game_overlay::scene_overlay_settings),
+    ("overlay-unsupported", game_overlay::scene_overlay_unsupported),
     ("dialog", scene_dialog),
 ];

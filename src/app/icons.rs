@@ -39,6 +39,8 @@ line_icon!(THREADS = "M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2
 line_icon!(MORE = "M12 12h.01M19 12h.01M5 12h.01");
 line_icon!(PLUS = "M5 12h14M12 5v14");
 line_icon!(PLAY = "M6 3l14 9-14 9z");
+line_icon!(MIC_OFF = "M12 19v3M15 9.34V5a3 3 0 0 0-5.68-1.33M16.95 16.95A7 7 0 0 1 5 12v-2M18.89 13.23A7 7 0 0 0 19 12v-2M2 2l20 20M9 9v3a3 3 0 0 0 5.12 2.12");
+line_icon!(DEAFENED = "M21 14h-1.343M9.128 3.47A9 9 0 0 1 21 12v3.343M2 2l20 20M20.414 20.414A2 2 0 0 1 19 21h-1a2 2 0 0 1-2-2v-3M3 14h3a2 2 0 0 1 2 2v3a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-7a9 9 0 0 1 2.636-6.364");
 
 /// A square button showing only an icon, named by its tooltip.
 pub(super) fn icon_button(

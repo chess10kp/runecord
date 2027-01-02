@@ -221,6 +221,16 @@ pub(super) fn settings_view(s: &State, dark: bool) -> El {
         .children(people::activity::games_setting(&cfg, &p))
         .child(divider(p.edge))
         .child(setting_row(
+            tr("Game overlay"),
+            tr("Who is in your call and new messages, drawn over the game you play."),
+            &p,
+            dialog::button("settings-overlay", tr("Open"), dialog::Tone::Plain, &p, |s, _| {
+                s.location.screen = Screen::Main;
+                s.open_overlay_settings()
+            }),
+        ))
+        .child(divider(p.edge))
+        .child(setting_row(
             tr("Streamer mode"),
             tr("Hides your email, connections, invite links and what notifications say."),
             &p,

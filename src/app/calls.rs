@@ -52,6 +52,21 @@ impl State {
         self.calling.standing.get(user).is_none_or(|s| !s.mute && !s.suppress)
     }
 
+    /// Who can talk in our call, by name: each one, and whether they are muted and deafened.
+    pub(super) fn roster(&self) -> Vec<(User, bool, bool)> {
+        let Some(channel) = self.voice_call.channel() else { return Vec::new() };
+        let stage = self.channel(channel).is_some_and(|c| c.kind == STAGE);
+        let mut people: Vec<_> = self
+            .voice_call
+            .participants_in(channel)
+            .map(|(id, at)| (id, at, self.standing(id)))
+            .filter(|(.., standing)| !(stage && standing.suppress))
+            .map(|(id, at, standing)| (self.voice_user(id), at.muted || standing.mute, at.deafened || standing.deaf))
+            .collect();
+        people.sort_by_cached_key(|(user, ..)| (user.display().to_lowercase(), user.id.clone()));
+        people
+    }
+
     /// The call is over here: we left, reloaded or logged out.
     pub(super) fn end_call(&mut self) {
         self.quiet_everyone();

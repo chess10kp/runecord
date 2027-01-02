@@ -159,6 +159,7 @@ impl State {
         changed |= self.admin_tick(tx);
         changed |= self.account_tick(tx);
         changed |= self.voice_tick(tx);
+        changed |= self.overlay_tick();
         changed
     }
 

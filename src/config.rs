@@ -94,6 +94,27 @@ pub struct Colors {
     pub link: Option<String>,
 }
 
+/// A corner of the screen.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "kebab-case")]
+pub enum Corner {
+    #[default]
+    TopLeft,
+    TopRight,
+    BottomLeft,
+    BottomRight,
+}
+
+impl Corner {
+    pub fn bottom(self) -> bool {
+        matches!(self, Self::BottomLeft | Self::BottomRight)
+    }
+
+    pub fn right(self) -> bool {
+        matches!(self, Self::TopRight | Self::BottomRight)
+    }
+}
+
 /// When the microphone is sent.
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Default)]
 #[serde(rename_all = "lowercase")]
@@ -163,6 +184,13 @@ pub struct Config {
     pub detect_games: bool,
     /// Names of games never shown on the account.
     pub hidden_games: Vec<String>,
+    /// Draw who is in the call and new messages above running games.
+    pub overlay: bool,
+    pub overlay_corner: Corner,
+    pub overlay_voice: bool,
+    pub overlay_messages: bool,
+    /// Names of games the overlay stays off.
+    pub overlay_hidden_games: Vec<String>,
     /// Hide personal details and what notifications say.
     pub streamer_mode: bool,
     /// Do so while sharing a screen.
@@ -228,6 +256,11 @@ impl Default for Config {
             rich_presence: true,
             detect_games: false,
             hidden_games: Vec::new(),
+            overlay: false,
+            overlay_corner: Corner::default(),
+            overlay_voice: true,
+            overlay_messages: true,
+            overlay_hidden_games: Vec::new(),
             streamer_mode: false,
             streamer_auto: true,
             close_to_tray: false,
@@ -306,6 +339,11 @@ spellcheck_language = ""  # like "en_US"; empty follows the system
 rich_presence = true    # show what games and players on this computer report
 detect_games = false    # also look for running games that report nothing
 hidden_games = []       # names of games never to show
+overlay = false         # draw your call and new messages above running games
+overlay_corner = "top-left" # or "top-right", "bottom-left", "bottom-right"
+overlay_voice = true    # who is in your call
+overlay_messages = true # messages that alert you
+overlay_hidden_games = [] # names of games the overlay stays off
 streamer_mode = false   # hide email, invite links and what notifications say
 streamer_auto = true    # ...while sharing a screen
 upload_file_limit_mb = 0    # 0: as much as your account and the server allow

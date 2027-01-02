@@ -101,6 +101,7 @@ impl State {
         {
             self.notify.current = None;
         }
+        self.game_overlay.forget(channel);
         if let Some(guild) = guild.filter(|g| *g != DMS) {
             if self.location.guild.as_deref() != Some(guild) {
                 self.location.guild = Some(guild.to_owned());
@@ -268,6 +269,7 @@ impl State {
             };
             self.post_system_notification(&notification);
             crate::worker::sounds::play(crate::worker::sounds::Sound::Message);
+            self.game_overlay.note(notification.clone());
             self.notify.current = Some(notification);
         }
         if here && !away {

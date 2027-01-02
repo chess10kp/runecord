@@ -51,6 +51,7 @@ impl State {
         }
         urls.extend(self.picker_sticker_urls());
         urls.extend(self.forum_images());
+        urls.extend(self.overlay_pictures());
         self.request_invites();
         self.assets.images.trim(&urls);
         for url in urls {

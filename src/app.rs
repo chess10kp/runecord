@@ -8,6 +8,7 @@ mod composing;
 mod content;
 mod dialog;
 mod directory;
+mod game_overlay;
 mod guild;
 mod guilds;
 mod icons;
@@ -177,7 +178,6 @@ pub fn spec() -> AppSpec<State> {
                 };
                 s.assets.players.set_waker(picture.clone());
                 worker::picture::on_picture(picture);
-                crate::presence::on_change(waker.clone());
             }
             // A closed window isn't polled: its events are taken in through the app's handle.
             let wake: Waker = Arc::new(move || {
@@ -191,6 +191,9 @@ pub fn spec() -> AppSpec<State> {
                     });
                 }
             });
+            if !headless {
+                crate::presence::on_change(wake.clone());
+            }
             let api = api.unwrap_or_else(|| crate::api::DEFAULT_BASE.into());
             let gateway = gateway.unwrap_or_else(|| crate::gateway::DEFAULT_URL.into());
             s.start_accounts(std::rc::Rc::new(move || worker::start(wake.clone(), api.clone(), gateway.clone())));

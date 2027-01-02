@@ -223,6 +223,8 @@ pub struct State {
     pub(super) composing: composing::Composing,
     pub(super) media: media::Media,
     pub(super) notify: notify::Notify,
+    /// What is drawn above a running game.
+    pub(super) game_overlay: game_overlay::GameOverlay,
     pub(super) people: people::People,
     pub(super) servers: servers::Servers,
     pub(super) thread_tools: threads::Threads,
