@@ -46,10 +46,10 @@ struct Custom {
 #[derive(Default)]
 pub(in crate::app) struct Own {
     /// As chosen; empty until the account's settings arrive.
-    status: String,
+    pub(super) status: String,
     custom: Option<Custom>,
     idle_since: Option<i64>,
-    private: bool,
+    pub(super) private: bool,
 }
 
 fn activity_line(a: &Value) -> Option<String> {

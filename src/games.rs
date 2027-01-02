@@ -130,13 +130,14 @@ impl Catalog {
     fn running(&self, proc: &Path) -> Vec<Game> {
         // SAFETY: both only read values of this process and the system.
         let (me, ticks) = unsafe { (libc::geteuid(), libc::sysconf(libc::_SC_CLK_TCK).max(1) as u64) };
-        let boot = boot_time(proc);
+        let Some(boot) = boot_time(proc) else { return Vec::new() };
         let mut found: HashMap<usize, u64> = HashMap::new();
         for entry in std::fs::read_dir(proc).into_iter().flatten().flatten() {
             let dir = entry.path();
             let ours = entry.file_name().as_encoded_bytes().iter().all(u8::is_ascii_digit) && entry.metadata().is_ok_and(|m| m.uid() == me);
-            if let Some(game) = ours.then(|| self.of_process(&dir)).flatten() {
-                let since = boot + started(&dir).unwrap_or(0) * 1000 / ticks;
+            // One that ends while it's being looked at has no start any more.
+            if let Some((game, start)) = ours.then(|| Some((self.of_process(&dir)?, started(&dir)?))).flatten() {
+                let since = boot + start * 1000 / ticks;
                 found.entry(game).and_modify(|at| *at = since.min(*at)).or_insert(since);
             }
         }
@@ -150,9 +151,9 @@ impl Catalog {
 }
 
 /// When the system started, in milliseconds since 1970.
-fn boot_time(proc: &Path) -> u64 {
-    let stat = std::fs::read_to_string(proc.join("stat")).unwrap_or_default();
-    stat.lines().find_map(|l| l.strip_prefix("btime ")?.trim().parse::<u64>().ok()).unwrap_or(0) * 1000
+fn boot_time(proc: &Path) -> Option<u64> {
+    let stat = std::fs::read_to_string(proc.join("stat")).ok()?;
+    Some(stat.lines().find_map(|l| l.strip_prefix("btime ")?.trim().parse::<u64>().ok())? * 1000)
 }
 
 /// Clock ticks from the system's start to the process's.
@@ -181,7 +182,7 @@ fn catalog() -> Option<Catalog> {
     let list = kept(false).or_else(|| {
         let list = download()?;
         if let Some(path) = &path {
-            let temp = path.with_extension("tmp");
+            let temp = path.with_extension(format!("{}.tmp", std::process::id()));
             let written = path.parent().map_or(Ok(()), std::fs::create_dir_all)
                 .and_then(|()| std::fs::write(&temp, serde_json::to_vec(&list).unwrap_or_default()))
                 .and_then(|()| std::fs::rename(&temp, path));
@@ -214,8 +215,8 @@ fn download() -> Option<Vec<Listed>> {
 #[derive(Default)]
 struct Watch {
     on: bool,
-    /// The thread looking for games hasn't ended yet.
-    running: bool,
+    /// Goes up with every start and stop.
+    run: u64,
     found: Vec<Game>,
 }
 
@@ -231,17 +232,17 @@ pub fn current() -> Vec<Game> {
     watching().found.clone()
 }
 
-/// Starts or stops looking for games.
+/// Starts or stops looking for games; asking again for what it does already changes nothing.
 pub fn watch(on: bool) {
     let mut w = watching();
     if w.on == on {
         return;
     }
     w.on = on;
+    w.run += 1;
     if on {
-        if !w.running {
-            w.running = std::thread::Builder::new().name("games".into()).spawn(look).is_ok();
-        }
+        let run = w.run;
+        w.on = std::thread::Builder::new().name("games".into()).spawn(move || look(run)).is_ok();
         return;
     }
     STOP.notify_all();
@@ -251,7 +252,9 @@ pub fn watch(on: bool) {
     }
 }
 
-fn look() {
+/// Looks for games until `run` ends: a stop followed at once by a start is a new run.
+fn look(run: u64) {
+    let going = |w: &Watch| w.on && w.run == run;
     let mut list: Option<(Catalog, SystemTime)> = None;
     loop {
         if list.as_ref().is_none_or(|l| l.1.elapsed().is_ok_and(|age| age > LIST_AGE)) {
@@ -259,18 +262,15 @@ fn look() {
         }
         let found = list.as_ref().map(|l| l.0.running(Path::new("/proc"))).unwrap_or_default();
         let mut w = watching();
-        if w.on && w.found != found {
+        if going(&w) && w.found != found {
             w.found = found;
             drop(w);
             crate::presence::changed();
             w = watching();
         }
         let pause = if list.is_some() { LOOK_EVERY } else { RETRY_LIST };
-        if w.on {
-            w = STOP.wait_timeout_while(w, pause, |w| w.on).unwrap_or_else(PoisonError::into_inner).0;
-        }
-        if !w.on {
-            w.running = false;
+        w = STOP.wait_timeout_while(w, pause, |w| going(w)).unwrap_or_else(PoisonError::into_inner).0;
+        if !going(&w) {
             return;
         }
     }
