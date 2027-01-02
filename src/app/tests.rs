@@ -562,7 +562,7 @@ fn settings_fit_a_narrow_window() {
         let mut s = State { assets: AssetsState { cache: Some(ImageCache::new(Arc::new(|| {}))), ..Default::default() }, ..State::default() };
         scene(&mut s);
         // Some of the server scenes are of the main window or a dialog.
-        if s.overlays.pages.last().is_none_or(|page| page.kind == dialog::PageKind::Titled) {
+        if s.overlays.pages.last().is_none_or(|page| page.kind.titled()) {
             continue;
         }
         let mut rt = rune::Runtime::new(s, view, (WIDTH, 700.0), rune::Env::new(true, 1.0));

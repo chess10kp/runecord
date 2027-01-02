@@ -4,7 +4,7 @@
 mod page;
 mod price;
 
-use super::dialog::{Dialog, Field};
+use super::dialog::{Dialog, Field, PageKind};
 use super::*;
 use crate::model::{Asset, Collectibles, PrimaryGuild, epoch_seconds};
 use price::Price;
@@ -237,7 +237,7 @@ impl State {
     pub(super) fn open_shop(&mut self) {
         self.shop.tab = Tab::Shop;
         self.shop.away = false;
-        self.open_page(tr("Shop"), page::shop);
+        self.push_page(tr("Shop").into(), PageKind::Shop, Rc::new(page::shop));
         self.load_shop();
         self.load_owned();
     }
@@ -292,7 +292,7 @@ impl State {
 
     /// Something may have been bought while Discord's page had the focus.
     pub(super) fn shop_refocused(&mut self) {
-        if std::mem::take(&mut self.shop.away) && !self.overlays.pages.is_empty() {
+        if std::mem::take(&mut self.shop.away) && self.overlays.pages.iter().any(|p| p.kind == PageKind::Shop) {
             self.load_owned();
         }
     }
@@ -437,7 +437,7 @@ fn demo_shop(s: &mut State) {
             }
         }
     }
-    s.open_page(tr("Shop"), page::shop);
+    s.push_page(tr("Shop").into(), PageKind::Shop, Rc::new(page::shop));
 }
 
 pub(super) fn scene_shop(s: &mut State) {
@@ -687,6 +687,11 @@ mod tests {
         s.window_focus(false);
         s.window_focus(true);
         assert!(testing::next_call(&mut rx).is_none(), "once for each visit");
+        s.open_shop_web(None, &mut tx);
+        s.close_page();
+        s.open_page("Another", |_, _| el());
+        s.window_focus(true);
+        assert!(testing::next_call(&mut rx).is_none(), "the shop is closed");
     }
 
     #[test]
