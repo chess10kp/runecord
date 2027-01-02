@@ -48,6 +48,7 @@ mod resize;
 mod scenes;
 mod settings;
 mod shell;
+mod shop;
 mod state;
 mod timeline;
 mod ui;

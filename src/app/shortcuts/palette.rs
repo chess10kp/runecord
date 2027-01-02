@@ -117,6 +117,7 @@ const COMMANDS: &[Command] = &[
     command("Record a voice message", "audio microphone", "", State::can_record, State::start_recording),
     command("New forum post", "thread", "Ctrl+Alt+Shift+N", |s| s.current_channel().is_some_and(Channel::is_forum), State::new_forum_post),
     command("Friends", "people", "", always, |s, tx| s.visit_guild(FRIENDS, tx)),
+    command("Shop", "decorations nameplates profile effects buy", "", always, |s, _| s.open_shop()),
     command("Add a friend", "request", "", always, State::ask_add_friend),
     command("New group DM", "message", "Ctrl+Shift+T", always, State::new_group_dm),
     command("Join with an invite", "server", "", always, State::ask_join_server),

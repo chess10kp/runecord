@@ -54,6 +54,8 @@ pub enum FieldKind {
     Files(Vec<std::path::PathBuf>, usize),
     /// A line of explanation; it has no value.
     Note,
+    /// Does something else with what was entered so far; it has no value.
+    Button(Submit),
 }
 
 pub struct Field {
@@ -116,6 +118,10 @@ impl Field {
 
     pub fn note(label: impl Into<String>) -> Self {
         Self::new("", label, FieldKind::Note)
+    }
+
+    pub fn button(label: impl Into<String>, on: impl Fn(&mut State, &Values, &mut Tx) + 'static) -> Self {
+        Self::new("", label, FieldKind::Button(Rc::new(on)))
     }
 }
 
@@ -207,7 +213,7 @@ impl Dialog {
                         FieldKind::Files(paths, _) => {
                             paths.iter().map(|p| p.to_string_lossy().into_owned()).collect()
                         }
-                        FieldKind::Note => Vec::new(),
+                        FieldKind::Note | FieldKind::Button(_) => Vec::new(),
                     };
                     (f.key, v)
                 })
@@ -267,6 +273,15 @@ impl State {
         d.error = None;
         let (submit, values) = (d.submit.clone(), d.values());
         submit(self, &values, tx);
+    }
+
+    /// Runs one of the open dialog's own buttons.
+    pub(super) fn press_field(&mut self, i: usize, tx: &mut Tx) {
+        let Some(d) = self.overlays.dialog.as_ref().filter(|d| !d.busy) else { return };
+        if let Some(FieldKind::Button(on)) = d.fields.get(i).map(|f| &f.kind) {
+            let (on, values) = (on.clone(), d.values());
+            on(self, &values, tx);
+        }
     }
 
     /// Shows `error` in the open dialog.
@@ -406,6 +421,7 @@ fn field_view(i: usize, f: &Field, p: &Pal) -> El {
                 .w_full()
                 .wrap();
         }
+        FieldKind::Button(_) => return row().child(button(key, &f.label, Tone::Plain, p, move |s, tx| s.press_field(i, tx))),
         FieldKind::Toggle(on) => {
             return option_row(key, "checkbox", &f.label, *on, p).on_press(move |s: &mut State| {
                 if let Some(FieldKind::Toggle(on)) = s.dialog_field(i) {
@@ -584,7 +600,8 @@ pub(super) fn page_view(s: &State, page: &Page, p: &Pal, width: f32) -> El {
         .child(divider(p.edge))
         .child(
             col()
-                .key("page-body")
+                // Each page scrolls by itself.
+                .key(format!("page-body-{}", s.overlays.pages.len()))
                 .w_full()
                 .grow(1.0)
                 .shrink()

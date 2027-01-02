@@ -156,11 +156,20 @@ impl State {
         let get = |k: &str| p[k].as_str().unwrap_or_default().to_owned();
         let color = p["accent_color"].as_u64().map(|c| format!("#{c:06x}")).unwrap_or_default();
         let old = (me.global_name.clone().unwrap_or_default(), get("pronouns"), get("bio"), color);
+        let was = [("name", old.0.clone()), ("pronouns", old.1.clone()), ("bio", old.2.clone()), ("color", old.3.clone())];
         let fields = vec![
             Field::text("name", tr("Display name"), &old.0),
             Field::text("pronouns", tr("Pronouns"), &old.1),
             Field::area("bio", tr("About me"), &old.2),
             Field::text("color", tr("Banner colour, like #5865f2"), &old.3),
+            Field::button(tr("Decorations, effects and nameplates"), move |s, v, _| {
+                // The shop takes the editor's place.
+                if was.iter().any(|(key, old)| v.text(key) != old.trim()) {
+                    return s.dialog_error(tr("Save or cancel your changes first."));
+                }
+                s.close_dialog();
+                s.open_shop();
+            }),
         ];
         self.open_dialog(Dialog::new(tr("Edit profile"), tr("Save"), fields, move |s, v, _| {
             let color = v.text("color").trim();
@@ -295,6 +304,23 @@ mod tests {
         let (id, _) = testing::next_call(&mut rx).unwrap();
         s.answer_call(id, Ok(json!({"id": me.id, "username": "ann", "global_name": "New"})), &mut tx);
         assert_eq!(s.session.me.as_ref().unwrap().display(), "New");
+    }
+
+    #[test]
+    fn the_editor_leads_to_the_shop_without_losing_changes() {
+        let (mut s, mut rx) = testing::state();
+        let mut tx = Tx::default();
+        s.edit_profile(None);
+        let (id, _) = testing::next_call(&mut rx).unwrap();
+        s.answer_call(id, Ok(json!({"user_profile": {"bio": "hello "}})), &mut tx);
+        let at = s.overlays.dialog.as_ref().unwrap().fields.len() - 1;
+        let bio = |s: &mut State, text: &str| s.overlays.dialog.as_mut().unwrap().fields[2] = Field::area("bio", "", text);
+        bio(&mut s, "new");
+        s.press_field(at, &mut tx);
+        assert!(s.overlays.pages.is_empty() && s.overlays.dialog.as_ref().unwrap().error.is_some());
+        bio(&mut s, "hello ");
+        s.press_field(at, &mut tx);
+        assert!(s.overlays.dialog.is_none() && s.overlays.pages.len() == 1);
     }
 
     #[test]

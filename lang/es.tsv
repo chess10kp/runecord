@@ -2011,3 +2011,62 @@ Accessibility	Accesibilidad
 Notifications	Notificaciones
 Keybinds	Atajos
 Advanced	Avanzado
+Avatar decoration	Decoración de avatar
+Profile effect	Efecto de perfil
+Nameplate	Placa de nombre
+Profile frame	Marco de perfil
+Bundle	Lote
+Other item	Otro artículo
+Shop	Tienda
+Could not load the shop: {e}	No se pudo cargar la tienda: {e}
+Could not load what you own: {e}	No se pudo cargar lo que tienes: {e}
+Continue in your browser. What you own is loaded again when you come back.	Continúa en tu navegador. Lo que tienes se vuelve a cargar cuando regreses.
+You're wearing it now	Ya lo llevas puesto
+Taken off	Quitado
+Could not change what you wear: {e}	No se pudo cambiar lo que llevas: {e}
+You aren't in any server.	No estás en ningún servidor.
+Server tag	Etiqueta de servidor
+That server has no tag.	Ese servidor no tiene etiqueta.
+Owned	Tuyo
+Open on Discord	Abrir en Discord
+What you own couldn't be loaded, so it isn't marked here.	No se pudo cargar lo que tienes, así que no aparece marcado aquí.
+The shop has nothing for your account right now.	La tienda no tiene nada para tu cuenta ahora mismo.
+1 item	1 artículo
+{count} items	{count} artículos
+{count} owned	{count} tuyos
+The shop no longer has this category.	La tienda ya no tiene esta categoría.
+Leaves the shop {when}	Deja la tienda {when}
+No longer sold	Ya no se vende
+Wearing	Puesto
+Expired	Caducado
+Not for sale right now	No está a la venta ahora mismo
+{sale} on sale, usually {regular}	{sale} en oferta, normalmente {regular}
+{price} with Nitro	{price} con Nitro
+Your profile with it on	Tu perfil con el artículo puesto
+You in a list with it on	Tú en una lista con el artículo puesto
+On your profile	En tu perfil
+In lists of people	En las listas de personas
+Yours until {day}	Tuyo hasta el {day}
+It ran out on {day}	Caducó el {day}
+Only people with Nitro can buy this.	Solo pueden comprarlo quienes tienen Nitro.
+Buy on Discord	Comprar en Discord
+You pay on Discord's page, which opens in your browser.	Pagas en la página de Discord, que se abre en tu navegador.
+Only you see this preview, as a still picture.	Solo tú ves esta vista previa, como imagen fija.
+This can't be shown here. Discord's page has a preview.	Esto no se puede mostrar aquí. La página de Discord tiene una vista previa.
+This can only be put on in Discord's own app.	Esto solo se puede poner en la aplicación de Discord.
+Take off	Quitar
+Wear	Poner
+You're wearing this.	Llevas esto puesto.
+You're wearing one.	Llevas uno puesto.
+Choose	Elegir
+Choose a server tag	Elegir una etiqueta de servidor
+The tag of a server you're in, beside your name.	La etiqueta de un servidor en el que estás, junto a tu nombre.
+You don't own anything from the shop yet.	Todavía no tienes nada de la tienda.
+Wearing now	Lo que llevas ahora
+ or 	 o 
+{count} Orbs	{count} orbes
+{sign}{number}	{number} {sign}
+{code} {number}	{number} {code}
+1,234.5	1.234,5
+Decorations, effects and nameplates	Decoraciones, efectos y placas
+Save or cancel your changes first.	Primero guarda o cancela tus cambios.
