@@ -48,6 +48,14 @@ pub fn choose(code: &str) {
     CURRENT.store(chosen.unwrap_or_else(|| system(|k| std::env::var(k).ok())), Ordering::Relaxed);
 }
 
+/// The current language as Discord names it, for lists Discord translates itself.
+pub fn locale() -> &'static str {
+    match LANGUAGES[CURRENT.load(Ordering::Relaxed)].code {
+        "es" => "es-ES",
+        _ => "en-US",
+    }
+}
+
 /// `en` in the current language.
 pub fn tr(en: &'static str) -> &'static str {
     match CURRENT.load(Ordering::Relaxed) {
