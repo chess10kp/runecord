@@ -92,8 +92,7 @@ impl State {
         let (created, gallery) = self.forum_look(c);
         let item = |on: bool, label: &str, change: fn(&mut View)| {
             let id = forum.to_owned();
-            let label = if on { format!("✓ {label}") } else { label.to_owned() };
-            MenuItem::new(label, move |s, _| change(s.thread_tools.forums.entry(id.clone()).or_default()))
+            MenuItem::choice(label, on, move |s, _| change(s.thread_tools.forums.entry(id.clone()).or_default()))
         };
         vec![
             item(!created, tr("Sort by recent activity"), |v| v.by_creation = Some(false)),

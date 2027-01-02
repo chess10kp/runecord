@@ -174,7 +174,8 @@ impl State {
             self.menu_key(ev, tx);
             return true;
         }
-        if self.ring_key(ev) {
+        // On the card of a call they are its keys, whatever is under it.
+        if tx.focused_path().is_some_and(|path| path.split('/').any(|key| key == "ring-area")) && self.ring_key(ev) {
             return true;
         }
         if self.palette.shortcuts_open {
@@ -220,6 +221,9 @@ impl State {
                 return close;
             }
         }
+        if ev.key == Key::Enter && self.is_idle(tx) && self.ring_key(ev) {
+            return true;
+        }
         // Typing in a field ends message selection.
         if tx.text_focused() {
             self.timeline.selected_message = None;
@@ -245,7 +249,21 @@ impl State {
         self.selection_key(ev, tx) || self.navigation_key(ev, tx) || self.composer_key(ev, tx)
     }
 
-    /// Closes the topmost thing; with nothing open, marks the channel read (Shift: the server).
+    /// Nothing is open over the chat and nothing is being written. The message box has the
+    /// keyboard most of the time, so an empty one doesn't count.
+    fn is_idle(&self, tx: &Tx) -> bool {
+        self.people.profile().is_none()
+            && self.composing.emoji_picker.is_none()
+            && self.composing.gifs.is_none()
+            && !self.sticker_picker_open()
+            && self.composing.editing().is_none()
+            && self.composing.draft().text.is_empty()
+            && self.composing.attachments().is_empty()
+            && (!tx.text_focused() || tx.focused() == Some("composer"))
+    }
+
+    /// Closes the topmost thing; with nothing open, declines a call that rings, else marks the
+    /// channel read (Shift: the server).
     fn escape_key(&mut self, shift: bool, tx: &mut Tx) -> bool {
         if self.people.profile().is_some() {
             self.close_profile();
@@ -282,6 +300,8 @@ impl State {
         }
         if shift {
             self.mark_server_read()
+        } else if self.is_idle(tx) && self.answer_incoming(false) {
+            true
         } else {
             self.mark_channel_read(tx)
         }

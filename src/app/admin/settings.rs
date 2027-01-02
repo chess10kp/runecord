@@ -731,6 +731,7 @@ fn view(s: &State, guild: &str, p: &Pal) -> El {
             .child(text("↗").font(style(14.0, 600.0)).color(p.muted))
             .on_press(move |s: &mut State, tx: &mut Tx| s.follow_link(&url, tx))
     };
+    let mut page = tr("Server settings");
     for (heading, pages) in GROUPS {
         let open: Vec<_> = pages.iter().filter(|t| opens(t.0, t.2, powers) && (!matches!(t.0, Tab::Welcome | Tab::Onboarding) || community)).collect();
         if open.is_empty() {
@@ -746,6 +747,9 @@ fn view(s: &State, guild: &str, p: &Pal) -> El {
         }
         for &&(tab, name, _) in &open {
             let name = if tab == Tab::Community && !community { tr("Enable Community") } else { tr(name) };
+            if a.tab == tab {
+                page = name;
+            }
             nav.push(screen::section(format!("server-tab-{tab:?}"), name, a.tab == tab, p, move |s| s.open_tab(tab)));
             if tab == Tab::Integrations {
                 nav.push(web("app-directory", tr("App Directory"), "https://discord.com/application-directory".into()));
@@ -793,6 +797,7 @@ fn view(s: &State, guild: &str, p: &Pal) -> El {
     };
     let parts = screen::Parts {
         title: tr("Server settings"),
+        page,
         section: format!("{:?}{}{}", a.tab, if a.sub { "-sub" } else { "" }, a.role.as_ref().map_or(String::new(), |r| format!("-{r}-{:?}", a.role_tab))),
         search: None,
         list: nav,

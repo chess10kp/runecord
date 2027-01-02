@@ -613,7 +613,7 @@ pub(super) fn scene_mute_all(s: &mut State) {
     s.palette.switcher.as_mut().expect("scene switcher").query.text = "mute all servers".into();
 }
 
-fn scene_settings_at(s: &mut State, page: SettingsPage) {
+pub(super) fn scene_settings_at(s: &mut State, page: SettingsPage) {
     scene_main(s);
     s.notify.mode = NotificationMode::Priority;
     s.open_settings_page(page);

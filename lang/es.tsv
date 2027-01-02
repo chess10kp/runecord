@@ -2088,3 +2088,4 @@ Pinned message from {display}, {time}: {text}	Mensaje fijado de {display}, {time
 {author} in {place}, {time}: {text}	{author} en {place}, {time}: {text}
 {author}, {time}: {text}	{author}, {time}: {text}
 {label}: {name}	{label}: {name}
+{description} (required)	{description} (obligatorio)

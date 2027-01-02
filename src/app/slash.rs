@@ -409,7 +409,7 @@ impl State {
                 popup.items.push(Suggestion {
                     label: format!("{}:", option.name),
                     detail: if option.required {
-                        format!("{} (required)", option.description)
+                        tf!("{description} (required)", description = option.description)
                     } else {
                         option.description.clone()
                     },
@@ -1309,7 +1309,7 @@ pub(super) fn popup_view(s: &State, p: &Pal, max_h: f32) -> Option<El> {
             row()
                 .key(format!("slash-{i}"))
                 .role("option")
-                .label(format!("{}, {}", item.label, item.detail))
+                .label(if item.detail.is_empty() { item.label.clone() } else { format!("{}, {}", item.label, item.detail) })
                 .a11y_selected(i == selected)
                 .w_full()
                 .h(sc(32.0))

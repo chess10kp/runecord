@@ -62,6 +62,10 @@ pub(super) fn state_label(name: &str, unread: bool, mentions: u64, muted: bool) 
 impl State {
     /// Has a screen reader say errors and calls as they come up.
     pub(super) fn announce_tick(&mut self, tx: &mut Tx) {
+        // Nothing an account behind says is heard, so it says it once it is shown.
+        if self.is_behind() {
+            return;
+        }
         let errors = [
             self.overlays.notice.as_deref(),
             self.overlays.dialog.as_ref().and_then(|d| d.error.as_deref()),
@@ -75,11 +79,11 @@ impl State {
                 *said = now.map(str::to_owned);
             }
         }
-        let ringing = self.incoming_call();
+        let ringing = self.incoming_call().filter(|c| !self.rings_silently(c));
         if ringing != self.access.rang.as_deref() {
             let ringing = ringing.map(str::to_owned);
             if let Some(channel) = &ringing {
-                let name = self.channel(channel).map_or_else(|| tr("Someone").to_owned(), Channel::title);
+                let name = self.channel(channel).filter(|_| !self.hides_personal()).map_or_else(|| tr("Someone").to_owned(), Channel::title);
                 tx.announce(tf!("{name} is calling", name = name), LiveRegion::Assertive);
             }
             self.access.rang = ringing;
@@ -256,6 +260,7 @@ mod tests {
     #[test]
     fn escape_closes_the_topmost_thing_and_nothing_else() {
         let mut rt = window(calls::scene_incoming, 1280.0, 800.0);
+        rt.state.composing.take_reply();
         for over in ["profile-overlay", "page", "dialog"] {
             open_over(&mut rt, over);
         }
@@ -263,7 +268,7 @@ mod tests {
             s.open_menu(rune::PointerPress { x: 300.0, y: 300.0 }, vec![menu::MenuItem::new("Copy", |_, _| {})]);
         });
         settle(&mut rt);
-        let mut shown = vec!["profile-overlay", "page", "dialog", "incoming-call", "menu"];
+        let mut shown = vec!["incoming-call", "profile-overlay", "page", "dialog", "menu"];
         while let Some(top) = shown.pop() {
             assert!(element(&rt, top).is_some(), "{top} is open");
             press(&mut rt, Key::Escape, "");
@@ -307,6 +312,109 @@ mod tests {
         assert_eq!(said, ["Bob is calling"], "once");
         press(&mut rt, Key::Enter, "c");
         assert!(rt.state.incoming_call().is_none());
+    }
+
+    #[test]
+    fn a_call_leaves_the_keys_to_what_is_being_written() {
+        let mut rt = window(calls::scene_incoming, 1280.0, 800.0);
+        rt.state.composing.take_reply();
+        let both = |rt: &mut Window, when: &str| {
+            press(rt, Key::Enter, "c");
+            assert!(rt.state.incoming_call().is_some(), "answered {when}");
+            press(rt, Key::Escape, "");
+            assert!(rt.state.incoming_call().is_some(), "declined {when}");
+        };
+        rt.update(|s, _| *s.composing.draft_mut() = TextEdit::new("half a thought"));
+        both(&mut rt, "with a draft");
+        rt.update(|s, _| *s.composing.draft_mut() = TextEdit::default());
+        focus(&mut rt, "search-open");
+        press(&mut rt, Key::Enter, "");
+        both(&mut rt, "from the search field");
+
+        // On its card they are its own, whatever else there is.
+        rt.update(|s, _| *s.composing.draft_mut() = TextEdit::new("half a thought"));
+        focus(&mut rt, "call-decline");
+        press(&mut rt, Key::Escape, "");
+        assert!(rt.state.incoming_call().is_none());
+    }
+
+    #[test]
+    fn a_call_that_rings_silently_is_not_read_out() {
+        fn quiet(s: &mut State) {
+            calls::scene_incoming(s);
+            people::status::scene_status(s);
+            s.session.me = Some(demo_user("1", "Ann"));
+        }
+        let mut rt = window(quiet, 1280.0, 800.0);
+        assert!(rt.state.do_not_disturb() && rt.state.incoming_call().is_some());
+        rt.take_announcements();
+        rt.update(|s, tx| _ = s.tick(1.0, tx));
+        assert!(rt.take_announcements().is_empty());
+    }
+
+    #[test]
+    fn streamer_mode_reads_no_messages_out() {
+        let mut rt = window(scene_main, 1280.0, 800.0);
+        crate::config::set(Config { streamer_mode: true, ..Config::default() });
+        rt.take_announcements();
+        let message = Message { id: "900".into(), channel_id: "20".into(), content: "My address is".into(), author: demo_user("9", "Bob"), ..Default::default() };
+        rt.update(|s, tx| s.apply(Event::Message(message), tx));
+        assert!(rt.take_announcements().is_empty());
+    }
+
+    #[test]
+    fn a_message_is_named_with_the_spoilers_that_were_opened() {
+        let mut rt = window(scene_main, 1280.0, 800.0);
+        let content = "Lunch ||secret|| and ||surprise||";
+        let message = Message { id: "900".into(), channel_id: "20".into(), content: content.into(), author: demo_user("9", "Bob"), ..Default::default() };
+        rt.update(|s, tx| s.apply(Event::Message(message), tx));
+        settle(&mut rt);
+        let name = |rt: &Window| element(rt, "msg-900").expect("the newest message").label.unwrap();
+        assert!(!name(&rt).contains("secret") && !name(&rt).contains("surprise"), "{}", name(&rt));
+        rt.update(move |s, _| s.uncover(reading::spoiler_key("900", content, 1)));
+        settle(&mut rt);
+        assert!(name(&rt).contains("secret") && !name(&rt).contains("surprise"), "{}", name(&rt));
+    }
+
+    #[test]
+    fn a_menu_over_the_viewer_has_the_keys() {
+        let mut rt = window(media::scene_image_viewer, 1280.0, 800.0);
+        rt.update(|s, _| {
+            s.open_menu(rune::PointerPress { x: 300.0, y: 300.0 }, vec![menu::MenuItem::new("Copy", |_, _| {})]);
+        });
+        settle(&mut rt);
+        press(&mut rt, Key::Escape, "");
+        assert!(element(&rt, "menu").is_none() && element(&rt, "viewer").is_some());
+    }
+
+    #[test]
+    fn a_deleted_message_is_no_longer_selected_or_pointed_at() {
+        let mut rt = window(scene_main, 1280.0, 800.0);
+        for id in ["15", "14"] {
+            rt.update(move |s, tx| {
+                s.timeline.selected_message = Some("15".into());
+                s.content.pointed = Some("15".into());
+                s.apply(Event::MessageDelete { channel: "20".into(), id: id.into() }, tx);
+                let gone = id == "15";
+                assert_eq!((s.timeline.selected_message.is_none(), s.content.pointed.is_none()), (gone, gone), "{id} deleted");
+            });
+        }
+    }
+
+    #[test]
+    fn a_menu_whose_button_is_gone_opens_in_the_middle() {
+        let mut rt = window(scene_main, 1280.0, 800.0);
+        rt.update(|s, tx| s.open_menu_from("not-there", vec![menu::MenuItem::choice("Newest", false, |_, _| {})], tx));
+        settle(&mut rt);
+        let [x, y, ..] = element(&rt, "menu-list").expect("the menu").rect;
+        assert!(x > 300.0 && y > 100.0, "{x} {y}");
+    }
+
+    #[test]
+    fn the_open_settings_section_names_the_main_part() {
+        let rt = window(|s| scenes::scene_settings_at(s, SettingsPage::Accessibility), 1280.0, 800.0);
+        let main = rt.elements().into_iter().find(|e| e.role == "main" && e.key.as_deref().is_some_and(|k| k.starts_with("settings-body")));
+        assert_eq!(main.expect("the open section").label.as_deref(), Some("Accessibility"));
     }
 
     #[test]

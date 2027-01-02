@@ -58,7 +58,7 @@ fn preview(s: &State, guild: &str, p: &Pal) -> El {
     let shown = s.assets.images.get(NEW_ICON).filter(|_| changed.is_some()).or_else(|| s.assets.images.get(url.as_deref()?));
     let tile = match shown {
         Some(img) => tile.pixels_fit(img.pixels(), SurfaceFit::Fill),
-        None => tile.center().fill(p.side).child(text(initials(name)).font(style(20.0, 600.0)).color(Color::WHITE)),
+        None => tile.center().fill(p.side).child(text(initials(name)).font(style(20.0, 600.0)).color(p.text)),
     };
     let tile = match url {
         Some(u) => composing::emoji::wanting(tile, u),
@@ -759,6 +759,7 @@ pub(super) fn access(s: &State, guild: &str, p: &Pal) -> El {
             .key(format!("access-{i}"))
             .role("radio")
             .label(name)
+            .description(hint)
             .checked(on)
             .focusable(true)
             .padding(sc(16.0))

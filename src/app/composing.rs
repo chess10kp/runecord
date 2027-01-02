@@ -428,6 +428,7 @@ impl State {
         }
         self.composing.switch(self.location.channel.take(), id.as_deref());
         self.location.channel = id;
+        self.content.pointed = None;
     }
 
     pub(super) fn drop_draft(&mut self, channel: &str) {

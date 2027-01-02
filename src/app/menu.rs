@@ -11,6 +11,8 @@ pub enum MenuItem {
     Action {
         label: String,
         danger: bool,
+        /// For one of several to choose from: whether it's the one in use.
+        chosen: Option<bool>,
         run: Action,
     },
     /// Opens beside its item, on hover after a pause, a press, or Right/Enter.
@@ -35,6 +37,17 @@ impl MenuItem {
         Self::Action {
             label: label.into(),
             danger: false,
+            chosen: None,
+            run: Rc::new(run),
+        }
+    }
+
+    /// One of several to choose from, checked while it's in use.
+    pub fn choice(label: impl Into<String>, on: bool, run: impl Fn(&mut State, &mut Tx) + 'static) -> Self {
+        Self::Action {
+            label: label.into(),
+            danger: false,
+            chosen: Some(on),
             run: Rc::new(run),
         }
     }
@@ -43,6 +56,7 @@ impl MenuItem {
         Self::Action {
             label: label.into(),
             danger: true,
+            chosen: None,
             run: Rc::new(run),
         }
     }
@@ -167,9 +181,13 @@ impl State {
     pub(super) fn open_menu_from(&mut self, key: impl Into<String>, items: Vec<MenuItem>, tx: &mut Tx) {
         match tx.press_point() {
             Some(press) => self.open_menu(press.window(), items),
-            None => tx.read_layout(key, move |s: &mut State, rect, _| {
-                let [x, y, _, h] = rect.unwrap_or_default();
-                s.open_menu(PointerPress { x, y: y + h }, items);
+            None => tx.read_layout(key, move |s: &mut State, rect, tx: &mut Tx| match rect {
+                Some([x, y, _, h]) => s.open_menu(PointerPress { x, y: y + h }, items),
+                // Gone since, as when a list moved on: in the window's middle it is still found.
+                None => tx.read_layout("window", move |s: &mut State, rect, _| {
+                    let [x, y, w, h] = rect.unwrap_or_default();
+                    s.open_menu(PointerPress { x: x + w / 2.0, y: y + h / 3.0 }, items);
+                }),
             }),
         }
     }
@@ -482,15 +500,15 @@ fn panel(menu: &Menu, level: usize, p: &Pal) -> El {
         .padding(sc(6.0))
         .scroll(ScrollSpec::default());
     for (i, item) in lvl.items.iter().enumerate() {
-        let (label, color, more) = match item {
+        let (label, color, more, chosen) = match item {
             MenuItem::Separator => {
                 list = list.child(el().w_full().py(sc(4.0)).child(divider(p.edge)));
                 continue;
             }
-            MenuItem::Action { label, danger, .. } => {
-                (label, if *danger { p.danger } else { p.text }, false)
+            MenuItem::Action { label, danger, chosen, .. } => {
+                (label, if *danger { p.danger } else { p.text }, false, *chosen)
             }
-            MenuItem::Sub { label, .. } => (label, p.text, true),
+            MenuItem::Sub { label, .. } => (label, p.text, true, None),
             MenuItem::Locked { label, why } => {
                 list = list.child(
                     col()
@@ -509,10 +527,12 @@ fn panel(menu: &Menu, level: usize, p: &Pal) -> El {
             }
         };
         let open = more && menu.levels.get(level + 1).is_some_and(|l| l.parent == i);
-        let mut line = match label.strip_prefix("✓ ") {
-            Some(name) => row().role("menuitemcheckbox").label(name.to_owned()).checked(true),
-            None => row().role("menuitem").label(label.clone()),
+        let mut line = match chosen {
+            Some(on) => row().role("menuitemradio").checked(on),
+            None => row().role("menuitem"),
         };
+        line = line.label(label.clone());
+        let words = if chosen == Some(true) { format!("✓ {label}") } else { label.clone() };
         if more {
             line = line.has_popup(rune::HasPopup::Menu).expanded(open);
         }
@@ -530,7 +550,7 @@ fn panel(menu: &Menu, level: usize, p: &Pal) -> El {
                 .radius(sc(4.0))
                 .fill(if lvl.selected == Some(i) || open { p.selected } else { Color::TRANSPARENT })
                 .reacts(p.selected)
-                .child(text(label.clone()).font(style(14.0, 500.0)).color(color)
+                .child(text(words).font(style(14.0, 500.0)).color(color)
                     .grow(1.0).min_w(0.0).max_lines(1).help_when_truncated(label.clone()))
                 .children(more.then(|| text("›").font(style(16.0, 500.0)).color(p.muted)))
                 .on_hover_change(move |s: &mut State, on, tx: &mut Tx| s.hover_menu_item(level, i, on, tx))

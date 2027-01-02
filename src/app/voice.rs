@@ -134,8 +134,7 @@ impl State {
         let now = self.volume_of(&user.id);
         let choices = [2.0, 1.5, 1.25, 1.0, 0.75, 0.5, 0.25].map(|volume: f32| {
             let id = user.id.clone();
-            let mark = if volume == now { "✓ " } else { "" };
-            MenuItem::new(format!("{mark}{:.0}%", volume * 100.0), move |s, _| s.set_volume_of(&id, volume))
+            MenuItem::choice(format!("{:.0}%", volume * 100.0), volume == now, move |s, _| s.set_volume_of(&id, volume))
         });
         items.push(MenuItem::Separator);
         items.push(MenuItem::sub(tf!("Volume: {percent}%", percent = format!("{:.0}", now * 100.0)), choices.into()));

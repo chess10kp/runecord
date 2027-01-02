@@ -13,11 +13,20 @@ impl State {
         if let Some(c) = &self.location.channel {
             self.timeline.messages.retain(c, |m| m.id != id);
         }
+        self.drop_marks(id);
+    }
+
+    /// A message that is gone is neither selected nor pointed at.
+    fn drop_marks(&mut self, id: &str) {
+        for mark in [&mut self.timeline.selected_message, &mut self.content.pointed] {
+            mark.take_if(|m| m.as_str() == id);
+        }
     }
 
     pub(super) fn remove_message(&mut self, channel: &str, id: &str) {
         self.timeline.messages.retain(channel, |m| m.id != id);
         self.composing.stop_editing(id);
+        self.drop_marks(id);
     }
 
     /// Reserve a history slot even for an empty page. Prefer evicting unsolicited
@@ -251,7 +260,8 @@ impl State {
             self.thread_tools.note_message(&m, is_new);
         }
         let mine = self.is_mine(&m);
-        let heard = is_new && !mine && !self.is_hidden(&m.author.id) && !self.unread.window_unfocused && !m.is_ephemeral();
+        // Streamer mode shows no banner, and a stream would carry the voice.
+        let heard = is_new && !mine && !self.is_hidden(&m.author.id) && !self.unread.window_unfocused && !m.is_ephemeral() && !self.hides_personal();
         // Around an older message the newest ones aren't loaded: adding this one would
         // hide the gap. It loads on the way back to the present.
         let away = here && self.timeline.viewing_around && !ephemeral;
@@ -281,8 +291,7 @@ impl State {
             };
             self.post_system_notification(&notification);
             crate::worker::sounds::play(crate::worker::sounds::Sound::Message);
-            // Streamer mode shows no banner either.
-            if heard && !self.hides_personal() {
+            if heard {
                 tx.announce(tf!("{author} in {channel}: {preview}", author = notification.author, channel = notification.channel_name, preview = notification.preview), rune::LiveRegion::Polite);
             }
             self.notify.current = Some(notification);
@@ -505,7 +514,7 @@ fn message_row(s: &State, m: &Message, first: bool, p: &Pal) -> El {
     let inside = busy || s.timeline.selected_message.as_deref() == Some(m.id.as_str());
     let last = s.current_messages().last().is_some_and(|l| l.id == m.id);
     let (enter, point) = (m.id.clone(), m.id.clone());
-    let said = plain_text(s, m);
+    let said = search::card::shown_text(s, m);
     let line = ring_inside(keyed(col()), p)
         .key(format!("msg-{}", m.id))
         .role("article")

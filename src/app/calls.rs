@@ -245,7 +245,7 @@ impl State {
     }
 
     pub(super) fn sync_ring(&mut self) {
-        let wanted = if self.incoming_call().is_some_and(|c| !self.do_not_disturb() && !self.is_muted(c)) {
+        let wanted = if self.incoming_call().is_some_and(|c| !self.rings_silently(c)) {
             Some(Sound::Ring)
         } else {
             self.calling_out().then_some(Sound::RingOut)
@@ -259,8 +259,13 @@ impl State {
         }
     }
 
+    /// A call in `channel` shows, but makes no sound.
+    pub(super) fn rings_silently(&self, channel: &str) -> bool {
+        self.do_not_disturb() || self.is_muted(channel)
+    }
+
     fn announce_call(&self, channel: &str, _: &mut Tx) {
-        if self.do_not_disturb() || self.is_muted(channel) {
+        if self.rings_silently(channel) {
             return;
         }
         let name = self.channel(channel).map(Channel::title).unwrap_or_default();
@@ -313,14 +318,17 @@ impl State {
         self.sync_ring();
     }
 
-    /// Ctrl+Enter answers a call and Escape declines it. Its card is over everything, where Tab
-    /// can't reach it from inside a dialog.
+    /// Ctrl+Enter answers a call and Escape declines it, while the keys are the call's.
     pub(super) fn ring_key(&mut self, ev: &KeyEvent) -> bool {
-        let accept = match ev.key {
-            Key::Enter if ev.mods.cmd => true,
-            Key::Escape => false,
-            _ => return false,
-        };
+        match ev.key {
+            Key::Enter if ev.mods.cmd => self.answer_incoming(true),
+            Key::Escape => self.answer_incoming(false),
+            _ => false,
+        }
+    }
+
+    /// Answers the call that rings, if one does.
+    pub(super) fn answer_incoming(&mut self, accept: bool) -> bool {
         let Some(channel) = self.incoming_call().map(str::to_owned) else { return false };
         self.answer_ring(&channel, accept);
         true

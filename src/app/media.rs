@@ -210,7 +210,9 @@ impl State {
         self.media.failed.clear();
     }
 
-    /// Keys while the viewer is open, none of which reach the window; None while it is closed.
+    /// Keys while the viewer is open; None while it is closed. True when the viewer took the key.
+    /// False for any other: the focused button gets it, and no shortcut of the window runs. An
+    /// open menu lies over the viewer and has taken its keys before.
     pub(super) fn viewer_key(&mut self, ev: &KeyEvent, tx: &mut Tx) -> Option<bool> {
         self.media.viewer.as_ref()?;
         match ev.key {
@@ -502,15 +504,21 @@ fn sound_view(s: &State, url: &str, name: &str, length: Option<f64>, waveform: &
                 .fill(if passed { p.blurple } else { p.muted.alpha(0.6) })
         }));
     }
-    let (stepped, end) = (url.to_owned(), length.unwrap_or(0.0));
-    let bar = keyed(bar)
-        .key(format!("seek-{url}"))
-        .role("slider")
-        .label(tf!("Position in {name}", name = name))
-        .range_value(time, 0.0, end)
-        .a11y_value(clock_time(time))
-        .on_step(move |s: &mut State, steps, _: &mut Tx| s.assets.players.skip(&stepped, length, f64::from(steps) * 5.0))
-        .on_press(move |s: &mut State, tx: &mut Tx| s.seek_to(&seek, tx, length));
+    // Until the length is known there is nowhere to go in it.
+    let bar = match length.filter(|l| *l > 0.0) {
+        Some(end) => {
+            let stepped = url.to_owned();
+            keyed(bar)
+                .key(format!("seek-{url}"))
+                .role("slider")
+                .label(tf!("Position in {name}", name = name))
+                .range_value(time, 0.0, end)
+                .a11y_value(clock_time(time))
+                .on_step(move |s: &mut State, steps, _: &mut Tx| s.assets.players.skip(&stepped, length, f64::from(steps) * 5.0))
+                .on_press(move |s: &mut State, tx: &mut Tx| s.seek_to(&seek, tx, length))
+        }
+        None => bar,
+    };
     let shown = match (length, playing || time > 0.0) {
         (Some(l), true) => format!("{} / {}", clock_time(time), clock_time(l)),
         (Some(l), false) => clock_time(l),

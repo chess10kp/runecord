@@ -465,6 +465,7 @@ fn view(s: &State, p: &Pal) -> El {
     };
     let parts = screen::Parts {
         title: tr("Settings"),
+        page: name_of(open),
         section: format!("{open:?}"),
         search: Some(search),
         list,

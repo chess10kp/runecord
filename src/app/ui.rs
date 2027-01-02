@@ -89,11 +89,10 @@ pub(super) fn avatar(s: &State, name: &str, id: &str, size: f32, url: Option<Str
     let round = el().size(size, size).radius(size / 2.0);
     let face = match url.as_ref().and_then(|url| s.assets.images.get(url)) {
         Some(img) => round.fill(p.hover).pixels_fit(img.pixels(), SurfaceFit::Fill),
-        None => round.center().fill(p.avatars[name_hash(id) % 6]).child(
-            text(initials(name))
-                .font(TextStyle::new(size * 0.4, 600.0))
-                .color(Color::WHITE),
-        ),
+        None => {
+            let fill = p.avatars[name_hash(id) % 6];
+            round.center().fill(fill).child(text(initials(name)).font(TextStyle::new(size * 0.4, 600.0)).color(p.words_on(fill)))
+        }
     };
     match url {
         // Keyed by address, so a new picture reports coming into view too.
@@ -369,8 +368,16 @@ pub(super) fn arrow_list(list: El) -> El {
 
 /// Takes the controls inside `e` out of the Tab order, `e` itself stays.
 pub(super) fn skip_inside(mut e: El) -> El {
-    let inner = std::mem::take(&mut e.children);
-    e.children = inner.into_iter().map(|child| skip_inside(if child.cold.focus.enabled { child.tab_index(-1) } else { child })).collect();
+    // In place: every row that is drawn goes through here, and elements are large to move.
+    fn skip(children: &mut [El]) {
+        for child in children {
+            if child.cold.focus.enabled {
+                *child = std::mem::replace(child, el()).tab_index(-1);
+            }
+            skip(&mut child.children);
+        }
+    }
+    skip(&mut e.children);
     e
 }
 

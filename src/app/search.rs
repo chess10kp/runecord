@@ -645,10 +645,7 @@ impl State {
     fn search_sorts(&self) -> Vec<menu::MenuItem> {
         [Sort::Newest, Sort::Oldest, Sort::Relevant]
             .into_iter()
-            .map(|sort| {
-                let label = if sort == self.search.sort { format!("✓ {}", sort.label()) } else { sort.label().to_owned() };
-                menu::MenuItem::new(label, move |s, _| s.sort_search(sort))
-            })
+            .map(|sort| menu::MenuItem::choice(sort.label(), sort == self.search.sort, move |s, _| s.sort_search(sort)))
             .collect()
     }
 

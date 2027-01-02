@@ -114,6 +114,10 @@ impl Pal {
         for surface in [&mut self.rail, &mut self.side, &mut self.chat, &mut self.panel, &mut self.input, &mut self.composer] {
             *surface = surface.mix(near, 0.5);
         }
+        // Colours of one's own can be on both sides, where no words would be readable on all.
+        for surface in [&mut self.rail, &mut self.side, &mut self.chat, &mut self.panel, &mut self.input, &mut self.composer, &mut self.hover, &mut self.selected] {
+            *surface = towards(*surface, near, |c| contrast(c, far) >= 8.0);
+        }
         let surfaces = self.surfaces();
         let clear = |color: Color, ratio: f32| towards(color, far, |c| surfaces.iter().all(|s| contrast(c, *s) >= ratio));
         self.text = clear(self.text, 7.0);
@@ -123,14 +127,22 @@ impl Pal {
         for words in [&mut self.muted, &mut self.accent_text, &mut self.green, &mut self.danger, &mut self.link] {
             *words = on_all(*words, far, &surfaces);
         }
-        self.blurple = towards(self.blurple, Color::BLACK, |c| contrast(Color::WHITE, c) >= 4.6);
-        self.blurple_hover = self.blurple.mix(Color::BLACK, 0.3);
+        let under_white = |color: Color| towards(color, Color::BLACK, |c| contrast(Color::WHITE, c) >= 4.6);
+        self.blurple = under_white(self.blurple);
+        let hover = under_white(self.blurple_hover);
+        self.blurple_hover = if contrast(hover, self.blurple) >= 1.15 { hover } else { self.blurple.mix(Color::BLACK, 0.3) };
         self
     }
 
     /// A colour someone chose for words, kept readable in high contrast.
     pub(super) fn legible(&self, color: Color) -> Color {
         if self.outline.is_some() { on_all(color, self.far(), &self.surfaces()) } else { color }
+    }
+
+    /// What words on `back`, a bright colour, are drawn in: white as on Discord, or in high
+    /// contrast whichever of black and white is readable.
+    pub(super) fn words_on(&self, back: Color) -> Color {
+        if self.outline.is_some() && contrast(Color::BLACK, back) > contrast(Color::WHITE, back) { Color::BLACK } else { Color::WHITE }
     }
 
     /// `color` as the fill under words of the same colour, `amount` strong.
@@ -211,8 +223,7 @@ impl State {
     pub(super) fn choose_theme(&mut self) {
         let now = crate::config::get().theme;
         let items = all().map(|(mode, name)| {
-            let label = if mode == now { format!("✓ {name}") } else { name.to_owned() };
-            MenuItem::new(label, move |s, _| s.set_theme(mode))
+            MenuItem::choice(name, mode == now, move |s, _| s.set_theme(mode))
         });
         self.open_menu(rune::PointerPress { x: 400.0, y: 80.0 }, items.collect());
     }
@@ -399,25 +410,64 @@ mod tests {
             let own = own(mode, is_dark(mode, true));
             let dark = super::contrast(own.chat, Color::WHITE) > super::contrast(own.chat, Color::BLACK);
             let p = own.strong();
-            for back in p.surfaces() {
-                let words = [("text", p.text), ("body", p.body), ("muted", p.muted), ("accent", p.accent_text), ("green", p.green), ("danger", p.danger), ("link", p.link)];
-                for (what, color) in words {
-                    assert!(super::contrast(color, back) >= 4.5, "{name}: {what}");
-                }
-                for color in [p.danger, p.green, p.link] {
-                    let washed = back.mix(color, p.wash(color, 0.3).a);
-                    assert!(super::contrast(color, washed) >= 4.5, "{name}: on its own colour");
-                }
-                assert!(super::contrast(p.outline.unwrap(), back) >= 3.0, "{name}: outline");
-                // A role's colour may be anything.
-                for role in [0x000000, 0xffffff, 0x1f2023, 0xf1c40f, 0x7f7f7f] {
-                    assert!(super::contrast(p.legible(rgb_of(role)), back) >= 4.5, "{name}: role {role:06x}");
-                }
-            }
-            for button in [p.blurple, p.blurple_hover, c("#da373c"), c("#248046")] {
-                assert!(super::contrast(Color::WHITE, button) >= 4.5, "{name}: button");
-            }
+            readable(name, &p);
             assert_eq!(dark, super::contrast(p.chat, Color::WHITE) > super::contrast(p.chat, Color::BLACK), "{name} keeps its side");
+        }
+    }
+
+    #[test]
+    fn high_contrast_makes_the_users_own_colours_readable_and_keeps_those_that_are() {
+        let some = |hex: &str| Some(hex.to_owned());
+        let own = |colors: crate::config::Colors| {
+            crate::config::set(Config { theme: Mode::Dark, high_contrast: crate::config::Follow::On, dark: colors, ..Config::default() });
+            note_contrast(false);
+            pal(Mode::Dark, true)
+        };
+        // A light chat in a dark theme, words as grey as what is behind them, a pale accent.
+        let odd = crate::config::Colors {
+            chat: some("#ffffff"),
+            selected: some("#777777"),
+            text: some("#808080"),
+            accent: some("#ffe100"),
+            accent_hover: some("#fff6b0"),
+            online: some("#00ff00"),
+            ..Default::default()
+        };
+        readable("odd colours", &own(odd));
+        let p = own(crate::config::Colors { accent: some("#1d6f42"), accent_hover: some("#0d3b22"), ..Default::default() });
+        readable("a green accent", &p);
+        assert_eq!((p.blurple.hex(), p.blurple_hover.hex()), (c("#1d6f42").hex(), c("#0d3b22").hex()));
+    }
+
+    #[test]
+    fn initials_are_readable_on_every_avatar_in_high_contrast() {
+        let p = own(Mode::Dark, true);
+        assert!(p.avatars.iter().all(|a| p.words_on(*a) == Color::WHITE), "as on Discord otherwise");
+        let p = p.strong();
+        for avatar in p.avatars {
+            assert!(super::contrast(p.words_on(avatar), avatar) >= 4.5, "{}", avatar.hex());
+        }
+    }
+
+    /// Checks a palette for high contrast.
+    fn readable(name: &str, p: &Pal) {
+        for back in p.surfaces() {
+            let words = [("text", p.text), ("body", p.body), ("muted", p.muted), ("accent", p.accent_text), ("green", p.green), ("danger", p.danger), ("link", p.link)];
+            for (what, color) in words {
+                assert!(super::contrast(color, back) >= 4.5, "{name}: {what}");
+            }
+            for color in [p.danger, p.green, p.link] {
+                let washed = back.mix(color, p.wash(color, 0.3).a);
+                assert!(super::contrast(color, washed) >= 4.5, "{name}: on its own colour");
+            }
+            assert!(super::contrast(p.outline.unwrap(), back) >= 3.0, "{name}: outline");
+            // A role's colour may be anything.
+            for role in [0x000000, 0xffffff, 0x1f2023, 0xf1c40f, 0x7f7f7f] {
+                assert!(super::contrast(p.legible(rgb_of(role)), back) >= 4.5, "{name}: role {role:06x}");
+            }
+        }
+        for button in [p.blurple, p.blurple_hover, c("#da373c"), c("#248046")] {
+            assert!(super::contrast(Color::WHITE, button) >= 4.5, "{name}: button");
         }
     }
 

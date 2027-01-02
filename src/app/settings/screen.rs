@@ -9,6 +9,8 @@ const ALONE: f32 = 760.0;
 
 pub(in crate::app) struct Parts {
     pub title: &'static str,
+    /// What the open section is called.
+    pub page: &'static str,
     /// Names the open section. Each one scrolls by itself and opens at its top.
     pub section: String,
     pub search: Option<El>,
@@ -28,7 +30,7 @@ impl State {
 
 /// The sections at the left, the open one beside them, as wide as Discord's.
 pub(in crate::app) fn frame(s: &State, parts: Parts, p: &Pal) -> El {
-    let Parts { title: name, section, search, list, body, bar } = parts;
+    let Parts { title: name, page, section, search, list, body, bar } = parts;
     // The page covers the place these show otherwise.
     let alerts = alerts_view(s, p);
     let alerts = (!alerts.is_empty()).then(|| col().w_full().gap(sc(8.0)).pt(sc(12.0)).children(alerts));
@@ -59,7 +61,7 @@ pub(in crate::app) fn frame(s: &State, parts: Parts, p: &Pal) -> El {
             .child(row().w_full().px(sc(16.0)).py(sc(12.0)).center_y().child(top).child(el().grow(1.0)).child(cross))
             .children(search.filter(|_| open).map(|e| col().w_full().px(sc(16.0)).pb(sc(12.0)).child(e)))
             .children(alerts.map(|e| e.px(sc(16.0)).pt(0.0).pb(sc(12.0))))
-            .child(col().key(key).role(if open { "navigation" } else { "main" }).label(name).w_full().h(0.0).grow(1.0).min_h(0.0).scroll(ScrollSpec::default()).child(shown).wide_bar(p))
+            .child(col().key(key).role(if open { "navigation" } else { "main" }).label(if open { name } else { page }).w_full().h(0.0).grow(1.0).min_h(0.0).scroll(ScrollSpec::default()).child(shown).wide_bar(p))
             .children(bar.filter(|_| !open));
     }
     let top = if search.is_some() { 12.0 } else { 60.0 };
@@ -100,7 +102,7 @@ pub(in crate::app) fn frame(s: &State, parts: Parts, p: &Pal) -> El {
                 col()
                     .key(format!("settings-body-{section}"))
                     .role("main")
-                    .label(name)
+                    .label(page)
                     .w_full()
                     .h(0.0)
                     .grow(1.0)
