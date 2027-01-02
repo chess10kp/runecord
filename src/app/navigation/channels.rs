@@ -90,6 +90,7 @@ impl State {
         {
             self.notify.current = None;
         }
+        self.game_overlay.forget(id);
         self.close_panel();
         if channel_changed {
             self.pins.cancel();

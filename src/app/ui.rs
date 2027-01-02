@@ -60,20 +60,25 @@ pub(super) fn body_style() -> TextStyle {
 /// A round avatar with initials, coloured by the user's id.
 /// `url`'s picture is fetched once the avatar comes into view; until then its initials show.
 pub(super) fn avatar(s: &State, name: &str, id: &str, size: f32, url: Option<String>, p: &Pal) -> El {
+    let face = face(name, id, size, url.as_ref().and_then(|url| s.assets.images.get(url)), p);
+    match url {
+        // Keyed by address, so a new picture reports coming into view too.
+        Some(url) => composing::emoji::wanting(face.key(format!("avatar-{url}")), url),
+        None => face,
+    }
+}
+
+/// An avatar's picture, or the initials in its place.
+pub(super) fn face(name: &str, id: &str, size: f32, picture: Option<&Image>, p: &Pal) -> El {
     let size = sc(size);
     let round = el().size(size, size).radius(size / 2.0);
-    let face = match url.as_ref().and_then(|url| s.assets.images.get(url)) {
+    match picture {
         Some(img) => round.fill(p.hover).pixels_fit(img.pixels(), SurfaceFit::Fill),
         None => round.center().fill(p.avatars[name_hash(id) % 6]).child(
             text(initials(name))
                 .font(style(size * 0.4, 600.0))
                 .color(Color::WHITE),
         ),
-    };
-    match url {
-        // Keyed by address, so a new picture reports coming into view too.
-        Some(url) => composing::emoji::wanting(face.key(format!("avatar-{url}")), url),
-        None => face,
     }
 }
 

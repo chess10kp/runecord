@@ -2105,3 +2105,28 @@ You asked to join	Has pedido unirte
 Invitation to watch	Invitación para mirar
 Invitation to play	Invitación para jugar
 {now} of {most} in the party	{now} de {most} en el grupo
+Game overlay	Superposición en juegos
+Show over games	Mostrar sobre los juegos
+Who is in your call and new messages, in a corner of the running game. It never takes the keyboard or the mouse.	Quién está en tu llamada y los mensajes nuevos, en una esquina del juego. Nunca toma el teclado ni el ratón.
+The desktop refused the overlay: {e}	El escritorio rechazó la superposición: {e}
+Corner	Esquina
+Of the screen the desktop picks: the main one on X11.	De la pantalla que elija el escritorio: la principal en X11.
+Top left	Arriba a la izquierda
+Top right	Arriba a la derecha
+Bottom left	Abajo a la izquierda
+Bottom right	Abajo a la derecha
+People in the call	Personas en la llamada
+With who is speaking, muted or deafened.	Con quién habla, está silenciado o ensordecido.
+The ones that alert you, for a few seconds.	Los que te avisan, durante unos segundos.
+Streamer mode hides names, pictures and messages here too. Recordings of the whole screen include the overlay.	El modo streamer también oculta aquí nombres, imágenes y mensajes. Las grabaciones de toda la pantalla incluyen la superposición.
+Games	Juegos
+Found on this computer, along with apps that report being played. The overlay doesn't show them on your account; "Find running games" does.	Encontrados en este equipo, junto con las aplicaciones que informan de que se están usando. La superposición no los muestra en tu cuenta; «Buscar juegos en ejecución» sí.
+Show the overlay over {name}	Mostrar la superposición sobre {name}
+You	Tú
+{n} more	{n} más
+App {id}	App {id}
+Works on this desktop, also above fullscreen games. A game that runs outside the desktop, like one in its own gamescope session, can't be drawn over.	Funciona en este escritorio, también sobre juegos a pantalla completa. No se puede mostrar sobre un juego que se ejecuta fuera del escritorio, como en una sesión propia de gamescope.
+Works on this desktop above windowed and borderless games. One in exclusive fullscreen may cover it.	Funciona en este escritorio sobre juegos en ventana y sin bordes. Uno a pantalla completa exclusiva puede taparla.
+This desktop, like GNOME, has no layer-shell, so the overlay goes through XWayland. Some fullscreen games may cover it; borderless ones work best.	Este escritorio, como GNOME, no tiene layer-shell, así que la superposición pasa por XWayland. Algunos juegos a pantalla completa pueden taparla; los de ventana sin bordes van mejor.
+Can't work here: gamescope, as in Steam's Game Mode, has no place for other programs' overlays.	No puede funcionar aquí: gamescope, como en el modo Juego de Steam, no admite superposiciones de otros programas.
+Can't work here: the desktop offers neither layer-shell nor XWayland, so nothing can be kept above other windows.	No puede funcionar aquí: el escritorio no ofrece ni layer-shell ni XWayland, así que nada puede quedarse encima de otras ventanas.

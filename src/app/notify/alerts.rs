@@ -27,9 +27,10 @@ impl State {
         cfg.streamer_mode || (cfg.streamer_auto && self.voice_call.sharing())
     }
 
-    pub(in crate::app) fn post_system_notification(&self, notification: &IncomingNotification) {
-        if !self.notify.system_enabled {
-            return;
+    /// Title and text of a notification outside the window.
+    pub(in crate::app) fn notification_text(&self, notification: &IncomingNotification) -> (String, String) {
+        if self.hides_personal() {
+            return (tr("New message").to_owned(), tr("Hidden by streamer mode").to_owned());
         }
         let place = if notification.is_dm {
             format!("@{}", notification.channel_name)
@@ -43,14 +44,18 @@ impl State {
         } else {
             tf!("New message in {place}", place = place)
         };
-        let title = match self.account_tag() {
+        let title = match notification.account.as_ref().map(|a| a.1.as_str()).or(self.account_tag()) {
             Some(name) => format!("{title} ({name})"),
             None => title,
         };
-        let (title, body) = match self.hides_personal() {
-            true => (tr("New message").to_owned(), tr("Hidden by streamer mode").to_owned()),
-            false => (title, format!("{}: {}", notification.author, notification.preview)),
-        };
+        (title, format!("{}: {}", notification.author, notification.preview))
+    }
+
+    pub(in crate::app) fn post_system_notification(&self, notification: &IncomingNotification) {
+        if !self.notify.system_enabled {
+            return;
+        }
+        let (title, body) = self.notification_text(notification);
         let mut note =
             rune_notify::Notification::new(format!("runecord-{}", notification.message_id), title)
                 .body(body)

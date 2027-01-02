@@ -63,6 +63,7 @@ impl State {
         other.assets.cache = self.assets.cache.take();
         other.take_talk_key(self);
         other.video.take_window(&mut self.video);
+        other.take_overlay(self);
         self.assets.images.forget_undelivered();
         other.account.spawn = spawn;
         other.notify.mode = self.notify.mode;
@@ -150,6 +151,13 @@ impl State {
             {
                 n.account = Some((me.id.clone(), me.display().to_owned()));
                 alert = Some(n);
+            }
+        }
+        for other in &mut self.account.others {
+            let Some(me) = &other.session.me else { continue };
+            for mut n in other.game_overlay.take_notes() {
+                n.account = Some((me.id.clone(), me.display().to_owned()));
+                self.game_overlay.note(n);
             }
         }
         // An account whose session ended is no longer logged in.

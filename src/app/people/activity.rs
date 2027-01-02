@@ -69,7 +69,8 @@ impl State {
         }
         let detect = self.looks_for_games(&cfg);
         if !self.is_behind() {
-            games::watch(detect);
+            // The overlay needs to know of games too, but shows them to nobody.
+            games::watch(detect || (cfg.overlay && self.session.me.is_some()));
         }
         if self.people.activities.hidden != cfg.hidden_games {
             self.people.activities.hidden.clone_from(&cfg.hidden_games);
@@ -92,8 +93,9 @@ impl State {
         }
         shared.seen = Some(state);
         shared.stale = false;
-        // Only the account in front plays.
-        let wanted = if state.1 { Vec::new() } else { self.wanted_activities(presence::current()) };
+        // Only the account in front plays, and games found for the overlay alone stay here.
+        let running = if detect { games::current() } else { Vec::new() };
+        let wanted = if state.1 { Vec::new() } else { self.wanted_activities(&presence::current(), running) };
         let shared = &mut self.people.activities;
         if shared.sent == wanted {
             return false;
@@ -113,17 +115,41 @@ impl State {
             && self.own_status() != "invisible"
     }
 
-    /// What the account shows: what apps report, and a game found running that reports nothing.
-    fn wanted_activities(&mut self, reported: Vec<Reported>) -> Vec<Value> {
+    /// What the account shows: what apps report, and a game that reports nothing. `running` are
+    /// the games found here that may be shown.
+    fn wanted_activities(&mut self, reported: &[Reported], running: Vec<Game>) -> Vec<Value> {
         if self.hides_activity() {
             return Vec::new();
         }
-        let mut list = self.describe(&reported);
+        let mut list = self.describe(reported);
         // An app being looked up may turn out to be the game; its answer brings us back here.
-        if self.looks_for_games(&crate::config::get()) && self.people.activities.apps.values().all(|a| a.waiting == 0) {
-            list.extend(game_to_show(games::current(), &list, &self.people.activities.hidden));
+        if self.people.activities.apps.values().all(|a| a.waiting == 0) {
+            list.extend(game_to_show(running, &list, &self.people.activities.hidden));
         }
         list
+    }
+
+    /// The names of the games running here, for the overlay, and whether all of them are known.
+    /// Asks Discord nothing: an account that hides its activity doesn't tell it of apps either.
+    pub(in crate::app) fn games_here(&self, reported: &[Reported], running: Vec<Game>) -> (game_overlay::Running, bool) {
+        let mut here = game_overlay::Running { found: running.into_iter().map(|g| g.name).collect(), reported: Vec::new() };
+        let mut known = true;
+        // Listening to something or watching it isn't playing, nor is being connected.
+        let plays = |a: &Value| a.is_object() && !matches!(a["type"].as_u64(), Some(2 | 3));
+        for Reported { app, activity, .. } in reported.iter().filter(|r| plays(&r.activity)) {
+            let looked_up = self.people.activities.apps.get(app).filter(|a| a.waiting == 0);
+            let name = words(activity, "name", 128).and_then(|n| n.as_str().map(str::to_owned));
+            match name.or_else(|| looked_up.map(|a| a.name.clone()).filter(|n| !n.is_empty())) {
+                Some(name) => here.reported.push(name),
+                None if looked_up.is_some() || self.hides_activity() => {
+                    here.reported.push(tf!("App {id}", id = app));
+                    known &= looked_up.is_some();
+                }
+                // Sharing it looks up the name.
+                None => known = false,
+            }
+        }
+        (here, known)
     }
 
     /// Activities as the gateway takes them. Those of apps still being looked up are left out.
@@ -298,28 +324,45 @@ pub(in crate::app) fn settings_rows(p: &Pal) -> Vec<El> {
             |c| c.detect_games = !c.detect_games,
         ),
     ];
-    if !cfg.detect_games {
-        return rows;
+    if cfg.detect_games {
+        let running = games::current();
+        let names = running.iter().map(|g| g.name.as_str()).collect();
+        rows.extend(game_rows("game", names, &cfg.hidden_games, p, |name| tf!("Show {name} on your account", name = name), |c| &mut c.hidden_games));
     }
-    let running = games::current();
-    let mut names: Vec<&str> = running.iter().map(|g| g.name.as_str()).chain(cfg.hidden_games.iter().map(String::as_str)).collect();
+    rows
+}
+
+/// A switch for each running or hidden game, off for the hidden ones. `label` says what it turns on.
+pub(in crate::app) fn game_rows<'a>(
+    key: &str,
+    running: Vec<&'a str>,
+    hidden: &'a [String],
+    p: &Pal,
+    label: fn(&str) -> String,
+    list: fn(&mut Config) -> &mut Vec<String>,
+) -> Vec<El> {
+    let mut names = running;
+    names.extend(hidden.iter().map(String::as_str));
     names.sort_unstable();
     names.dedup();
     if names.is_empty() {
-        rows.push(para(tr("No game found. Start one to choose whether it's shown."), p).py(sc(12.0)));
+        return vec![para(tr("No game found. Start one to choose whether it's shown."), p).py(sc(12.0))];
     }
-    rows.extend(names.into_iter().map(|name| {
+    let row_of = |name: &str| {
         let game = name.to_owned();
-        let shown = !cfg.hidden_games.iter().any(|h| h == name);
-        let control = switch(format!("game-{name}"), &tf!("Show {name} on your account", name = name), shown, move |s, _| {
-            tweak(s, |c| match c.hidden_games.iter().position(|h| *h == game) {
-                Some(at) => _ = c.hidden_games.remove(at),
-                None => c.hidden_games.push(game.clone()),
+        let shown = !hidden.iter().any(|h| h == name);
+        let control = switch(format!("{key}-{name}"), &label(name), shown, move |s, _| {
+            tweak(s, |c| {
+                let list = list(c);
+                match list.iter().position(|h| *h == game) {
+                    Some(at) => _ = list.remove(at),
+                    None => list.push(game.clone()),
+                }
             })
         });
         setting_row(name, "", p, control)
-    }));
-    rows
+    };
+    names.into_iter().map(row_of).collect()
 }
 
 #[cfg(test)]
@@ -395,7 +438,7 @@ mod tests {
         s.session.online = true;
         s.people.activities.apps.insert("77".into(), App { name: "Zed".into(), ..Default::default() });
         let report = [presence::testing::reported("77", json!({"details": "x"}), &[])];
-        assert_eq!(s.wanted_activities(report.to_vec()).len(), 1);
+        assert_eq!(s.wanted_activities(&report, Vec::new()).len(), 1);
         for (value, private) in [(vec![], true), (vec![8, 1], false)] {
             let mut status = crate::proto::Msg::default();
             status.set(3, crate::proto::Wire::Bytes(value));
@@ -406,9 +449,35 @@ mod tests {
             let data = json!({"user_settings_proto": all});
             s.synced_dispatch("READY", &data);
             s.presence_dispatch("READY", &data);
-            assert_eq!(s.wanted_activities(report.to_vec()).is_empty(), private);
+            assert_eq!(s.wanted_activities(&report, Vec::new()).is_empty(), private);
         }
         while rx.try_recv().is_ok() {}
+    }
+
+    #[test]
+    fn the_overlay_knows_games_by_name() {
+        let (mut s, mut rx) = testing::state();
+        let running = || vec![Game { id: "2".into(), name: "Factorio".into(), since: 2000 }];
+        let told = presence::testing::reported;
+        let reported = [
+            told("66", Value::Null, &[]),
+            told("77", json!({"details": "x"}), &[]),
+            told("88", json!({"name": "Songs", "type": 2}), &[]),
+            told("99", json!({"name": "Doom"}), &[]),
+        ];
+        let named = |s: &State| {
+            let (here, known) = s.games_here(&reported, running());
+            assert_eq!(here.found, ["Factorio"]);
+            (here.reported.join(", "), known)
+        };
+        assert_eq!(named(&s), ("Doom".to_owned(), false), "its name is on the way");
+        s.people.own.private = true;
+        assert_eq!(named(&s), ("App 77, Doom".to_owned(), false));
+        assert!(testing::next_call(&mut rx).is_none(), "nothing is asked for the overlay");
+        s.people.activities.apps.insert("77".into(), App::default());
+        assert_eq!(named(&s), ("App 77, Doom".to_owned(), true), "Discord doesn't know it");
+        s.people.activities.apps.insert("77".into(), App { name: "Zed".into(), ..Default::default() });
+        assert_eq!(named(&s), ("Zed, Doom".to_owned(), true));
     }
 
     #[test]
