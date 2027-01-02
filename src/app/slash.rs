@@ -1441,7 +1441,7 @@ fn signature(command: &Command, active: Option<usize>, p: &Pal) -> El {
 
 #[cfg(test)]
 mod tests {
-    use super::super::{demo_commands, demo_gif, demo_png, demo_user, scene_main, scene_slash};
+    use super::super::{demo_commands, demo_gif, demo_png, demo_user, scene_main, scene_slash, tests::settle};
     use super::*;
     use crate::slash::parse_index;
     use tokio::sync::mpsc::UnboundedReceiver;
@@ -1793,13 +1793,6 @@ mod tests {
             Cmd::DeleteMessage { .. } => false,
             _ => true,
         }));
-    }
-
-    fn settle(rt: &mut rune::Runtime<State>) {
-        for _ in 0..3 {
-            rt.settle_all();
-            rt.frame(1.0 / 60.0);
-        }
     }
 
     #[test]

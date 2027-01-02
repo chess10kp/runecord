@@ -614,7 +614,7 @@ pub(super) fn messages_view(s: &State, p: &Pal) -> El {
 
 #[cfg(test)]
 mod tests {
-    use super::super::{scene_main, view as app_view};
+    use super::super::{scene_main, tests::settle, view as app_view};
     use super::*;
 
     /// #general, where Bob's 12 replies to his 11 and Ann's 15 follows her 14.
@@ -625,13 +625,6 @@ mod tests {
         let mut rt = rune::Runtime::new(s, app_view, (1040.0, 700.0), rune::Env::new(true, 1.0));
         settle(&mut rt);
         rt
-    }
-
-    fn settle(rt: &mut rune::Runtime<State>) {
-        for _ in 0..3 {
-            rt.settle_all();
-            rt.frame(1.0 / 60.0);
-        }
     }
 
     fn find(rt: &rune::Runtime<State>, key: &str) -> rune::ElementInfo {
