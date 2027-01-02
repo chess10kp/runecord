@@ -13,6 +13,7 @@ pub(in crate::app) enum Tab {
     Tag,
     Engagement,
     Boosts,
+    BoostStatus,
     Emoji,
     Stickers,
     Soundboard,
@@ -94,6 +95,7 @@ fn sources(tab: Tab, guild: &str, powers: u64) -> Vec<String> {
         }
         // Which apps are in the server already.
         Tab::Apps if powers & perm::MANAGE_GUILD != 0 => of("integrations"),
+        Tab::BoostStatus => boosts::sources(guild),
         Tab::AutoMod => of("auto-moderation/rules"),
         Tab::Bans => vec![log::bans_path(guild)],
         Tab::Welcome => of("welcome-screen"),
@@ -292,8 +294,9 @@ impl State {
 
     /// Whether our roles still let us see the open page; they can change under it.
     fn sees_tab(&self) -> bool {
+        // Any member may look at the boosts and use theirs.
         let powers = self.powers(&self.admin.guild);
-        GROUPS.iter().flat_map(|g| g.1).any(|t| t.0 == self.admin.tab && opens(t.0, t.2, powers))
+        self.admin.tab == Tab::BoostStatus || GROUPS.iter().flat_map(|g| g.1).any(|t| t.0 == self.admin.tab && opens(t.0, t.2, powers))
     }
 
     pub(super) fn open_settings(&mut self, guild: &str, tab: Tab, tx: &mut Tx) {
@@ -305,6 +308,7 @@ impl State {
         self.admin.draft = Draft::default();
         self.admin.lists.clear();
         self.forget_apps();
+        self.admin.boosts.reopen();
         self.load_list(format!("/guilds/{guild}"));
         self.open_tab(tab);
         let g = guild.to_owned();
@@ -733,12 +737,6 @@ fn view(s: &State, guild: &str, p: &Pal) -> El {
     let community = server.is_some_and(|g| has_feature(g, "COMMUNITY"));
     let name = s.guilds.list().iter().find(|g| g.id == guild).map_or("", |g| g.name.as_str());
     let mut nav = Vec::new();
-    let web = |key: &str, label: &str, url: String| {
-        screen::item(key, label, false, p.muted, p)
-            .role("link")
-            .child(text("↗").font(style(14.0, 600.0)).color(p.muted))
-            .on_press(move |s: &mut State, tx: &mut Tx| s.follow_link(&url, tx))
-    };
     for (heading, pages) in GROUPS {
         let open: Vec<_> = pages.iter().filter(|t| opens(t.0, t.2, powers) && (!matches!(t.0, Tab::Welcome | Tab::Onboarding) || community)).collect();
         if open.is_empty() {
@@ -757,8 +755,8 @@ fn view(s: &State, guild: &str, p: &Pal) -> El {
             nav.push(screen::section(format!("server-tab-{tab:?}"), name, a.tab == tab, p, move |s| s.open_tab(tab)));
         }
     }
-    nav.push(screen::line(p));
-    nav.push(web("boost-status", tr("Server Boost Status"), format!("https://discord.com/channels/{guild}/boosts")));
+    nav.push(if nav.is_empty() { screen::heading(name, p).max_lines(1) } else { screen::line(p) });
+    nav.push(screen::section("server-tab-BoostStatus", tr("Server Boost Status"), a.tab == Tab::BoostStatus, p, |s| s.open_tab(Tab::BoostStatus)));
     if s.guilds.info(guild).and_then(|i| i.owner_id.as_deref()).is_some_and(|o| s.is_me(o)) {
         let g = guild.to_owned();
         nav.push(screen::line(p));
@@ -777,6 +775,7 @@ fn view(s: &State, guild: &str, p: &Pal) -> El {
         Tab::Tag => pages::tag(s, guild, p),
         Tab::Engagement => pages::engagement(s, guild, p),
         Tab::Boosts => pages::boosts(s, guild, p),
+        Tab::BoostStatus => boosts::view(s, guild, p),
         Tab::Emoji => pages::emoji(s, guild, p),
         Tab::Stickers => pages::stickers(s, guild, p),
         Tab::Soundboard => pages::soundboard(s, guild, p),

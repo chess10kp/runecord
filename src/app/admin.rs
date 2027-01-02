@@ -1,6 +1,7 @@
 //! Moderation, and server, channel and role settings.
 
 pub(super) mod apps;
+pub(super) mod boosts;
 pub(super) mod channels;
 pub(super) mod log;
 mod members;
@@ -26,6 +27,7 @@ pub struct Admin {
     guild: String,
     draft: settings::Draft,
     apps: apps::Apps,
+    boosts: boosts::Boosts,
     /// The bar flashes until then: leaving would lose changes.
     nag_until: f64,
     /// The open page's search box.
@@ -55,10 +57,11 @@ pub struct Admin {
 }
 
 impl State {
-    pub(super) fn admin_dispatch(&mut self, kind: &str, data: &Value, _tx: &mut Tx) -> bool {
+    pub(super) fn admin_dispatch(&mut self, kind: &str, data: &Value, tx: &mut Tx) -> bool {
         if kind == "GUILD_INTEGRATIONS_UPDATE" {
             self.apps_changed(&data["guild_id"]);
         }
+        self.boosts_dispatch(kind, data, tx);
         false
     }
 
@@ -69,6 +72,7 @@ impl State {
         if self.admin.tab == settings::Tab::Members {
             self.members_tick(tx);
         }
+        self.boosts_tick(tx);
         if self.admin.nag_until == 0.0 {
             return false;
         }
@@ -102,6 +106,7 @@ impl State {
 
     pub(super) fn admin_guild_items(&self, guild: &str, items: &mut Vec<MenuItem>) {
         self.settings_items(guild, items);
+        self.boost_items(guild, items);
     }
 
     /// Fetches a settings list again; the last one stays on screen meanwhile.
