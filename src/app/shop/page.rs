@@ -92,7 +92,7 @@ pub(super) fn category(s: &State, sku: &str, p: &Pal) -> El {
         .children((!c.about.is_empty()).then(|| para(c.about.clone(), p)))
         .children(leaving(c.leaves).map(|words| para(words, p)))
         .children(unsure(s, p))
-        .child(grid(s, &c.products, p))
+        .child(grid(s, c.products.iter(), p))
 }
 
 /// When something stops being sold, if it does.
@@ -106,8 +106,8 @@ fn day(at: i64) -> String {
     i18n::date(&at, "%B %-d, %Y")
 }
 
-fn grid(s: &State, products: &[Rc<Product>], p: &Pal) -> El {
-    row().w_full().flex_wrap().gap(sc(12.0)).children(products.iter().map(|x| tile(s, x, p)))
+fn grid<'a>(s: &State, products: impl Iterator<Item = &'a Rc<Product>>, p: &Pal) -> El {
+    row().w_full().flex_wrap().gap(sc(12.0)).children(products.map(|x| tile(s, x, p)))
 }
 
 /// How a product stands, in words, and whether that is ours to use.
@@ -123,10 +123,11 @@ fn standing_words(s: &State, x: &Product) -> (String, bool) {
     }
 }
 
-fn cost(x: &Product) -> String {
+pub(super) fn cost(x: &Product) -> String {
     match (price::words(&x.regular), price::words(&x.sale)) {
         (Some(regular), Some(sale)) => tf!("{sale} on sale, usually {regular}", sale = sale, regular = regular),
-        (regular, sale) => regular.or(sale).or_else(|| with_nitro(x)).unwrap_or_default(),
+        (None, Some(sale)) => tf!("{price} on sale", price = sale),
+        (regular, None) => regular.or_else(|| with_nitro(x)).unwrap_or_default(),
     }
 }
 
@@ -269,7 +270,7 @@ pub(super) fn try_on(s: &State, x: &Product, p: &Pal) -> El {
         .child(text(x.kind.name().to_owned()).font(style(13.0, 600.0)).color(p.muted))
         .children((!x.about.is_empty()).then(|| text(x.about.clone()).font(style(15.0, 400.0)).color(p.body).w_full().wrap()))
         .child(strong(&state, p).color(if good { p.green } else { p.text }).w_full().wrap());
-    let ours = s.shop.bought().iter().find(|b| b.sku == x.sku).and_then(|b| b.expires);
+    let ours = s.shop.lasts(x, at).filter(|t| *t < i64::MAX);
     about = about.children(ours.map(|t| para(if t > at { tf!("Yours until {day}", day = day(t)) } else { tf!("It ran out on {day}", day = day(t)) }, p)));
     if standing != Standing::Owned {
         about = about.children(unsure(s, p));
@@ -286,9 +287,9 @@ pub(super) fn try_on(s: &State, x: &Product, p: &Pal) -> El {
         }
     }
     for (i, item) in x.items.iter().enumerate() {
-        about = about.children(wearing_row(s, i, item, p));
+        about = about.children(wearing_row(s, x, i, item, p));
     }
-    let shown = x.items.iter().any(|i| wearable(i.kind));
+    let shown = x.items.iter().any(|i| matches!(i.kind, Kind::Decoration | Kind::Nameplate | Kind::Effect));
     let preview = if shown {
         col().w_full().max_w(sc(320.0)).gap(sc(8.0)).child(dressed(s, &me, cover, p)).child(para(tr("Only you see this preview, as a still picture."), p))
     } else {
@@ -297,19 +298,15 @@ pub(super) fn try_on(s: &State, x: &Product, p: &Pal) -> El {
     row().w_full().flex_wrap().gap(sc(24.0)).items_start().child(preview).child(about)
 }
 
-/// What Discord documents a way to put on.
-fn wearable(kind: Kind) -> bool {
-    matches!(kind, Kind::Decoration | Kind::Nameplate | Kind::Effect)
-}
-
-/// Putting one thing we own on, or taking it off.
-fn wearing_row(s: &State, i: usize, item: &Item, p: &Pal) -> Option<El> {
+/// Putting one thing of a product on if we own it, or taking it off.
+fn wearing_row(s: &State, x: &Product, i: usize, item: &Item, p: &Pal) -> Option<El> {
     let worn = s.wears(item);
     if !worn && !s.shop.owns(&item.sku, now()) {
         return None;
     }
-    if !wearable(item.kind) {
-        let web = button(format!("shop-wear-{i}"), tr("Open on Discord"), Tone::Plain, p, |s, tx| s.open_shop_web(None, tx));
+    if !item.wearable() {
+        let sku = x.sku.clone();
+        let web = button(format!("shop-wear-{i}"), tr("Open on Discord"), Tone::Plain, p, move |s, tx| s.open_shop_web(Some(&sku), tx));
         return Some(setting_row(item.kind.name(), tr("This can only be put on in Discord's own app."), p, web));
     }
     let (label, tone) = if worn { (tr("Take off"), Tone::Plain) } else { (tr("Wear"), Tone::Primary) };
@@ -353,7 +350,13 @@ fn owned(s: &State, p: &Pal) -> El {
         None => para(tr("Loading…"), p),
         Some(Err(e)) => failed(e, p, State::load_owned),
         Some(Ok(list)) if list.is_empty() => para(tr("You don't own anything from the shop yet."), p),
-        Some(Ok(list)) => grid(s, list, p),
+        Some(Ok(list)) => {
+            // Something bought again is still one thing.
+            let mut seen = HashSet::new();
+            grid(s, list.iter().filter(|x| seen.insert(x.sku.as_str())), p)
+        }
     };
-    col().w_full().gap(sc(12.0)).child(list).child(strong(tr("Wearing now"), p)).child(setting_list(rows, p))
+    // For a look back before the purchase was finished.
+    let again = matches!(s.shop.owned, Some(Ok(_))).then(|| row().child(button("shop-refresh", tr("Refresh"), Tone::Plain, p, |s, _| s.load_owned())));
+    col().w_full().gap(sc(12.0)).children(again).child(list).child(strong(tr("Wearing now"), p)).child(setting_list(rows, p))
 }

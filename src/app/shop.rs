@@ -51,7 +51,8 @@ impl Kind {
 struct Item {
     kind: Kind,
     sku: String,
-    /// What our profile names it by while we wear it: a picture, or an effect's id.
+    /// What our profile names it by while we wear it: a picture, or an effect's id. Empty for an
+    /// effect sent without one: the id of the thing sold isn't said to be the same.
     mark: String,
     thumb: Option<String>,
     /// The picture of an effect that covers a whole profile.
@@ -67,14 +68,17 @@ impl Item {
             kind @ Kind::Decoration => (kind, asset.clone(), Some(people::flair::decoration_picture(&asset)), None),
             kind @ Kind::Nameplate => (kind, asset.clone(), Some(people::flair::nameplate_picture(&asset)), None),
             kind @ Kind::Effect => {
-                // Some effects carry an id of their own beside that of the thing sold.
-                let id = v["id"].as_str().unwrap_or(&sku).to_owned();
                 let cover = picture(&["staticFrameSrc", "reducedMotionSrc", "thumbnailPreviewSrc"]);
-                (kind, id, picture(&["thumbnailPreviewSrc", "staticFrameSrc", "reducedMotionSrc"]), cover)
+                (kind, words(v, "id"), picture(&["thumbnailPreviewSrc", "staticFrameSrc", "reducedMotionSrc"]), cover)
             }
             kind => (kind, sku.clone(), None, None),
         };
-        (!sku.is_empty() && !mark.is_empty()).then_some(Self { kind, sku, mark, thumb, cover })
+        (!sku.is_empty() && (kind == Kind::Effect || !mark.is_empty())).then_some(Self { kind, sku, mark, thumb, cover })
+    }
+
+    /// Whether Discord documents a way to put it on, and sent what that takes.
+    fn wearable(&self) -> bool {
+        matches!(self.kind, Kind::Decoration | Kind::Nameplate | Kind::Effect) && !self.mark.is_empty()
     }
 }
 
@@ -85,6 +89,8 @@ struct Product {
     about: String,
     kind: Kind,
     items: Vec<Item>,
+    /// The ids of everything in it, also of what we can't show; empty for a part without one.
+    parts: Vec<String>,
     regular: Vec<Price>,
     sale: Vec<Price>,
     nitro: Vec<Price>,
@@ -99,14 +105,24 @@ struct Product {
 impl Product {
     fn of(v: &Value) -> Option<Self> {
         let sku = words(v, "sku_id");
-        let parts = std::iter::once(v).chain(v["bundled_products"].as_array().into_iter().flatten());
+        let bundled = || v["bundled_products"].as_array().into_iter().flatten();
+        let ids = |v: &Value| v["items"].as_array().into_iter().flatten().map(|i| words(i, "sku_id")).collect::<Vec<_>>();
+        let mut parts = ids(v);
+        for b in bundled() {
+            let inside = ids(b);
+            if inside.is_empty() {
+                parts.push(words(b, "sku_id"));
+            }
+            parts.extend(inside);
+        }
         let prices = |kind: &str| price::of(&v["prices"][kind]);
         (!sku.is_empty()).then(|| Self {
             sku,
             name: words(v, "name"),
             about: words(v, "summary"),
             kind: Kind::of(v),
-            items: parts.flat_map(|p| p["items"].as_array().into_iter().flatten()).filter_map(Item::of).collect(),
+            items: std::iter::once(v).chain(bundled()).flat_map(|p| p["items"].as_array().into_iter().flatten()).filter_map(Item::of).collect(),
+            parts,
             regular: prices("0"),
             sale: prices("2"),
             nitro: prices("4"),
@@ -114,10 +130,6 @@ impl Product {
             leaves: time(v, "unpublished_at"),
             expires: time(v, "expires_at"),
         })
-    }
-
-    fn expired(&self, now: i64) -> bool {
-        self.expires.is_some_and(|t| t <= now)
     }
 
     fn for_sale(&self, now: i64) -> bool {
@@ -195,19 +207,28 @@ impl Shop {
     }
 
     fn owns(&self, sku: &str, now: i64) -> bool {
-        self.bought().iter().filter(|b| !b.expired(now)).any(|b| b.sku == sku || b.items.iter().any(|i| i.sku == sku))
+        self.until(sku).is_some_and(|t| t > now)
+    }
+
+    /// When the last of our purchases with `sku` in it runs out, `i64::MAX` for never. `None` if
+    /// there is none.
+    fn until(&self, sku: &str) -> Option<i64> {
+        let with = self.bought().iter().filter(|b| !sku.is_empty() && (b.sku == sku || b.parts.iter().any(|i| i == sku)));
+        with.map(|b| b.expires.unwrap_or(i64::MAX)).max()
+    }
+
+    /// [`Self::until`] for a product, which we also have while we have all of its parts.
+    fn lasts(&self, p: &Product, now: i64) -> Option<i64> {
+        let parts = p.parts.iter().map(|sku| self.until(sku)).min().flatten();
+        self.until(&p.sku).max(parts.filter(|t| *t > now))
     }
 
     fn standing(&self, p: &Product, now: i64) -> Standing {
-        // Having bought all of a bundle's parts is having the bundle.
-        if self.owns(&p.sku, now) || (!p.items.is_empty() && p.items.iter().all(|i| self.owns(&i.sku, now))) {
-            Standing::Owned
-        } else if self.bought().iter().any(|b| b.sku == p.sku) {
-            Standing::Expired
-        } else if p.for_sale(now) {
-            Standing::ForSale
-        } else {
-            Standing::Unavailable
+        match self.lasts(p, now) {
+            Some(t) if t > now => Standing::Owned,
+            Some(_) => Standing::Expired,
+            None if p.for_sale(now) => Standing::ForSale,
+            None => Standing::Unavailable,
         }
     }
 }
@@ -271,12 +292,7 @@ impl State {
 
     /// Something may have been bought while Discord's page had the focus.
     pub(super) fn shop_refocused(&mut self) {
-        if !self.shop.away {
-            return;
-        }
-        if self.overlays.pages.is_empty() {
-            self.shop.away = false;
-        } else {
+        if std::mem::take(&mut self.shop.away) && !self.overlays.pages.is_empty() {
             self.load_owned();
         }
     }
@@ -309,7 +325,7 @@ impl State {
 
     /// Puts an item we own on, or takes off what we wear of that kind.
     fn wear(&mut self, kind: Kind, item: Option<&Item>) {
-        if self.shop.busy || item.is_some_and(|i| !self.shop.owns(&i.sku, now())) {
+        if self.shop.busy || item.is_some_and(|i| !i.wearable() || !self.shop.owns(&i.sku, now())) {
             return;
         }
         let id = item.map(|i| if kind == Kind::Effect { i.mark.clone() } else { i.sku.clone() });
@@ -347,8 +363,8 @@ impl State {
         if servers.is_empty() {
             return self.toast(tr("You aren't in any server."));
         }
-        let now = self.session.me.as_ref().and_then(|m| m.primary_guild.as_ref()?.identity_guild_id.clone()).unwrap_or_default();
-        let fields = vec![Field::choice("guild", tr("Server"), servers, &now)];
+        let worn = self.session.me.as_ref().and_then(|m| m.primary_guild.as_ref()?.identity_guild_id.clone()).unwrap_or_default();
+        let fields = vec![Field::choice("guild", tr("Server"), servers, &worn)];
         self.open_dialog(Dialog::new(tr("Server tag"), tr("Preview"), fields, |s, v, _| {
             let guild = v.text("guild").to_owned();
             s.submit_call(Request::get(format!("/guilds/{guild}/profile")), move |s, v, _| {
@@ -521,6 +537,46 @@ mod tests {
     }
 
     #[test]
+    fn a_bundle_is_ours_only_with_every_part_even_those_we_cant_show() {
+        let (mut s, _rx) = testing::state();
+        let known = json!({"type": 0, "sku_id": "a1", "asset": "x"});
+        s.shop.owned = Some(Ok(products(&json!([{"sku_id": "a", "items": [known]}]))));
+        let price = json!({"0": {"country_prices": {"prices": [{"currency": "usd", "amount": 1, "exponent": 2}]}}});
+        // One without a picture, one without an id, and a product that lists nothing.
+        for other in [json!({"items": [{"type": 2, "sku_id": "b1"}]}), json!({"items": [{"type": 9}]}), json!({"sku_id": "b"})] {
+            let bundle = product(json!({"sku_id": "z", "type": 1000, "bundled_products": [{"items": [known]}, other], "prices": price}));
+            assert_eq!(s.shop.standing(&bundle, now()), Standing::ForSale, "{other}");
+        }
+        let bundle = product(json!({"sku_id": "z", "type": 1000, "bundled_products": [{"items": [known]}, {"items": [{"type": 2, "sku_id": "b1"}]}]}));
+        s.shop.owned = Some(Ok(products(&json!([{"sku_id": "a", "items": [known]}, {"sku_id": "b", "items": [{"type": 2, "sku_id": "b1"}]}]))));
+        assert_eq!(s.shop.standing(&bundle, now()), Standing::Owned);
+    }
+
+    #[test]
+    fn the_purchase_that_lasts_longest_counts() {
+        let (mut s, _rx) = testing::state();
+        let at = now();
+        let bought = |ends: &[Option<i64>]| {
+            let list: Vec<Value> = ends.iter().map(|t| json!({"sku_id": "1", "expires_at": t.and_then(|t| chrono::DateTime::from_timestamp(t, 0)).map(|t| t.to_rfc3339())})).collect();
+            Some(Ok(products(&json!(list))))
+        };
+        let thing = product(json!({"sku_id": "1"}));
+        s.shop.owned = bought(&[Some(at - 100), Some(at + 1000), Some(at + 500)]);
+        assert_eq!((s.shop.standing(&thing, at), s.shop.lasts(&thing, at)), (Standing::Owned, Some(at + 1000)));
+        s.shop.owned = bought(&[Some(at - 100), None]);
+        assert_eq!(s.shop.lasts(&thing, at), Some(i64::MAX));
+        s.shop.owned = bought(&[Some(at - 100), Some(at - 50)]);
+        assert_eq!((s.shop.standing(&thing, at), s.shop.lasts(&thing, at)), (Standing::Expired, Some(at - 50)));
+    }
+
+    #[test]
+    fn a_lone_sale_price_is_called_one() {
+        let price = json!({"country_prices": {"prices": [{"currency": "usd", "amount": 399, "exponent": 2}]}});
+        assert_eq!(page::cost(&product(json!({"sku_id": "1", "prices": {"2": price}}))), "$3.99 on sale");
+        assert_eq!(page::cost(&product(json!({"sku_id": "1", "prices": {"0": price}}))), "$3.99");
+    }
+
+    #[test]
     fn colours_of_one_thing_are_listed_apart_and_odd_data_is_skipped() {
         let v = json!([{"sku_id": "1", "type": 2000, "items": [], "variants": [{"sku_id": "2", "name": "Red"}, {"sku_id": "3", "name": "Blue"}]}, {"name": "no id"}, 7]);
         assert_eq!(products(&v).iter().map(|p| p.name.clone()).collect::<Vec<_>>(), ["Red", "Blue"]);
@@ -598,6 +654,20 @@ mod tests {
     }
 
     #[test]
+    fn an_effect_without_an_id_of_its_own_is_left_to_discord() {
+        let (mut s, mut rx) = testing::state();
+        s.shop.owned = Some(Ok(products(&json!([{"sku_id": "1", "type": 1, "items": [{"type": 1, "sku_id": "2"}]}]))));
+        let product = s.shop.bought()[0].clone();
+        assert!(s.shop.standing(&product, now()) == Standing::Owned && !product.items[0].wearable());
+        s.wear(Kind::Effect, Some(&product.items[0]));
+        assert!(testing::next_call(&mut rx).is_none(), "the id of the thing sold is no stand-in");
+        s.shop.effect = Some("2".into());
+        s.wear(Kind::Effect, None);
+        let (_, r) = testing::next_call(&mut rx).unwrap();
+        assert_eq!(r.body.unwrap(), json!({"profile_effect_id": null}));
+    }
+
+    #[test]
     fn what_we_own_is_loaded_again_after_discords_page() {
         let (mut s, mut rx) = testing::state();
         let mut tx = Tx::default();
@@ -613,6 +683,10 @@ mod tests {
         let bought = json!([{"sku_id": "501", "type": 2, "name": "Night Market", "items": [{"type": 2, "sku_id": "market2", "asset": "nameplates/market/"}]}]);
         s.answer_call(id, Ok(bought), &mut tx);
         assert!(s.shop.owns("501", now()) && s.shop.owns("market2", now()));
+        while testing::next_call(&mut rx).is_some() {}
+        s.window_focus(false);
+        s.window_focus(true);
+        assert!(testing::next_call(&mut rx).is_none(), "once for each visit");
     }
 
     #[test]
