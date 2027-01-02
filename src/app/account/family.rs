@@ -430,7 +430,7 @@ impl State {
             s.account.family.busy = false;
             match result {
                 Ok(v) => s.account.family.digest = Some(v["categories"]["family_center_digest"].as_bool().unwrap_or(on)),
-                Err(e) => s.overlays.notice = Some(tf!("Could not save that: {e}", e = e)),
+                Err(e) => s.overlays.notice = Some(tf!("Could not save that: {e}", e = e.why)),
             }
         });
     }
