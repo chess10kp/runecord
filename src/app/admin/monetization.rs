@@ -48,7 +48,7 @@ struct Place {
 }
 
 impl State {
-    fn owns(&self, guild: &str) -> bool {
+    fn owns_server(&self, guild: &str) -> bool {
         self.guilds.info(guild).and_then(|i| i.owner_id.as_deref()).is_some_and(|o| self.is_me(o))
     }
 
@@ -57,7 +57,7 @@ impl State {
         self.load_list(format!("/guilds/{guild}"));
         self.load_list(store_path(&guild));
         self.load_list(restrictions_path(&guild));
-        if self.owns(&guild) {
+        if self.owns_server(&guild) {
             self.load_list(requirements_path(&guild));
         }
         self.load_tiers();
@@ -301,7 +301,7 @@ fn standing(s: &State, guild: &str, server: &Value, p: &Pal) -> El {
 
 /// What Discord asks of a server before it may sell, as far as it says.
 fn eligibility(s: &State, guild: &str, p: &Pal) -> El {
-    if !s.owns(guild) {
+    if !s.owns_server(guild) {
         return lock_note(tr("Only the owner can see whether this server is eligible."), p);
     }
     let path = requirements_path(guild);
