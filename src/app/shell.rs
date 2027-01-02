@@ -89,6 +89,181 @@ pub(super) fn footer_budget(height: f32, line: f32) -> FooterBudget {
     FooterBudget { composer, lines, extras: (room - composer).max(sc(EXTRAS_MIN)) }
 }
 
+/// The column under the messages: moderation selection, notification banner and notice.
+fn footer_column(s: &State, p: &Pal) -> El {
+    let mut footer = col().w_full().px(sc(16.0)).gap(sc(8.0)).children(admin::moderation::selection_bar(s, p));
+    if let Some(banner) = notification_banner(s, p) {
+        footer = footer.child(banner);
+    }
+    if let Some(n) = &s.overlays.notice {
+        footer = footer.child(
+            el().key("notice")
+                .role("button")
+                .label(tr("Dismiss"))
+                .w_full()
+                .padding(sc(12.0))
+                .radius(sc(4.0))
+                .fill(p.danger.alpha(0.14))
+                .hover(p.danger.alpha(0.22))
+                .child(
+                    text(tf!("{n}  (click to dismiss)", n = n))
+                        .font(style(14.0, 500.0))
+                        .color(p.danger)
+                        .w_full()
+                        .wrap(),
+                )
+                .on_press(|s: &mut State| s.overlays.notice = None),
+        );
+    }
+    footer
+}
+
+/// The message box, or the note standing in for it where posting is impossible.
+fn composer_bar(s: &State, p: &Pal, budget: FooterBudget) -> El {
+    let cur = s.current_channel();
+    let title = cur.map(|c| c.title());
+    let is_dm = cur.is_some_and(|c| c.is_dm());
+    let is_forum = cur.is_some_and(Channel::is_forum);
+    let is_thread = cur.is_some_and(Channel::is_thread);
+    let read_only = s.is_read_only_channel();
+    let narrow = s.is_narrow();
+    let can_send = s.can_send() && !read_only;
+    let placeholder = match (&title, is_dm) {
+        _ if s.slow_left() > 0 => tf!("Slowmode: wait {slow_left}", slow_left = servers::access::span(s.slow_left())),
+        // The channel's name would wrap.
+        (Some(_), _) if narrow => tr("Message").into(),
+        (Some(t), true) => tf!("Message @{t}", t = t),
+        (Some(t), false) => tf!("Message #{t}", t = t),
+        _ => tr("Select a channel to chat").into(),
+    };
+    if is_forum {
+        row()
+            .w_full()
+            .min_h(sc(40.0))
+            .py(sc(8.0))
+            .px(sc(12.0))
+            .center_y()
+            .radius(sc(8.0))
+            .fill(p.composer)
+            .child(
+                text(tr("Choose a post to read its conversation."))
+                    .font(style(13.0, 500.0))
+                    .color(p.muted)
+                    .w_full()
+                    .wrap(),
+            )
+    } else if read_only {
+        row()
+            .w_full()
+            .min_h(sc(40.0))
+            .py(sc(8.0))
+            .px(sc(12.0))
+            .center_y()
+            .radius(sc(8.0))
+            .fill(p.composer)
+            .child(
+                text(if let Some(reason) = s.closed_reason() {
+                    reason
+                } else if is_thread {
+                    if cur
+                        .and_then(|channel| channel.thread_metadata.as_ref())
+                        .is_some_and(|metadata| metadata.archived)
+                    {
+                        tr("Archived threads are read-only.").to_owned()
+                    } else {
+                        tr("This thread is locked and read-only.").to_owned()
+                    }
+                } else {
+                    tr("This channel is read-only.").to_owned()
+                })
+                .font(style(13.0, 500.0))
+                .color(p.muted)
+                .w(0.0)
+                .grow(1.0)
+                .min_w(0.0)
+                .wrap(),
+            )
+            .children(s.rules_wanted().map(|g| {
+                let g = g.to_owned();
+                dialog::button("read-rules", tr("Read the rules"), dialog::Tone::Primary, p, move |s, _| s.open_rules(&g))
+            }))
+    } else {
+        let text_style = body_style();
+        let field = text_input(s.composing.draft(), text_style)
+            .key("composer")
+            .label(tr("Message"))
+            .placeholder(placeholder, p.muted)
+            .color(p.text)
+            .w_full()
+            .padding(sc(12.0))
+            .spellcheck(crate::config::get().spellcheck)
+            .spellcheck_skip(composing::spelling::skipped(&s.composing.draft().text))
+            .on_edit(|s: &mut State| s.composing.draft_mut())
+            .on_input_change(|s: &mut State, tx: &mut Tx| {
+                s.sync_commands(tx);
+                s.composer_edited();
+            })
+            .on_input_selection(|s: &mut State, tx: &mut Tx| s.sync_commands(tx))
+            .on_input_paste(|s: &mut State, content, _| s.paste_attachments(content))
+            .on_submit(|s: &mut State, tx: &mut Tx| s.send_draft(tx));
+        // Grows with each wrapped or hard line, then scrolls with the caret kept in view. The
+        // viewport's bounds include the field's padding.
+        let composer = auto_grow(field, 1, budget.lines)
+            .grow(1.0)
+            .shrink()
+            .min_w(0.0)
+            .min_h(sc(44.0))
+            .max_h(budget.composer);
+        let mut bar = row()
+            .key("composer-bar")
+            .w_full()
+            .min_h(sc(44.0))
+            .gap(sc(6.0))
+            .center_y()
+            .radius(sc(8.0))
+            .fill(p.composer);
+        if s.location.channel.is_some() && s.can_attach() {
+            bar = bar.child(
+                el().key("attach")
+                    .role("button")
+                    .label(tr("Attach files and more"))
+                    .help(tr("Attach files and more (Ctrl+O uploads)"))
+                    .size(sc(32.0), sc(32.0))
+                    .ml(6.0)
+                    .center()
+                    .radius(sc(4.0))
+                    .hover(p.hover)
+                    .child(rune::icon(&icons::PLUS, sc(20.0)).color(p.muted))
+                    .on_press(|s: &mut State, tx: &mut Tx| {
+                        let at = tx.press_point().map_or(rune::PointerPress { x: 320.0, y: 560.0 }, |p| p.window());
+                        s.open_menu(at, s.attach_menu())
+                    }),
+            );
+        }
+        bar = bar.child(composer);
+        if s.location.channel.is_some() {
+            bar = bar.child(composer_tools(s, p));
+        }
+        if can_send {
+            bar = bar.child(
+                el().key("send")
+                    .role("button")
+                    .label(tr("Send"))
+                    .h(sc(32.0))
+                    .px(sc(14.0))
+                    .mr(6.0)
+                    .center()
+                    .radius(sc(4.0))
+                    .fill(p.blurple)
+                    .hover(p.blurple_hover)
+                    .child(text(tr("Send")).font(style(14.0, 600.0)).color(Color::WHITE))
+                    .on_press(|s: &mut State, tx: &mut Tx| s.send_draft(tx)),
+            );
+        }
+        bar
+    }
+}
+
 fn main_view(s: &State, dark: bool, layout: ResponsiveLayout, height: f32) -> El {
     let budget = footer_budget(height, body_style().line_px());
     let p = pal(crate::config::get().theme, dark);
@@ -96,7 +271,6 @@ fn main_view(s: &State, dark: bool, layout: ResponsiveLayout, height: f32) -> El
     let title = cur.map(|c| c.title());
     let is_dm = cur.is_some_and(|c| c.is_dm());
     let is_forum = cur.is_some_and(Channel::is_forum);
-    let is_thread = cur.is_some_and(Channel::is_thread);
     let read_only = s.is_read_only_channel();
     let thread_parent = cur
         .filter(|c| c.is_thread())
@@ -254,165 +428,8 @@ fn main_view(s: &State, dark: bool, layout: ResponsiveLayout, height: f32) -> El
         None if is_forum => main.child(forum_view(s, &p)),
         None => main.child(messages_view(s, &p)),
     };
-    let mut footer = col().w_full().px(sc(16.0)).gap(sc(8.0)).children(admin::moderation::selection_bar(s, &p));
-    if let Some(banner) = notification_banner(s, &p) {
-        footer = footer.child(banner);
-    }
-    if let Some(n) = &s.overlays.notice {
-        footer = footer.child(
-            el().key("notice")
-                .role("button")
-                .label(tr("Dismiss"))
-                .w_full()
-                .padding(sc(12.0))
-                .radius(sc(4.0))
-                .fill(p.danger.alpha(0.14))
-                .hover(p.danger.alpha(0.22))
-                .child(
-                    text(tf!("{n}  (click to dismiss)", n = n))
-                        .font(style(14.0, 500.0))
-                        .color(p.danger)
-                        .w_full()
-                        .wrap(),
-                )
-                .on_press(|s: &mut State| s.overlays.notice = None),
-        );
-    }
-    let can_send = s.can_send() && !read_only;
-    let placeholder = match (&title, is_dm) {
-        _ if s.slow_left() > 0 => tf!("Slowmode: wait {slow_left}", slow_left = servers::access::span(s.slow_left())),
-        // The channel's name would wrap.
-        (Some(_), _) if narrow => tr("Message").into(),
-        (Some(t), true) => tf!("Message @{t}", t = t),
-        (Some(t), false) => tf!("Message #{t}", t = t),
-        _ => tr("Select a channel to chat").into(),
-    };
-    let bar = if is_forum {
-        row()
-            .w_full()
-            .min_h(sc(40.0))
-            .py(sc(8.0))
-            .px(sc(12.0))
-            .center_y()
-            .radius(sc(8.0))
-            .fill(p.composer)
-            .child(
-                text(tr("Choose a post to read its conversation."))
-                    .font(style(13.0, 500.0))
-                    .color(p.muted)
-                    .w_full()
-                    .wrap(),
-            )
-    } else if read_only {
-        row()
-            .w_full()
-            .min_h(sc(40.0))
-            .py(sc(8.0))
-            .px(sc(12.0))
-            .center_y()
-            .radius(sc(8.0))
-            .fill(p.composer)
-            .child(
-                text(if let Some(reason) = s.closed_reason() {
-                    reason
-                } else if is_thread {
-                    if cur
-                        .and_then(|channel| channel.thread_metadata.as_ref())
-                        .is_some_and(|metadata| metadata.archived)
-                    {
-                        tr("Archived threads are read-only.").to_owned()
-                    } else {
-                        tr("This thread is locked and read-only.").to_owned()
-                    }
-                } else {
-                    tr("This channel is read-only.").to_owned()
-                })
-                .font(style(13.0, 500.0))
-                .color(p.muted)
-                .w(0.0)
-                .grow(1.0)
-                .min_w(0.0)
-                .wrap(),
-            )
-            .children(s.rules_wanted().map(|g| {
-                let g = g.to_owned();
-                dialog::button("read-rules", tr("Read the rules"), dialog::Tone::Primary, &p, move |s, _| s.open_rules(&g))
-            }))
-    } else {
-        let text_style = body_style();
-        let field = text_input(s.composing.draft(), text_style)
-            .key("composer")
-            .label(tr("Message"))
-            .placeholder(placeholder, p.muted)
-            .color(p.text)
-            .w_full()
-            .padding(sc(12.0))
-            .spellcheck(crate::config::get().spellcheck)
-            .spellcheck_skip(composing::spelling::skipped(&s.composing.draft().text))
-            .on_edit(|s: &mut State| s.composing.draft_mut())
-            .on_input_change(|s: &mut State, tx: &mut Tx| {
-                s.sync_commands(tx);
-                s.composer_edited();
-            })
-            .on_input_selection(|s: &mut State, tx: &mut Tx| s.sync_commands(tx))
-            .on_input_paste(|s: &mut State, content, _| s.paste_attachments(content))
-            .on_submit(|s: &mut State, tx: &mut Tx| s.send_draft(tx));
-        // Grows with each wrapped or hard line, then scrolls with the caret kept in view. The
-        // viewport's bounds include the field's padding.
-        let composer = auto_grow(field, 1, budget.lines)
-            .grow(1.0)
-            .shrink()
-            .min_w(0.0)
-            .min_h(sc(44.0))
-            .max_h(budget.composer);
-        let mut bar = row()
-            .key("composer-bar")
-            .w_full()
-            .min_h(sc(44.0))
-            .gap(sc(6.0))
-            .center_y()
-            .radius(sc(8.0))
-            .fill(p.composer);
-        if s.location.channel.is_some() && s.can_attach() {
-            bar = bar.child(
-                el().key("attach")
-                    .role("button")
-                    .label(tr("Attach files and more"))
-                    .help(tr("Attach files and more (Ctrl+O uploads)"))
-                    .size(sc(32.0), sc(32.0))
-                    .ml(6.0)
-                    .center()
-                    .radius(sc(4.0))
-                    .hover(p.hover)
-                    .child(rune::icon(&icons::PLUS, sc(20.0)).color(p.muted))
-                    .on_press(|s: &mut State, tx: &mut Tx| {
-                        let at = tx.press_point().map_or(rune::PointerPress { x: 320.0, y: 560.0 }, |p| p.window());
-                        s.open_menu(at, s.attach_menu())
-                    }),
-            );
-        }
-        bar = bar.child(composer);
-        if s.location.channel.is_some() {
-            bar = bar.child(composer_tools(s, &p));
-        }
-        if can_send {
-            bar = bar.child(
-                el().key("send")
-                    .role("button")
-                    .label(tr("Send"))
-                    .h(sc(32.0))
-                    .px(sc(14.0))
-                    .mr(6.0)
-                    .center()
-                    .radius(sc(4.0))
-                    .fill(p.blurple)
-                    .hover(p.blurple_hover)
-                    .child(text(tr("Send")).font(style(14.0, 600.0)).color(Color::WHITE))
-                    .on_press(|s: &mut State, tx: &mut Tx| s.send_draft(tx)),
-            );
-        }
-        bar
-    };
+    let mut footer = footer_column(s, &p);
+    let bar = composer_bar(s, &p, budget);
     let mut extras = budget.extras;
     if let Some(t) = s.reply_target() {
         extras = (extras - sc(40.0)).max(sc(EXTRAS_MIN));

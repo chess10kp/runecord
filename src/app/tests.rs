@@ -533,7 +533,7 @@ fn a_narrow_window_keeps_everything_inside() {
 }
 
 /// Runs enough frames for queued input and follow-up layout to apply.
-fn settle(rt: &mut rune::Runtime<State>) {
+pub(super) fn settle(rt: &mut rune::Runtime<State>) {
     for _ in 0..3 {
         rt.settle_all();
         rt.frame(1.0 / 60.0);

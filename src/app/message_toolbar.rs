@@ -134,7 +134,7 @@ pub(super) fn view(s: &State, m: &Message, p: &Pal) -> Option<El> {
 
 #[cfg(test)]
 mod tests {
-    use super::super::{scene_main, view as app_view};
+    use super::super::{scene_main, tests::settle, view as app_view};
     use super::*;
     use tokio::sync::mpsc::UnboundedReceiver;
 
@@ -150,13 +150,6 @@ mod tests {
         let mut rt = rune::Runtime::new(s, app_view, (1040.0, 700.0), rune::Env::new(true, 1.0));
         settle(&mut rt);
         (rt, sent)
-    }
-
-    fn settle(rt: &mut rune::Runtime<State>) {
-        for _ in 0..3 {
-            rt.settle_all();
-            rt.frame(1.0 / 60.0);
-        }
     }
 
     fn rect(rt: &rune::Runtime<State>, key: &str) -> Option<[f32; 4]> {
