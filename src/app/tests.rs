@@ -560,6 +560,7 @@ fn settings_fit_a_narrow_window() {
             || name.starts_with("server-settings")
             || name.starts_with("server-role")
             || name.starts_with("server-permissions")
+            || name.starts_with("server-boosts")
             || ["account", "voice-settings", "server-engagement", "server-safety", "server-access", "server-soundboard", "server-emoji-locked"].contains(&name)
     };
     for (name, scene) in SCENES.iter().filter(|s| wanted(s.0)) {

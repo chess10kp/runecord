@@ -235,14 +235,13 @@ pub(super) fn tag(s: &State, guild: &str, p: &Pal) -> El {
         return out.child(note);
     }
     if !has_feature(server(s, guild), "GUILD_TAGS") {
-        let url = format!("https://discord.com/channels/{guild}/boosts");
         return out.child(
             card(p)
                 .padding(sc(16.0))
                 .gap(sc(12.0))
                 .child(strong(tr("Locked"), p))
                 .child(para(tr("Unlock a Server Tag by using 3 Server Boosts."), p))
-                .child(row().child(primary("tag-unlock", tr("Open Server Boosts"), p, move |s, tx| s.follow_link(&url, tx)))),
+                .child(row().child(primary("tag-unlock", tr("Open Server Boosts"), p, |s, _| s.open_tab(Tab::BoostStatus)))),
         );
     }
     let d = &s.admin.draft;
@@ -1387,14 +1386,13 @@ impl State {
 pub(super) fn vanity(s: &State, guild: &str, p: &Pal) -> El {
     let out = sheet().child(title(tr("Custom Invite Link"), p)).child(para(tr("Make your server easily accessible with a custom link of your choosing. Keep in mind that this makes your server publicly available to anyone who uses this link."), p));
     if !has_feature(server(s, guild), "VANITY_URL") {
-        let url = format!("https://discord.com/channels/{guild}/boosts");
         return out.child(
             card(p)
                 .padding(sc(16.0))
                 .gap(sc(12.0))
                 .child(level_note(3, p))
                 .child(para(tf!("Unlocks at Level {level}", level = 3), p))
-                .child(row().child(primary("vanity-boost", tr("Open Server Boosts"), p, move |s, tx| s.follow_link(&url, tx)))),
+                .child(row().child(primary("vanity-boost", tr("Open Server Boosts"), p, |s, _| s.open_tab(Tab::BoostStatus)))),
         );
     }
     let path = format!("/guilds/{guild}/vanity-url");

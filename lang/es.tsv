@@ -2011,3 +2011,66 @@ Accessibility	Accesibilidad
 Notifications	Notificaciones
 Keybinds	Atajos
 Advanced	Avanzado
+1 Boost	1 mejora
+You have used all {limit} moves Discord allows for now. You can move boosts again on {when}.	Has usado los {limit} movimientos que Discord permite por ahora. Podrás mover mejoras otra vez el {when}.
+A server you're not in	Un servidor en el que no estás
+After this the boost stays where it is until its cooldown ends, usually 7 days. Until then it can't be moved.	Después, la mejora se queda donde está hasta que termine su espera, normalmente 7 días. Hasta entonces no se puede mover.
+You have {left} of {limit} moves left.	Te quedan {left} de {limit} movimientos.
+Use your boosts on {server}?	¿Usar tus mejoras en {server}?
+How many	Cuántas
+Boost this server	Mejorar este servidor
+Boost	Mejorar
+Thank you for boosting this server	Gracias por mejorar este servidor
+You're in no other server to move it to	No estás en ningún otro servidor al que moverla
+The boost leaves {server} at once. That server may drop to a lower level and lose perks.	La mejora sale de {server} al momento. Ese servidor puede bajar de nivel y perder ventajas.
+Move this boost	Mover esta mejora
+Move	Mover
+Use this boost	Usar esta mejora
+Your boost is in place	Tu mejora está colocada
+Your boost was moved	Tu mejora se ha movido
+The boost left {old}, but couldn't be put on {new}: {e}. It is unused until you place it again.	La mejora salió de {old}, pero no se pudo poner en {new}: {e}. Queda sin usar hasta que la coloques de nuevo.
+It keeps boosting {server} until {when}. Then it ends and the server loses it.	Sigue mejorando {server} hasta el {when}. Después termina y el servidor la pierde.
+You can use it until {when}. Then it ends.	Puedes usarla hasta el {when}. Después termina.
+It lasts until the time you already paid for runs out. Then it ends. Discord didn't say which day that is.	Dura hasta que se acabe el tiempo que ya pagaste. Después termina. Discord no indicó qué día es.
+Until then you can change your mind.	Hasta entonces puedes cambiar de idea.
+Cancel this boost	Cancelar esta mejora
+Cancel boost	Cancelar mejora
+Boost cancelled	Mejora cancelada
+The boost no longer ends on {when}. It renews then, and you pay for it as before.	La mejora ya no termina el {when}. Ese día se renueva y la pagas como antes.
+The boost no longer ends. It renews, and you pay for it as before.	La mejora ya no termina. Se renueva y la pagas como antes.
+Keep this boost	Conservar esta mejora
+Keep boost	Conservar mejora
+Your boost will renew	Tu mejora se renovará
+No level yet	Aún sin nivel
+This server has the boosts Level {level} takes.	Este servidor tiene las mejoras que pide el nivel {level}.
+1 more boost reaches Level {level}.	Falta 1 mejora para el nivel {level}.
+{n} more boosts reach Level {level}.	Faltan {n} mejoras para el nivel {level}.
+This server has the highest level.	Este servidor tiene el nivel más alto.
+This server picks what its boosts unlock, so its level and perks may differ from the ones listed here.	Este servidor elige qué desbloquean sus mejoras, así que su nivel y sus ventajas pueden ser distintos de los de esta lista.
+{n} emoji, and as many animated ones	{n} emojis, y otros tantos animados
+{n} stickers	{n} pegatinas
+{n} soundboard sounds	{n} sonidos en el panel
+Voice at up to {n} kbps	Voz de hasta {n} kbps
+Background for invites	Fondo para las invitaciones
+Files of up to {n} MB for everyone	Archivos de hasta {n} MB para todos
+Video on stages for {n} people	Vídeo en escenarios para {n} personas
+Banner over the channel list	Banner sobre la lista de canales
+Unlocked	Desbloqueado
+Moving…	Moviendo…
+On cooldown. It can move on {when}.	En espera. Se podrá mover el {when}.
+Paused until {when}.	En pausa hasta el {when}.
+Cancelled. It ends on {when}.	Cancelada. Termina el {when}.
+Cancelled. It ends when its paid time runs out.	Cancelada. Termina cuando se acabe el tiempo pagado.
+Renews on {when}.	Se renueva el {when}.
+Use	Usar
+Unused boost	Mejora sin usar
+Get boosts	Conseguir mejoras
+Discord's page opens in your browser. New boosts show here when you come back.	La página de Discord se abre en tu navegador. Las mejoras nuevas aparecen aquí cuando vuelvas.
+You have no boosts.	No tienes mejoras.
+Nobody boosts this server yet.	Nadie mejora este servidor todavía.
+ends on {when}	termina el {when}
+the first ends on {when}	la primera termina el {when}
+Show all {n}	Mostrar las {n} personas
+Your boosts	Tus mejoras
+Perks	Ventajas
+Boosters	Quién mejora el servidor

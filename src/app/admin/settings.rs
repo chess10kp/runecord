@@ -13,6 +13,7 @@ pub(in crate::app) enum Tab {
     Tag,
     Engagement,
     Boosts,
+    BoostStatus,
     Emoji,
     Stickers,
     Soundboard,
@@ -88,6 +89,7 @@ fn sources(tab: Tab, guild: &str, powers: u64) -> Vec<String> {
             let lists = [("webhooks", perm::MANAGE_WEBHOOKS), ("integrations", perm::MANAGE_GUILD)];
             lists.iter().filter(|l| powers & l.1 != 0).flat_map(|l| of(l.0)).collect()
         }
+        Tab::BoostStatus => boosts::sources(guild),
         Tab::AutoMod => of("auto-moderation/rules"),
         Tab::Bans => vec![log::bans_path(guild)],
         Tab::Welcome => of("welcome-screen"),
@@ -250,11 +252,12 @@ impl State {
 
     /// Whether our roles still let us see the open page; they can change under it.
     fn sees_tab(&self) -> bool {
+        // Any member may look at the boosts and use theirs.
         let powers = self.powers(&self.admin.guild);
-        GROUPS.iter().flat_map(|g| g.1).any(|t| t.0 == self.admin.tab && opens(t.0, t.2, powers))
+        self.admin.tab == Tab::BoostStatus || GROUPS.iter().flat_map(|g| g.1).any(|t| t.0 == self.admin.tab && opens(t.0, t.2, powers))
     }
 
-    fn open_settings(&mut self, guild: &str, tab: Tab, tx: &mut Tx) {
+    pub(super) fn open_settings(&mut self, guild: &str, tab: Tab, tx: &mut Tx) {
         // Member menus on these pages act in the open server.
         if self.location.guild.as_deref() != Some(guild) {
             self.visit_guild(guild, tx);
@@ -262,6 +265,7 @@ impl State {
         self.admin.guild = guild.to_owned();
         self.admin.draft = Draft::default();
         self.admin.lists.clear();
+        self.admin.boosts = boosts::Boosts::default();
         self.load_list(format!("/guilds/{guild}"));
         self.open_tab(tab);
         let g = guild.to_owned();
@@ -710,8 +714,8 @@ fn view(s: &State, guild: &str, p: &Pal) -> El {
             }
         }
     }
-    nav.push(screen::line(p));
-    nav.push(web("boost-status", tr("Server Boost Status"), format!("https://discord.com/channels/{guild}/boosts")));
+    nav.push(if nav.is_empty() { screen::heading(name, p).max_lines(1) } else { screen::line(p) });
+    nav.push(screen::section("server-tab-BoostStatus", tr("Server Boost Status"), a.tab == Tab::BoostStatus, p, |s| s.open_tab(Tab::BoostStatus)));
     if s.guilds.info(guild).and_then(|i| i.owner_id.as_deref()).is_some_and(|o| s.is_me(o)) {
         let g = guild.to_owned();
         nav.push(screen::line(p));
@@ -729,6 +733,7 @@ fn view(s: &State, guild: &str, p: &Pal) -> El {
         Tab::Tag => pages::tag(s, guild, p),
         Tab::Engagement => pages::engagement(s, guild, p),
         Tab::Boosts => pages::boosts(s, guild, p),
+        Tab::BoostStatus => boosts::view(s, guild, p),
         Tab::Emoji => pages::emoji(s, guild, p),
         Tab::Stickers => pages::stickers(s, guild, p),
         Tab::Soundboard => pages::soundboard(s, guild, p),
@@ -1112,7 +1117,7 @@ pub(in crate::app) fn scene_lost(s: &mut State) {
 }
 
 /// Another's server, where our only role is under one with a long name and over "Artist".
-fn scene_restricted(s: &mut State, tab: Tab, powers: u64) {
+pub(super) fn scene_restricted(s: &mut State, tab: Tab, powers: u64) {
     scene_open(s, tab);
     let info = s.guilds.info_mut("100").expect("the scene's server");
     info.owner_id = Some("9".into());
