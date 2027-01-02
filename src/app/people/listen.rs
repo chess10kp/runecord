@@ -84,7 +84,7 @@ impl State {
         let Listening { session: Some(session), quiet_until, .. } = &mut self.people.listening else { return false };
         let quiet = *quiet_until - now;
         if quiet > MOST_WAIT as i64 * 1000 {
-            self.listening_over(End::Trouble(Problem::Busy(quiet as u64 / 1000)), now, tx);
+            self.listening_over(End::Trouble(Problem::Busy(quiet as u64 / 1000)), now);
             return true;
         }
         if quiet > 0 {
@@ -114,7 +114,7 @@ impl State {
                 Cmd::Spotify { id, token, action }
             }
             Next::Over(end) => {
-                self.listening_over(end, now, tx);
+                self.listening_over(end, now);
                 return true;
             }
         };
@@ -122,7 +122,7 @@ impl State {
         true
     }
 
-    pub(in crate::app) fn spotify_linked(&mut self, id: u64, result: Result<Linked, Problem>, now: i64, tx: &mut Tx) {
+    pub(in crate::app) fn spotify_linked(&mut self, id: u64, result: Result<Linked, Problem>, now: i64) {
         let Some((session, _)) = self.people.listening.answered(id) else { return };
         match result {
             Ok(linked) => {
@@ -131,13 +131,13 @@ impl State {
             }
             Err(problem) => {
                 if let Some(end) = session.failed(problem, now) {
-                    self.listening_over(end, now, tx);
+                    self.listening_over(end, now);
                 }
             }
         }
     }
 
-    pub(in crate::app) fn spotify_answered(&mut self, id: u64, result: Result<Option<Playing>, Problem>, now: i64, tx: &mut Tx) {
+    pub(in crate::app) fn spotify_answered(&mut self, id: u64, result: Result<Option<Playing>, Problem>, now: i64) {
         let listening = &mut self.people.listening;
         if let Err(Problem::Busy(seconds)) = &result {
             // A day at most, so that no answer can overflow it.
@@ -166,11 +166,11 @@ impl State {
             }
         };
         if let Some(end) = end {
-            self.listening_over(end, now, tx);
+            self.listening_over(end, now);
         }
     }
 
-    fn listening_over(&mut self, end: End, now: i64, tx: &mut Tx) {
+    fn listening_over(&mut self, end: End, now: i64) {
         let Some(session) = &self.people.listening.session else { return };
         let (user, once) = (session.user.clone(), session.once.clone());
         match end {
@@ -385,11 +385,11 @@ mod tests {
         }
 
         fn token(&mut self, id: u64) {
-            self.s.spotify_linked(id, Ok(Linked { token: Token::new("t"), shown: true }), self.now, &mut self.tx);
+            self.s.spotify_linked(id, Ok(Linked { token: Token::new("t"), shown: true }), self.now);
         }
 
         fn answer(&mut self, id: u64, result: Result<Option<Playing>, Problem>) {
-            self.s.spotify_answered(id, result, self.now, &mut self.tx);
+            self.s.spotify_answered(id, result, self.now);
         }
 
         /// Listening along with Bob, whose first song plays.
@@ -535,7 +535,7 @@ mod tests {
         for problem in [Problem::NotLinked, Problem::Relink] {
             let mut r = Rig::new();
             let id = r.listen();
-            r.s.spotify_linked(id, Err(problem.clone()), r.now, &mut r.tx);
+            r.s.spotify_linked(id, Err(problem.clone()), r.now);
             assert_eq!((r.active(), r.trouble()), (false, Some(&problem)));
             assert_eq!(r.after(60_000), None);
         }
@@ -769,7 +769,7 @@ mod tests {
         // When it can't play, it says why and offers the song's page.
         r.s.play_song(&demo_user("9", "Bob"), TWO.into(), r.now, &mut r.tx);
         let (id, _) = asked(&mut r.rx).unwrap();
-        r.s.spotify_linked(id, Err(Problem::NotLinked), r.now, &mut r.tx);
+        r.s.spotify_linked(id, Err(Problem::NotLinked), r.now);
         assert_eq!((r.active(), r.trouble()), (false, Some(&Problem::NotLinked)));
         assert_eq!(r.s.people.listening.trouble.as_ref().unwrap().track.as_deref(), Some(TWO));
     }
