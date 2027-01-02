@@ -22,6 +22,7 @@ pub mod people;
 mod login;
 mod pins;
 mod players;
+mod quests;
 mod reactions;
 mod reading;
 mod local;

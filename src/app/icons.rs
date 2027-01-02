@@ -41,6 +41,7 @@ line_icon!(PLUS = "M5 12h14M12 5v14");
 line_icon!(PLAY = "M6 3l14 9-14 9z");
 line_icon!(SIGN_OUT = "M10 3H4v18h6M9 12h12m-5-5 5 5-5 5");
 
+line_icon!(QUEST = "M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20M12 6a6 6 0 1 0 0 12 6 6 0 0 0 0-12M12 10a2 2 0 1 0 0 4 2 2 0 0 0 0-4");
 line_icon!(MESSAGE = "M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z");
 line_icon!(CHECK = "M20 6L9 17l-5-5");
 line_icon!(CLOSE = "M18 6L6 18M6 6l12 12");

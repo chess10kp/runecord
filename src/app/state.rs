@@ -232,6 +232,7 @@ pub struct State {
     pub(super) settings: settings::Settings,
     pub(super) account: account::AccountState,
     pub(super) search: search::Search,
+    pub(super) quests: quests::Quests,
     pub(super) reactions: reactions::Reactions,
     pub(super) calls: rest::Calls,
     pub(super) voice: voice::Voice,

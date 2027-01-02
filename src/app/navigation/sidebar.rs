@@ -129,6 +129,8 @@ pub(in crate::app) fn sidebar_view(s: &State, p: &Pal, width: f32) -> El {
             ..NavRow::plain("open-friends", tr("Friends").into(), None)
         };
         list = list.child(nav_item(friends, p, row_h, Some(el().child(people)), |s, tx| s.visit_guild(FRIENDS, tx)));
+        let target = rune::icon(&icons::QUEST, sc(20.0)).color(p.muted);
+        list = list.child(nav_item(NavRow::plain("open-quests", tr("Quests").into(), None), p, row_h, Some(el().child(target)), |s, _| s.open_quests()));
     }
     if chans.is_empty() {
         list = list.child(
