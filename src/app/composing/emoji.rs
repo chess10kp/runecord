@@ -201,7 +201,7 @@ impl State {
         // The reaction grid also shares the row with the message avatar.
         let cfg = crate::config::get();
         let width = self.admin.width.get();
-        let layout = responsive_layout(width * cfg.scale, &cfg);
+        let layout = self.desktop_layout(width * cfg.scale, &cfg);
         let mut available = width - (layout.rail_width + layout.sidebar_width) / cfg.scale - 32.0;
         if layout.members_visible && self.location.guild.as_deref().is_some_and(|g| g != DMS && g != FRIENDS) {
             available -= 240.0;

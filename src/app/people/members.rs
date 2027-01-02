@@ -94,14 +94,16 @@ fn member_row(s: &State, guild: &str, item: &MemberItem, p: &Pal) -> El {
     match item {
         MemberItem::Group { id, count } => {
             let name = match id.as_str() {
-                "online" => tr("Online").to_uppercase(),
-                "offline" => tr("Offline").to_uppercase(),
-                role => s.role(role).map_or_else(|| tr("Members").to_uppercase(), |r| r.name.to_uppercase()),
+                "online" => tr("Online").to_owned(),
+                "offline" => tr("Offline").to_owned(),
+                role => s.role(role).map_or_else(|| tr("Members").to_owned(), |r| r.name.clone()),
             };
             text(format!("{name} — {count}"))
-                .font(style(12.0, 700.0))
+                .font(style(12.0, 600.0))
                 .color(p.muted)
-                .padding(sc(8.0))
+                .px(sc(8.0))
+                .pt(sc(16.0))
+                .pb(sc(4.0))
         }
         MemberItem::Member { user, .. } => {
             let profile = user.clone();
@@ -111,9 +113,9 @@ fn member_row(s: &State, guild: &str, item: &MemberItem, p: &Pal) -> El {
                 .w_full()
                 .h(sc(42.0))
                 .px(sc(8.0))
-                .gap(sc(10.0))
+                .gap(sc(12.0))
                 .center_y()
-                .radius(sc(4.0))
+                .radius(sc(8.0))
                 .hover(p.hover)
                 .children(people::flair::nameplate(s, user))
                 .child(people::status::face(s, user, 32.0, p))

@@ -266,12 +266,15 @@ impl Default for Config {
 }
 
 impl Config {
+    pub(crate) const SIDEBAR_MIN: f32 = 120.0;
+    pub(crate) const SIDEBAR_MAX: f32 = 480.0;
+
     fn clamped(mut self) -> Self {
         self.scale = self.scale.clamp(0.5, 3.0);
         self.font_size = self.font_size.clamp(8.0, 40.0);
         self.avatar_size = self.avatar_size.clamp(16.0, 96.0);
         self.rail_width = self.rail_width.clamp(40.0, 160.0);
-        self.sidebar_width = self.sidebar_width.clamp(120.0, 480.0);
+        self.sidebar_width = self.sidebar_width.clamp(Self::SIDEBAR_MIN, Self::SIDEBAR_MAX);
         self.radius = self.radius.clamp(0.0, 24.0);
         self.message_spacing = self.message_spacing.clamp(0.0, 48.0);
         // Older versions wrote these into everyone's file; nobody chose them.

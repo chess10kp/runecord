@@ -570,7 +570,7 @@ impl State {
     }
 
     /// Alt+Left/Right through this session's visits, skipping channels no longer known.
-    fn travel(&mut self, forward: bool, tx: &mut Tx) {
+    pub(super) fn travel(&mut self, forward: bool, tx: &mut Tx) {
         while let Some(visit) = if forward {
             self.navigation.forward()
         } else {

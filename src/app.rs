@@ -44,6 +44,7 @@ mod voice_call;
 mod events;
 mod message_content;
 mod playback;
+mod resize;
 mod scenes;
 mod settings;
 mod shell;

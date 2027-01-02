@@ -192,6 +192,8 @@ fn main_view(s: &State, dark: bool, layout: ResponsiveLayout) -> El {
         .shrink()
         .h_full()
         .fill(p.chat)
+        .radius(sc(8.0))
+        .min_w(0.0)
         .child(head)
         .child(divider(p.edge));
     main = match s.location.panel {
@@ -453,11 +455,39 @@ fn main_view(s: &State, dark: bool, layout: ResponsiveLayout) -> El {
         main = main.child(footer);
     }
 
-    let mut root = row()
+    let left = col()
+        .key("nav-column")
+        .w(layout.rail_width + layout.sidebar_width)
+        .h_full()
+        .child(
+            row()
+                .w_full()
+                .grow(1.0)
+                .shrink()
+                .min_h(0.0)
+                .child(rail_view(s, &p, layout.rail_width))
+                .child(sidebar_view(s, &p, layout.sidebar_width)),
+        )
+        .child(el().w_full().px(sc(8.0)).pt(sc(4.0)).pb(sc(8.0)).child(navigation::sidebar::account_panel(s, &p)));
+    let mut body = row()
+        .key("app-body")
+        .w_full()
+        .grow(1.0)
+        .shrink()
+        .min_h(0.0)
+        .child(left)
+        .child(s.sidebar_divider(&p, layout))
+        .child(if s.call_shown() { video::call_view(s, &p) } else { main });
+    if layout.members_visible
+        && let Some(members) = members_view(s, &p, sc(240.0))
+    {
+        body = body.child(divider_v(p.edge)).child(members);
+    }
+    col()
         .key("app-root")
         .w_full()
         .h_full()
-        .fill(p.chat)
+        .fill(p.rail)
         // Files dragged in from a file manager, or pasted while no text field has focus.
         .on_drop_files(|s: &mut State, files, _| {
             if s.can_attach() {
@@ -467,16 +497,57 @@ fn main_view(s: &State, dark: bool, layout: ResponsiveLayout) -> El {
         .on_paste_content(|s: &mut State, content, _| {
             s.paste_attachments(content);
         })
-        .child(rail_view(s, &p, layout.rail_width))
-        .child(sidebar_view(s, &p, layout.sidebar_width))
-        .child(divider_v(p.edge))
-        .child(if s.call_shown() { video::call_view(s, &p) } else { main });
-    if layout.members_visible
-        && let Some(members) = members_view(s, &p, sc(240.0))
-    {
-        root = root.child(divider_v(p.edge)).child(members);
-    }
-    root
+        .child(top_bar(s, &p))
+        .child(body)
+}
+
+/// The window's own title bar: visit history and where you are.
+fn top_bar(s: &State, p: &Pal) -> El {
+    let here = s.current_channel().map(|c| c.title());
+    let place = match s.location.guild.as_deref() {
+        Some(FRIENDS) => tr("Friends").to_owned(),
+        Some(DMS) | None => tr("Direct Messages").to_owned(),
+        Some(id) => s.guilds.get(id).map(|g| g.name.clone()).unwrap_or_default(),
+    };
+    let title = match here {
+        Some(c) if !place.is_empty() => format!("{place} · {c}"),
+        Some(c) => c,
+        None => place,
+    };
+    let arrow = |key: &str, label: &str, glyph: &str, forward: bool| {
+        el().key(key.to_owned())
+            .role("button")
+            .label(label.to_owned())
+            .help(label.to_owned())
+            .focusable(true)
+            .size(sc(24.0), sc(24.0))
+            .center()
+            .radius(sc(4.0))
+            .hover(p.hover)
+            .child(text(glyph.to_owned()).font(style(16.0, 600.0)).color(p.muted))
+            .on_press(move |s: &mut State, tx: &mut Tx| s.travel(forward, tx))
+    };
+    row()
+        .key("top-bar")
+        .w_full()
+        .h(sc(32.0))
+        .px(sc(8.0))
+        .gap(sc(2.0))
+        .center_y()
+        .child(arrow("nav-back", tr("Go back"), "‹", false))
+        .child(arrow("nav-forward", tr("Go forward"), "›", true))
+        .child(
+            text(title)
+                .font(style(13.0, 600.0))
+                .color(p.text)
+                .max_lines(1)
+                .w(0.0)
+                .grow(1.0)
+                .min_w(0.0)
+                .align(rune::Align::Center),
+        )
+        // Balances the arrows so the title sits centred.
+        .child(el().w(sc(48.0)))
 }
 
 pub fn view(s: &State, cx: &mut Cx<State>) -> El {
@@ -487,7 +558,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         .unwrap_or([1040.0, 700.0]);
     s.content.hold_still(cx.system_reduced_motion());
     s.admin.width.set(width / cfg.scale);
-    let layout = responsive_layout(width, &cfg);
+    let layout = s.desktop_layout(width, &cfg);
     let base = match s.location.screen {
         Screen::Login => login_view(s, dark),
         Screen::Main => main_view(s, dark, layout),

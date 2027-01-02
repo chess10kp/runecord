@@ -27,7 +27,7 @@ fn nav_item(
         .px(sc(8.0))
         .gap(sc(8.0))
         .center_y()
-        .radius(sc(4.0))
+        .radius(sc(8.0))
         .fill(if selected {
             p.selected
         } else {
@@ -450,6 +450,50 @@ pub(in crate::app) fn sidebar_view(s: &State, p: &Pal, width: f32) -> El {
             list = list.child(el().w_full().pl(sc(20.0)).child(reading::prefetching(item, &t.id)));
         }
     }
+    col()
+        .w(width)
+        .h_full()
+        .fill(p.side)
+        .radius(sc(8.0))
+        .child(
+            row()
+                .w_full()
+                .h(sc(48.0))
+                .pl(sc(16.0))
+                .pr(sc(8.0))
+                .gap(sc(2.0))
+                .center_y()
+                .child(text(heading).font(style(16.0, 700.0)).color(p.text).w(0.0).grow(1.0).min_w(0.0).max_lines(1))
+                .children(admin::settings::header_buttons(s, p)),
+        )
+        .child(divider(p.edge))
+        .child(
+            col()
+                .w_full()
+                .grow(1.0)
+                .shrink()
+                .scroll(ScrollSpec::default())
+                .child(list),
+        )
+}
+
+/// A voice toggle: tinted red while on, so a muted or deafened call shows at a glance.
+fn voice_toggle(key: &str, on: bool, label: &str, caption: &str, p: &Pal, press: impl Fn(&mut State) + 'static) -> El {
+    el().key(key.to_owned())
+        .role("button")
+        .label(label.to_owned())
+        .grow(1.0)
+        .h(sc(28.0))
+        .center()
+        .radius(sc(4.0))
+        .fill(if on { p.danger.alpha(0.18) } else { Color::TRANSPARENT })
+        .hover(if on { p.danger.alpha(0.3) } else { p.hover })
+        .child(text(caption.to_owned()).font(style(12.0, 600.0)).color(if on { p.danger } else { p.text }))
+        .on_press(move |s: &mut State| press(s))
+}
+
+/// The floating account and connected-voice area, spanning the server rail and the channel list.
+pub(in crate::app) fn account_panel(s: &State, p: &Pal) -> El {
     let (me, me_id) =
         s.session.me.as_ref()
             .map(|u| (u.display().to_owned(), u.id.clone()))
@@ -506,80 +550,39 @@ pub(in crate::app) fn sidebar_view(s: &State, p: &Pal, width: f32) -> El {
                     s.open_menu(at, s.own_menu())
                 }),
         )
-        .child(if s.is_narrow() {
-            icons::icon_button("settings", tr("Settings"), &icons::SETTINGS, false, p, |s, _| s.location.screen = Screen::Settings)
-        } else {
-            el().key("settings")
-                .role("button")
-                .label(tr("Settings"))
-                .h(sc(30.0))
-                .px(sc(10.0))
-                .center()
-                .radius(sc(4.0))
-                .hover(p.hover)
-                .child(text(tr("Settings")).font(style(13.0, 500.0)).color(p.muted))
-                .on_press(|s: &mut State| s.location.screen = Screen::Settings)
-        });
-    let voice_controls = if s.voice_call.is_connected() && s.session.worker.is_some()
-    {
-        Some(
-            row()
-                .w_full()
-                .px(sc(8.0))
-                .gap(sc(6.0))
-                .child(
-                    el()
-                        .key("voice-mute")
-                        .role("button")
-                        .label(if s.voice_call.muted() { tr("Unmute microphone") } else { tr("Mute microphone") })
-                        .grow(1.0)
-                        .h(sc(28.0))
-                        .center()
-                        .radius(sc(4.0))
-                        .hover(p.hover)
-                        .child(
-                            text(if s.voice_call.muted() { tr("Unmute") } else { tr("Mute") })
-                                .font(style(12.0, 500.0))
-                                .color(p.text),
-                        )
-                        .on_press(|s: &mut State| s.toggle_voice_mute()),
-                )
-                .child(
-                    el()
-                        .key("voice-deafen")
-                        .role("button")
-                        .label(if s.voice_call.deafened() { tr("Undeafen") } else { tr("Deafen") })
-                        .grow(1.0)
-                        .h(sc(28.0))
-                        .center()
-                        .radius(sc(4.0))
-                        .hover(p.hover)
-                        .child(
-                            text(if s.voice_call.deafened() { tr("Undeafen") } else { tr("Deafen") })
-                                .font(style(12.0, 500.0))
-                                .color(p.text),
-                        )
-                        .on_press(|s: &mut State| s.toggle_voice_deafen()),
-                ),
-        )
-    } else {
-        None
-    };
-    let mut panel = col().w_full().fill(p.panel).child(user_row).child(
-        row().w_full().px(sc(8.0)).pb(sc(8.0)).child(
-            el().key("panel-logout")
-                .role("button")
-                .label(tr("Log out"))
-                .grow(1.0)
-                .h(sc(28.0))
-                .center()
-                .radius(sc(4.0))
-                .fill(p.danger.alpha(0.18))
-                .hover(p.danger.alpha(0.3))
-                .child(text(tr("Log out")).font(style(13.0, 600.0)).color(p.danger))
-                .on_press(|s: &mut State| s.logout()),
-        ),
-    );
+        .child(icons::icon_button("panel-logout", tr("Log out"), &icons::SIGN_OUT, false, p, |s, _| s.logout()))
+        .child(icons::icon_button("settings", tr("Settings"), &icons::SETTINGS, false, p, |s, _| {
+            s.location.screen = Screen::Settings;
+        }));
+    let voice_controls = (s.voice_call.is_connected() && s.session.worker.is_some()).then(|| {
+        let muted = s.voice_call.muted();
+        let deafened = s.voice_call.deafened();
+        row()
+            .w_full()
+            .gap(sc(6.0))
+            .child(voice_toggle(
+                "voice-mute",
+                muted,
+                if muted { tr("Unmute microphone") } else { tr("Mute microphone") },
+                if muted { tr("Muted") } else { tr("Mute") },
+                p,
+                |s| s.toggle_voice_mute(),
+            ))
+            .child(voice_toggle(
+                "voice-deafen",
+                deafened,
+                if deafened { tr("Undeafen") } else { tr("Deafen") },
+                if deafened { tr("Deafened") } else { tr("Deafen") },
+                p,
+                |s| s.toggle_voice_deafen(),
+            ))
+    });
+    let mut panel = col()
+        .key("account-panel")
+        .w_full()
+        .fill(p.panel)
+        .radius(sc(8.0))
+        .border(1.0, p.edge);
     if let Some(controls) = voice_controls {
         let (status, tone) = match s.voice_call.status() {
             None | Some(VoiceStatus::Connecting) => (tr("Voice connecting…").to_owned(), p.muted),
@@ -589,49 +592,31 @@ pub(in crate::app) fn sidebar_view(s: &State, p: &Pal, width: f32) -> El {
         };
         panel = panel
             .child(
-                row()
+                col()
+                    .key("voice-area")
                     .w_full()
-                    .px(sc(8.0))
-                    .pb(sc(4.0))
+                    .padding(sc(8.0))
+                    .gap(sc(6.0))
                     .child(
-                        el().key("call-show")
+                        row()
+                            .key("call-show")
                             .role("button")
                             .label(tr("Show the call"))
                             .w_full()
+                            .gap(sc(8.0))
+                            .center_y()
                             .radius(sc(4.0))
                             .hover(p.hover)
-                            .child(text(status).font(style(12.0, 500.0)).color(tone).w_full().wrap())
+                            .child(el().size(sc(8.0), sc(8.0)).radius(sc(4.0)).fill(tone))
+                            .child(text(status).font(style(13.0, 600.0)).color(tone).w(0.0).grow(1.0).min_w(0.0).wrap())
                             .on_press(|s: &mut State| s.show_call(!s.call_shown())),
-                    ),
+                    )
+                    .child(controls)
+                    .child(video::call_buttons(s, p)),
             )
-            .child(controls)
-            .child(el().w_full().px(sc(8.0)).pb(sc(8.0)).child(video::call_buttons(s, p)));
+            .child(divider(p.edge));
     }
-    col()
-        .w(width)
-        .h_full()
-        .fill(p.side)
-        .child(
-            row()
-                .w_full()
-                .h(sc(48.0))
-                .pl(sc(16.0))
-                .pr(sc(8.0))
-                .gap(sc(2.0))
-                .center_y()
-                .child(text(heading).font(style(16.0, 700.0)).color(p.text).w(0.0).grow(1.0).min_w(0.0).max_lines(1))
-                .children(admin::settings::header_buttons(s, p)),
-        )
-        .child(divider(p.edge))
-        .child(
-            col()
-                .w_full()
-                .grow(1.0)
-                .shrink()
-                .scroll(ScrollSpec::default())
-                .child(list),
-        )
-        .child(panel)
+    panel.child(user_row)
 }
 
 /// A text channel, forum or DM in the sidebar, fetched ahead when the pointer rests on it.

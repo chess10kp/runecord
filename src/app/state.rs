@@ -217,6 +217,8 @@ pub struct State {
     pub(super) typing: typing::Typing,
     /// Recent channels and back/forward.
     pub(super) navigation: navigation::Navigation,
+    /// Unscaled channel list width while dragging, before saving on release.
+    pub(super) sidebar_preview: Option<f32>,
     pub(super) content: content::Content,
     pub(super) components: components::Components,
     pub(super) reading: reading::Reading,
