@@ -674,7 +674,7 @@ pub(super) fn notice_view(m: &Message, p: &Pal) -> El {
                 .radius(sc(3.0))
                 .hover(p.hover)
                 .child(text(name).font(style(15.0, 600.0)).color(p.text))
-                .on_press(move |s: &mut State| s.show_profile(author.clone())),
+                .on_press(move |s: &mut State, tx: &mut Tx| s.show_profile_at(author.clone(), tx)),
         );
     }
     let mut said = text(words.clone()).font(style(15.0, 400.0)).color(p.muted).shrink().wrap();

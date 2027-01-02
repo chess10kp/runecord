@@ -63,9 +63,9 @@ pub struct PrimaryGuild {
 
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
 pub struct ProfileDetails {
-    /// Role names resolved from the profile's guild context.
+    /// Resolved from the profile's guild context.
     #[serde(default)]
-    pub roles: Vec<String>,
+    pub roles: Vec<GuildRole>,
     /// Mutual guild identifiers included by the profile endpoint.
     #[serde(default)]
     pub mutual_guilds: Vec<String>,

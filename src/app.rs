@@ -64,7 +64,7 @@ use message_content::*;
 use navigation::rail::rail_view;
 use navigation::sidebar::{voice_display_name, sidebar_view};
 use notify::alerts::{notification_preview, notification_banner};
-use people::contacts::profile_view;
+use people::card::profile_view;
 use people::members::{status_color, members_view};
 use pins::panel::pins_panel;
 use playback::{embed_media, playback_failed, video_player};
@@ -79,8 +79,6 @@ use shell::responsive_layout;
 
 #[cfg(test)]
 use images::loading::gif_frame_count;
-#[cfg(test)]
-use people::contacts::profile_layout;
 #[cfg(test)]
 use shell::ResponsiveLayout;
 

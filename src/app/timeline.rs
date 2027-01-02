@@ -474,7 +474,7 @@ fn name_row(s: &State, m: &Message, p: &Pal) -> El {
                         .font(style(crate::config::get().font_size, 600.0))
                         .color(s.color_here(&author.id).unwrap_or(p.text)),
                 )
-                .on_press(move |s: &mut State| s.show_profile(author.clone())),
+                .on_press(move |s: &mut State, tx: &mut Tx| s.show_profile_at(author.clone(), tx)),
         )
         .children(s.role_mark(&m.author.id, p))
         .children(people::flair::tag(s, &m.author, p))

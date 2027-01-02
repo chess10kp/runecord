@@ -540,6 +540,14 @@ fn settle(rt: &mut rune::Runtime<State>) {
     }
 }
 
+fn rect_of(rt: &rune::Runtime<State>, key: &str) -> [f32; 4] {
+    rt.elements()
+        .into_iter()
+        .find(|e| e.key.as_deref() == Some(key))
+        .unwrap_or_else(|| panic!("no element keyed {key}"))
+        .rect
+}
+
 #[test]
 fn composer_grows_with_the_draft_up_to_a_cap_and_keeps_controls_visible() {
     const SIZE: (f32, f32) = (1040.0, 700.0);
@@ -921,20 +929,63 @@ fn profile_request_success_and_failure_update_only_the_open_profile() {
 }
 
 #[test]
-fn profile_layout_keeps_actions_inside_short_viewports() {
-    for (height, scale) in [
-        (300.0, 1.0),
-        (360.0, 1.0),
-        (420.0, 1.0),
-        (600.0, 1.0),
-        (768.0, 1.0),
-        (700.0, 1.25),
-        (600.0, 2.0),
-    ] {
-        let (card, top) = profile_layout(height, scale);
-        assert!(card >= 240.0);
-        assert!((card + top * 2.0) * scale <= height + 0.01);
+fn profiles_fit_every_window_with_their_actions_in_reach() {
+    for scene in [people::card::scene_profile_full, people::card::scene_profile_popout] {
+        for (width, height) in [(1280.0, 800.0), (360.0, 700.0), (360.0, 300.0)] {
+            let mut s = State::default();
+            scene(&mut s);
+            let mut rt = rune::Runtime::new(s, view, (width, height), rune::Env::new(true, 1.0));
+            settle(&mut rt);
+            for key in ["profile-card", "profile-close", "profile-more"] {
+                let [x, y, w, h] = rect_of(&rt, key);
+                assert!(w > 0.0 && x >= 0.0 && y >= 0.0 && x + w <= width && y + h <= height, "{key} at {width}x{height}: {:?}", [x, y, w, h]);
+            }
+        }
     }
+}
+
+#[test]
+fn a_pressed_name_opens_a_popout_that_expands_to_the_full_card() {
+    let mut s = State::default();
+    people::friends_page::scene_friends_all(&mut s);
+    let mut rt = rune::Runtime::new(s, view, (1280.0, 800.0), rune::Env::new(true, 1.0));
+    settle(&mut rt);
+    rt.click("active-9");
+    settle(&mut rt);
+    let popout = rect_of(&rt, "profile-card")[2];
+    rt.click("profile-expand");
+    settle(&mut rt);
+    assert!(rect_of(&rt, "profile-card")[2] > popout);
+    rt.click("profile-close");
+    settle(&mut rt);
+    assert!(rt.state.people.profile().is_none());
+}
+
+#[test]
+fn the_friends_page_keeps_dms_beside_it_and_fills_a_narrow_window() {
+    let mut s = State::default();
+    people::friends_page::scene_friends_all(&mut s);
+    let mut rt = rune::Runtime::new(s, view, (1280.0, 800.0), rune::Env::new(true, 1.0));
+    settle(&mut rt);
+    let keys = |rt: &rune::Runtime<State>| rt.elements().into_iter().filter_map(|e| e.key).collect::<Vec<_>>();
+    let wide = keys(&rt);
+    for key in ["open-friends", "dm-rows", "active-now", "friends-page", "friends-tab-All"] {
+        assert!(wide.iter().any(|k| k == key), "{key}");
+    }
+    assert!(!wide.iter().any(|k| k == "composer"), "there is no one to write to here");
+
+    let mut s = State::default();
+    people::friends_page::scene_friends_all(&mut s);
+    let mut rt = rune::Runtime::new(s, view, (360.0, 700.0), rune::Env::new(true, 1.0));
+    settle(&mut rt);
+    for key in ["friends-tab-Blocked", "add-friend", "friends-search", "friend-30", "friend-more-30"] {
+        let [x, _, w, _] = rect_of(&rt, key);
+        assert!(w > 0.0 && x >= 0.0 && x + w <= 360.0, "{key}");
+    }
+    rt.click("back-to-dms");
+    settle(&mut rt);
+    assert_eq!(rt.state.location.guild.as_deref(), Some(DMS));
+    assert!(keys(&rt).iter().any(|k| k == "rail"));
 }
 
 #[test]

@@ -4,8 +4,10 @@ pub(super) mod contacts;
 pub(super) mod members;
 
 pub(super) mod activity;
+pub(super) mod card;
 pub(super) mod flair;
 pub(super) mod friends;
+pub(super) mod friends_page;
 pub(super) mod groups;
 pub(super) mod identity;
 pub(super) mod profile;
@@ -47,9 +49,12 @@ pub struct People {
     profile_request: u64,
     profile_loading: bool,
     profile_error: Option<String>,
+    /// Where the popout was asked for; the full card shows without it.
+    profile_at: Option<rune::PointerPress>,
     /// Runs of blocked messages opened by their first message.
     shown_blocked: HashSet<String>,
     tab: friends::Tab,
+    friend_query: TextEdit,
     notes: HashMap<String, String>,
 }
 

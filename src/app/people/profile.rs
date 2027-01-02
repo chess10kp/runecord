@@ -35,6 +35,7 @@ impl People {
         self.profile_request = self.profile_request.wrapping_add(1);
         self.profile_loading = true;
         self.profile_error = None;
+        self.profile_at = None;
         self.profile_request
     }
 
@@ -42,6 +43,7 @@ impl People {
         self.profile_user = None;
         self.profile_loading = false;
         self.profile_error = None;
+        self.profile_at = None;
     }
 
     fn answers_profile(&self, user: &str, request: u64) -> bool {
@@ -134,7 +136,7 @@ impl State {
     }
 
     /// Opens the editor once the current profile is known, so saving can't blank a field.
-    fn edit_profile(&mut self, guild: Option<String>) {
+    pub(super) fn edit_profile(&mut self, guild: Option<String>) {
         let Some(me) = self.session.me.clone() else { return };
         let query = guild.as_ref().map(|g| format!("?guild_id={g}")).unwrap_or_default();
         self.call(Request::get(format!("/users/{}/profile{query}", me.id)), move |s, result, tx| {
@@ -249,33 +251,6 @@ impl State {
             });
         }), tx);
     }
-}
-
-/// The parts of a profile that come from Discord's profile endpoint.
-pub(in crate::app) fn details_view(s: &State, user: &User, p: &Pal) -> Vec<El> {
-    let line = |t: String| text(t).font(style(13.0, 400.0)).color(p.muted).w_full().wrap();
-    let head = |t: &str| text(t.to_uppercase()).font(style(11.0, 700.0)).color(p.muted);
-    let mut out: Vec<El> = Vec::new();
-    if let Some(presence) = s.presence(&user.id) {
-        out.extend(presence.lines.iter().map(|l| text(l.clone()).font(style(14.0, 500.0)).color(p.body).w_full().wrap()));
-    }
-    let Some(d) = user.profile.as_deref() else { return out };
-    if !d.badges.is_empty() {
-        out.push(head(tr("Badges")));
-        out.push(line(d.badges.join(", ")));
-    }
-    if !d.connections.is_empty() {
-        out.push(head(tr("Connections")));
-        out.extend(d.connections.iter().map(|(kind, name)| line(format!("{kind}: {name}"))));
-    }
-    if !d.mutual_friends.is_empty() {
-        out.push(head(tr("Mutual friends")));
-        out.push(row().w_full().flex_wrap().gap(sc(4.0)).children(d.mutual_friends.iter().map(|u| {
-            let friend = u.clone();
-            crate::app::dialog::button(format!("mutual-{}", u.id), u.display(), crate::app::dialog::Tone::Plain, p, move |s, _| s.show_profile(friend.clone()))
-        })));
-    }
-    out
 }
 
 pub(in crate::app) fn note_view(s: &State, user: &User, p: &Pal) -> Option<El> {

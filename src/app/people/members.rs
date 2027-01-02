@@ -126,7 +126,7 @@ fn member_row(s: &State, guild: &str, item: &MemberItem, p: &Pal) -> El {
                     p,
                 ))
                 .children(people::flair::tag(s, user, p))
-                .on_press(move |s: &mut State| s.show_profile(profile.clone()))
+                .on_press(move |s: &mut State, tx: &mut Tx| s.show_profile_at(profile.clone(), tx))
                 .on_secondary_press({
                     let user = user.clone();
                     move |s: &mut State, at, _: &mut Tx| s.open_menu(at, s.user_menu(&user))

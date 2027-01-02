@@ -300,7 +300,6 @@ Create emoji and stickers	Crear emojis y stickers
 Create event	Crear evento
 Create events	Crear eventos
 Create forum post	Crear publicación en el foro
-Create group DM from selected friends	Crear un grupo con los amigos seleccionados
 Create invite	Crear invitación
 Create invites	Crear invitaciones
 Create polls	Crear encuestas
@@ -309,7 +308,6 @@ Create private threads	Crear hilos privados
 Create public threads	Crear hilos públicos
 Create thread	Crear hilo
 Creating forum post	Creando publicación
-Creating group DM	Creando grupo
 Creating…	Creando…
 Current password	Contraseña actual
 Custom emoji unavailable: {error}	Emojis personalizados no disponibles: {error}
@@ -456,7 +454,6 @@ Go to	Ir a
 Go to the original message	Ir al mensaje original
 Go to the pinned message	Ir al mensaje fijado
 Go to {display}'s message	Ir al mensaje de {display}
-Group	Grupo
 Group name	Nombre del grupo
 Happening now	En curso
 Have a token? Paste it instead	¿Tienes un token? Pégalo
@@ -598,7 +595,7 @@ Muted	Silenciado
 Muted 1 server	1 servidor silenciado
 Muted {n} servers	{n} servidores silenciados
 Mutual friends	Amigos en común
-Mutual servers: {mutual}	Servidores en común: {mutual}
+Mutual servers	Servidores en común
 My account	Mi cuenta
 Name	Nombre
 Name the channel.	Pon nombre al canal.
@@ -632,7 +629,6 @@ Nickname for {display}	Apodo para {display}
 Nickname for {name}	Apodo para {name}
 No GIFs found.	No se encontraron GIF.
 No active posts in this forum.	No hay publicaciones activas en este foro.
-No bio provided.	Sin biografía.
 No browser could be opened.	No se pudo abrir ningún navegador.
 No channel called “{value}”.	No hay ningún canal llamado «{value}».
 No emoji matches.	Ningún emoji coincide.
@@ -670,7 +666,6 @@ Older messages didn't load: {e}	No se cargaron los mensajes anteriores: {e}
 Oldest	Más antiguos
 Oldest unread / newest messages	No leído más antiguo / mensajes más nuevos
 On	Sí
-On Discord since {day}	En Discord desde el {day}
 On your phone, open Discord, go to your profile, then Settings and Scan QR code.	En tu teléfono, abre Discord, ve a tu perfil, luego a Ajustes y Escanear código QR.
 Online	En línea
 Only files on Discord's servers can be saved. Open it in the browser instead.	Solo se pueden guardar archivos de los servidores de Discord. Ábrelo en el navegador.
@@ -800,11 +795,9 @@ Report sent	Reporte enviado
 Report server	Reportar servidor
 Request a code to your phone.	Pide un código para tu teléfono.
 Request cancelled	Solicitud cancelada
-Request: {name}	Solicitud: {name}
 Results	Resultados
 Retry	Reintentar
 Retry custom emoji load	Reintentar la carga de emojis personalizados
-Retry loading friends	Reintentar la carga de amigos
 Revoke	Revocar
 Role	Rol
 Role or member	Rol o miembro
@@ -852,7 +845,6 @@ Select messages	Seleccionar mensajes
 Select one answer	Selecciona una respuesta
 Select one or more answers	Selecciona una o más respuestas
 Select {label} theme	Seleccionar el tema {label}
-Selected	Seleccionado
 Selected message	Mensaje seleccionado
 Send	Enviar
 Send / new line	Enviar / línea nueva
@@ -1026,7 +1018,6 @@ Unpin message	Desfijar mensaje
 Unread mentions	Menciones sin leer
 Until I turn it back on	Hasta que lo vuelva a activar
 Up to {room} more	Hasta {room} más
-Updating {name}'s friend request	Actualizando la solicitud de amistad de {name}
 Upload a file	Subir un archivo
 Use 2 to 32 letters, digits or underscores.	Usa de 2 a 32 letras, dígitos o guiones bajos.
 Use SMS instead	Usar SMS
@@ -1846,7 +1837,6 @@ Role is locked because it is your highest ranked role or has a higher rank than 
 Role name	Nombre del rol
 Roles and permissions	Roles y permisos
 Roles — {count}	Roles: {count}
-Roles: {join}	Roles: {join}
 Rules	Reglas
 Rules or Guidelines Channel	Canal de reglas o normas
 Safety Notifications Channel	Canal de avisos de seguridad
@@ -1985,3 +1975,20 @@ Spacious	Amplia
 Go forward	Ir adelante
 Deafened	Ensordecido
 Resize channel list	Cambiar el tamaño de la lista de canales
+1 mutual friend	1 amigo en común
+{count} mutual friends	{count} amigos en común
+1 mutual server	1 servidor en común
+{count} mutual servers	{count} servidores en común
+{count} members	{count} miembros
+{name}'s profile	Perfil de {name}
+Active now	Activos ahora
+It's quiet for now…	Todo tranquilo por ahora…
+When a friend starts a game or another activity, it shows here.	Cuando un amigo empiece un juego u otra actividad, aparecerá aquí.
+Incoming friend request	Solicitud de amistad recibida
+Outgoing friend request	Solicitud de amistad enviada
+Search friends	Buscar amigos
+No one matches your search.	Nadie coincide con tu búsqueda.
+Pick at least one more friend.	Elige al menos un amigo más.
+View full profile	Ver perfil completo
+Member since	Miembro desde
+Note (only visible to you)	Nota (solo visible para ti)

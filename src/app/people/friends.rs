@@ -1,7 +1,6 @@
 //! The friends list, requests, blocking and ignoring.
 
 use super::*;
-use crate::app::dialog::{Tone, button};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(in crate::app) enum Tab {
@@ -13,9 +12,9 @@ pub(in crate::app) enum Tab {
 }
 
 const FRIEND: u8 = 1;
-const BLOCKED: u8 = 2;
-const INCOMING: u8 = 3;
-const SENT: u8 = 4;
+pub(super) const BLOCKED: u8 = 2;
+pub(super) const INCOMING: u8 = 3;
+pub(super) const SENT: u8 = 4;
 
 impl People {
     /// Takes in one relationship, moving the person into the one list it now belongs in.
@@ -231,6 +230,11 @@ impl State {
         self.people.shown_blocked.contains(first)
     }
 
+    /// Undoes a request we sent or a block.
+    pub(super) fn drop_relation(&mut self, user: &User, done: &'static str) {
+        self.relation_call("DELETE", user, None, done);
+    }
+
     fn relation_call(&mut self, method: &'static str, user: &User, body: Option<Value>, done: &'static str) {
         let mut request = Request::new(method, format!("/users/@me/relationships/{}", user.id));
         if let Some(b) = body.clone() {
@@ -342,92 +346,6 @@ impl State {
             s.submit_call(Request::post("/users/@me/relationships", body), |s, _, _| s.toast(tr("Friend request sent")));
         }), tx);
     }
-}
-
-/// Tabs and actions over the friends list.
-pub(in crate::app) fn tabs_view(s: &State, p: &Pal) -> El {
-    let tab = |tab: Tab, label: &str, count: usize| {
-        let on = s.people.tab == tab;
-        let label = if count > 0 { format!("{label} ({count})") } else { label.to_owned() };
-        el().key(format!("friends-tab-{tab:?}"))
-            .role("tab")
-            .label(label.clone())
-            .a11y_selected(on)
-            .focusable(true)
-            .h(sc(28.0))
-            .px(sc(6.0))
-            .center()
-            .radius(sc(4.0))
-            .fill(if on { p.selected } else { Color::TRANSPARENT })
-            .hover(p.hover)
-            .child(text(label).font(style(12.0, 600.0)).color(if on { p.text } else { p.muted }))
-            .on_press(move |s: &mut State| s.people.tab = tab)
-    };
-    col()
-        .w_full()
-        .gap(sc(6.0))
-        .child(button("add-friend", tr("Add friend"), Tone::Primary, p, |s, tx| s.ask_add_friend(tx)))
-        .child(
-            row()
-                .w_full()
-                .flex_wrap()
-                .gap(sc(2.0))
-                .child(tab(Tab::Online, tr("Online"), 0))
-                .child(tab(Tab::All, tr("All"), 0))
-                .child(tab(Tab::Pending, tr("Pending"), s.people.friend_requests().len()))
-                .child(tab(Tab::Blocked, tr("Blocked"), 0)),
-        )
-}
-
-impl State {
-    /// Whether the friend is listed in the open tab.
-    pub(in crate::app) fn friend_listed(&self, id: &str) -> bool {
-        match self.people.tab {
-            Tab::All => true,
-            Tab::Online => !matches!(self.status_of(id), "offline" | "invisible"),
-            Tab::Pending | Tab::Blocked => false,
-        }
-    }
-
-    pub(in crate::app) fn friends_tab_is_pending(&self) -> bool {
-        self.people.tab == Tab::Pending
-    }
-
-    pub(in crate::app) fn friends_tab_is_list(&self) -> bool {
-        matches!(self.people.tab, Tab::Online | Tab::All)
-    }
-}
-
-/// Requests we sent, or people we blocked, in their tabs.
-pub(in crate::app) fn others_view(s: &State, p: &Pal) -> Vec<El> {
-    let kind = match s.people.tab {
-        Tab::Pending => SENT,
-        Tab::Blocked => BLOCKED,
-        Tab::Online if !s.people.friends().iter().any(|r| s.friend_listed(r.friend_id())) => {
-            return vec![text(tr("No friends are online.")).font(style(14.0, 400.0)).color(p.muted).padding(sc(8.0))];
-        }
-        _ => return Vec::new(),
-    };
-    let mut list: Vec<&User> = s.people.others.values().filter(|r| r.kind == kind).filter_map(|r| r.user.as_ref()).collect();
-    list.sort_by_key(|u| u.display().to_lowercase());
-    if list.is_empty() && (kind == BLOCKED || s.people.friend_requests().is_empty()) {
-        let words = if kind == BLOCKED { tr("You haven't blocked anyone.") } else { tr("No pending requests.") };
-        return vec![text(words).font(style(14.0, 400.0)).color(p.muted).padding(sc(8.0))];
-    }
-    list.into_iter()
-        .map(|u| {
-            let (label, done) = if kind == SENT { (tr("Cancel"), tr("Request cancelled")) } else { (tr("Unblock"), tr("Unblocked")) };
-            let target = u.clone();
-            row()
-                .w_full()
-                .h(sc(44.0))
-                .gap(sc(8.0))
-                .center_y()
-                .child(avatar(s, u.display(), &u.id, 30.0, u.avatar_url(), p))
-                .child(text(u.display().to_owned()).font(style(15.0, 500.0)).color(p.text).grow(1.0))
-                .child(button(format!("other-{}", u.id), label, Tone::Plain, p, move |s, _| s.relation_call("DELETE", &target, None, done)))
-        })
-        .collect()
 }
 
 /// Stands for a run of messages from blocked or ignored people.

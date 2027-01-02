@@ -11,12 +11,14 @@ struct NavRow {
     /// Mentions to count.
     badge: u64,
     muted: bool,
+    /// A small second line.
+    note: Option<String>,
 }
 
 impl NavRow {
     /// A plain row: not selected, unread or muted.
     fn plain(key: &str, label: String, glyph: Option<&'static str>) -> Self {
-        Self { key: key.to_owned(), label, glyph, selected: false, unread: false, badge: 0, muted: false }
+        Self { key: key.to_owned(), label, glyph, selected: false, unread: false, badge: 0, muted: false, note: None }
     }
 }
 
@@ -28,7 +30,7 @@ fn nav_item(
     lead: Option<El>,
     on: impl Fn(&mut State, &mut Tx) + 'static,
 ) -> El {
-    let NavRow { key, label, glyph, selected, unread, badge, muted } = item;
+    let NavRow { key, label, glyph, selected, unread, badge, muted, note } = item;
     let hover = if selected { p.selected } else { p.hover };
     let mut r = el()
         .key(key)
@@ -56,15 +58,20 @@ fn nav_item(
         );
     }
     let strong = selected || unread;
-    r = r.child(
-        text(label)
-            .font(style(16.0, if unread { 700.0 } else { 500.0 }))
-            .color(if strong { p.text } else if muted { p.muted.alpha(0.5) } else { p.muted })
+    let name = text(label)
+        .font(style(if note.is_some() { 15.0 } else { 16.0 }, if unread { 700.0 } else { 500.0 }))
+        .color(if strong { p.text } else if muted { p.muted.alpha(0.5) } else { p.muted })
+        .max_lines(1);
+    r = r.child(match note {
+        // The tightest rows have no room for a second line.
+        Some(note) if height >= sc(34.0) => col()
             .w(0.0)
             .grow(1.0)
             .min_w(0.0)
-            .max_lines(1),
-    );
+            .child(name.w_full())
+            .child(text(note).font(style(11.0, 400.0)).color(p.muted).w_full().max_lines(1)),
+        _ => name.w(0.0).grow(1.0).min_w(0.0),
+    });
     if badge > 0 {
         r = r.children(notify::badge_view(badge));
     } else if unread && !selected {
@@ -100,10 +107,9 @@ pub(in crate::app) fn voice_display_name(s: &State, id: &str) -> String {
 
 
 pub(in crate::app) fn sidebar_view(s: &State, p: &Pal, width: f32) -> El {
-    let friends_page = s.location.guild.as_deref() == Some(FRIENDS);
+    let dm_page = matches!(s.location.guild.as_deref(), Some(DMS | FRIENDS) | None);
     let (heading, chans): (String, &[Channel]) = match s.location.guild.as_deref() {
-        Some(FRIENDS) => (tr("Friends").into(), &[]),
-        Some(DMS) | None => (tr("Direct Messages").into(), &s.location.dms[..]),
+        Some(DMS | FRIENDS) | None => (tr("Direct Messages").into(), &s.location.dms[..]),
         Some(id) => (
             s.guilds
                 .get(id)
@@ -115,237 +121,16 @@ pub(in crate::app) fn sidebar_view(s: &State, p: &Pal, width: f32) -> El {
     let m = NavMetrics::current();
     let row_h = m.row;
     let mut list = col().w_full().gap(m.gap).padding(sc(8.0));
-    if friends_page {
-        list = list.child(nav_item(NavRow::plain("back-to-dms", tr("Direct Messages").into(), Some("‹")), p, row_h, None, |s, tx| {
-            s.visit_guild(DMS, tx)
-        }));
-    } else if matches!(s.location.guild.as_deref(), Some(DMS) | None) {
+    if dm_page {
         let people = rune::icon(&icons::PEOPLE, sc(20.0)).color(p.muted);
-        list = list.child(nav_item(NavRow::plain("open-friends", tr("Friends").into(), None), p, row_h, Some(el().child(people)), |s, tx| {
-            s.visit_guild(FRIENDS, tx)
-        }));
+        let friends = NavRow {
+            selected: s.location.guild.as_deref() == Some(FRIENDS),
+            badge: s.people.friend_requests().len() as u64,
+            ..NavRow::plain("open-friends", tr("Friends").into(), None)
+        };
+        list = list.child(nav_item(friends, p, row_h, Some(el().child(people)), |s, tx| s.visit_guild(FRIENDS, tx)));
     }
-    if friends_page {
-        let create = el()
-            .key("create-group-dm")
-            .role("button")
-            .label(if s.people.group_dm_creating() {
-                tr("Creating group DM")
-            } else {
-                tr("Create group DM from selected friends")
-            })
-            .h(sc(34.0))
-            .px(sc(10.0))
-            .center()
-            .radius(control_radius())
-            .fill(p.blurple)
-            .hover(p.blurple_hover)
-            .child(
-                text(if s.people.group_dm_creating() {
-                    tr("Creating…").to_owned()
-                } else {
-                    tf!("New group DM ({len}/{MAX_GROUP_DM_RECIPIENTS})", len = s.people.group_dm_count(), MAX_GROUP_DM_RECIPIENTS = MAX_GROUP_DM_RECIPIENTS)
-                })
-                    .font(style(13.0, 600.0))
-                    .color(Color::WHITE),
-            )
-            .on_press(|s: &mut State| s.create_group_dm());
-        list = list.child(people::friends::tabs_view(s, p));
-        if s.friends_tab_is_list() {
-            list = list.child(create);
-        }
-        for relationship in s.people.friend_requests().iter().filter(|_| s.friends_tab_is_pending()) {
-            let Some(user) = relationship.user.as_ref() else {
-                continue;
-            };
-            let (user, request_id) = (user.clone(), user.id.clone());
-            let name = user.display().to_owned();
-            let accept_id = request_id.clone();
-            let decline_id = request_id.clone();
-            let pending = s.people.friend_update_pending(&request_id);
-            list = list.child(
-                row()
-                    .key(format!("friend-request-{}", user.id))
-                    .w_full()
-                    .h(sc(38.0))
-                    .center_y()
-                    .gap(sc(4.0))
-                    .child(
-                        text(tf!("Request: {name}", name = name))
-                            .font(style(13.0, 500.0))
-                            .color(p.text)
-                            .grow(1.0),
-                    )
-                    .child(
-                        el().role("button")
-                            .label(if pending {
-                                tf!("Updating {name}'s friend request", name = name)
-                            } else {
-                                tf!("Accept {name}'s friend request", name = name)
-                            })
-                            .h(sc(30.0))
-                            .px(sc(8.0))
-                            .center()
-                            .radius(control_radius())
-                            .hover(p.hover)
-                            .child(
-                                text(if pending { tr("Working…") } else { tr("Accept") })
-                                    .font(style(12.0, 600.0))
-                                    .color(p.green),
-                            )
-                            .on_press(move |s: &mut State| {
-                                s.respond_friend_request(&accept_id, true)
-                            }),
-                    )
-                    .child(
-                        el().role("button")
-                            .label(if pending {
-                                tf!("Updating {name}'s friend request", name = name)
-                            } else {
-                                tf!("Decline {name}'s friend request", name = name)
-                            })
-                            .h(sc(30.0))
-                            .px(sc(8.0))
-                            .center()
-                            .radius(control_radius())
-                            .hover(p.hover)
-                            .child(
-                                text(if pending { tr("Working…") } else { tr("Decline") })
-                                    .font(style(12.0, 600.0))
-                                    .color(p.danger),
-                            )
-                            .on_press(move |s: &mut State| {
-                                s.respond_friend_request(&decline_id, false)
-                            }),
-                    ),
-            );
-        }
-        if s.people.friends_loading() && !s.people.friends_loaded() {
-            list = list.child(
-                text(tr("Loading friends…"))
-                    .font(style(14.0, 400.0))
-                    .color(p.muted)
-                    .padding(sc(8.0)),
-            );
-        } else if let Some(error) = s.people.friends_error() {
-            let retry = el()
-                .key("friends-retry")
-                .role("button")
-                .label(tr("Retry loading friends"))
-                .h(sc(32.0))
-                .px(sc(10.0))
-                .center()
-                .radius(control_radius())
-                .fill(p.hover)
-                .hover(p.selected)
-                .child(text(tr("Retry")).font(style(13.0, 600.0)).color(p.link))
-                .on_press(|s: &mut State| s.load_friends());
-            list = list.child(
-                col()
-                    .w_full()
-                    .gap(sc(8.0))
-                    .padding(sc(8.0))
-                    .child(
-                        text(tf!("Could not load friends: {error}", error = error))
-                            .font(style(13.0, 400.0))
-                            .color(p.danger)
-                            .w_full()
-                            .wrap(),
-                    )
-                    .child(retry),
-            );
-        } else if s.friends_tab_is_list() && s.people.friends().is_empty() {
-            list = list.child(
-                text(if s.people.friends_loaded() {
-                    tr("No friends yet.")
-                } else {
-                    tr("Loading friends…")
-                })
-                .font(style(14.0, 400.0))
-                .color(p.muted)
-                .padding(sc(8.0)),
-            );
-        } else {
-            list = list.children(people::friends::others_view(s, p));
-            for relationship in s.people.friends() {
-                let Some(user) = relationship.user.as_ref() else {
-                    continue;
-                };
-                if !s.friend_listed(&user.id) {
-                    continue;
-                }
-                let (user, profile) = (user.clone(), user.clone());
-                let name = relationship.nickname.clone().unwrap_or_else(|| user.display().to_owned());
-                let selected = s.people.in_group_dm(&user.id);
-                let group_user = user.clone();
-                list = list.child(
-                    row()
-                        .key(format!("friend-{}", user.id))
-                        .on_secondary_press({
-                            let user = user.clone();
-                            move |s: &mut State, at, _: &mut Tx| s.open_menu(at, s.user_menu(&user))
-                        })
-                        .w_full()
-                        .h(sc(44.0))
-                        .gap(sc(4.0))
-                        .center_y()
-                        .child(
-                            row()
-                                .role("button")
-                                .label(tf!("Open DM with {name}", name = name))
-                                .grow(1.0)
-                                .shrink()
-                                .h_full()
-                                .px(sc(8.0))
-                                .gap(sc(8.0))
-                                .center_y()
-                                .radius(control_radius())
-                                .hover(p.hover)
-                                .child(people::status::face(s, &user, 30.0, p))
-                                .child(people::status::name_and_doing(&name, s.doing(&user.id), p.text, p))
-                                .on_press(move |s: &mut State, tx: &mut Tx| {
-                                    s.open_dm_for(&user, tx)
-                                }),
-                        )
-                        .child(
-                            el().key(format!("group-select-{}", group_user.id))
-                                .role("button")
-                                .label(if selected {
-                                    tf!("Remove {name} from group DM selection", name = name)
-                                } else {
-                                    tf!("Add {name} to group DM selection", name = name)
-                                })
-                                .h(sc(30.0))
-                                .px(sc(7.0))
-                                .center()
-                                .radius(control_radius())
-                                .hover(p.hover)
-                                .child(
-                                    text(if selected { tr("Selected") } else { tr("Group") })
-                                        .font(style(12.0, 600.0))
-                                        .color(p.link),
-                                )
-                                .on_press(move |s: &mut State| {
-                                    s.toggle_group_dm_member(&group_user)
-                                }),
-                        )
-                        // Also in the row's menu.
-                        .children((!s.is_narrow()).then(|| {
-                            el().key(format!("friend-profile-{}", profile.id))
-                                .role("button")
-                                .label(tf!("View {name}'s profile", name = name))
-                                .h(sc(30.0))
-                                .px(sc(8.0))
-                                .center()
-                                .radius(control_radius())
-                                .hover(p.hover)
-                                .child(text(tr("Profile")).font(style(12.0, 600.0)).color(p.link))
-                                .on_press(move |s: &mut State| s.show_profile(profile.clone()))
-                        })),
-                );
-            }
-        }
-    } else if chans.is_empty() {
+    if chans.is_empty() {
         list = list.child(
             text(tr("Nothing here yet."))
                 .font(style(14.0, 400.0))
@@ -353,8 +138,7 @@ pub(in crate::app) fn sidebar_view(s: &State, p: &Pal, width: f32) -> El {
                 .padding(sc(8.0)),
         );
     }
-    let dm_page = !friends_page && matches!(s.location.guild.as_deref(), Some(DMS) | None);
-    let ordered: Vec<&Channel> = if dm_page || friends_page {
+    let ordered: Vec<&Channel> = if dm_page {
         Vec::new()
     } else {
         sidebar_order(chans, s.guilds.collapsed())
@@ -454,6 +238,7 @@ pub(in crate::app) fn sidebar_view(s: &State, p: &Pal, width: f32) -> El {
                     unread: s.channel_unread(&t.id) && !s.is_muted(&t.id),
                     badge: s.badge(&t.id),
                     muted: s.is_muted(&t.id),
+                    note: None,
                 },
                 p,
                 row_h,
@@ -658,6 +443,7 @@ fn channel_line(s: &State, ch: &Channel, p: &Pal, height: f32) -> El {
             unread: s.has_unread(ch),
             badge: s.channel_badge(ch),
             muted: s.is_muted_channel(ch),
+            note: (ch.kind == 3).then(|| tf!("{count} members", count = ch.recipients.len() + 1)),
         },
         p,
         height,

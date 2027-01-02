@@ -562,7 +562,7 @@ fn participant(s: &State, channel: &str, user: &str, muted: bool, deafened: bool
         )
         .on_press({
             let person = person.clone();
-            move |s: &mut State| s.show_profile(person.clone())
+            move |s: &mut State, tx: &mut Tx| s.show_profile_at(person.clone(), tx)
         })
         .on_secondary_press(move |s: &mut State, at, _: &mut Tx| s.open_menu(at, s.user_menu(&person)))
 }

@@ -1337,7 +1337,7 @@ fn friends_profile_and_dm_endpoints_are_mocked_and_report_errors() {
         |e| matches!(e, Event::Profile { user_id, .. } if user_id == "2"),
     );
     assert!(
-        matches!(seen.last(), Some(Event::Profile { user_id, request: 1, user }) if user_id == "2" && user.bio.as_deref() == Some("Uses Rune.") && user.banner.as_deref() == Some("a_banner") && user.accent_color == Some(5814783) && user.profile.as_deref().is_some_and(|p| p.roles == ["Member", "Helper"] && p.mutual_guilds == ["100", "200"]))
+        matches!(seen.last(), Some(Event::Profile { user_id, request: 1, user }) if user_id == "2" && user.bio.as_deref() == Some("Uses Rune.") && user.banner.as_deref() == Some("a_banner") && user.accent_color == Some(5814783) && user.profile.as_deref().is_some_and(|p| p.roles.iter().map(|r| r.name.as_str()).eq(["Member", "Helper"]) && p.mutual_guilds == ["100", "200"]))
     );
 
     h.cmds

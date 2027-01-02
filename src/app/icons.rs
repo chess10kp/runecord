@@ -41,6 +41,11 @@ line_icon!(PLUS = "M5 12h14M12 5v14");
 line_icon!(PLAY = "M6 3l14 9-14 9z");
 line_icon!(SIGN_OUT = "M10 3H4v18h6M9 12h12m-5-5 5 5-5 5");
 
+line_icon!(MESSAGE = "M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z");
+line_icon!(CHECK = "M20 6L9 17l-5-5");
+line_icon!(CLOSE = "M18 6L6 18M6 6l12 12");
+line_icon!(BACK = "M15 18l-6-6 6-6");
+
 /// A square button showing only an icon, named by its tooltip.
 pub(super) fn icon_button(
     key: impl Into<String>,

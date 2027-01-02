@@ -71,6 +71,9 @@ fn main_view(s: &State, dark: bool, layout: ResponsiveLayout) -> El {
         .and_then(|c| c.parent_id.as_deref())
         .and_then(|id| s.channel(id));
     let narrow = s.is_narrow();
+    let scale = crate::config::get().scale;
+    let friends = (s.location.guild.as_deref() == Some(FRIENDS))
+        .then(|| people::friends_page::friends_layout(s.admin.width.get(), (layout.rail_width + layout.sidebar_width) / scale));
     let mut head = row()
         .w_full()
         .h(sc(48.0))
@@ -104,15 +107,23 @@ fn main_view(s: &State, dark: bool, layout: ResponsiveLayout) -> El {
                 .color(p.muted),
         );
     }
+    if let Some(layout) = friends {
+        head = head.child(if layout.navigation {
+            rune::icon(&icons::PEOPLE, sc(22.0)).color(p.muted)
+        } else {
+            icons::icon_button("back-to-dms", tr("Direct Messages"), &icons::BACK, false, &p, |s, tx| s.visit_guild(DMS, tx))
+        });
+    }
     head = head
         .child(
-            text(title.clone().unwrap_or_else(|| "runecord".into()))
+            text(title.clone().unwrap_or_else(|| if friends.is_some() { tr("Friends").into() } else { "runecord".into() }))
                 .font(style(16.0, 700.0))
                 .color(p.text)
                 .max_lines(1)
                 .shrink()
                 .min_w(0.0),
         )
+        .children(friends.filter(|f| f.tabs_in_header).map(|_| people::friends_page::tabs_view(s, &p)))
         // The topic only where the name leaves room.
         .child(
             text(if narrow { String::new() } else { topic_line(cur) })
@@ -152,7 +163,7 @@ fn main_view(s: &State, dark: bool, layout: ResponsiveLayout) -> El {
             );
         }
     }
-    if layout.members_available && s.location.guild.as_deref() != Some(FRIENDS) {
+    if layout.members_available && friends.is_none() {
         let on = crate::config::get().show_members;
         head = head.child(icons::icon_button("members-toggle", tr("Toggle members"), &icons::PEOPLE, on, &p, |s, _| {
             tweak(s, |c| c.show_members = !c.show_members)
@@ -200,8 +211,9 @@ fn main_view(s: &State, dark: bool, layout: ResponsiveLayout) -> El {
         Some(ChannelPanel::Search) => main.child(search_panel(s, &p)),
         Some(ChannelPanel::Pins) => main.child(pins_panel(s, &p)),
         Some(ChannelPanel::ArchivedThreads) => main.child(archived_threads_panel(s, &p)),
-        None if title.is_none() => main.child(
-            col()
+        None if title.is_none() => main.child(match friends {
+            Some(layout) => people::friends_page::page_view(s, &p, layout),
+            None => col()
                 .w_full()
                 .grow(1.0)
                 .center()
@@ -219,7 +231,7 @@ fn main_view(s: &State, dark: bool, layout: ResponsiveLayout) -> El {
                         .max_w_full()
                         .wrap(),
                 ),
-        ),
+        }),
         None if s.age_gate().is_some() => main.children(s.age_gate().map(|c| servers::access::age_view(c, &p))),
         None if is_forum => main.child(forum_view(s, &p)),
         None => main.child(messages_view(s, &p)),
@@ -384,7 +396,7 @@ fn main_view(s: &State, dark: bool, layout: ResponsiveLayout) -> El {
         }
         bar
     };
-    if let Some(t) = s.reply_target() {
+    if let Some(t) = s.reply_target().filter(|_| friends.is_none()) {
         footer = footer.child(
             row()
                 .w_full()
@@ -441,8 +453,10 @@ fn main_view(s: &State, dark: bool, layout: ResponsiveLayout) -> El {
         footer = footer.child(popup);
     }
     let bar = media::recording_view(s, &p).unwrap_or(bar);
-    footer = footer.child(bar);
-    if !is_forum && !read_only {
+    if friends.is_none() {
+        footer = footer.child(bar);
+    }
+    if !is_forum && !read_only && friends.is_none() {
         footer = footer.child(
             el().h(sc(20.0)).px(sc(4.0)).center_y().child(
                 text(s.command_status().unwrap_or_else(|| s.typing_line()))
@@ -455,6 +469,8 @@ fn main_view(s: &State, dark: bool, layout: ResponsiveLayout) -> El {
         main = main.child(footer);
     }
 
+    // A narrow window gives the friends page all its room; its back button returns here.
+    let beside = s.call_shown() || friends.is_none_or(|f| f.navigation);
     let left = col()
         .key("nav-column")
         .w(layout.rail_width + layout.sidebar_width)
@@ -475,8 +491,8 @@ fn main_view(s: &State, dark: bool, layout: ResponsiveLayout) -> El {
         .grow(1.0)
         .shrink()
         .min_h(0.0)
-        .child(left)
-        .child(s.sidebar_divider(&p, layout))
+        .children(beside.then_some(left))
+        .children(beside.then(|| s.sidebar_divider(&p, layout)))
         .child(if s.call_shown() { video::call_view(s, &p) } else { main });
     if layout.members_visible
         && let Some(members) = members_view(s, &p, sc(resize::MEMBERS_WIDTH))
@@ -567,7 +583,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     let p = pal(cfg.theme, dark);
     let mut overlays = Vec::new();
     if s.location.screen == Screen::Main && s.people.profile().is_some() {
-        overlays.push(profile_view(s, dark, height));
+        overlays.push(profile_view(s, dark, [width, height]));
     }
     overlays.extend(s.overlays.pages.last().map(|page| dialog::page_view(s, page, &p, width)));
     overlays.extend(media::viewer_view(s, &p, [width, height]));

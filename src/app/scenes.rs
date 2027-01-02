@@ -740,7 +740,7 @@ fn scene_friends_loading(s: &mut State) {
     s.people.expect_friends();
 }
 
-fn scene_profile(s: &mut State) {
+pub(super) fn scene_profile(s: &mut State) {
     scene_main(s);
     let mut user = demo_user("9", "Bob");
     user.username = "bob_builds".into();
@@ -965,6 +965,9 @@ pub(super) const SCENES: &[(&str, fn(&mut State))] = &[
     ("friends-loading", scene_friends_loading),
     ("profile", scene_profile),
     ("profile-minimal", scene_profile_minimal),
+    ("profile-full", people::card::scene_profile_full),
+    ("profile-popout", people::card::scene_profile_popout),
+    ("friends-all", people::friends_page::scene_friends_all),
     ("upload", scene_upload),
     ("upload-limit", scene_upload_limit),
     ("emoji", scene_emoji),

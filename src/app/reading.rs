@@ -167,10 +167,8 @@ impl State {
                 list.flat_map(|m| m.mentions.iter()).find(|u| u.id == id)
             };
             let user = self.known_user(id).or_else(mentioned).cloned();
-            self.show_profile(user.unwrap_or_else(|| User {
-                id: id.to_owned(),
-                ..Default::default()
-            }));
+            let user = user.unwrap_or_else(|| User { id: id.to_owned(), ..Default::default() });
+            self.show_profile_at(user, tx);
         } else if let Some(id) = url.strip_prefix("mention:#") {
             self.go_to(None, id, None, tx);
         } else if url.starts_with("mention:") {

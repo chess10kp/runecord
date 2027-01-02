@@ -18,6 +18,11 @@ const STATUSES: [(&str, &str); 4] = [
     ("invisible", "Invisible"),
 ];
 
+/// A status in words.
+pub(in crate::app) fn label(status: &str) -> &'static str {
+    STATUSES.iter().find(|s| s.0 == status).map_or_else(|| if status == "offline" { tr("Offline") } else { tr("Online") }, |s| tr(s.1))
+}
+
 fn now() -> i64 {
     chrono::Utc::now().timestamp()
 }
@@ -31,6 +36,15 @@ pub(in crate::app) struct Presence {
     pub status: String,
     /// What they're doing, one line each; the custom status first.
     pub lines: Vec<String>,
+    /// Whether the first line is a custom status.
+    pub custom: bool,
+}
+
+impl Presence {
+    /// The first line that isn't a custom status.
+    pub fn playing(&self) -> Option<&str> {
+        self.lines.get(usize::from(self.custom)).map(String::as_str)
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -79,9 +93,11 @@ fn activity_line(a: &Value) -> Option<String> {
 fn parse(v: &Value) -> Presence {
     let mut acts: Vec<&Value> = v["activities"].as_array().into_iter().flatten().collect();
     acts.sort_by_key(|a| a["type"] != 4);
+    let custom = acts.first().is_some_and(|a| a["type"] == 4 && activity_line(a).is_some());
     Presence {
         status: v["status"].as_str().unwrap_or("offline").to_owned(),
         lines: acts.into_iter().filter_map(activity_line).collect(),
+        custom,
     }
 }
 
@@ -344,8 +360,7 @@ impl State {
             let emoji = if c.emoji_id.is_some() { format!(":{}:", c.emoji) } else { c.emoji.clone() };
             return format!("{emoji} {}", c.text).trim().to_owned();
         }
-        let status = self.own_status();
-        STATUSES.iter().find(|s| s.0 == status).map_or(tr("Online"), |s| tr(s.1)).to_owned()
+        label(self.own_status()).to_owned()
     }
 }
 
@@ -353,12 +368,12 @@ impl State {
 pub(in crate::app) fn scene_presences(s: &mut State) {
     for item in s.guilds.all_members() {
         if let MemberItem::Member { user, status } = item {
-            let p = Presence { status: status.clone(), lines: Vec::new() };
+            let p = Presence { status: status.clone(), ..Default::default() };
             s.people.presences.insert(user.id.clone(), p);
         }
     }
     for (r, line) in s.people.friends.iter().zip(["Playing Minecraft", "Listening to Rain"]) {
-        let p = Presence { status: "idle".into(), lines: vec![line.into()] };
+        let p = Presence { status: "idle".into(), lines: vec![line.into()], custom: false };
         s.people.presences.insert(r.friend_id().to_owned(), p);
     }
 }
@@ -367,14 +382,17 @@ pub(in crate::app) fn scene_presences(s: &mut State) {
 pub(in crate::app) fn face(s: &State, u: &User, size: f32, p: &Pal) -> El {
     let status = s.status_of(&u.id);
     let picture = avatar(s, u.display(), &u.id, size, u.avatar_url(), p);
-    let dot = el()
-        .pin(None, None, Some(-sc(2.0)), Some(-sc(2.0)))
-        .size(sc(12.0), sc(12.0))
-        .radius(sc(6.0))
+    let dot = (size * 0.28).max(12.0);
+    // The dot sits on the circle's edge, which is further in on a larger picture.
+    let inset = (size * 0.146 - dot / 2.0).floor();
+    let mark = el()
+        .pin(None, None, Some(sc(inset)), Some(sc(inset)))
+        .size(sc(dot), sc(dot))
+        .radius(sc(dot / 2.0))
         .fill(p.side)
         .center()
-        .child(el().size(sc(8.0), sc(8.0)).radius(sc(4.0)).fill(status_color(status, p)));
-    el().child(flair::decorated(s, u, size, picture)).child(dot)
+        .child(el().size(sc(dot / 1.5), sc(dot / 1.5)).radius(sc(dot / 3.0)).fill(status_color(status, p)));
+    el().child(flair::decorated(s, u, size, picture)).child(mark)
 }
 
 /// A name with what the person is doing under it.

@@ -496,25 +496,13 @@ impl Api {
             .flatten()
             .filter_map(|role| role.as_str().map(str::to_owned))
             .collect();
-        let profile_roles: Vec<String> = if role_ids.is_empty() {
-            Vec::new()
-        } else if let Some(guild) = guild_id {
-            self.guild_roles(guild)
-                .await
-                .map(|roles| {
-                    role_ids
-                        .iter()
-                        .filter_map(|id| {
-                            roles
-                                .iter()
-                                .find(|role| role.id == *id)
-                                .map(|role| role.name.clone())
-                        })
-                        .collect()
-                })
-                .unwrap_or_default()
-        } else {
-            Vec::new()
+        let profile_roles: Vec<GuildRole> = match guild_id {
+            Some(guild) if !role_ids.is_empty() => {
+                let mut roles = self.guild_roles(guild).await.unwrap_or_default();
+                roles.retain(|role| role_ids.contains(&role.id));
+                roles
+            }
+            _ => Vec::new(),
         };
         let mutual_guilds: Vec<String> = value
             .get("mutual_guilds")
