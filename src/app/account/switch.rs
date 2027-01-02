@@ -53,6 +53,8 @@ impl State {
             self.join_voice_channel(guild, channel);
         }
         self.stop_qr();
+        // Nothing looks after a preview behind another account, and the camera would stay on.
+        self.leave_camera_page();
         let mut others = std::mem::take(&mut self.account.others);
         let spawn = self.account.spawn.clone();
         // With no channel open, new messages there count as unread and aren't marked read.
@@ -401,5 +403,38 @@ mod tests {
         s.add_account(&mut tx);
         s.back_to_account(&mut tx);
         assert!(s.session.me.is_some() && !s.has_other_accounts(), "an abandoned login isn't kept");
+    }
+
+    #[test]
+    fn the_camera_preview_ends_when_its_account_or_window_goes_away() {
+        let mut tx = Tx::default();
+        let (mut s, _first, _made) = two_accounts();
+        s.apply(Event::LoggedIn { user: demo_user("500", "Second"), token: "t".into() }, &mut tx);
+        let ann = s.account.others[0].session.me.clone().unwrap().id;
+        let preview = |s: &mut State| {
+            video::scene_effects_blur(s);
+            assert!(s.previewing());
+        };
+        let off = |s: &State| !s.previewing() && s.account.others.iter().all(|o| !o.previewing());
+
+        assert!(s.switch_to(&ann, &mut tx));
+        preview(&mut s);
+        assert!(s.switch_to("500", &mut tx));
+        assert!(off(&s), "switched");
+        assert!(s.switch_to(&ann, &mut tx));
+        assert!(off(&s), "and it doesn't start again by itself");
+
+        preview(&mut s);
+        s.add_account(&mut tx);
+        assert!(off(&s), "added one");
+        assert!(s.switch_to(&ann, &mut tx));
+
+        preview(&mut s);
+        s.window_closed();
+        assert!(off(&s), "closed to the tray");
+
+        preview(&mut s);
+        s.logout();
+        assert!(off(&s) && s.session.me.as_ref().unwrap().id == "500", "logged out");
     }
 }

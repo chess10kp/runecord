@@ -1,4 +1,5 @@
-//! Screen capture through the ScreenCast portal or X11, and cameras, encoded to H.264.
+//! Screen capture through the ScreenCast portal or X11, encoded to H.264 by the same process, and
+//! the GStreamer pipelines that `camera` reads raw pictures from and has them encoded by.
 use std::{
     os::fd::AsRawFd,
     os::unix::fs::OpenOptionsExt,
@@ -19,7 +20,7 @@ pub struct Quality {
 pub(super) const CAMERA: Quality = Quality { height: 720, fps: 30 };
 
 impl Quality {
-    pub fn width(self) -> u32 {
+    pub const fn width(self) -> u32 {
         self.height * 16 / 9
     }
 
@@ -46,33 +47,74 @@ pub fn may_share(quality: Quality, premium_type: u8, premium_tier: u8) -> bool {
     quality.height <= height && quality.fps <= fps
 }
 
-/// GStreamer elements that encode `source` to H.264 on stdout, and a small picture now and then.
-fn pipeline(source: &[String], quality: Quality, preview: Option<&Path>) -> Vec<String> {
+/// GStreamer elements that turn `source` into I420 at a size and rate.
+fn scaled(source: &[String], quality: Quality) -> Vec<String> {
     let mut out = source.to_vec();
-    let mut then = |words: &[&str]| out.extend(words.iter().map(|w| (*w).to_owned()));
     let rate = format!("video/x-raw,framerate={}/1", quality.fps);
     let size = format!("video/x-raw,format=I420,width={},height={},pixel-aspect-ratio=1/1", quality.width(), quality.height);
-    let (bitrate, interval) = (format!("bitrate={}", quality.kbps()), format!("key-int-max={}", quality.fps * 2));
     // videorate not in drop-only mode, which demands a fixed input rate.
-    then(&["!", "queue", "!", "videorate", "!", &rate, "!", "videoconvert", "!", "videoscale", "add-borders=true", "!", &size, "!", "tee", "name=t"]);
-    then(&["t.", "!", "queue", "!", "x264enc", "tune=zerolatency", "speed-preset=ultrafast", &bitrate, &interval, "aud=true", "byte-stream=true"]);
-    then(&["!", "h264parse", "config-interval=-1", "!", "video/x-h264,stream-format=byte-stream,alignment=au", "!", "fdsink", "fd=1", "sync=false"]);
+    add(&mut out, &["!", "queue", "!", "videorate", "!", &rate, "!", "videoconvert", "!", "videoscale", "add-borders=true", "!", &size, "!"]);
+    out
+}
+
+fn add(out: &mut Vec<String>, words: &[&str]) {
+    out.extend(words.iter().map(|w| (*w).to_owned()));
+}
+
+/// Encodes what comes to H.264 on stdout.
+fn encoded(out: &mut Vec<String>, quality: Quality) {
+    let (bitrate, interval) = (format!("bitrate={}", quality.kbps()), format!("key-int-max={}", quality.fps * 2));
+    add(out, &["x264enc", "tune=zerolatency", "speed-preset=ultrafast", &bitrate, &interval, "aud=true", "byte-stream=true"]);
+    add(out, &["!", "h264parse", "config-interval=-1", "!", "video/x-h264,stream-format=byte-stream,alignment=au", "!", "fdsink", "fd=1", "sync=false"]);
+}
+
+/// Encodes `source` to H.264 on stdout, and a small picture now and then.
+fn pipeline(source: &[String], quality: Quality, preview: Option<&Path>) -> Vec<String> {
+    let mut out = scaled(source, quality);
+    add(&mut out, &["tee", "name=t", "t.", "!", "queue", "!"]);
+    encoded(&mut out, quality);
     if let Some(file) = preview {
-        then(&["t.", "!", "queue", "leaky=downstream", "max-size-buffers=1", "!", "videorate", "!", "video/x-raw,framerate=1/60"]);
-        then(&["!", "videoscale", "add-borders=true", "!", "video/x-raw,width=640,height=360,pixel-aspect-ratio=1/1", "!", "videoconvert"]);
-        then(&["!", "jpegenc", "quality=80", "!", "multifilesink", &format!("location={}", file.display())]);
+        add(&mut out, &["t.", "!", "queue", "leaky=downstream", "max-size-buffers=1", "!", "videorate", "!", "video/x-raw,framerate=1/60"]);
+        add(&mut out, &["!", "videoscale", "add-borders=true", "!", "video/x-raw,width=640,height=360,pixel-aspect-ratio=1/1", "!", "videoconvert"]);
+        add(&mut out, &["!", "jpegenc", "quality=80", "!", "multifilesink", &format!("location={}", file.display())]);
     }
     out
 }
 
+/// Writes the pictures of `source` to stdout as they are, one after another.
+pub(super) fn raw_pictures(source: &[String], quality: Quality) -> std::process::Command {
+    let mut out = scaled(source, quality);
+    add(&mut out, &["fdsink", "fd=1", "sync=false"]);
+    gst(&out)
+}
+
+/// Encodes such pictures from stdin.
+fn from_pictures(quality: Quality) -> Vec<String> {
+    let (width, height) = (quality.width(), quality.height);
+    let (block, rate) = (format!("blocksize={}", width * height * 3 / 2), format!("framerate={}/1", quality.fps));
+    let mut out = Vec::new();
+    add(&mut out, &["fdsrc", "fd=0", &block, "!", "rawvideoparse", "format=i420", &format!("width={width}"), &format!("height={height}"), &rate]);
+    add(&mut out, &["!", "queue", "max-size-buffers=1", "!"]);
+    encoded(&mut out, quality);
+    out
+}
+
+fn gst(pipeline: &[String]) -> std::process::Command {
+    let mut command = std::process::Command::new("gst-launch-1.0");
+    command.arg("-q").args(pipeline).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::inherit());
+    command
+}
+
+pub(super) fn not_started(e: std::io::Error) -> String {
+    if e.kind() == std::io::ErrorKind::NotFound {
+        "GStreamer is needed for this: install gst-launch-1.0 with the good and ugly plugins".to_owned()
+    } else {
+        format!("start GStreamer: {e}")
+    }
+}
+
 fn launch(pipeline: &[String]) -> Result<Child, String> {
-    Command::new("gst-launch-1.0").arg("-q").args(pipeline)
-        .stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::inherit()).kill_on_drop(true).spawn()
-        .map_err(|e| if e.kind() == std::io::ErrorKind::NotFound {
-            "GStreamer is needed for this: install gst-launch-1.0 with the good and ugly plugins".to_owned()
-        } else {
-            format!("start GStreamer: {e}")
-        })
+    Command::from(gst(pipeline)).kill_on_drop(true).spawn().map_err(not_started)
 }
 
 const MAX_FRAME_BYTES: usize = 16 * 1024 * 1024;
@@ -96,11 +138,21 @@ impl CaptureSession {
         }
     }
 
-    /// A camera like `/dev/video0`.
-    pub(crate) fn start_camera(device: &str) -> Result<Self, String> {
-        let source = ["v4l2src".into(), format!("device={device}"), "do-timestamp=true".into(), "!".into(), "decodebin".into()];
-        let child = launch(&pipeline(&source, CAMERA, None))?;
-        Self::reading(child, None, PathBuf::new())
+    /// Encodes the raw pictures of `quality`'s size that are written to the file.
+    pub(super) fn encoder(quality: Quality) -> Result<(Self, std::fs::File), String> {
+        let mut command = gst(&from_pictures(quality));
+        command.stdin(Stdio::piped());
+        let mut child = Command::from(command).kill_on_drop(true).spawn().map_err(not_started)?;
+        let input = child.stdin.take().ok_or("encoder stdin unavailable")?;
+        let input = input.into_owned_fd().map_err(|e| format!("open the encoder's input: {e}"))?;
+        Ok((Self::reading(child, None, PathBuf::new())?, input.into()))
+    }
+
+    /// What a screen share does, with another picture than the screen.
+    #[cfg(test)]
+    pub(super) fn share_of(source: &[&str], quality: Quality) -> Self {
+        let source: Vec<String> = source.iter().map(|w| (*w).to_owned()).collect();
+        Self::reading(launch(&pipeline(&source, quality, None)).unwrap(), None, PathBuf::new()).unwrap()
     }
 
     fn reading(mut child: Child, portal: Option<Session<Screencast>>, preview_file: PathBuf) -> Result<Self, String> {
@@ -200,36 +252,6 @@ impl Drop for CaptureSession {
     fn drop(&mut self) { self.stop(); }
 }
 
-/// Shows the camera as the picture `preview` until dropped.
-pub struct CameraTest(#[expect(dead_code)] tokio::sync::oneshot::Sender<()>);
-
-impl CameraTest {
-    /// `failed` is called from another thread.
-    pub fn start(device: String, failed: impl FnOnce(String) + Send + 'static) -> Self {
-        let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
-        std::thread::spawn(move || {
-            let runtime = match tokio::runtime::Builder::new_current_thread().enable_all().build() {
-                Ok(runtime) => runtime,
-                Err(error) => return failed(error.to_string()),
-            };
-            let shown = async {
-                let mut capture = CaptureSession::start_camera(&device)?;
-                let screen = super::picture::Screen::new("preview".into());
-                loop {
-                    screen.push(capture.next_access_unit().await?);
-                }
-            };
-            let ended: Option<Result<(), String>> = runtime.block_on(async {
-                tokio::select! { _ = stopped => None, ended = shown => Some(ended) }
-            });
-            if let Some(Err(error)) = ended {
-                failed(error);
-            }
-        });
-        Self(stop)
-    }
-}
-
 fn create_preview_file() -> Result<PathBuf, String> {
     let directory = std::env::var_os("XDG_RUNTIME_DIR")
         .map(PathBuf::from)
@@ -282,6 +304,14 @@ mod tests {
         assert!(words.contains("width=1920,height=1080") && words.contains("framerate=60/1") && words.contains("key-int-max=120"));
         assert!(!words.contains("jpegenc"));
         assert!(pipeline(&["src".into()], CAMERA, Some(Path::new("/x.jpg"))).join(" ").ends_with("location=/x.jpg"));
+    }
+
+    #[test]
+    fn a_screen_share_is_encoded_where_it_is_captured() {
+        let words = pipeline(&["src".into()], CAMERA, None);
+        let at = |word: &str| words.iter().enumerate().filter(|(_, w)| *w == word).map(|(i, _)| i).collect::<Vec<_>>();
+        assert_eq!((at("x264enc").len(), at("fdsink").len(), at("fdsrc").len()), (1, 1, 0), "its pictures never come to us raw");
+        assert!(at("x264enc") < at("fdsink"));
     }
 
     #[tokio::test]

@@ -129,6 +129,8 @@ static GROUPS: [(&str, &[(SettingsPage, &str, &[&str])]); 3] = [
             "Microphone",
             "Speaker",
             "Camera",
+            "Background",
+            "Colours",
             "Microphone volume",
             "Speaker volume",
             "Test microphone",
@@ -177,6 +179,11 @@ impl State {
     pub(super) fn settings_page(&self) -> Option<SettingsPage> {
         let open = self.overlays.pages.last().is_some_and(|p| p.kind == PageKind::UserSettings);
         open.then_some(self.settings.page)
+    }
+
+    /// The section the account's settings are at, covered or not.
+    pub(super) fn settings_section(&self) -> SettingsPage {
+        self.settings.page
     }
 
     /// Opens the settings where they start: the account, or the list in a narrow window.

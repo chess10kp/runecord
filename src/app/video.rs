@@ -1,8 +1,10 @@
 //! The call as pictures: cameras, screen shares, and what to share.
 
-use super::dialog::{Dialog, Field, Tone, button};
+use super::dialog::{Dialog, Field, PageKind, Tone, button};
 use super::icons::Round;
 use super::*;
+use crate::config::{Background, Tint};
+use crate::worker::effects::{self, Look, Refused};
 use crate::worker::{CameraTest, Quality, may_share, picture};
 use std::cell::Cell;
 
@@ -21,6 +23,12 @@ pub struct Video {
     /// How tall the window is, before scale.
     height: Cell<f32>,
     preview: Option<CameraTest>,
+    /// Camera effects being tried; only the preview has them until they are applied.
+    trying: Option<Look>,
+    /// A background picture was asked for since the page was opened.
+    choosing: bool,
+    /// Pages that were open when the camera was first used; the last of them shows the preview.
+    pages: usize,
 }
 
 impl Video {
@@ -49,6 +57,9 @@ struct Tile {
 
 const HEIGHTS: [u32; 4] = [720, 1080, 1440, 2160];
 const RATES: [u32; 3] = [15, 30, 60];
+
+const BACKGROUNDS: [Background; 7] = [Background::None, Background::LightBlur, Background::StrongBlur, Background::Studio, Background::Sunset, Background::Hills, Background::Image];
+const TINTS: [Tint; 6] = [Tint::None, Tint::Grey, Tint::Sepia, Tint::Warm, Tint::Cool, Tint::Bright];
 
 // Sizes before scale.
 const GAP: f32 = 8.0;
@@ -250,7 +261,7 @@ impl State {
 
     /// Returns true when something changed.
     pub(super) fn video_tick(&mut self, tx: &mut Tx) -> bool {
-        let shown = |v: &Video| (v.open, v.full, v.focus.is_some(), v.preview.is_some());
+        let shown = |v: &Video| (v.open, v.full, v.focus.is_some(), v.preview.is_some(), v.trying.is_some());
         let before = shown(&self.video);
         if !self.voice_call.is_connected() {
             self.show_call(false);
@@ -261,17 +272,62 @@ impl State {
         if self.video.focus.is_some() && self.voice_call.in_voice(self.my_id()) && self.large_tile().is_none() {
             self.video.focus = None;
         }
-        if self.video.preview.is_some() && self.settings_page() != Some(SettingsPage::Voice) {
-            self.video.preview = None;
+        if self.camera_page_used() && !self.camera_page_open() {
+            self.leave_camera_page();
         }
         shown(&self.video) != before
     }
 
+    fn camera_page_used(&self) -> bool {
+        self.video.preview.is_some() || self.video.trying.is_some() || self.video.choosing
+    }
+
+    /// The page the preview is on is still open, maybe under another one. In the settings that
+    /// takes its section too.
+    fn camera_page_open(&self) -> bool {
+        let page = self.video.pages.checked_sub(1).and_then(|at| self.overlays.pages.get(at));
+        page.is_some_and(|page| page.kind != PageKind::UserSettings || self.settings_section() == SettingsPage::Voice)
+    }
+
+    /// Remembers the open page as the one that uses the camera, unless one does already.
+    fn use_camera_page(&mut self) {
+        if !self.camera_page_used() {
+            self.video.pages = self.overlays.pages.len();
+        }
+    }
+
+    /// The program may go on in the tray, where nobody would see that the camera is on.
+    pub fn window_closed(&mut self) {
+        self.window_focus(false);
+        self.leave_camera_page();
+    }
+
+    #[cfg(test)]
+    pub(super) fn previewing(&self) -> bool {
+        self.video.preview.is_some() || self.video.trying.is_some()
+    }
+
+    /// Turns the preview off and forgets what was tried.
+    pub(super) fn leave_camera_page(&mut self) {
+        self.video.preview = None;
+        self.video.trying = None;
+        if std::mem::take(&mut self.video.choosing) {
+            forget_tried_pictures();
+        }
+    }
+
     pub(super) fn toggle_camera_preview(&mut self) {
-        if self.video.preview.take().is_some() {
+        if self.video.preview.take().is_none() {
+            self.start_camera_preview();
+        }
+    }
+
+    fn start_camera_preview(&mut self) {
+        if self.video.preview.is_some() {
             return;
         }
-        self.video.preview = Some(CameraTest::start(crate::config::get().camera_device.clone(), |error| {
+        self.use_camera_page();
+        self.video.preview = Some(CameraTest::start(&crate::config::get().camera_device, self.shown_look(), |error| {
             if let Some(app) = notify::tray::APP.get() {
                 app.update(move |s: &mut State, _| {
                     s.video.preview = None;
@@ -279,6 +335,101 @@ impl State {
                 });
             }
         }));
+    }
+
+    /// The camera and its effects, with a preview, from the call.
+    fn open_camera_page(&mut self) {
+        self.open_page(tr("Camera and effects"), camera_page);
+        self.start_camera_preview();
+    }
+
+    fn shown_look(&self) -> Look {
+        self.video.trying.clone().unwrap_or_else(Look::chosen)
+    }
+
+    /// Changes the look of the preview only.
+    fn try_look(&mut self, change: impl FnOnce(&mut Look)) {
+        let mut look = self.shown_look();
+        change(&mut look);
+        if let Some(preview) = &self.video.preview {
+            preview.show(look.clone());
+        }
+        self.use_camera_page();
+        self.video.trying = Some(look).filter(|look| *look != Look::chosen());
+    }
+
+    /// The camera in the call takes the new look with its next picture.
+    fn apply_look(&mut self) {
+        if let Some(look) = self.video.trying.take() {
+            tweak(self, |c| look.store(c));
+        }
+    }
+
+    fn discard_look(&mut self) {
+        self.video.trying = None;
+        if let Some(preview) = &self.video.preview {
+            preview.show(Look::chosen());
+        }
+    }
+
+    fn turn_camera_on(&mut self) {
+        self.apply_look();
+        self.leave_camera_page();
+        self.close_page();
+        if !self.voice_call.camera() {
+            self.toggle_camera();
+        }
+    }
+
+    fn choose_background(&mut self, tx: &mut Tx) {
+        let options = FileDialogOptions {
+            title: tr("Choose a background picture").into(),
+            filters: vec![(tr("Images").into(), ["png", "jpg", "jpeg", "webp"].map(String::from).to_vec())],
+            ..Default::default()
+        };
+        self.use_camera_page();
+        self.video.choosing = true;
+        tx.open_files(options, |s: &mut State, result, _| {
+            let file = match result {
+                Ok(paths) => paths.and_then(|p| p.into_iter().next()),
+                Err(e) => return s.overlays.notice = Some(tf!("File picker failed: {e}", e = e)),
+            };
+            let (Some(file), Some(app)) = (file, notify::tray::APP.get().cloned()) else { return };
+            // Large photos take a moment.
+            std::thread::spawn(move || {
+                let taken = match effects::directory() {
+                    Some(dir) => effects::import(&file, &dir),
+                    None => Err(Refused::Disk("no home directory".into())),
+                };
+                app.update(move |s: &mut State, _| {
+                    if s.background_taken(taken) {
+                        s.start_camera_preview();
+                    }
+                });
+            });
+        });
+    }
+
+    /// Whether the picture is now being tried.
+    fn background_taken(&mut self, taken: Result<String, Refused>) -> bool {
+        match taken {
+            // The page was left meanwhile.
+            Ok(_) if !self.video.choosing => forget_tried_pictures(),
+            Ok(image) => {
+                self.try_look(|look| (look.background, look.image) = (Background::Image, image));
+                return true;
+            }
+            Err(Refused::Picture) => self.overlays.notice = Some(tr("Choose a PNG, JPEG or WebP picture of at most 20 MB and 50 megapixels.").into()),
+            Err(Refused::Disk(why)) => self.overlays.notice = Some(tf!("Could not keep the picture: {why}", why = why)),
+        }
+        false
+    }
+}
+
+/// Deletes background pictures that were chosen but not applied, and ones since replaced.
+fn forget_tried_pictures() {
+    if let Some(dir) = effects::directory() {
+        effects::keep_only(&dir, &Look::chosen().image);
     }
 }
 
@@ -514,6 +665,9 @@ fn controls(s: &State, p: &Pal) -> El {
     if s.may_show_video() {
         let (label, glyph, look) = camera_face(s);
         out = out.child(icons::round_button("call-camera", label, glyph, look, p, |s, _| s.toggle_camera()));
+        // Lit while others see them.
+        let look = if call.camera() && !Look::chosen().is_plain() { Round::On } else { Round::Plain };
+        out = out.child(icons::round_button("call-effects", tr("Camera and effects"), &icons::EFFECTS, look, p, |s, _| s.open_camera_page()));
         if call.guild().is_some() {
             let (label, glyph, look) = share_face(s);
             out = out.child(icons::round_button("call-share", label, glyph, look, p, State::ask_screen_share));
@@ -650,8 +804,13 @@ pub(super) fn full_view(s: &State, p: &Pal) -> Option<El> {
     )
 }
 
-/// Choosing and trying the camera, for the voice settings.
-pub(super) fn camera_settings(s: &State, p: &Pal) -> El {
+/// The camera and its effects, opened from the call.
+fn camera_page(s: &State, p: &Pal) -> El {
+    setting_list(camera_settings(s, p), p)
+}
+
+/// Choosing and trying the camera and its effects, for the voice settings and the call.
+pub(super) fn camera_settings(s: &State, p: &Pal) -> Vec<El> {
     let cfg = crate::config::get();
     let known = rune::media::camera::Camera::devices();
     let mut list = col().w_full().py(sc(12.0)).gap(sc(6.0)).child(text(tr("Camera")).font(style(16.0, 600.0)).color(p.text));
@@ -682,7 +841,72 @@ pub(super) fn camera_settings(s: &State, p: &Pal) -> El {
             None => frame.child(text(tr("Loading the picture…")).font(style(13.0, 500.0)).color(Color::WHITE)),
         });
     }
-    list.child(row().child(segment("camera-test", if on { tr("Stop preview") } else { tr("Preview") }, on, p, State::toggle_camera_preview)))
+    let list = list.child(row().child(segment("camera-test", if on { tr("Stop preview") } else { tr("Preview") }, on, p, State::toggle_camera_preview)));
+    std::iter::once(list).chain(look_settings(s, p)).collect()
+}
+
+fn background_name(background: Background) -> &'static str {
+    match background {
+        Background::None => tr("None"),
+        Background::LightBlur => tr("Light blur"),
+        Background::StrongBlur => tr("Strong blur"),
+        Background::Studio => tr("Studio"),
+        Background::Sunset => tr("Sunset"),
+        Background::Hills => tr("Hills"),
+        Background::Image => tr("Your picture"),
+    }
+}
+
+fn tint_name(tint: Tint) -> &'static str {
+    match tint {
+        Tint::None => tr("None"),
+        Tint::Grey => tr("Black and white"),
+        Tint::Sepia => tr("Sepia"),
+        Tint::Warm => tr("Warm"),
+        Tint::Cool => tr("Cool"),
+        Tint::Bright => tr("Brighter"),
+    }
+}
+
+fn look_settings(s: &State, p: &Pal) -> Vec<El> {
+    let look = s.shown_look();
+    let choice = |key: String, name: &str, on: bool, change: fn(&mut State, usize), at: usize| {
+        let pick = move |s: &mut State| {
+            change(s, at);
+            s.start_camera_preview();
+        };
+        segment(&key, name, on, p, pick).role("radio").checked(on)
+    };
+    let kinds = BACKGROUNDS.iter().enumerate().filter(|(_, kind)| **kind != Background::Image || !look.image.is_empty());
+    let backgrounds = kinds.map(|(at, kind)| {
+        choice(format!("camera-background-{kind:?}"), background_name(*kind), look.background == *kind, |s, at| s.try_look(|look| look.background = BACKGROUNDS[at]), at)
+    });
+    let tints = TINTS.iter().enumerate().map(|(at, kind)| {
+        choice(format!("camera-tint-{kind:?}"), tint_name(*kind), look.tint == *kind, |s, at| s.try_look(|look| look.tint = TINTS[at]), at)
+    });
+    let mut rows = vec![
+        setting_row(
+            tr("Background"),
+            tr("Effects are made on this computer. Others see a change only once you apply it."),
+            p,
+            choices().children(backgrounds).child(button("camera-background-choose", tr("Choose a picture"), Tone::Plain, p, State::choose_background)),
+        ),
+        setting_row(tr("Colours"), "", p, choices().children(tints)),
+    ];
+    let trying = s.video.trying.is_some();
+    let mut confirm = Vec::new();
+    if trying {
+        confirm.push(button("camera-look-apply", tr("Apply"), Tone::Primary, p, |s, _| s.apply_look()));
+        confirm.push(button("camera-look-discard", tr("Discard"), Tone::Plain, p, |s, _| s.discard_look()));
+    }
+    if s.voice_call.is_connected() && !s.voice_call.camera() && s.may_show_video() {
+        let label = if trying { tr("Apply and turn on camera") } else { tr("Turn on camera") };
+        confirm.push(button("camera-turn-on", label, if trying { Tone::Plain } else { Tone::Primary }, p, |s, _| s.turn_camera_on()));
+    }
+    if !confirm.is_empty() {
+        rows.push(choices().py(sc(12.0)).children(confirm));
+    }
+    rows
 }
 
 /// Someone shares, someone speaks, and someone is muted.
@@ -758,6 +982,36 @@ pub(super) fn scene_stage_invited(s: &mut State) {
 /// A group call above its conversation.
 pub(super) fn scene_dm_call(s: &mut State) {
     calls::scene_private(s);
+}
+
+fn scene_look(s: &mut State, look: Look) {
+    s.open_page(tr("Camera and effects"), camera_page);
+    s.video.pages = s.overlays.pages.len();
+    s.video.preview = Some(CameraTest::drawn(look.clone()));
+    s.video.trying = Some(look).filter(|look| !look.is_plain());
+}
+
+/// Opened from the call: nothing chosen yet.
+pub(super) fn scene_effects(s: &mut State) {
+    scene_call(s);
+    scene_look(s, Look::default());
+}
+
+pub(super) fn scene_effects_blur(s: &mut State) {
+    scene_call(s);
+    scene_look(s, Look { background: Background::StrongBlur, ..Default::default() });
+}
+
+/// While the camera is on, with a picture of one's own among the choices.
+pub(super) fn scene_effects_background(s: &mut State) {
+    scene_call(s);
+    s.voice_call.set_camera(true);
+    scene_look(s, Look { background: Background::Hills, image: "mine.png".into(), tint: Tint::Warm });
+}
+
+pub(super) fn scene_effects_refused(s: &mut State) {
+    scene_effects(s);
+    s.background_taken(Err(Refused::Picture));
 }
 
 #[cfg(test)]
@@ -903,5 +1157,73 @@ mod tests {
         assert!(s.switch_to("1", &mut tx));
         s.tick(3.0, &mut tx);
         assert!(!s.video.full && !s.video.window_full, "coming back doesn't fill the screen again");
+    }
+
+    #[test]
+    fn effects_are_tried_first_and_forgotten_when_the_page_is_left() {
+        let (mut s, mut rx) = testing::state();
+        let mut tx = Tx::default();
+        scene_call(&mut s);
+        scene_look(&mut s, Look::default());
+        s.try_look(|look| look.background = Background::StrongBlur);
+        s.try_look(|look| look.tint = Tint::Warm);
+        let tried = s.video.trying.clone().unwrap();
+        assert_eq!((tried.background, tried.tint), (Background::StrongBlur, Tint::Warm));
+        assert!(Look::chosen().is_plain(), "the call doesn't have it yet");
+        // Something over the page leaves it alone.
+        s.open_page("Other", |_, _| el());
+        s.video_tick(&mut tx);
+        assert!(s.video.trying.is_some() && s.video.preview.is_some());
+        s.close_page();
+        s.try_look(|look| *look = Look::default());
+        assert!(s.video.trying.is_none(), "back to what is chosen: nothing to apply");
+        s.try_look(|look| look.background = Background::Hills);
+        s.close_page();
+        s.video_tick(&mut tx);
+        assert!(s.video.trying.is_none() && s.video.preview.is_none());
+        let sent = std::iter::from_fn(|| rx.try_recv().ok()).any(|c| matches!(c, Cmd::VoiceStateUpdate { .. }));
+        assert!(!sent, "the call isn't told, and nothing in it starts again");
+    }
+
+    #[test]
+    fn the_preview_ends_with_its_section_of_the_settings() {
+        let (mut s, _rx) = testing::state();
+        let mut tx = Tx::default();
+        voice::scene_voice_settings(&mut s);
+        s.try_look(|look| look.tint = Tint::Warm);
+        s.video.preview = Some(CameraTest::drawn(Look::default()));
+        s.open_page("Other", |_, _| el());
+        s.video_tick(&mut tx);
+        assert!(s.previewing(), "something over the page leaves it alone");
+        s.close_page();
+        s.open_settings_page(SettingsPage::Language);
+        assert!(s.video_tick(&mut tx) && !s.previewing());
+    }
+
+    #[test]
+    fn a_background_picture_is_tried_only_while_its_page_is_open() {
+        let (mut s, _rx) = testing::state();
+        scene_call(&mut s);
+        scene_look(&mut s, Look::default());
+        s.video.choosing = true;
+        assert!(!s.background_taken(Err(Refused::Picture)));
+        assert!(s.overlays.notice.take().is_some() && s.video.trying.is_none());
+        assert!(s.background_taken(Ok("mine.png".into())));
+        let tried = s.video.trying.clone().unwrap();
+        assert_eq!((tried.background, tried.image.as_str()), (Background::Image, "mine.png"));
+        s.close_page();
+        s.video_tick(&mut Tx::default());
+        assert!(!s.background_taken(Ok("late.png".into())) && s.video.trying.is_none());
+    }
+
+    #[test]
+    fn turning_the_camera_on_from_the_preview_closes_it() {
+        let (mut s, mut rx) = testing::state();
+        scene_call(&mut s);
+        scene_look(&mut s, Look::default());
+        s.turn_camera_on();
+        assert!(s.voice_call.camera() && s.overlays.pages.is_empty() && s.video.preview.is_none());
+        let sent = std::iter::from_fn(|| rx.try_recv().ok()).any(|c| matches!(c, Cmd::VoiceStateUpdate { self_video: true, .. }));
+        assert!(sent);
     }
 }

@@ -22,6 +22,8 @@ opus = { version = "1.6.1", package = "opusic-c" }
 cpal = { version = "0.18.2", features = ["pulseaudio", "realtime"] }
 davey = "0.2.1"
 openh264 = "0.9.10"
+rten = "0.28"
+rten-tensor = "0.28"
 nnnoiseless = { version = "0.5.2", default-features = false }
 rustfft = "6.4"
 flate2 = "1"
